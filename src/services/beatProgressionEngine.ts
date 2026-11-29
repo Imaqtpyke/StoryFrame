@@ -662,6 +662,8 @@ export function sanitizeStillImageMotionAndOptics(
       .replace(/\b(particles|embers|sparks|steam|mist|dust|smoke)\s+rising\b/gi, '$1 suspended mid-air')
       .replace(/\b(steam|particles|embers|dust)\s+rising\s+in\b/gi, '$1 suspended in')
       .replace(/\bstreaming\s+in\s+a\s+thin\s+ribbon\b/gi, 'suspended in a thin frozen ribbon')
+      .replace(/\btriggering\s+([^,.]+?)\s+to\s+hover\b/gi, 'illuminating $1 suspended')
+      .replace(/\bdrift(?:ing|s)?\s+(?:into|across|through)\b/gi, 'suspended in')
       .replace(/\bhovering\b/gi, 'hanging motionless')
       .replace(/\bfluttering\s+in\s+(?:the\s+)?breeze\b/gi, 'frozen mid-billow')
       .replace(

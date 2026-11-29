@@ -119,7 +119,13 @@ function assembleGroundedStoryResult(params: {
   for (const c of bible.cast) {
     characterSheet[c.id] = `${c.role}: ${c.visualLock}`;
   }
-  if (bible.threat && bible.threat.canonicalLook) {
+  if (
+    bible.threat &&
+    bible.threat.canonicalLook &&
+    !/^(?:none|n\/a|no\s+(?:threat|antagonist|monster|hazard)|not\s+applicable)[.\s]*$/i.test(
+      bible.threat.canonicalLook.trim()
+    )
+  ) {
     characterSheet['Threat'] = bible.threat.canonicalLook;
   }
 
@@ -439,7 +445,13 @@ export async function executeGroundedPipeline(
   for (const c of bible.cast) {
     pipelineCharacterSheet[c.id] = `${c.role}: ${c.visualLock}`;
   }
-  if (bible.threat && bible.threat.canonicalLook) {
+  if (
+    bible.threat &&
+    bible.threat.canonicalLook &&
+    !/^(?:none|n\/a|no\s+(?:threat|antagonist|monster|hazard)|not\s+applicable)[.\s]*$/i.test(
+      bible.threat.canonicalLook.trim()
+    )
+  ) {
     pipelineCharacterSheet['Threat'] = bible.threat.canonicalLook;
   }
   const pipelineLocationSheet: Record<string, string> = {};

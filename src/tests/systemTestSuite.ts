@@ -6570,6 +6570,49 @@ function runTestSuite50() {
     '50.3 Scrubs Lighting Audio/Flicker, Strips Pose Lock, Blocks Action Repeat & Text/Bokeh Leaks, Adapts Horror Font & Stylized CTA',
     `lighting=${cleanedLighting} | lock=${strippedLock} | font=${retroHorrorFont} | cta=${retroCta.compiledPrompt}`
   );
+
+  // 50.4 Protects fictional archive/tome stories from Documentary CTA and "ink" anime font hijack, and freezes hover/drift verbs
+  const archiveNarration =
+    'An archivist in a grand subterranean library unearths an unwritten leather tome whose ink forms words only when illuminated by starlight, revealing the secret history of an extinct solar system.';
+  const archiveFont = inferStoryAdaptiveFont(
+    'Low polygon stylized 3D graphics with crisp bevels and dusty stone greys.',
+    archiveNarration
+  );
+  const archiveCta = compileCtaPrompt({
+    storyPremise: archiveNarration,
+    styleProfile: {
+      artStyle: 'Low polygon stylized 3D graphics with crisp bevels and dusty stone greys.',
+      colorPalette: 'Grounded period tones',
+      lighting: 'Pitch black environment with low intensity, flickering tallow-amber light from a single candle.',
+      eraAndSetting: 'grand subterranean library',
+      styleFamily: 'stylized_3d',
+    },
+    characterSheet: {
+      archivist: 'Middle-aged scholar with wire-rimmed spectacles and heavy wool robe.',
+    },
+    format: 'short',
+    platform: 'tiktok',
+    modality: 'image',
+  });
+  const frozenHoverDrift = sanitizeStillImageMotionAndOptics(
+    'Starlight hits the page, triggering glowing glyphs to hover above the parchment as symbols drift into the air.',
+    'Medium Shot',
+    false,
+    retroStyle
+  );
+
+  assert(
+    !archiveFont.includes('industrial grotesque') &&
+      !archiveCta.questionText.includes('historic moment') &&
+      archiveCta.questionText.includes('secret archive') &&
+      !/\bhum\b|\bflickering\b/i.test(archiveCta.compiledPrompt) &&
+      !archiveCta.compiledPrompt.includes('Shallow depth of field') &&
+      !frozenHoverDrift.toLowerCase().includes('to hover') &&
+      !frozenHoverDrift.toLowerCase().includes('drift into'),
+    'Suite 50: Structural Pipeline Integrity & Universal Hygiene',
+    '50.4 Routes Fictional Archive Tome Out of Documentary CTA, Guards Ink Font Hijack & Freezes Hover/Drift Verbs',
+    `font=${archiveFont} | question=${archiveCta.questionText} | frozen=${frozenHoverDrift}`
+  );
 }
 
 runTestSuite21().then(async () => {

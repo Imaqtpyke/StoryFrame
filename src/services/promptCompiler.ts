@@ -173,6 +173,7 @@ export function sanitizeKineticMotionForImage(prompt: string): string {
   cleaned = cleaned.replace(/\bas\s+it\s+emits\s+musical\s+harmonic\s+pulses\b/gi, 'radiating crisp luminous concentric rings');
   cleaned = cleaned.replace(/\bmusical\s+harmonic\s+pulses\b/gi, 'luminous concentric ring patterns');
   cleaned = cleaned.replace(/\bhovering\b/gi, 'hanging motionless');
+  cleaned = cleaned.replace(/\bdrift(?:ing|s)?\s+(?:into|across|through)\b/gi, 'suspended in');
   cleaned = cleaned.replace(/\bfluttering\s+in\s+(?:the\s+)?breeze\b/gi, 'frozen mid-billow');
   cleaned = cleaned.replace(/\bfluid\s+motion\b/gi, 'hand-drawn line work');
   cleaned = cleaned.replace(/\bliquid\s+motion\b/gi, 'frozen liquid details');
@@ -641,7 +642,7 @@ export function inferStoryAdaptiveFont(styleText = '', narrativeText = ''): stri
   ) {
     return 'bold editorial headline serif with classic broadsheet typography';
   }
-  if (combined.includes('anime') || combined.includes('manga') || combined.includes('ink')) {
+  if (/\b(?:anime|manga|sumi[-\s]?e|ink\s+wash|comic\s+ink)\b/i.test(combined)) {
     return 'ultra-heavy condensed industrial grotesque with high-impact angular cuts';
   }
   if (
@@ -1036,9 +1037,15 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
       text
     );
 
+  const isFictionalArchiveOrCosmic =
+    /\b(?:secret\s+history|archivist|subterranean\s+library|unwritten\s+(?:leather\s+)?tome|leather\s+tome|extinct\s+solar\s+system|forbidden\s+knowledge|starlight)\b/i.test(
+      text
+    );
+
   // Documentary / Historical / Space / Science Pioneer (evaluated before generic Sci-Fi "space" or default fallback)
   if (
     !isFuturisticSciFi &&
+    !isFictionalArchiveOrCosmic &&
     /\b(?:19\d\d|18\d\d|17\d\d|16\d\d|nasa|apollo|moon landing|lunar|astronaut|history|historic|historical|historian|pioneer|invented|invention|discovered|scientist|swedish|mission|century|archival|true story|real-life|world war)\b/i.test(
       text
     )
@@ -1105,14 +1112,15 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
     };
   }
 
-  // Mystery / Detective / Secret (do not let incidental "truth" hijack Sci-Fi or emotional reunion dilemmas)
+  // Mystery / Detective / Secret (do not let incidental "truth" or archive "secret history" hijack Sci-Fi, reunion, or lost-archive dilemmas)
   if (
-    text.includes('mystery') ||
-    text.includes('clue') ||
-    text.includes('secret') ||
-    text.includes('detective') ||
-    text.includes('murder') ||
-    ((text.includes('hidden') || text.includes('truth')) && !isSciFiPremise)
+    !(isFictionalArchiveOrCosmic && !isHardMystery) &&
+    (text.includes('mystery') ||
+      text.includes('clue') ||
+      text.includes('secret') ||
+      text.includes('detective') ||
+      text.includes('murder') ||
+      ((text.includes('hidden') || text.includes('truth')) && !isSciFiPremise))
   ) {
     return {
       primaryQuestion: 'Did you spot the single clue before the reveal, or were you blindsided?',
@@ -1224,20 +1232,33 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
     };
   }
 
-  // Lost Archive / Submerged Library / Relic Preservation
+  // Lost Archive / Submerged Library / Relic Preservation / Forbidden Tome
   if (
-    /\b(?:submerged\s+library|coastal\s+library|world\s+lost\s+to\s+water|surviving\s+paper\s+books|sealed\s+leather\s+journal|lost\s+(?:knowledge|books|library|archive)|flooded\s+ruins)\b/i.test(
+    /\b(?:submerged\s+library|subterranean\s+library|coastal\s+library|archivist|leather\s+tome|unwritten\s+(?:leather\s+)?tome|secret\s+history|forbidden\s+knowledge|world\s+lost\s+to\s+water|surviving\s+paper\s+books|sealed\s+leather\s+journal|lost\s+(?:knowledge|books|library|archive)|flooded\s+ruins)\b/i.test(
       text
     )
   ) {
+    const isFloodedArchive = /\b(?:submerged|coastal|drown|flooded|water)\b/i.test(text);
+    if (isFloodedArchive) {
+      return {
+        primaryQuestion:
+          'If the world drowned tomorrow and you could save only one dry book from the ruins, what would it be?',
+        alternateQuestions: [
+          'What secret from a lost world do you think is written inside that sealed journal?',
+          'How far would you search through flooded ruins just to hold real paper again?',
+          'What piece of human knowledge would hurt most to lose forever?',
+          'If someone found your journal centuries later, what would you want them to read?',
+        ],
+      };
+    }
     return {
       primaryQuestion:
-        'If the world drowned tomorrow and you could save only one dry book from the ruins, what would it be?',
+        'If you unearthed a secret archive holding the lost history of a vanished world, would you unlock it or seal it back away?',
       alternateQuestions: [
-        'What secret from a lost world do you think is written inside that sealed journal?',
-        'How far would you search through flooded ruins just to hold real paper again?',
-        'What piece of human knowledge would hurt most to lose forever?',
-        'If someone found your journal centuries later, what would you want them to read?',
+        'What truth would you expect to find written inside an unwritten tome?',
+        'Would you share forbidden knowledge with the world, or protect it in silence?',
+        'What piece of forgotten history would you risk everything to uncover?',
+        'If starlight revealed hidden words before your eyes, would you keep reading?',
       ],
     };
   }
