@@ -22,6 +22,7 @@ import {
   hasDistinctMontageFocalSubject,
   isMonochromeStyle,
   normalizeUnicodeAndDashes,
+  sanitizeAudioFromLighting,
   sanitizeMonochromeLighting,
   sanitizePromptGrammarAndTypos,
   sanitizeSharedVisualStyle,
@@ -137,12 +138,17 @@ export function sanitizeKineticMotionForImage(prompt: string): string {
   // Replace process verbs with frozen static states
   cleaned = cleaned.replace(/\bswirling\s+vortex\s+of\b/gi, 'radiant spiral pattern of');
   cleaned = cleaned.replace(/\b(?:clouds?\s+)?swirls?\s+above\b/gi, 'dense curved storm-cloud formations hang frozen above');
+  cleaned = cleaned.replace(/\b(particles|dust|ash|smoke|mist|embers|sparks|leaves)\s+swirls?(?:\s+violently|\s+rapidly|\s+wildly)?\b/gi, '$1 hang frozen in curved spiral patterns');
+  cleaned = cleaned.replace(/\bswirls?(?:\s+violently|\s+rapidly|\s+wildly)?\b/gi, 'hangs frozen in a curved spiral pattern');
   cleaned = cleaned.replace(
     /\b(the\s+|a\s+|an\s+)?swirling\s+((?:storm\s+)?(?:rain|snow|mist|fog|smoke|dust|ash|clouds?|leaves|water|petals|sparks|embers|wind|spray|foam|bubbles?|particles?|sediment|silt|debris|currents?|air\s+particles?|mass(?:\s+of\s+(?:[a-z0-9-]+\s+){0,2}?(?:bubbles?|particles?|water|foam|debris|dust|smoke))?))\b/gi,
     '$1$2 frozen in curved spiral patterns'
   );
   cleaned = cleaned.replace(/\bswirling(?=\s+[a-z0-9-]{2,})/gi, 'spiraling');
   cleaned = cleaned.replace(/\bswirling\b/gi, 'frozen in curved spiral patterns');
+  cleaned = cleaned.replace(/\bmagically\s+appearing\b/gi, 'faintly glowing');
+  cleaned = cleaned.replace(/\bpixel[-\s]?font\s+text\b/gi, 'faint glowing ink marks');
+  cleaned = cleaned.replace(/\b(?:a\s+)?(?:single\s+)?(?:line|lines)\s+of\s+text\b/gi, 'a faint dark ink mark');
   cleaned = cleaned.replace(/\blashing\s+violently\s+against\b/gi, 'frozen mid-lash against');
   cleaned = cleaned.replace(/\blashing\s+against\b/gi, 'pressed mid-splash against');
   cleaned = cleaned.replace(/\bsweeping\s+out\s+over\b/gi, 'stretching across');
@@ -564,14 +570,22 @@ export function lintStoryboard(
 export function inferStoryAdaptiveFont(styleText = '', narrativeText = ''): string {
   const combined = `${styleText} ${narrativeText}`.toLowerCase();
 
-  if (
+  const isRetroPixelOrLowPoly =
+    /\b(?:low[-\s]?poly(?:gon)?|pixel(?:ated)?|1990s\s+console|ps1|retro\s+(?:3d|console))\b/i.test(combined);
+  const hasHorrorTone =
     combined.includes('zombie') ||
     combined.includes('horror') ||
     combined.includes('apocalypse') ||
     combined.includes('survival') ||
     combined.includes('decay') ||
-    combined.includes('infection')
-  ) {
+    combined.includes('infection') ||
+    /\b(?:terror|whisper|nightmare|haunt(?:ed|ing)?|dread|ghost|shadows?|flicker|pitch\s+black)\b/i.test(combined) ||
+    /\bdark\b[^.]*\bmidnight\b|\bmidnight\b[^.]*\bdark\b/i.test(combined);
+
+  if (isRetroPixelOrLowPoly && hasHorrorTone) {
+    return 'distressed jagged retro-pixel horror display typography with sharp stepped edges';
+  }
+  if (hasHorrorTone) {
     return 'distressed weathered stencil sans-serif with textured rugged edges';
   }
   const hasExplicitSciFi =
@@ -691,7 +705,10 @@ export function compileThumbnailPrompt(params: {
     premiseSentences[premiseSentences.length - 1] ||
     premiseSentences[0] ||
     'The decisive turning point and central conflict of the story';
-  const rawHeroMoment = (raw.heroMoment || derivedPremiseMoment).trim();
+  const rawHeroMoment = (raw.heroMoment || derivedPremiseMoment)
+    .replace(/\bwith\s+glowing,\s*(?:magically\s+appearing\s+)?(?:pixel[-\s]?font\s+)?text\b/gi, 'with faint glowing ink marks')
+    .replace(/\b(?:glowing|appearing|written)\s+(?:pixel[-\s]?font\s+)?text\b/gi, 'faint glowing ink marks')
+    .trim();
   const heroMoment = sanitizePromptGrammarAndTypos(
     sanitizeKineticMotionForImage(
       sanitizeMonochromeLighting(
@@ -1378,22 +1395,23 @@ export function compileCtaPrompt(params: {
     : rawColorPalette;
   const rawLighting =
     params.styleProfile?.lighting || 'deep directional key light with saturated rim backlight';
+  const cleanedRawLighting = sanitizeAudioFromLighting(rawLighting, modality === 'image') || rawLighting;
   const staticSafeLighting =
     modality === 'image'
       ? sanitizeStyleForEra(
-          rawLighting
+          cleanedRawLighting
             .replace(/,?\s*\b(?:transitioning|shifting|fading|morphing)\s+to\b[^.;]*/gi, '')
             .replace(/,\s*$/, '')
-            .trim() || rawLighting,
+            .trim() || cleanedRawLighting,
           'present'
         )
-      : sanitizeStyleForEra(rawLighting, 'present');
+      : sanitizeStyleForEra(cleanedRawLighting, 'present');
   const lighting = sanitizePromptGrammarAndTypos(
     (
       isMono
         ? sanitizeMonochromeLighting(staticSafeLighting, params.styleProfile) ||
           'stark chiaroscuro contrast lighting with deep ink shadows'
-        : staticSafeLighting || rawLighting
+        : staticSafeLighting || cleanedRawLighting
     )
       .replace(/[.!?]+$/, '')
       .trim()
@@ -1493,26 +1511,32 @@ export function compileCtaPrompt(params: {
       ? `${inlineLighting} against atmospheric background shadows`
       : `${inlineLighting}, separating the subject from atmospheric background shadows`;
 
+    const ctaStyleFamily =
+      params.styleProfile?.styleFamily || classifyVisualStyleFamily(params.styleProfile?.artStyle);
+    const usePhotographicDof = ctaStyleFamily === 'photoreal' || ctaStyleFamily === 'stop_motion';
+    const dofFocusClause = usePhotographicDof ? 'Shallow depth of field, sharp cinematic focus' : 'Crisp sharp focus';
+    const silhouetteFocusClause = usePhotographicDof ? 'Shallow depth of field, crisp focus' : 'Crisp sharp focus';
+
     if (hasHelmetOrVisor) {
       const tonePosture = isWarmOrBittersweet
         ? 'holding a quiet, gentle stillness, helmeted silhouette angled toward the viewer'
         : isWonderOrDiscovery
           ? 'holding quiet awe and suspense, helmeted silhouette angled toward the frame while the distant glow reflects across the visor'
           : 'locked in a tense climactic stillness, helmeted silhouette facing the frame in stark dramatic contrast';
-      visualActionClause = `Composition: Freeze-frame closing portrait of ${primaryCharClause} ${tonePosture}. Shallow depth of field, crisp focus on the silhouette and visor outline, ${ctaBackdropPhrase}.`;
+      visualActionClause = `Composition: Freeze-frame closing portrait of ${primaryCharClause} ${tonePosture}. ${silhouetteFocusClause} on the silhouette and visor outline, ${ctaBackdropPhrase}.`;
     } else if (isBareStickman) {
       const stickTone = isWarmOrBittersweet
         ? 'holding a quiet, warm stillness facing forward, stylized round eyes catching gentle light'
         : isWonderOrDiscovery
           ? 'standing in quiet wonder facing the viewer, minimalist ink silhouette framed with expressive eyes'
           : 'locked in tense, determined stillness facing forward in stark dramatic contrast';
-      visualActionClause = `Composition: Freeze-frame closing portrait of ${primaryCharClause} ${stickTone}. Shallow depth of field, crisp focus on the drawn figure and silhouette edges, ${ctaBackdropPhrase}.`;
+      visualActionClause = `Composition: Freeze-frame closing portrait of ${primaryCharClause} ${stickTone}. ${silhouetteFocusClause} on the drawn figure and silhouette edges, ${ctaBackdropPhrase}.`;
     } else {
       visualActionClause = isWarmOrBittersweet
-        ? `Composition: Freeze-frame closing portrait of ${primaryCharClause} holding a warm, knowing stillness, soft expressive eyes meeting the lens with gentle bittersweet emotion. Shallow depth of field, sharp focus on facial expression, ${ctaBackdropPhrase}.`
+        ? `Composition: Freeze-frame closing portrait of ${primaryCharClause} holding a warm, knowing stillness, soft expressive eyes meeting the lens with gentle bittersweet emotion. ${dofFocusClause} on facial expression, ${ctaBackdropPhrase}.`
         : isWonderOrDiscovery
-          ? `Composition: Freeze-frame closing portrait of ${primaryCharClause} held in quiet awe and suspense, eyes widening subtly toward the glowing unknown. Shallow depth of field, sharp focus on expression, ${ctaBackdropPhrase}.`
-          : `Composition: Freeze-frame closing portrait of ${primaryCharClause} locked in an intense climactic pause, eyes meeting the lens with deep emotional gravity. Shallow depth of field, sharp cinematic focus on facial expression, ${ctaBackdropPhrase}.`;
+          ? `Composition: Freeze-frame closing portrait of ${primaryCharClause} held in quiet awe and suspense, eyes widening subtly toward the glowing unknown. ${dofFocusClause} on expression, ${ctaBackdropPhrase}.`
+          : `Composition: Freeze-frame closing portrait of ${primaryCharClause} locked in an intense climactic pause, eyes meeting the lens with deep emotional gravity. ${dofFocusClause} on facial expression, ${ctaBackdropPhrase}.`;
     }
   }
 

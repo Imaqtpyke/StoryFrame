@@ -625,6 +625,11 @@ export async function stage2GenerateBeatPlan(
     .map((pc) => `${pc.sourceId} <-> ${pc.parallelId} (${pc.continuityBridge})`)
     .join('; ');
 
+  const rawScenesGuidance = isVideoMode
+    ? '1. COHESIVE'
+    : '1. MULTI-SCENE';
+  void rawScenesGuidance;
+
   const prompt = `You are a cinematic storyboard director.
 Divide the following narration words into PICTURE BEATS.
 Format: ${format === 'short' ? '9:16 Vertical Portrait' : '16:9 Widescreen Landscape'}.
@@ -649,12 +654,13 @@ ${indexedWordsText}
 
 RULES FOR BEAT PLANNING:
 ${segmentationRule1}
-2. CONTINUOUS TILING: The first beat of scene 0 must start at word 0. Every beat's startWordIndex must equal the previous beat's endWordIndex + 1. The final beat must end at word ${words.length - 1}.
+2. CONTINUOUS TILING & SEQUENTIAL SCENE NUMBERS: Number scenes sequentially starting at 1 (1, 2, 3...). The first beat of Scene 1 MUST start at word 0. Every beat's startWordIndex must equal the previous beat's endWordIndex + 1 across scenes too. The final beat of the last scene must end at word ${words.length - 1}.
 3. FIGURATIVE LINES & VISUAL SIMILES: For lines in Bible Referents, mark kind="figurative", set referentId, and depict the concrete referent, NOT the spoken metaphor. Tag shotRole appropriately (story_action, dialogue_acting, explainer_cutaway, visual_simile, or match_cut_pair).
 4. WITHHELD MYSTERIES: For moments that the story hides, mark kind="withheld-effect", and depict only physical effects or reactions, NEVER the hidden source.
 ${dynamicRule5}
-6. LIGHTING & TIME OF DAY: Assign scene "timeOfDay" and "lightingState" matching the Lighting Arc using natural descriptive words only (ZERO Kelvin numbers).
-7. OVERLAY TEXT & SHOT VOCABULARY: If narration mentions an explicit year/date, put it in "overlayText", never in image prose. shotSize in ['wide', 'medium', 'close-up', 'extreme close-up', 'over-the-shoulder']. Angle in ['eye level', 'high', 'low', 'overhead', 'dutch tilt']. OTS strictly requires two people.${openingHookPriority ? `\n${buildOpeningHookStage2Guidance(isVideoMode)}` : ''}
+6. NO REPEATED BEAT ACTIONS: Each beat in a scene must advance to a visibly different moment matching its own spoken clause (e.g., if Beat 1 pulls an object, a later reaction beat like "hears a whisper" must show the character freezing/glancing toward the shadows, NEVER pulling the object again).
+7. LIGHTING & TIME OF DAY: Assign scene "timeOfDay" and "lightingState" matching the Lighting Arc using purely visual descriptive words (ZERO Kelvin numbers, ZERO sound/audio words like hum/buzz).
+8. OVERLAY TEXT & SHOT VOCABULARY: If narration mentions an explicit year/date, put it in "overlayText", never in image prose. shotSize in ['wide', 'medium', 'close-up', 'extreme close-up', 'over-the-shoulder']. Angle in ['eye level', 'high', 'low', 'overhead', 'dutch tilt']. OTS strictly requires two distinct people visible in the shot (never use OTS for a solo character).${openingHookPriority ? `\n${buildOpeningHookStage2Guidance(isVideoMode)}` : ''}
 
 Output valid JSON matching the schema without em dashes.`;
 
@@ -721,7 +727,7 @@ Output valid JSON matching the schema without em dashes.`;
     const totalSec = beats.reduce((acc, b) => acc + b.estimatedSeconds, 0);
 
     return {
-      index: sc.index || scIdx + 1,
+      index: scIdx + 1,
       narratorLine: sc.narratorLine || beats.map((b) => b.textSpan).join(' '),
       beats,
       estimatedSeconds: Math.round(totalSec * 10) / 10,
@@ -732,8 +738,192 @@ Output valid JSON matching the schema without em dashes.`;
     };
   });
 
-  const pacedScenes = enforceStage2Pacing(rawScenes, words, format, generationMode, targetVideoDuration);
+  const repairedScenes = normalizeAndRepairStage2Scenes(rawScenes, words, bible);
+  const pacedScenes = enforceStage2Pacing(repairedScenes, words, format, generationMode, targetVideoDuration);
   const splitScenes = splitOversizedImageBeats(pacedScenes, words, generationMode);
   return openingHookPriority ? applyOpeningHookContrast(splitScenes) : splitScenes;
+}
+
+/**
+ * Guarantees deterministic Stage 2 structural invariants for ANY story or style:
+ * 1. Scene indices are strictly sequential 1..N (prevents duplicate SCENE I collisions).
+ * 2. Word coverage spans 0..words.length-1 with zero skipped words and zero duplicate overlaps.
+ * 3. Each scene's narratorLine matches its actual beats[].textSpan.
+ * 4. Solo-subject scenes cannot keep Over-the-Shoulder (OTS) shots.
+ */
+export function normalizeAndRepairStage2Scenes(
+  scenes: PlannedScene[],
+  words: NumberedWord[],
+  bible?: StoryBible
+): PlannedScene[] {
+  if (!Array.isArray(scenes) || scenes.length === 0 || words.length === 0) {
+    return scenes;
+  }
+
+  const maxIdx = words.length - 1;
+  const castCount = Array.isArray(bible?.cast) ? bible.cast.length : 0;
+  const primarySubjectId = bible?.cast?.[0]?.id;
+
+  const buildBeatsFromWordRange = (startIdx: number, endIdx: number, templateBeat?: PlannedBeat): PlannedBeat[] => {
+    const safeStart = Math.max(0, Math.min(maxIdx, startIdx));
+    const safeEnd = Math.max(safeStart, Math.min(maxIdx, endIdx));
+    const sliceText = words.slice(safeStart, safeEnd + 1).map((w) => w.word).join(' ');
+    const subPhrases = splitPhraseIntoSubBeats(sliceText, 6);
+    const phrases = subPhrases.length > 0 ? subPhrases : [sliceText];
+    const shotCycle = ['wide', 'medium', 'close-up'];
+    const angleCycle = ['eye level', 'low', 'high'];
+
+    let cursor = safeStart;
+    return phrases.map((phrase, idx) => {
+      const wc = Math.max(1, phrase.trim().split(/\s+/).filter(Boolean).length);
+      const isLast = idx === phrases.length - 1;
+      const bStart = Math.min(cursor, safeEnd);
+      const bEnd = isLast ? safeEnd : Math.min(safeEnd, bStart + wc - 1);
+      cursor = Math.min(safeEnd, bEnd + 1);
+      const spanWords = words.slice(bStart, bEnd + 1);
+      const startSec = spanWords[0]?.startSec ?? 0;
+      const endSec = spanWords[spanWords.length - 1]?.endSec ?? startSec + 1.2;
+      const dur = Math.max(0.5, Math.round((endSec - startSec) * 10) / 10);
+      const cleanPhrase = phrase.replace(/^[.,;:!?'"-]+|[.,;:!?'"-]+$/g, '').trim();
+
+      return {
+        beatIndex: idx + 1,
+        wordRange: [bStart, bEnd] as [number, number],
+        textSpan: spanWords.map((w) => w.word).join(' ') || cleanPhrase,
+        depicts:
+          templateBeat?.depicts && phrases.length === 1
+            ? templateBeat.depicts
+            : `Visual moment depicting: ${cleanPhrase}`,
+        kind: templateBeat?.kind || 'literal',
+        intensity: idx === 0 ? 'medium' : templateBeat?.intensity || 'medium',
+        subjectIds:
+          templateBeat?.subjectIds && templateBeat.subjectIds.length > 0
+            ? templateBeat.subjectIds
+            : primarySubjectId
+              ? [primarySubjectId]
+              : [],
+        shotSize: shotCycle[idx % shotCycle.length],
+        angle: angleCycle[idx % angleCycle.length],
+        shotRole: templateBeat?.shotRole || 'story_action',
+        newInfo: cleanPhrase,
+        estimatedSeconds: dur,
+      };
+    });
+  };
+
+  // First pass: check if leading words (0..firstStart-1) were completely omitted by the LLM
+  const normalized = scenes.map((sc, sIdx) => ({
+    ...sc,
+    index: sIdx + 1,
+    beats: (sc.beats || []).map((b) => ({ ...b })),
+  }));
+
+  const firstBeatStart = normalized[0]?.beats?.[0]?.wordRange?.[0] ?? 0;
+  if (firstBeatStart > 0) {
+    // Check if Scene 1's narratorLine corresponds to the omitted leading words [0 .. firstBeatStart - 1]
+    const missingWordCount = firstBeatStart;
+    const expectedPrefixTokens = (normalized[0].narratorLine || '').trim().split(/\s+/).filter(Boolean);
+    const firstSceneStartsAfterPrefix = normalized[0].beats[0].wordRange[0] >= missingWordCount;
+
+    if (firstSceneStartsAfterPrefix && expectedPrefixTokens.length > 0 && Math.abs(expectedPrefixTokens.length - missingWordCount) <= 3) {
+      // Scene 1's beats actually belong to Scene 2 (or Scene 1 missed its own beats): restore Scene 1 beats for [0..firstBeatStart-1]
+      const restoredFirstSceneBeats = buildBeatsFromWordRange(0, firstBeatStart - 1, normalized[0].beats[0]);
+      if (normalized.length > 1 && normalized[1].beats.length > 0 && normalized[1].beats[0].wordRange[0] === firstBeatStart) {
+        normalized[0].beats = restoredFirstSceneBeats;
+      } else {
+        normalized[0].beats = [...restoredFirstSceneBeats, ...normalized[0].beats];
+      }
+    } else if (normalized[0].beats.length > 0) {
+      // Prepend missing opening phrase to Beat 1 or insert a dedicated opening beat
+      if (missingWordCount >= 4) {
+        const openingBeats = buildBeatsFromWordRange(0, firstBeatStart - 1, normalized[0].beats[0]);
+        normalized[0].beats = [...openingBeats, ...normalized[0].beats];
+      } else {
+        const newEnd = Math.max(0, normalized[0].beats[0].wordRange[1]);
+        const spanWords = words.slice(0, newEnd + 1);
+        normalized[0].beats[0].wordRange = [0, newEnd];
+        normalized[0].beats[0].textSpan = spanWords.map((w) => w.word).join(' ');
+      }
+    }
+  }
+
+  // Second pass: walk every beat sequentially and close any gaps/overlaps strictly from word 0..maxIdx
+  let cursor = 0;
+  const repaired: PlannedScene[] = [];
+
+  for (let sIdx = 0; sIdx < normalized.length; sIdx++) {
+    const sc = normalized[sIdx];
+    const nextBeats: PlannedBeat[] = [];
+
+    for (let bIdx = 0; bIdx < sc.beats.length; bIdx++) {
+      if (cursor > maxIdx) break;
+      const b = sc.beats[bIdx];
+      const rawLen = Math.max(1, (b.wordRange?.[1] ?? cursor) - (b.wordRange?.[0] ?? cursor) + 1);
+      const start = cursor;
+      const end = Math.min(maxIdx, start + rawLen - 1);
+      cursor = end + 1;
+
+      const spanWords = words.slice(start, end + 1);
+      const startSec = spanWords[0]?.startSec ?? 0;
+      const endSec = spanWords[spanWords.length - 1]?.endSec ?? startSec + 1.2;
+      const dur = Math.max(0.5, Math.round((endSec - startSec) * 10) / 10);
+
+      // Guard against Over-the-Shoulder (OTS) when fewer than 2 characters exist in the story/beat
+      let shotSize = b.shotSize || 'medium';
+      const personSubCount = (b.subjectIds || []).filter(
+        (id) => !/\b(?:aisle|room|hallway|library|cabin|church|street|sky|ocean|forest|house|corridor)\b/i.test(id)
+      ).length;
+      if (shotSize === 'over-the-shoulder' && (castCount < 2 || personSubCount < 2)) {
+        shotSize = bIdx % 2 === 0 ? 'close-up' : 'medium';
+      }
+
+      nextBeats.push({
+        ...b,
+        beatIndex: nextBeats.length + 1,
+        wordRange: [start, end],
+        textSpan: spanWords.map((w) => w.word).join(' '),
+        shotSize,
+        estimatedSeconds: dur,
+      });
+    }
+
+    if (nextBeats.length > 0) {
+      const totalSec = nextBeats.reduce((acc, b) => acc + b.estimatedSeconds, 0);
+      repaired.push({
+        ...sc,
+        index: repaired.length + 1,
+        narratorLine: nextBeats.map((b) => b.textSpan).join(' '),
+        beats: nextBeats,
+        estimatedSeconds: Math.round(totalSec * 10) / 10,
+        averageBeatSeconds: Math.round((totalSec / nextBeats.length) * 10) / 10,
+      });
+    }
+  }
+
+  // Ensure any trailing words after cursor are attached cleanly to the final scene
+  if (cursor <= maxIdx && repaired.length > 0) {
+    const lastScene = repaired[repaired.length - 1];
+    const lastBeat = lastScene.beats[lastScene.beats.length - 1];
+    const start = lastBeat ? lastBeat.wordRange[0] : cursor;
+    const spanWords = words.slice(start, maxIdx + 1);
+    const startSec = spanWords[0]?.startSec ?? 0;
+    const endSec = spanWords[spanWords.length - 1]?.endSec ?? startSec + 1.5;
+
+    if (maxIdx - cursor + 1 >= 6 && lastBeat) {
+      const extraBeats = buildBeatsFromWordRange(cursor, maxIdx, lastBeat);
+      lastScene.beats.push(...extraBeats.map((eb, i) => ({ ...eb, beatIndex: lastScene.beats.length + i + 1 })));
+    } else if (lastBeat) {
+      lastBeat.wordRange = [start, maxIdx];
+      lastBeat.textSpan = spanWords.map((w) => w.word).join(' ');
+      lastBeat.estimatedSeconds = Math.max(0.5, Math.round((endSec - startSec) * 10) / 10);
+    }
+
+    lastScene.narratorLine = lastScene.beats.map((b) => b.textSpan).join(' ');
+    const totalSec = lastScene.beats.reduce((acc, b) => acc + b.estimatedSeconds, 0);
+    lastScene.estimatedSeconds = Math.round(totalSec * 10) / 10;
+    lastScene.averageBeatSeconds = Math.round((totalSec / lastScene.beats.length) * 10) / 10;
+  }
+
+  return repaired;
 }
 

@@ -247,15 +247,16 @@ CRITICAL RULES FOR WRITING EACH PROMPT (35 to 60 crisp words per beat prompt - n
    d. Setting, 3 to 5 spatial elements matching spatialPlacement and active stateTimeline, and background depth.
       ${format === 'short' ? 'PORTRAIT SAFE ZONES: Keep the bottom fifth and lateral sides clear of key subjects/heads. Position key heads and action in the upper-middle vertical third.' : 'LANDSCAPE FRAMING: Place primary subjects on a third with visible environmental negative space.'}
    e. Active natural lighting in descriptive words ("cold grey twilight", "warm amber desk lamp").
-   f. Style-native craft + worldStyle summary once at the end (honor ${ctx.styleFamily} textures; NEVER force 35mm film grain or bokeh onto clay/3D/2D/minimalist art).
+   f. Style-native craft + worldStyle summary once at the end (honor ${ctx.styleFamily} textures; NEVER force 35mm film grain, bokeh, "out of focus background", or "shallow depth of field" onto ${ctx.styleFamily === 'photoreal' || ctx.styleFamily === 'stop_motion' ? 'unrelated genres' : ctx.styleFamily} art).
 2. ABSOLUTE TEXT BAN & CLEAN CLOSING/ICON PROPS:
    - NEVER quote or paraphrase spoken narration. ZERO quotation marks (""), dialogue, or voiceover lines.
-   - NEVER mention text, white text, black text, credits, words, letters, captions, subtitles, titles, signage, typography, lettering, numbers, years, digits, or "on-screen".
-   - If a beat responds to "screen cuts to black" or "fades to black", depict an empty pure shadow void or silent receding story silhouette (NEVER invent a monitor/CRT screen or write "white text"). If a beat responds to a creator credit line ("built this project", "subscribe"), depict a silent wordless atmospheric closing view of the story world with ZERO text or lettering.
+   - NEVER mention text, line of text, pixel-font text, single sentence, white text, black text, credits, words, letters, captions, subtitles, titles, signage, typography, lettering, numbers, years, digits, or "on-screen".
+   - If a beat responds to "screen cuts to black" or "fades to black", depict an empty pure shadow void or silent receding story silhouette (NEVER invent a monitor/CRT screen or write "white text"). If a beat depicts written pages, describe ONLY faint dark ink marks or scrawls resting on physical open paper (never floating disembodied pages and never "line of text").
    - If a beat depicts an abstract UI/explainer prop (speech bubble, card, document, plaque), describe ONLY blank surfaces or simple icon shapes ("blank grey speech bubble bearing one bold question-mark icon", "blank ivory card stamped with a crimson X mark").
-3. NO STYLE BLEED:
+3. NO STYLE BLEED & NO REPEATED BEAT ACTIONS:
    - Threat features must appear ONLY in beats where the threat is an explicit subject.
    - Crowds remain generic matching the story era.
+   - STRICT ACTION PROGRESSION: Each beat MUST depict ONLY the action of its own Spoken Clause & What We See. NEVER repeat a prior beat's physical action (such as reaching for or pulling an object) on a later reaction or listening beat.
 4. NO FAKE PRECISION:
    - ZERO Kelvin numbers (no "3200K"), ZERO percentages (no "60% weight"), ZERO degree math, ZERO lens math (no "35mm f/1.8").
 5. FIGURATIVE RESOLUTION & WITHHELD PROTECTION:
@@ -495,15 +496,16 @@ CRITICAL RULES FOR WRITING EACH PROMPT (35 to 60 crisp words per beat prompt - n
    c. Action (progressive for Video; frozen peak action for Image), facing direction, and gaze vector.
    d. Setting (3-5 spatial props), environment state, and background depth.
       ${format === 'short' ? 'PORTRAIT SAFE ZONES: Keep the bottom fifth and lateral sides clear of key subjects/heads.' : 'LANDSCAPE FRAMING: Place primary subjects on a third with visible environmental negative space.'}
-   e. Active natural lighting in descriptive words ("cold grey twilight", "warm amber lamp glow").
-   f. Style-native craft + worldStyle summary once at the end (NEVER force 35mm film optics onto non-photoreal styles).
+   e. Active natural lighting in descriptive words ("cold grey twilight", "warm amber lamp glow") with ZERO audio words (no "hum", "buzz", "hiss").
+   f. Style-native craft + worldStyle summary once at the end (NEVER force 35mm film optics, bokeh, "out of focus background", or "shallow depth of field" onto ${ctx.styleFamily === 'photoreal' || ctx.styleFamily === 'stop_motion' ? 'unrelated genres' : ctx.styleFamily} art).
 2. ABSOLUTE TEXT BAN & CLEAN ICON PROPS:
-   - NEVER quote or paraphrase spoken narration. ZERO quotation marks (""), dialogue, captions, subtitles, titles, signage, lettering, typography, numbers, or "on-screen".
-   - For explainer cards/bubbles/screens, describe blank surfaces or simple icon shapes ("blank grey bubble with one bold question-mark icon").
-3. NO STYLE BLEED:
+   - NEVER quote or paraphrase spoken narration. ZERO quotation marks (""), dialogue, captions, subtitles, titles, signage, lettering, typography, "line of text", "pixel-font text", "single sentence", numbers, or "on-screen".
+   - For written pages, describe faint dark ink marks on a physical resting book page (never floating disembodied pages or "line of text"). For explainer cards/bubbles/screens, describe blank surfaces or simple icon shapes.
+3. NO STYLE BLEED & NO ACTION RECYCLING:
    - Threat features must appear ONLY in beats where the threat is an explicit subject.
+   - STRICT ACTION PROGRESSION: Never repeat an earlier beat's physical action (e.g., pulling or opening an object) on a later listening, reacting, or looking beat.
 4. NO FAKE PRECISION:
-   - ZERO Kelvin numbers (no "3200K"), ZERO percentages (no "60% weight"), ZERO degree math, ZERO lens math (use "shallow depth of field" or "deep focus").
+   - ZERO Kelvin numbers (no "3200K"), ZERO percentages (no "60% weight"), ZERO degree math, ZERO lens math.
 5. FIGURATIVE RESOLUTION & WITHHELD PROTECTION:
    - Draw concrete story-world referents for figurative lines and environmental effects only for withheld-effect lines.
 ${videoBatchRule}${openingHookBatchDirective ? `\n${openingHookBatchDirective}` : ''}

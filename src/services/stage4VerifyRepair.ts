@@ -33,6 +33,13 @@ export const BANNED_TEXT_WORDS = [
   'glowing text',
   'bold text',
   'credit text',
+  'line of text',
+  'lines of text',
+  'pixel-font text',
+  'written text',
+  'visible text',
+  'text is visible',
+  'single sentence',
   'reading "',
   'words "',
   'text "',
@@ -189,6 +196,22 @@ export function verifyNearDuplicates(
 ): BeatCheckResult {
   const issues: string[] = [];
   const thisShingles = getFourWordShingles(beat.imagePrompt);
+  const lowerThisPrompt = (beat.imagePrompt || '').toLowerCase();
+  const lowerThisSpan = (beat.textSpan || '').toLowerCase();
+
+  // Extract main physical action signatures (e.g. pulling/reaching for book) to prevent repeating Beat 1's action on a later reaction beat
+  const actionSignaturePatterns: Array<{ id: string; regex: RegExp; spanAllowRegex: RegExp }> = [
+    {
+      id: 'reaching/pulling object from shelf',
+      regex: /\b(?:reaches?\s+(?:up|toward)|hand\s+pulls?|grasps?|pulls?\s+(?:a|an|the)\s+(?:thick|old|heavy|worn|dusty)?\s*(?:leather-bound\s+)?(?:book|volume|tome))\b/i,
+      spanAllowRegex: /\b(?:pull|pulls|grab|grabs|reach|reaches|shelf|book|take|takes)\b/i,
+    },
+    {
+      id: 'opening door/hatch',
+      regex: /\b(?:opens?|pulls?\s+open|swings?\s+open)\s+(?:a|an|the)\s+(?:door|hatch|lid|gate)\b/i,
+      spanAllowRegex: /\b(?:open|opens|hatch|door|gate|lid)\b/i,
+    },
+  ];
 
   for (const other of allSceneBeats) {
     if (other.beatIndex === beat.beatIndex) continue;
@@ -198,6 +221,22 @@ export function verifyNearDuplicates(
       issues.push(
         `High 4-word shingle similarity (${Math.round(overlap * 100)}%) with Beat ${other.beatIndex}`
       );
+    }
+
+    if (other.beatIndex < beat.beatIndex) {
+      const lowerOtherPrompt = (other.imagePrompt || '').toLowerCase();
+      for (const sig of actionSignaturePatterns) {
+        if (
+          sig.regex.test(lowerThisPrompt) &&
+          sig.regex.test(lowerOtherPrompt) &&
+          !sig.spanAllowRegex.test(lowerThisSpan)
+        ) {
+          issues.push(
+            `Repeats Beat ${other.beatIndex}'s action (${sig.id}) even though Spoken Words "${beat.textSpan}" describe a different moment`
+          );
+          break;
+        }
+      }
     }
   }
 
@@ -255,7 +294,11 @@ function extractDynamicThreatKeywords(bible: StoryBible): string[] {
 /**
  * Check 6: Style Bleed & Threat Containment
  */
-export function verifyStyleBleed(beat: WrittenPromptBeat, bible: StoryBible): BeatCheckResult {
+export function verifyStyleBleed(
+  beat: WrittenPromptBeat,
+  bible: StoryBible,
+  generationMode: GenerationMode = 'image'
+): BeatCheckResult {
   const issues: string[] = [];
   const lowerPrompt = beat.imagePrompt.toLowerCase();
   const hasThreatInSubjects = (beat.subjectIds || []).some((id) =>
@@ -268,6 +311,25 @@ export function verifyStyleBleed(beat: WrittenPromptBeat, bible: StoryBible): Be
     if (lowerPrompt.includes(kw) && !hasThreatInSubjects) {
       issues.push(`Threat visual feature "${kw}" bled into a non-threat beat`);
     }
+  }
+
+  // Image mode audio & base kinetic leak check
+  if (generationMode === 'image') {
+    if (/\b(?:electric\s+hum|humming|buzzing|hissing|groaning|creaking)\b/i.test(beat.imagePrompt)) {
+      issues.push('Image prompt contains audio/sound cue');
+    }
+    if (/\bswirls?\b/i.test(beat.imagePrompt)) {
+      issues.push('Image prompt contains active motion verb "swirl" instead of a frozen still-frame state');
+    }
+  }
+
+  // Optical bokeh check on stylized non-photoreal styles
+  const fam = bible.styleFamily;
+  if (
+    (fam === 'stylized_3d' || fam === 'illustration_2d' || fam === 'minimalist_flat') &&
+    /\b(?:out[-\s]+of[-\s]+focus|shallow\s+depth\s+of\s+field|bokeh)\b/i.test(beat.imagePrompt)
+  ) {
+    issues.push(`Optical camera lens blur ("out of focus" / "shallow depth of field") contradicts ${fam} style`);
   }
 
   // Fake precision check
@@ -378,7 +440,7 @@ export function verifyBeatCodeChecks(
   if (!forbiddenCheck.passed) issues.push(...forbiddenCheck.issues);
 
   // Check 5: Style bleed & fake precision
-  const styleCheck = verifyStyleBleed(beat, bible);
+  const styleCheck = verifyStyleBleed(beat, bible, generationMode);
   if (!styleCheck.passed) issues.push(...styleCheck.issues);
 
   // Check 6: Shot-label match & video motion vector consistency

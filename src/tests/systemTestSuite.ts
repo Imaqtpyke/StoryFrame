@@ -56,6 +56,7 @@ import {
   sanitizeSharedVisualStyle,
   harmonizeScenePropMaterials,
   sanitizePromptGrammarAndTypos,
+  sanitizeAudioFromLighting,
 } from '../services/beatProgressionEngine';
 import {
   sanitizeGroqErrorMessage,
@@ -138,14 +139,15 @@ import {
   buildOpeningHookStage2Guidance,
   applyOpeningHookContrast,
   splitOversizedImageBeats,
+  normalizeAndRepairStage2Scenes,
 } from '../services/stage2BeatPlan';
 import {
   buildOpeningHookStage3Guidance,
   getOpeningHookBeatIndices,
 } from '../services/stage3PromptWriter';
-import { verifyTextLeaks } from '../services/stage4VerifyRepair';
+import { verifyTextLeaks, verifyNearDuplicates, verifyStyleBleed } from '../services/stage4VerifyRepair';
 import { NumberedWord } from '../services/stage0Prepare';
-import { Scene, Beat, StyleProfile, StoryGenerationResult, GenerateStoryRequest, AssistantImageAttachment, AssistantChatMessage } from '../types';
+import { Scene, Beat, StyleProfile, StoryGenerationResult, GenerateStoryRequest, AssistantImageAttachment, AssistantChatMessage, StoryBible } from '../types';
 
 interface TestResult {
   suite: string;
@@ -6272,6 +6274,304 @@ function runTestSuite49() {
   );
 }
 
+// ============================================================================
+// SUITE 50: PIPELINE STRUCTURAL INTEGRITY & UNIVERSAL PROMPT HYGIENE
+// ============================================================================
+function runTestSuite50() {
+  console.log('\n--- Running Test Suite 50: Structural Pipeline Integrity & Universal Hygiene ---');
+
+  // 50.1 Stage 2 repairs duplicate scene indices, recovers skipped opening words, locks narratorLine, and guards solo OTS
+  const sampleNarration =
+    'A young woman stands alone in a dark quiet library at midnight. She pulls an old dusty book from a high shelf and turns around quickly.';
+  const sampleWords: NumberedWord[] = sampleNarration.split(/\s+/).map((word, index) => ({
+    index,
+    word,
+    cleanWord: word.toLowerCase().replace(/[^a-z0-9]/g, ''),
+    startSec: Math.round(index * 0.45 * 10) / 10,
+    endSec: Math.round((index + 1) * 0.45 * 10) / 10,
+    isEstimated: true,
+  }));
+
+  const mockSoloBible: StoryBible = {
+    cast: [{ id: 'young_woman', role: 'protagonist', visualLock: 'female wearing woolen sweater and dark trousers' }],
+    threat: { canonicalLook: 'unseen presence', allowedVariants: [] },
+    locations: [{ id: 'library_aisle', visualLock: 'tall dark bookshelves' }],
+    motifs: [],
+    events: ['stands in library', 'pulls dusty book', 'turns around'],
+    referents: [],
+    withheld: ['cause of whisper'],
+    forbidden: [],
+    worldStyle: 'Low polygon pixelated graphics mimicking original 1990s console aesthetics.',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+  };
+
+  // Simulate LLM returning 0-indexed Scene 1 + Scene 2 both covering words 11..25 (skipping words 0..10) + solo OTS
+  const brokenStage2 = [
+    {
+      index: 1,
+      narratorLine: 'A young woman stands alone in a dark quiet library at midnight.',
+      estimatedSeconds: 4.5,
+      averageBeatSeconds: 2.2,
+      fastCutRatio: 0,
+      beats: [
+        {
+          beatIndex: 1,
+          wordRange: [11, 16] as [number, number],
+          textSpan: 'She pulls an old dusty book',
+          depicts: 'Pulls book',
+          kind: 'literal' as const,
+          intensity: 'medium' as const,
+          subjectIds: ['young_woman'],
+          shotSize: 'over-the-shoulder',
+          angle: 'eye level',
+          newInfo: 'Book pulled',
+          estimatedSeconds: 2.5,
+        },
+      ],
+    },
+    {
+      index: 1,
+      narratorLine: 'She pulls an old dusty book from a high shelf and turns around quickly.',
+      estimatedSeconds: 4.5,
+      averageBeatSeconds: 2.2,
+      fastCutRatio: 0,
+      beats: [
+        {
+          beatIndex: 1,
+          wordRange: [11, 25] as [number, number],
+          textSpan: 'She pulls an old dusty book from a high shelf and turns around quickly.',
+          depicts: 'Pulls book and turns',
+          kind: 'literal' as const,
+          intensity: 'high' as const,
+          subjectIds: ['young_woman'],
+          shotSize: 'over-the-shoulder',
+          angle: 'low',
+          newInfo: 'Turns quickly',
+          estimatedSeconds: 4.5,
+        },
+      ],
+    },
+  ];
+
+  const repairedStage2 = normalizeAndRepairStage2Scenes(brokenStage2, sampleWords, mockSoloBible);
+  const s1WordsCovered = repairedStage2[0].beats[0].wordRange[0] === 0;
+  const lastScene = repairedStage2[repairedStage2.length - 1];
+  const lastEndWord = lastScene.beats[lastScene.beats.length - 1].wordRange[1];
+  const sequentialIndices = repairedStage2.every((sc, i) => sc.index === i + 1);
+  const noSoloOts = repairedStage2.every((sc) => sc.beats.every((b) => b.shotSize !== 'over-the-shoulder'));
+  const lineMatchesBeats = repairedStage2.every(
+    (sc) => sc.narratorLine === sc.beats.map((b) => b.textSpan).join(' ')
+  );
+
+  assert(
+    repairedStage2.length === 2 &&
+      sequentialIndices &&
+      s1WordsCovered &&
+      lastEndWord === sampleWords.length - 1 &&
+      noSoloOts &&
+      lineMatchesBeats &&
+      repairedStage2[0].narratorLine.includes('A young woman stands alone'),
+    'Suite 50: Structural Pipeline Integrity & Universal Hygiene',
+    '50.1 Forces Sequential Scene Indices, Recovers Skipped Opening Words, Locks Narrator Line & Guards Solo OTS',
+    `indices=${repairedStage2.map((s) => s.index).join(',')} | s1Line=${repairedStage2[0].narratorLine} | lastEnd=${lastEndWord}/${sampleWords.length - 1}`
+  );
+
+  // 50.2 Fixes doubled framing openers, missing angles, OTS participle grammar, swirl base verb & bokeh on stylized_3d
+  const retroStyle: StyleProfile = {
+    artStyle: 'Low polygon pixelated graphics mimicking original 1990s console aesthetics.',
+    colorPalette: 'Grounded period tones',
+    lighting: 'dim, cold flickering electric hum from overhead bulbs',
+    eraAndSetting: 'library aisle',
+    styleFamily: 'stylized_3d',
+  };
+
+  const doubledWideBeat = formatFinalBeatPrompt(
+    {
+      beatIndex: 2,
+      textSpan: 'but the aisle is completely empty.',
+      shotType: 'Wide Establishing Shot',
+      cameraAngle: 'eye-level',
+      cameraMovement: 'Static Frame',
+      estimatedSeconds: 2.6,
+      imagePrompt: 'Wide Establishing Shot, eye-level of a wide eye level perspective looking down a dark library corridor.',
+    },
+    false,
+    false,
+    { styleProfile: retroStyle }
+  );
+
+  const doubledExtremeHighBeat = formatFinalBeatPrompt(
+    {
+      beatIndex: 3,
+      textSpan: 'flicker and go out completely.',
+      shotType: 'Close-Up',
+      cameraAngle: 'high-angle',
+      cameraMovement: 'Static Frame',
+      estimatedSeconds: 2.1,
+      imagePrompt: 'Extreme high-angle close-up of a single overhead filament bulb in a dark corridor.',
+    },
+    false,
+    false,
+    { styleProfile: retroStyle }
+  );
+
+  const missingAngleDutchBeat = formatFinalBeatPrompt(
+    {
+      beatIndex: 5,
+      textSpan: 'behind her.',
+      shotType: 'Close-Up',
+      cameraAngle: 'dutch-tilt',
+      cameraMovement: 'Static Frame',
+      estimatedSeconds: 0.9,
+      imagePrompt: 'Close-up, a localized area of the library floor. Pixelated dust particles swirl violently in a dark spot.',
+    },
+    false,
+    false,
+    { styleProfile: retroStyle }
+  );
+
+  const otsParticipleAndBokeh = formatFinalBeatPrompt(
+    {
+      beatIndex: 1,
+      textSpan: 'She looks back at the book',
+      shotType: 'Over-the-Shoulder (OTS)',
+      cameraAngle: 'eye-level',
+      cameraMovement: 'Static Frame',
+      estimatedSeconds: 2.6,
+      imagePrompt:
+        'Over-the-Shoulder (OTS), eye-level of the woman stands in a library clutching a weathered book with a shelf in the out of focus background.',
+    },
+    false,
+    false,
+    { styleProfile: retroStyle }
+  );
+
+  assert(
+    !doubledWideBeat.imagePrompt.toLowerCase().includes('wide eye level perspective') &&
+      doubledExtremeHighBeat.imagePrompt.includes('Extreme Close-Up, high-angle of a single') &&
+      !doubledExtremeHighBeat.imagePrompt.toLowerCase().includes('close-up, high-angle of extreme') &&
+      missingAngleDutchBeat.imagePrompt.includes('dutch-tilt') &&
+      !missingAngleDutchBeat.imagePrompt.toLowerCase().includes('swirl violently') &&
+      otsParticipleAndBokeh.imagePrompt.includes('woman standing in a library') &&
+      !otsParticipleAndBokeh.imagePrompt.toLowerCase().includes('out of focus background'),
+    'Suite 50: Structural Pipeline Integrity & Universal Hygiene',
+    '50.2 Collapses Doubled Openers, Injects Missing Angles, Fixes OTS Participle, Freezes Swirl & Drops Optical Bokeh on Stylized 3D',
+    `wide=${doubledWideBeat.imagePrompt} | bulb=${doubledExtremeHighBeat.imagePrompt} | dutch=${missingAngleDutchBeat.imagePrompt} | ots=${otsParticipleAndBokeh.imagePrompt}`
+  );
+
+  // 50.3 Universal audio lighting scrub, pose strip, Stage 4 action-repeat/text-leak checks, horror font & stylized CTA
+  const cleanedLighting = sanitizeAudioFromLighting('dim, cold flickering electric hum from overhead bulbs', true);
+  const strippedLock = stripTransientExpressionsAndPoses(
+    'protagonist: female, wearing a simple woolen sweater and dark trousers, standing slightly hunched'
+  );
+  const repeatCheck = verifyNearDuplicates(
+    {
+      beatIndex: 3,
+      wordRange: [10, 13],
+      textSpan: 'hears a soft whisper',
+      depicts: 'She freezes hearing a whisper',
+      kind: 'withheld-effect',
+      intensity: 'medium',
+      subjectIds: ['young_woman'],
+      shotSize: 'close-up',
+      angle: 'low',
+      newInfo: 'Whisper heard',
+      estimatedSeconds: 1.7,
+      imagePrompt: 'Close-up, a young woman reaches up to a high library shelf. Her hand pulls a thick leather-bound book.',
+    },
+    [
+      {
+        beatIndex: 1,
+        wordRange: [0, 5],
+        textSpan: 'She pulls an old, dusty book',
+        depicts: 'Pulls book',
+        kind: 'literal',
+        intensity: 'medium',
+        subjectIds: ['young_woman'],
+        shotSize: 'close-up',
+        angle: 'low',
+        newInfo: 'Book pulled',
+        estimatedSeconds: 2.6,
+        imagePrompt: 'Close-up, low-angle of a young woman reaching toward a high shelf. She grasps a thick leather-bound book.',
+      },
+    ]
+  );
+  const textLineLeak = verifyTextLeaks({
+    beatIndex: 4,
+    wordRange: [0, 4],
+    textSpan: 'sentence that describes exactly',
+    depicts: 'Blank page with dark mark',
+    kind: 'literal',
+    intensity: 'medium',
+    subjectIds: ['young_woman'],
+    shotSize: 'wide',
+    angle: 'dutch tilt',
+    newInfo: 'Page clue',
+    estimatedSeconds: 1.7,
+    imagePrompt: 'Wide shot of a library aisle. A single line of text is visible on a page.',
+  });
+  const bokehLeak = verifyStyleBleed(
+    {
+      beatIndex: 2,
+      wordRange: [0, 4],
+      textSpan: 'and realizes pages are blank',
+      depicts: 'Blank page',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: [],
+      shotSize: 'extreme close-up',
+      angle: 'eye level',
+      newInfo: 'Blank page',
+      estimatedSeconds: 2.6,
+      imagePrompt: 'Extreme close-up of blank page with dark shelf in the out of focus background.',
+    },
+    mockSoloBible,
+    'image'
+  );
+
+  const retroHorrorFont = inferStoryAdaptiveFont(retroStyle.artStyle, sampleNarration);
+  const retroThumb = compileThumbnailPrompt({
+    storyPremise: sampleNarration,
+    styleProfile: retroStyle,
+    characterSheet: { 'young woman': strippedLock },
+    rawThumbnail: {
+      heroMoment: 'woman staring at an open book with glowing, magically appearing pixel-font text',
+      expression: 'wide-eyed terror',
+      bgDescription: 'library aisle',
+      accentColor: 'stark pale moonlight and eerie cold cyan',
+      hookText: 'IT WROTE EVERYTHING',
+    },
+    format: 'short',
+    platform: 'tiktok',
+  });
+  const retroCta = compileCtaPrompt({
+    storyPremise: 'A young woman hears a whisper in a dark library at midnight.',
+    styleProfile: retroStyle,
+    characterSheet: { 'young woman': strippedLock },
+    format: 'short',
+    platform: 'tiktok',
+    modality: 'image',
+  });
+
+  assert(
+    !/\bhum\b|\bflickering\b/i.test(cleanedLighting) &&
+      !strippedLock.includes('standing slightly hunched') &&
+      strippedLock.includes('dark trousers') &&
+      !repeatCheck.passed &&
+      !textLineLeak.passed &&
+      !bokehLeak.passed &&
+      retroHorrorFont.includes('retro-pixel horror') &&
+      !retroThumb.compiledPrompt.toLowerCase().includes('magically appearing') &&
+      !retroThumb.compiledPrompt.toLowerCase().includes('pixel-font text') &&
+      !/\bhum\b|\bflickering\b/i.test(retroCta.compiledPrompt) &&
+      !retroCta.compiledPrompt.includes('Shallow depth of field'),
+    'Suite 50: Structural Pipeline Integrity & Universal Hygiene',
+    '50.3 Scrubs Lighting Audio/Flicker, Strips Pose Lock, Blocks Action Repeat & Text/Bokeh Leaks, Adapts Horror Font & Stylized CTA',
+    `lighting=${cleanedLighting} | lock=${strippedLock} | font=${retroHorrorFont} | cta=${retroCta.compiledPrompt}`
+  );
+}
+
 runTestSuite21().then(async () => {
   runTestSuite23();
   runTestSuite24();
@@ -6300,6 +6600,7 @@ runTestSuite21().then(async () => {
   runTestSuite47();
   runTestSuite48();
   runTestSuite49();
+  runTestSuite50();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

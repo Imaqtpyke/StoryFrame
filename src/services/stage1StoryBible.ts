@@ -8,6 +8,7 @@
 
 import { StoryBible, AiProvider, GeminiModelQuality, VisualStyleFamily } from '../types';
 import { getCachedStoryBible, setCachedStoryBible } from './bibleCache';
+import { sanitizeAudioFromLighting, stripTransientExpressionsAndPoses } from './beatProgressionEngine';
 import { classifyVisualStyleFamily } from './promptCompiler';
 import { executeGeminiSchemaCall, executeJsonLlmCall } from './unifiedAiService';
 
@@ -137,7 +138,7 @@ export const STORY_BIBLE_SCHEMA = {
           timeOfDay: { type: 'STRING', description: 'e.g. Dusk, Rainy midnight, Cold dawn' },
           lightingDescription: {
             type: 'STRING',
-            description: 'Natural descriptive lighting words only (never Kelvin numbers), e.g. flickering tallow amber against slate shadows',
+            description: 'Purely visual natural lighting words only (no sound/audio words like hum/buzz and no Kelvin numbers), e.g. cold slate moonlight against dim amber desk lamp glow',
           },
         },
         required: ['phase', 'timeOfDay', 'lightingDescription'],
@@ -234,11 +235,27 @@ function normalizeStoryBibleResult(bible: StoryBible, characterStyle?: string): 
       }
     : bible.threat;
 
+  const cleanedCast = normalizedCast.map((c) => {
+    const stripped = stripTransientExpressionsAndPoses(c.visualLock || '');
+    return {
+      ...c,
+      visualLock: stripped || c.visualLock,
+    };
+  });
+
+  const cleanedLightingArc = Array.isArray(bible.lightingArc)
+    ? bible.lightingArc.map((lp) => ({
+        ...lp,
+        lightingDescription: sanitizeAudioFromLighting(lp.lightingDescription || '', false) || lp.lightingDescription,
+      }))
+    : bible.lightingArc;
+
   return {
     ...bible,
     threat: sanitizedThreat,
     worldStyle: sanitizedWorldStyle || bible.worldStyle,
-    cast: normalizedCast,
+    cast: cleanedCast,
+    lightingArc: cleanedLightingArc,
     styleFamily: inferredFamily,
   };
 }

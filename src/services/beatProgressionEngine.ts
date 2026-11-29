@@ -393,8 +393,12 @@ export function stripTransientExpressionsAndPoses(desc: string): string {
     .replace(/,?\s*\b(?:neutral|blank|horrified|terrified|stoic|expressionless|intense|calm|fearful|shocked)\s+expression\b/gi, '')
     .replace(/,?\s*\bmouth\s+(?:open|closed|shut|agape|pressed)\b/gi, '')
     .replace(/,?\s*\b(?:smiling|grinning|frowning|scowling|sneering|crying|whispering|listening(?:\s+to\s+[^,.;]+)?)\b/gi, '')
-    .replace(/,?\s*\b(?:standing|sitting|kneeling|leaning|crouching)\s+(?:in|on|near|beside)\s+[^,.;]+/gi, '')
-    .replace(/\.?\s*\b(?:stance|posture)\s+is\s+(?:natural|relaxed|upright|tense|rigid|neutral)[^.]*\.?/gi, '')
+    .replace(
+      /,?\s*\b(?:standing|sitting|kneeling|leaning|crouching|hunched)\s+(?:(?:slightly|quietly|nervously|stiffly|tensely|low|alone|still)\s+)*(?:hunched|slumped|forward|back|still|(?:in|on|near|beside|against|under|inside)\s+[^,.;]+)/gi,
+      ''
+    )
+    .replace(/,?\s*\b(?:slightly|stiffly|tensely|deeply)\s+hunched\b/gi, '')
+    .replace(/\.?\s*\b(?:stance|posture)\s+is\s+(?:natural|relaxed|upright|tense|rigid|neutral|hunched)[^.]*\.?/gi, '')
     .replace(/,?\s*\bfeet\s+planted(?:\s+firmly)?\s+on\s+[^,.;]+/gi, '')
     .replace(/\s+,/g, ',')
     .replace(/,\s*,+/g, ',')
@@ -402,6 +406,32 @@ export function stripTransientExpressionsAndPoses(desc: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
   return cleaned;
+}
+
+/**
+ * Strips audio/sound words ("electric hum", "buzzing", "hissing", "groaning") from visual
+ * lighting descriptions, and optionally freezes "flickering" for static Image mode / CTAs.
+ */
+export function sanitizeAudioFromLighting(desc: string, freezeFlickerForImage = false): string {
+  if (!desc || typeof desc !== 'string') return '';
+  let cleaned = normalizeUnicodeAndDashes(desc)
+    .replace(/\belectric\s+hum(\s+from|\s+of)?\b/gi, (_m, prep = '') => `electric glow${prep}`)
+    .replace(/\b(?:faint|soft|low|loud|eerie|distant|buzzing|electric|metallic)?\s*\b(?:hum|humming|buzz|buzzing|hiss|hissing|crackl(?:e|ing)|groan(?:ing)?|creak(?:ing)?|whir(?:ring)?|drone|droning)\s+(?:from|of|across|in)\b/gi, 'glow from')
+    .replace(/,?\s*\b(?:accompanied\s+by|with)\s+(?:a\s+|an\s+)?(?:faint|soft|low|loud|eerie|electric)?\s*(?:hum|humming|buzz|buzzing|hiss|hissing|groaning|creaking)\b/gi, '')
+    .replace(/\b(?:hum|humming|buzz|buzzing|hiss|hissing|groaning|creaking)\b/gi, 'glow')
+    .replace(/\bglow\s+glow\b/gi, 'glow');
+
+  if (freezeFlickerForImage) {
+    cleaned = cleaned
+      .replace(
+        /\bflickering\s+((?:[a-z0-9-]+\s+){0,3}?(?:bulbs?|lamps?|lights?|lighting|illumination|glows?|candles?|lanterns?|flames?|electric\s+glow|overhead\s+bulbs?))\b/gi,
+        'still-lit $1'
+      )
+      .replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, 'uneven still-lit')
+      .replace(/\bflickering\b/gi, 'still-lit');
+  }
+
+  return cleaned.replace(/,\s*,+/g, ',').replace(/\s{2,}/g, ' ').trim();
 }
 
 /**
@@ -616,6 +646,8 @@ export function sanitizeStillImageMotionAndOptics(
       .replace(/\bmusical\s+harmonic\s+pulses\b/gi, 'luminous concentric ring patterns')
       .replace(/\bswirling\s+vortex\s+of\b/gi, 'radiant spiral pattern of')
       .replace(/\b(?:clouds?\s+)?swirls?\s+above\b/gi, 'dense curved storm-cloud formations hang frozen above')
+      .replace(/\b(particles|dust|ash|smoke|mist|embers|sparks|leaves)\s+swirls?(?:\s+violently|\s+rapidly|\s+wildly)?\b/gi, '$1 hang frozen in curved spiral patterns')
+      .replace(/\bswirls?(?:\s+violently|\s+rapidly|\s+wildly)?\b/gi, 'hangs frozen in a curved spiral pattern')
       .replace(
         /\b(the\s+|a\s+|an\s+)?swirling\s+((?:storm\s+)?(?:rain|snow|mist|fog|smoke|dust|ash|clouds?|leaves|water|petals|sparks|embers|wind|spray|foam|bubbles?|particles?|sediment|silt|debris|currents?|air\s+particles?|mass(?:\s+of\s+(?:[a-z0-9-]+\s+){0,2}?(?:bubbles?|particles?|water|foam|debris|dust|smoke))?))\b/gi,
         '$1$2 frozen in curved spiral patterns'
@@ -643,10 +675,21 @@ export function sanitizeStillImageMotionAndOptics(
       // Scrub residual audio-only descriptors & leaked overlay text phrases in Image Mode
       .replace(/\bmetallic\s+groaning\s+(?:aesthetic|sounds?|noises?|creaks?)\b/gi, 'strained warping metal surfaces')
       .replace(/\bgroaning\s+(?:aesthetic|sounds?|noises?|creaks?|echoes?)\b/gi, 'strained warping metal')
+      .replace(/\belectric\s+hum(\s+from|\s+of)?\b/gi, (_m, prep = '') => `electric glow${prep}`)
       .replace(/\b(?:blaring|screaming|wailing)\s+(?:alarms?|sirens?)\b/gi, 'flashing emergency beacons')
       .replace(/\b(?:alarms?|sirens?)\s+(?:blares?|blaring|wails?|wailing)\b/gi, 'emergency beacons flashing brightly')
       .replace(/,?\s*\bfading\s+into\s+(?:white|black|glowing|bold|minimalist)?\s*(?:text|words|credits?|letters?)\b[^.,;]*/gi, ', fading cleanly into deep empty shadow')
-      .replace(/\b(?:with\s+)?(?:white|black|glowing|bold)\s+(?:text|words|credits?|letters?)\b(?:\s+(?:on|over|against)\s+(?:a\s+)?(?:black|dark|empty)\s+(?:background|void|screen))?/gi, 'an empty silent shadow void');
+      .replace(/\b(?:with\s+)?(?:white|black|glowing|bold)\s+(?:text|words|credits?|letters?)\b(?:\s+(?:on|over|against)\s+(?:a\s+)?(?:black|dark|empty)\s+(?:background|void|screen))?/gi, 'an empty silent shadow void')
+      .replace(/\b(?:a\s+)?(?:single\s+)?(?:line|lines)\s+of\s+text\b/gi, 'a faint dark ink mark')
+      .replace(/\bpixel[-\s]?font\s+text\b/gi, 'faint glowing ink marks');
+
+    const effectiveFamily = styleProfile?.styleFamily || classifyVisualStyleFamily(styleProfile?.artStyle);
+    if (effectiveFamily === 'stylized_3d' || effectiveFamily === 'illustration_2d' || effectiveFamily === 'minimalist_flat') {
+      cleaned = cleaned
+        .replace(/\bin\s+the\s+out[-\s]+of[-\s]+focus\s+background\b/gi, 'in the shadowed background')
+        .replace(/\bout[-\s]+of[-\s]+focus\s+(background|foreground|depth)\b/gi, 'distant $1')
+        .replace(/,?\s*\bshallow\s+depth\s+of\s+field\b/gi, '');
+    }
 
     // Correct mismatched wide-angle 24mm lens descriptors accidentally copied onto tight Close-Up / Extreme Close-Up shots
     if (inferredOpeningShot.includes('extreme close') || /\bextreme\s+close[-\s]*up\b/i.test(cleaned.slice(0, 90))) {
@@ -1889,9 +1932,32 @@ export function formatFinalBeatPrompt(
     }
   }
 
+  // Normalize compound/article-led shot+angle openers ("A wide eye level perspective looking...", "Extreme high-angle close-up of...")
+  body = body
+    .replace(
+      /^(?:an?\s+)?extreme\s+(high|low)[-\s]*angle\s+close[-\s]*up\b/i,
+      (_m, dir: string) => `Extreme Close-Up, ${dir.toLowerCase()}-angle`
+    )
+    .replace(
+      /^(?:an?\s+)?extreme\s+(high|low)[-\s]*angle\s+wide(?:\s+(?:establishing\s+)?(?:shot|view|perspective))?\b/i,
+      (_m, dir: string) => `Extreme Wide Shot, ${dir.toLowerCase()}-angle`
+    )
+    .replace(
+      /^(?:an?\s+)?wide\s+(eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)(?:\s+(?:perspective|view|shot|framing))?\b/i,
+      (_m, ang: string) => `Wide Establishing Shot, ${ang.toLowerCase().replace(/\s+/g, '-')}`
+    )
+    .replace(
+      /^(?:an?\s+)?medium\s+(eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)(?:\s+(?:perspective|view|shot|framing))?\b/i,
+      (_m, ang: string) => `Medium Shot, ${ang.toLowerCase().replace(/\s+/g, '-')}`
+    )
+    .replace(
+      /^(?:an?\s+)?close[-\s]*up\s+(eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)(?:\s+(?:perspective|view|shot|framing))?\b/i,
+      (_m, ang: string) => `Close-Up, ${ang.toLowerCase().replace(/\s+/g, '-')}`
+    );
+
   // Check if prose already opens with shot framing; strip contradictory trailing shot-size labels, or prepend framing when absent
   const angleOnlyOpeningRegex =
-    /^(eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)(?:\s+(?:framing|shot|view|angle))?(?:\s*,|\s+of\b|\s+showing\b|\s+depicting\b|\s*:)?\s*/i;
+    /^(eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)(?:\s+(?:framing|shot|view|angle|perspective))?(?:\s*,|\s+of\b|\s+showing\b|\s+depicting\b|\s*:)?\s*/i;
   if (angleOnlyOpeningRegex.test(body)) {
     body = body.replace(angleOnlyOpeningRegex, '').trim();
   }
@@ -1941,15 +2007,29 @@ export function formatFinalBeatPrompt(
     }
   }
 
-  // Synchronize bare shot openers that dropped their angle (e.g. "Extreme wide exterior shot of...", "Over-the-shoulder framing...")
+  // Collapse accidental doubled shot+angle phrases ("Wide Establishing Shot, eye-level of a wide eye level perspective looking..." or "Close-Up, high-angle of extreme high-angle close-up of...")
+  body = body
+    .replace(
+      /^((?:Extreme\s+Wide\s+Shot|Wide\s+Establishing\s+Shot|Wide\s+Shot|Medium\s+Close-Up|Medium\s+Shot|Extreme\s+Close-Up|Close-Up),\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt))\s+of\s+(?:an?\s+)?(?:extreme\s+)?(?:wide|medium|close[-\s]*up)?\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)?\s*(?:wide|medium|close[-\s]*up|establishing)?\s*(?:perspective|view|shot|framing)\s+(looking|showing|depicting|capturing)\b/i,
+      '$1, $2'
+    )
+    .replace(
+      /^((?:Extreme\s+Wide\s+Shot|Wide\s+Establishing\s+Shot|Wide\s+Shot|Medium\s+Close-Up|Medium\s+Shot|Extreme\s+Close-Up|Close-Up),\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt))\s+of\s+(?:an?\s+)?(?:extreme\s+)?(?:(?:high|low)[-\s]*angle\s+close[-\s]*up|(?:wide|medium)\s+(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)\s+(?:perspective|view|shot|framing)|(?:high|low)[-\s]*angle\s+(?:close[-\s]*up|wide\s+shot))\s+of\b/i,
+      '$1 of'
+    );
+
+  // Synchronize ALL bare shot openers that dropped their vertical/tilt angle (e.g. "Medium shot of...", "Close-up, a...", "Wide shot of...")
   if (!isVideoMode && synced.cameraAngle) {
-    const lead70 = body.slice(0, 75);
+    const lead80 = body.slice(0, 80);
     const hasAngleInLead = /\b(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)\b/i.test(
-      lead70
+      lead80
     );
     if (!hasAngleInLead) {
-      if (/^Over-the-shoulder\s+framing\b/i.test(body)) {
-        body = body.replace(/^Over-the-shoulder\s+framing\b/i, `Over-the-Shoulder (OTS), ${synced.cameraAngle}`);
+      if (/^Over-the-shoulder(?:\s+framing|\s*\(OTS\))?\b/i.test(body)) {
+        body = body.replace(
+          /^Over-the-shoulder(?:\s+framing|\s*\(OTS\))?/i,
+          `Over-the-Shoulder (OTS), ${synced.cameraAngle}`
+        );
       } else if (/^Macro\s+detail\s+of\b/i.test(body) && /extreme\s+close/i.test(synced.shotType)) {
         body = body.replace(/^Macro\s+detail\s+of\b/i, `Extreme Close-Up, ${synced.cameraAngle}, macro detail of`);
       } else if (/^Extreme\s+wide(?:\s+exterior)?\s+shot\s+(?:of|on)\b/i.test(body)) {
@@ -1957,8 +2037,27 @@ export function formatFinalBeatPrompt(
           /^(Extreme\s+wide(?:\s+exterior)?\s+shot)\s+(of|on)\b/i,
           `$1, ${synced.cameraAngle} $2`
         );
-      } else if (/^Close-?up\s+(?:on|of)\b/i.test(body)) {
-        body = body.replace(/^(Close-?up)\s+(on|of)\b/i, `Close-Up, ${synced.cameraAngle} $2`);
+      } else if (/^(Wide(?:\s+establishing)?\s+shot|Medium(?:\s+close-?up)?(?:\s+shot)?|Extreme\s+close-?up|Close-?up|Point-of-View(?:\s*\(POV\))?)\s*(?:,\s*|\s+(of|on|showing|capturing)\b)/i.test(body)) {
+        body = body.replace(
+          /^(Wide(?:\s+establishing)?\s+shot|Medium(?:\s+close-?up)?(?:\s+shot)?|Extreme\s+close-?up|Close-?up|Point-of-View(?:\s*\(POV\))?)(\s*,\s*|\s+(?:of|on|showing|capturing)\b)/i,
+          (_m, shotLabel: string, delim: string) => {
+            const normLabel = /^wide/i.test(shotLabel)
+              ? 'Wide Establishing Shot'
+              : /^medium\s+close/i.test(shotLabel)
+                ? 'Medium Close-Up'
+                : /^medium/i.test(shotLabel)
+                  ? 'Medium Shot'
+                  : /^extreme\s+close/i.test(shotLabel)
+                    ? 'Extreme Close-Up'
+                    : /^close/i.test(shotLabel)
+                      ? 'Close-Up'
+                      : 'Point-of-View (POV)';
+            if (delim.trim() === ',') {
+              return `${normLabel}, ${synced.cameraAngle}, `;
+            }
+            return `${normLabel}, ${synced.cameraAngle} ${delim.trim()} `;
+          }
+        );
       }
     }
   }
@@ -1997,9 +2096,9 @@ export function formatFinalBeatPrompt(
   body = restoreLeadingProperNames(body);
 
   // Fix finite-verb grammar right after "Shot..., angle of <Subject/Location> ... stands/sits/works/uses/ascends/strikes/ignites" -> participle
-  if (/^(?:Extreme\s+Wide|Wide\s+Establishing|Wide|Medium\s+Close-Up|Medium|Extreme\s+Close-Up|Close-Up)[^.]*?\bof\s+/i.test(body)) {
+  if (/^(?:Extreme\s+Wide|Wide\s+Establishing|Wide|Medium\s+Close-Up|Medium|Extreme\s+Close-Up|Close-Up|Over-the-Shoulder(?:\s*\(OTS\))?|Point-of-View(?:\s*\(POV\))?|Macro)[^.]*?\bof\s+/i.test(body)) {
     body = body.replace(
-      /^([^.]*?\bof\s+(?:(?:a|an|the)\s+)?[A-Za-z](?:[^.()]|\([^)]*\))*?)(?:,\s*(?=[a-z]))?\b(stands|sits|waits|kneels|leans|stares|looks|gazes|walks|works|uses|draws|reaches|picks|holds|ascends|descends|climbs|strikes|ignites|lights|opens|pulls|clutches|braces|reveals|shows|reflects|rises|gleams|shimmers)\b(\s+(?:inside|at|by|near|on|in|under|beside|behind|across|toward|over|before|amidst|with|against|from|onto|through|up|out|forward|down|still|firm|tall|poised|frantically|firmly|a|an|the|cluster|clusters|rows?|lines?|columns?|beams?|shards?|pools?)\b)/i,
+      /^([^.]*?\bof\s+(?:(?:a|an|the)\s+)?[A-Za-z](?:[^.()]|\([^)]*\))*?)(?:,\s*(?=[a-z]))?\b(stands|sits|waits|kneels|leans|stares|looks|gazes|walks|works|uses|draws|reaches|picks|holds|ascends|descends|climbs|strikes|ignites|lights|opens|pulls|clutches|braces|reveals|shows|reflects|rises|gleams|shimmers|hangs|floats|turns|drops|spins|creeps)\b(\s+(?:inside|at|by|near|on|in|under|beside|behind|across|toward|over|before|amidst|with|against|from|onto|through|up|out|forward|down|still|firm|tall|poised|frantically|firmly|quickly|slowly|a|an|the|cluster|clusters|rows?|lines?|columns?|beams?|shards?|pools?)\b)/i,
       (_m, prefix: string, verb: string, prep: string) => {
         const participleMap: Record<string, string> = {
           stands: 'standing',
@@ -2033,6 +2132,12 @@ export function formatFinalBeatPrompt(
           rises: 'rising',
           gleams: 'gleaming',
           shimmers: 'shimmering',
+          hangs: 'hanging',
+          floats: 'floating',
+          turns: 'turning',
+          drops: 'dropping',
+          spins: 'spinning',
+          creeps: 'creeping',
         };
         const replacement = participleMap[verb.toLowerCase()] || verb;
         const normalizedPrep =

@@ -449,4 +449,11 @@
 - **Date:** 2026-11-28
 - **Status:** Active
 
-
+## Sequential Stage 2 Word-Coverage Repair & Universal Hygiene (Suite 50)
+- **Fact/Decision:** Replaced fragile scene/phrase assumptions with universal structural locks across any story, format, and style (`278 / 278` tests passing):
+  1. **Guaranteed `1..N` Scene Indexing, Gapless Word Coverage & Solo-OTS Guard (`stage2BeatPlan.ts`, `groundedPipeline.ts`, `groundedCheckpoint.ts`):** Added `normalizeAndRepairStage2Scenes` enforcing sequential `1..N` indices (eliminating `scene 0` collisions producing duplicate `SCENE I` blocks), recovering omitted leading narration words from index `0`, tiling every word without gaps or overlaps, locking `narratorLine` 1-to-1 to beat `textSpan`, auto-downgrading solo-subject `over-the-shoulder` shots, and bumping checkpoint prefix to `storyframe_grounded_ckpt_v3_`.
+  2. **Doubled Framing Collapse, Angle Sync & OTS Grammar (`beatProgressionEngine.ts`):** Collapsed compound/doubled shot+angle openers (`Extreme high-angle close-up`, `Wide Establishing Shot, eye-level of a wide eye level perspective...`), synced missing angles onto bare openers while preserving `Extreme wide exterior shot` prefixes, and extended finite-verb participle fixes to `Over-the-Shoulder` / `Point-of-View` / `Macro` shots (`of the woman stands` -> `standing`).
+  3. **Universal Upstream Hygiene, Anti-Repeat & Tone-Adaptive Aesthetics (`stage1StoryBible.ts`, `beatProgressionEngine.ts`, `stage3PromptWriter.ts`, `stage4VerifyRepair.ts`, `promptCompiler.ts`, `groundedPipeline.ts`):** Scrubbed sound/audio words (`electric hum`, `humming`, `buzzing`, `creaking`, `groaning`) and transient hunched/slumped postures inside Stage 1 normalization, beat sanitizers, and CTA lighting; froze base `swirl`/`swirls`; blocked `line of text` / `pixel-font text` leaks; removed photographic `out of focus background` / `shallow depth of field` from `stylized_3d`, `illustration_2d`, and `minimalist_flat` beats and CTAs; detected within-scene action repeats in `verifyNearDuplicates`; added dark midnight horror rim lighting (`stark pale moonlight and eerie cold cyan`) and retro-pixel horror display typography.
+- **Context:** Prevents the duplicate `SCENE I` / missing opening narration bug, opener collisions, audio/bokeh leaks, and action repetition across any genre or visual style without hardcoding to a single story.
+- **Date:** 2026-11-29
+- **Status:** Active

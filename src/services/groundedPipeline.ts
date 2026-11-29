@@ -19,7 +19,7 @@ import {
 } from '../types';
 import { stage0PrepareNarration } from './stage0Prepare';
 import { stage1GenerateStoryBible } from './stage1StoryBible';
-import { stage2GenerateBeatPlan, buildPlannedScenesFromCustomScenes, PlannedScene } from './stage2BeatPlan';
+import { stage2GenerateBeatPlan, buildPlannedScenesFromCustomScenes, normalizeAndRepairStage2Scenes, PlannedScene } from './stage2BeatPlan';
 import {
   stage3WriteScenePromptsBatch,
   WrittenPromptBeat,
@@ -31,7 +31,7 @@ import {
   buildStoryDerivedHookFallback,
   classifyVisualStyleFamily,
 } from './promptCompiler';
-import { formatFinalBeatPrompt } from './beatProgressionEngine';
+import { formatFinalBeatPrompt, sanitizeAudioFromLighting } from './beatProgressionEngine';
 import { paceGeminiStep } from './unifiedAiService';
 import {
   buildCheckpointKey,
@@ -129,7 +129,9 @@ function assembleGroundedStoryResult(params: {
   }
 
   const styleFamily = bible.styleFamily || classifyVisualStyleFamily(req.characterStyle || bible.worldStyle);
-  const openingLighting = bible.lightingArc?.[0]?.lightingDescription || 'Natural atmospheric lighting';
+  const rawOpeningLighting = bible.lightingArc?.[0]?.lightingDescription || 'Natural atmospheric lighting';
+  const openingLighting =
+    sanitizeAudioFromLighting(rawOpeningLighting, !isVideo) || rawOpeningLighting;
 
   const styleProfile: StyleProfile = {
     artStyle: bible.worldStyle,
@@ -144,12 +146,25 @@ function assembleGroundedStoryResult(params: {
   const fallbackHook = buildStoryDerivedHookFallback(cleanNarration, bible.events || []);
   const hookText = (bible.thumbnailHook?.hookText || '').trim() || fallbackHook;
 
+  const moodContext = `${req.story || ''} ${styleProfile.eraAndSetting} ${openingLighting}`;
   const isColdMaritimeOrIceStory =
     /\b(?:submarine|submersible|flood|flooding|underwater|ocean|arctic|ice|frost|blizzard|shipwreck|drown)\b/i.test(
-      `${req.story || ''} ${styleProfile.eraAndSetting}`
+      moodContext
     ) &&
     !/\b(?:campfire|bonfire|fireplace|sunset|golden\s+hour|autumn\s+leaves|desert)\b/i.test(req.story || '');
-  const thumbAccentColor = isColdMaritimeOrIceStory ? 'icy cold crimson-and-cyan' : 'golden hour amber';
+  const isSciFiCyberNeon = /\b(?:cyberpunk|neon|synthwave|hologram|sci-fi|android|neural|starship)\b/i.test(moodContext);
+  const isDarkMidnightHorror =
+    /\b(?:midnight|dark|shadow|shadows|whisper|terror|horror|ghost|haunt|blank|creep|pitch\s+black)\b/i.test(
+      moodContext
+    ) && !/\b(?:sunset|golden\s+hour|sunrise|sunny|sunlit|morning|meadow)\b/i.test(req.story || '');
+
+  const thumbAccentColor = isColdMaritimeOrIceStory
+    ? 'icy cold crimson-and-cyan'
+    : isSciFiCyberNeon
+      ? 'electric cyan and neon magenta'
+      : isDarkMidnightHorror
+        ? 'stark pale moonlight and eerie cold cyan'
+        : 'golden hour amber';
 
   const thumbnail = isPartial
     ? undefined
@@ -378,11 +393,17 @@ export async function executeGroundedPipeline(
     checkpoint = getGroundedCheckpoint(checkpointKey);
   }
 
+  // Normalize resumed or newly generated scenes so indices 1..N and word coverage are always collision-free
+  plannedScenes = normalizeAndRepairStage2Scenes(plannedScenes, prepared.words, bible).map((ps, idx) => ({
+    ...ps,
+    index: idx + 1,
+  }));
+
   // --------------------------------------------------------------------------
   // Stages 3 & 4: Sequential 2-Scene Streaming Batches + Live Beat Updates
   // --------------------------------------------------------------------------
   const finalScenes: Scene[] = Array.isArray(checkpoint?.completedScenes)
-    ? [...checkpoint.completedScenes]
+    ? checkpoint.completedScenes.map((cs, idx) => ({ ...cs, index: idx + 1 }))
     : [];
   let previousDepicts: string[] = Array.isArray(checkpoint?.lastDepicts) ? [...checkpoint.lastDepicts] : [];
 
@@ -406,10 +427,11 @@ export async function executeGroundedPipeline(
     );
   }
 
+  const rawPipelineLighting = bible.lightingArc?.[0]?.lightingDescription || 'Natural atmospheric lighting';
   const pipelineStyleProfile: StyleProfile = {
     artStyle: bible.worldStyle,
     colorPalette: 'Grounded period tones',
-    lighting: bible.lightingArc?.[0]?.lightingDescription || 'Natural atmospheric lighting',
+    lighting: sanitizeAudioFromLighting(rawPipelineLighting, !isVideo) || rawPipelineLighting,
     eraAndSetting: bible.locations.map((l) => l.id.replace(/_/g, ' ')).join(', '),
     styleFamily: bible.styleFamily || classifyVisualStyleFamily(req.characterStyle || bible.worldStyle),
   };
