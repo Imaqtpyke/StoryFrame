@@ -31,6 +31,7 @@ import {
   buildStoryDerivedHookFallback,
   classifyVisualStyleFamily,
 } from './promptCompiler';
+import { formatFinalBeatPrompt } from './beatProgressionEngine';
 import { paceGeminiStep } from './unifiedAiService';
 import {
   buildCheckpointKey,
@@ -134,7 +135,7 @@ function assembleGroundedStoryResult(params: {
     artStyle: bible.worldStyle,
     colorPalette: 'Grounded period tones',
     lighting: openingLighting,
-    eraAndSetting: bible.locations.map((l) => l.id).join(', '),
+    eraAndSetting: bible.locations.map((l) => l.id.replace(/_/g, ' ')).join(', '),
     styleFamily,
   };
 
@@ -142,6 +143,13 @@ function assembleGroundedStoryResult(params: {
 
   const fallbackHook = buildStoryDerivedHookFallback(cleanNarration, bible.events || []);
   const hookText = (bible.thumbnailHook?.hookText || '').trim() || fallbackHook;
+
+  const isColdMaritimeOrIceStory =
+    /\b(?:submarine|submersible|flood|flooding|underwater|ocean|arctic|ice|frost|blizzard|shipwreck|drown)\b/i.test(
+      `${req.story || ''} ${styleProfile.eraAndSetting}`
+    ) &&
+    !/\b(?:campfire|bonfire|fireplace|sunset|golden\s+hour|autumn\s+leaves|desert)\b/i.test(req.story || '');
+  const thumbAccentColor = isColdMaritimeOrIceStory ? 'icy cold crimson-and-cyan' : 'golden hour amber';
 
   const thumbnail = isPartial
     ? undefined
@@ -155,7 +163,7 @@ function assembleGroundedStoryResult(params: {
             (bible.thumbnailHook?.expression || '').trim() ||
             'intense, emotionally charged, and highly focused',
           bgDescription: `${styleProfile.eraAndSetting} with deep atmospheric depth`,
-          accentColor: 'golden hour amber',
+          accentColor: thumbAccentColor,
           hookText,
           alternateHooks:
             Array.isArray(bible.thumbnailHook?.alternateHooks) && bible.thumbnailHook.alternateHooks.length > 0
@@ -398,7 +406,26 @@ export async function executeGroundedPipeline(
     );
   }
 
-  const mapWrittenBeatsToSceneBeats = (writtenList: WrittenPromptBeat[]): Beat[] =>
+  const pipelineStyleProfile: StyleProfile = {
+    artStyle: bible.worldStyle,
+    colorPalette: 'Grounded period tones',
+    lighting: bible.lightingArc?.[0]?.lightingDescription || 'Natural atmospheric lighting',
+    eraAndSetting: bible.locations.map((l) => l.id.replace(/_/g, ' ')).join(', '),
+    styleFamily: bible.styleFamily || classifyVisualStyleFamily(req.characterStyle || bible.worldStyle),
+  };
+  const pipelineCharacterSheet: Record<string, string> = {};
+  for (const c of bible.cast) {
+    pipelineCharacterSheet[c.id] = `${c.role}: ${c.visualLock}`;
+  }
+  if (bible.threat && bible.threat.canonicalLook) {
+    pipelineCharacterSheet['Threat'] = bible.threat.canonicalLook;
+  }
+  const pipelineLocationSheet: Record<string, string> = {};
+  for (const l of bible.locations) {
+    pipelineLocationSheet[l.id] = l.visualLock;
+  }
+
+  const mapWrittenBeatsToSceneBeats = (writtenList: WrittenPromptBeat[], finalizeFormat = false): Beat[] =>
     writtenList.map((vb) => {
       const lowerShot = (vb.shotSize || '').toLowerCase();
       const videoMotion =
@@ -406,7 +433,7 @@ export async function executeGroundedPipeline(
           ? 'Static Frame'
           : VIDEO_CAMERA_MOTIONS[(vb.beatIndex - 1) % VIDEO_CAMERA_MOTIONS.length];
 
-      return {
+      const rawBeat: Beat = {
         beatIndex: vb.beatIndex,
         textSpan: vb.textSpan,
         imagePrompt: vb.imagePrompt,
@@ -426,6 +453,14 @@ export async function executeGroundedPipeline(
         shotRole: vb.shotRole,
         clipIndex: vb.clipIndex,
       };
+
+      if (!finalizeFormat) return rawBeat;
+
+      return formatFinalBeatPrompt(rawBeat, format === 'long', isVideo, {
+        styleProfile: pipelineStyleProfile,
+        characterSheet: pipelineCharacterSheet,
+        locationSheet: pipelineLocationSheet,
+      });
     });
 
   const batchSize = format === 'short' || plannedScenes.length <= 8 ? 4 : 2;
@@ -567,7 +602,7 @@ export async function executeGroundedPipeline(
         index: sceneNum,
         narratorLine: plannedScene.narratorLine,
         estimatedSeconds: plannedScene.estimatedSeconds,
-        beats: mapWrittenBeatsToSceneBeats(verifiedBeats),
+        beats: mapWrittenBeatsToSceneBeats(verifiedBeats, true),
         timeOfDay: plannedScene.timeOfDay,
         lightingState: plannedScene.lightingState,
         beatToClipMap: plannedScene.beatToClipMap,

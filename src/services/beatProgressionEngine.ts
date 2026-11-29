@@ -1,4 +1,4 @@
-import { AiProvider, Beat, GeminiModelQuality, Scene, StyleProfile } from '../types';
+import { AiProvider, Beat, GeminiModelQuality, Scene, StyleProfile, VisualStyleFamily } from '../types';
 import {
   extractGeographicAnchor,
   extractTemporalAnchor,
@@ -10,6 +10,50 @@ import {
 } from './beatSplitting';
 import { executeJsonLlmCall } from './unifiedAiService';
 import { updateVideoPromptDuration } from './videoSuitability';
+
+/**
+ * Classifies any requested visual artStyle into its native rendering family
+ * so stylized 3D (including low-polygon / retro 1990s hardware), claymation,
+ * 2D illustration, and minimalist art never inherit live-action 35mm lens stamps.
+ */
+export function classifyVisualStyleFamily(artStyle?: string): VisualStyleFamily {
+  const lower = (artStyle || '').toLowerCase();
+  if (!lower) return 'photoreal';
+
+  if (
+    /\b(?:clay|claymation|stop[- ]?motion|polymer\s+clay|plasticine|diorama|miniature|felt|papercraft|paper[- ]cut|cutout|puppet|handmade\s+miniature)\b/i.test(
+      lower
+    )
+  ) {
+    return 'stop_motion';
+  }
+
+  if (
+    /\b(?:stick\s*man|stick\s*figure|minimalist|flat\s+vector|flat\s+2d|simple\s+2d|infographic|whiteboard|motion\s+graphic)\b/i.test(
+      lower
+    )
+  ) {
+    return 'minimalist_flat';
+  }
+
+  if (
+    /\b(?:3d|blender|unreal|low[- ]poly(?:gon)?|lowpoly|pixelated|1990s\s+hardware|90s\s+hardware|retro\s+3d|ps1|ps2|n64|pixar|cgi|stylized\s+3d|3d\s+render|3d\s+animation|voxel|machinima)\b/i.test(
+      lower
+    )
+  ) {
+    return 'stylized_3d';
+  }
+
+  if (
+    /\b(?:anime|manga|cartoon|comic|rubber[- ]hose|watercolor|gouache|storybook|ink|charcoal|etching|woodcut|cel[- ]shaded|2d|illustrated|illustration|oil\s+painting|painterly|noir\s+ink)\b/i.test(
+      lower
+    )
+  ) {
+    return 'illustration_2d';
+  }
+
+  return 'photoreal';
+}
 
 // Dynamic Visual-Event Pacing (~1.5s - 3.0s default) + Selective Rapid Montage (~0.7s - 1.2s)
 export const VISUAL_EVENT_MAX_SECONDS = 3.1;
@@ -526,7 +570,8 @@ export function expandEntityKeysInPrompt(
 export function sanitizeStillImageMotionAndOptics(
   prompt: string,
   shotType: string,
-  isVideoMode: boolean
+  isVideoMode: boolean,
+  styleProfile?: StyleProfile
 ): string {
   let cleaned = sanitizePromptGrammarAndTypos(prompt || '');
 
@@ -541,7 +586,7 @@ export function sanitizeStillImageMotionAndOptics(
       ? 'medium close-up'
       : /\bclose[-\s]*up\b/.test(bodyNoOrient.slice(0, 60))
         ? 'close-up'
-        : /\b(?:extreme\s+wide|wide(?:\s+establishing)?)\b/.test(bodyNoOrient.slice(0, 60))
+        : /\b(?:extreme\s+wide|wide\s+(?:establishing\s+)?(?:shot|view|framing|angle))\b/.test(bodyNoOrient.slice(0, 60))
           ? 'wide'
           : /\bmedium\b/.test(bodyNoOrient.slice(0, 60))
             ? 'medium'
@@ -572,9 +617,10 @@ export function sanitizeStillImageMotionAndOptics(
       .replace(/\bswirling\s+vortex\s+of\b/gi, 'radiant spiral pattern of')
       .replace(/\b(?:clouds?\s+)?swirls?\s+above\b/gi, 'dense curved storm-cloud formations hang frozen above')
       .replace(
-        /\b(the\s+|a\s+|an\s+)?swirling\s+((?:storm\s+)?(?:rain|snow|mist|fog|smoke|dust|ash|clouds?|leaves|water|petals|sparks|embers|wind|spray))\b/gi,
+        /\b(the\s+|a\s+|an\s+)?swirling\s+((?:storm\s+)?(?:rain|snow|mist|fog|smoke|dust|ash|clouds?|leaves|water|petals|sparks|embers|wind|spray|foam|bubbles?|particles?|sediment|silt|debris|currents?|air\s+particles?|mass(?:\s+of\s+(?:[a-z0-9-]+\s+){0,2}?(?:bubbles?|particles?|water|foam|debris|dust|smoke))?))\b/gi,
         '$1$2 frozen in curved spiral patterns'
       )
+      .replace(/\bswirling(?=\s+[a-z0-9-]{2,})/gi, 'spiraling')
       .replace(/\bswirling\b/gi, 'frozen in curved spiral patterns')
       .replace(/\blashing\s+violently\s+against\b/gi, 'frozen mid-lash against')
       .replace(/\blashing\s+against\b/gi, 'pressed mid-splash against')
@@ -586,10 +632,21 @@ export function sanitizeStillImageMotionAndOptics(
       .replace(/\bstreaming\s+in\s+a\s+thin\s+ribbon\b/gi, 'suspended in a thin frozen ribbon')
       .replace(/\bhovering\b/gi, 'hanging motionless')
       .replace(/\bfluttering\s+in\s+(?:the\s+)?breeze\b/gi, 'frozen mid-billow')
-      .replace(/\bflickering\s+((?:[a-z]+\s+){0,2}?(?:bulb|lamp|light|candle|lantern|flame|sign|screen|monitor|neon|tube))\b/gi, 'still-lit $1')
+      .replace(
+        /\bflickering\s+((?:[a-z0-9-]+\s+){0,3}?(?:bulbs?|lamps?|lights?|lighting|illumination|glows?|candles?|lanterns?|flames?|signs?|screens?|monitors?|neons?|tubes?|indicators?|gauges?|displays?|panels?|beams?|textures?|radiance))\b/gi,
+        'still-lit $1'
+      )
+      .replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, 'uneven still-lit')
       .replace(/\bflickering\b/gi, 'frozen in mid-glow')
       .replace(/\bchurning\b/gi, 'crisp frozen ripples')
-      .replace(/\bliquid\s+motion\b/gi, 'frozen liquid details');
+      .replace(/\bliquid\s+motion\b/gi, 'frozen liquid details')
+      // Scrub residual audio-only descriptors & leaked overlay text phrases in Image Mode
+      .replace(/\bmetallic\s+groaning\s+(?:aesthetic|sounds?|noises?|creaks?)\b/gi, 'strained warping metal surfaces')
+      .replace(/\bgroaning\s+(?:aesthetic|sounds?|noises?|creaks?|echoes?)\b/gi, 'strained warping metal')
+      .replace(/\b(?:blaring|screaming|wailing)\s+(?:alarms?|sirens?)\b/gi, 'flashing emergency beacons')
+      .replace(/\b(?:alarms?|sirens?)\s+(?:blares?|blaring|wails?|wailing)\b/gi, 'emergency beacons flashing brightly')
+      .replace(/,?\s*\bfading\s+into\s+(?:white|black|glowing|bold|minimalist)?\s*(?:text|words|credits?|letters?)\b[^.,;]*/gi, ', fading cleanly into deep empty shadow')
+      .replace(/\b(?:with\s+)?(?:white|black|glowing|bold)\s+(?:text|words|credits?|letters?)\b(?:\s+(?:on|over|against)\s+(?:a\s+)?(?:black|dark|empty)\s+(?:background|void|screen))?/gi, 'an empty silent shadow void');
 
     // Correct mismatched wide-angle 24mm lens descriptors accidentally copied onto tight Close-Up / Extreme Close-Up shots
     if (inferredOpeningShot.includes('extreme close') || /\bextreme\s+close[-\s]*up\b/i.test(cleaned.slice(0, 90))) {
@@ -620,11 +677,15 @@ export function sanitizeStillImageMotionAndOptics(
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  // Ensure lens/optics prescription in Image Mode when missing (recognize 1-digit mm like 8mm and descriptive fisheye/wide/macro lens phrases)
+  // Only inject live-action 35mm/85mm camera lens boilerplate on photoreal styles (never on low-polygon, stylized 3D, claymation, 2D, or minimalist styles)
+  const styleFamily: VisualStyleFamily =
+    styleProfile?.styleFamily || classifyVisualStyleFamily(styleProfile?.artStyle);
+  const isPhotorealStyle = styleFamily === 'photoreal';
+
   const hasExplicitOptics =
     /\b\d{1,3}mm\b/i.test(cleaned) ||
     /\b(?:fisheye|macro|wide-angle|telephoto|anamorphic|portrait|prime)\s+lens\b/i.test(cleaned);
-  if (!isVideoMode && !hasExplicitOptics) {
+  if (!isVideoMode && isPhotorealStyle && !hasExplicitOptics) {
     const defaultLens =
       inferredOpeningShot.includes('extreme close') || inferredOpeningShot.includes('close-up')
         ? 'Shot on 85mm f/1.4 portrait prime lens, shallow depth of field'
@@ -1500,13 +1561,13 @@ export function stripLeadingOrientationPrefixes(prompt: string): string {
     prev = cleaned;
     guard++;
     cleaned = cleaned.replace(
-      /^(?:(?:framed|captured|shot|set)\s+)?(?:\b(?:in|with|as)\s+a\s+)?(?:Cinematic 16:9 widescreen composition|Vertical 9:16 portrait composition|9:16 vertical composition|16:9 widescreen composition)(?:\s*[,.:;-]\s*|\s+)*/gi,
+      /^(?:(?:framed|captured|shot|set)\s+)?(?:\b(?:in|with|as)\s+a\s+)?(?:Cinematic 16:9 widescreen (?:composition|framing)|Vertical 9:16 portrait (?:composition|framing)|9:16 vertical (?:composition|framing)|16:9 (?:widescreen|landscape) (?:composition|framing)|Wide 16:9 landscape (?:composition|framing))(?:\s*[,.:;-]\s*|\s+)*/gi,
       ''
     );
   }
   // Remove embedded orientation strings along with any dangling preposition right before them
   cleaned = cleaned.replace(
-    /(?:(?:framed|captured|shot|set)\s+)?\b(?:in|with|as)\s+a\s+(?:Cinematic 16:9 widescreen composition|Vertical 9:16 portrait composition|9:16 vertical composition|16:9 widescreen composition)(?:\s*[,.:;-]\s*|\s+)*/gi,
+    /(?:(?:framed|captured|shot|set)\s+)?\b(?:in|with|as)\s+a\s+(?:Cinematic 16:9 widescreen (?:composition|framing)|Vertical 9:16 portrait (?:composition|framing)|9:16 vertical (?:composition|framing)|16:9 (?:widescreen|landscape) (?:composition|framing)|Wide 16:9 landscape (?:composition|framing))(?:\s*[,.:;-]\s*|\s+)*/gi,
     ''
   );
   cleaned = cleaned.replace(
@@ -1563,14 +1624,14 @@ export function synchronizeBeatMetadataWithPrompt(beat: Beat): Beat {
     if (/\b(?:extreme[-\s]*close[-\s]*up|macro\s+(?:insert|detail|shot|view))\b/i.test(win)) return 'Extreme Close-Up';
     if (/\bclose[-\s]*up\b/i.test(win)) return 'Close-Up';
     if (/\b(?:extreme[-\s]*wide|establishing\s+(?:wide|vista))\b/i.test(win)) return 'Extreme Wide Shot';
-    if (/\bwide(?:\s+(?:establishing\s+)?(?:shot|view|angle))?\b/i.test(win)) return 'Wide Establishing Shot';
-    if (/\bmedium\s+(?:shot|view|framing)\b/i.test(win)) return 'Medium Shot';
+    if (/\bwide[-\s]+establishing\b|\bwide\s+(?:establishing\s+)?(?:shot|view|framing|angle)\b/i.test(win)) return 'Wide Establishing Shot';
+    if (/\bmedium[-\s]+(?:shot|view|framing)\b/i.test(win)) return 'Medium Shot';
     return '';
   };
 
   // Detect shot size explicitly present in prompt opening first, then explicit Camera directive / full body
   const leadingMatch = openingWindow.match(
-    /^(?:(whip[-\s]*pan)|(medium\s+close[-\s]*up)|(extreme[-\s]*close[-\s]*up)|(close[-\s]*up)|(extreme[-\s]*wide)|(wide\s+(?:establishing\s+)?(?:shot|view|high-angle|low-angle|eye-level))|(medium\s+(?:shot|view|high-angle|low-angle|eye-level))|(over[-\s]*the[-\s]*shoulder|ots)|(point[-\s]*of[-\s]*view|pov))/i
+    /^(?:(whip[-\s]*pan)|(medium\s+close[-\s]*up)|(extreme[-\s]*close[-\s]*up)|(close[-\s]*up)|(extreme[-\s]*wide)|(wide[-\s]+(?:establishing\s+)?(?:shot|view|framing|high-angle|low-angle|eye-level))|(medium[-\s]+(?:shot|view|framing|high-angle|low-angle|eye-level))|(over[-\s]*the[-\s]*shoulder|ots)|(point[-\s]*of[-\s]*view|pov))/i
   );
   if (leadingMatch) {
     if (leadingMatch[1]) syncedShotType = 'Whip-Pan';
@@ -1586,7 +1647,7 @@ export function synchronizeBeatMetadataWithPrompt(beat: Beat): Beat {
     syncedShotType =
       detectShotFromWindow(openingWindow) ||
       detectShotFromWindow(fullWindow) ||
-      (/\bwide\b/i.test(openingWindow) ? 'Wide Establishing Shot' : '') ||
+      (/\bwide\b(?!\s+open\b)/i.test(openingWindow) ? 'Wide Establishing Shot' : '') ||
       (/\bmedium\b/i.test(openingWindow) ? 'Medium Shot' : '') ||
       normalizeRawShot(beat.shotType || '');
   }
@@ -1711,8 +1772,13 @@ export function sanitizeSharedVisualStyle(artStyle: string): string {
       /(?:,\s*|\s+and\s+)?(?:glowing\s+blue\s+)?(?:time-portal|portal|flashback|memory)?\s*\btransitions?\s+between\s+[^.,;]+(?:memories|past|present|flashback|childhood)[^.,;]*/gi,
       ''
     )
-    .replace(/,\s*,/g, ',')
+    .replace(
+      /(?:,\s*|\s+)?\b(?:throughout|inside|within|across)\s+(?:the\s+)?(?:cramped\s+|dark\s+|rusted\s+|flooded\s+|industrial\s+|metal\s+)?(?:cabin|room|bedroom|corridor|basement|attic|chamber|hallway|house|submersible|submarine|vessel|cockpit|bridge|cave|tunnel|alley|shop|kitchen|office)(?:\s+interior)?\b/gi,
+      ''
+    )
+    .replace(/,\s*,+/g, ',')
     .replace(/,\s*\./g, '.')
+    .replace(/,\s*$/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -1788,7 +1854,12 @@ export function formatFinalBeatPrompt(
   }
 
   // Clean video tracking verbs & duplicated optics in Text-to-Image mode
-  body = sanitizeStillImageMotionAndOptics(body, synced.shotType || 'Medium Shot', isVideoMode);
+  body = sanitizeStillImageMotionAndOptics(
+    body,
+    synced.shotType || 'Medium Shot',
+    isVideoMode,
+    options?.styleProfile
+  );
 
   // Scope dual-era style suffixes cleanly to present-day vs flashback beats & ensure Visual Style tag consistency
   const beatEra: 'present' | 'flashback' = /\b(?:flashbacks?|childhood\s+(?:summer\s+)?(?:memor(?:y|ies)|flashbacks?|era|days|years)|years\s+earlier|nine-year-old|shared\s+summers)\b/i.test(
@@ -2007,10 +2078,11 @@ export function formatFinalBeatPrompt(
 
   const assembled = body ? `${orientationText}, ${body} ${arFlag}` : '';
 
-  return {
+  const assembledBeat: Beat = {
     ...synced,
     imagePrompt: normalizeUnicodeAndDashes(assembled),
   };
+  return synchronizeBeatMetadataWithPrompt(assembledBeat);
 }
 
 /**
@@ -2485,12 +2557,16 @@ function buildContextPreservingProgressionBeat(
       : `${charPhrase} bracing in quiet unease inside ${locPhrase}, stark directional contrast across facial contours`;
   }
 
+  const styleFam = styleProfile.styleFamily || classifyVisualStyleFamily(styleProfile.artStyle);
   const fixedLensMatch = (styleProfile.lensAndFilmStock || '').match(/\bfixed\s+(\d{1,3}mm(?:\s+(?:prime|anamorphic|wide(?:-angle)?|macro))?)\s+lens\b/i);
-  const optics = fixedLensMatch
-    ? `Fixed ${fixedLensMatch[1]} lens perspective`
-    : shotType.includes('Close-Up')
-      ? 'Shot on 85mm f/1.8 portrait prime lens with shallow depth of field'
-      : 'Shot on 35mm f/4 cinema lens with atmospheric depth';
+  const optics =
+    styleFam !== 'photoreal' && !fixedLensMatch
+      ? ''
+      : fixedLensMatch
+        ? `Fixed ${fixedLensMatch[1]} lens perspective`
+        : shotType.includes('Close-Up')
+          ? 'Shot on 85mm f/1.8 portrait prime lens with shallow depth of field'
+          : 'Shot on 35mm f/4 cinema lens with atmospheric depth';
 
   const cleanLighting = sanitizeMonochromeLighting(
     (buildCompactCharacterAnchor(styleProfile.lighting, 24) || styleProfile.lighting).replace(/[.!?]+$/, '').trim(),
@@ -2499,7 +2575,9 @@ function buildContextPreservingProgressionBeat(
   const compactStyle = (buildCompactCharacterAnchor(styleProfile.artStyle, STYLE_ANCHOR_MAX_WORDS) || styleProfile.artStyle)
     .replace(/[.!?]+$/, '')
     .trim();
-  const fullBody = `${actionDescription}, ${cleanLighting}. ${optics}. Visual Style: ${compactStyle}.`;
+  const fullBody = optics
+    ? `${actionDescription}, ${cleanLighting}. ${optics}. Visual Style: ${compactStyle}.`
+    : `${actionDescription}, ${cleanLighting}. Visual Style: ${compactStyle}.`;
 
   return formatFinalBeatPrompt(
     {
@@ -2960,19 +3038,24 @@ function enforceOptionBPhraseBeatsInScene(
       if (baseBody && baseBody.length >= 20) {
         const pickedShot = hasConcreteDetailCue ? (subIdx % 2 === 1 ? 'Close-Up' : 'Extreme Close-Up') : v.shotType;
         const pickedAngle = hasConcreteDetailCue ? 'eye-level' : v.cameraAngle;
+        const splitStyleFam = styleProfile.styleFamily || classifyVisualStyleFamily(styleProfile.artStyle);
         const fixedLensMatch = (styleProfile.lensAndFilmStock || '').match(
           /\bfixed\s+(\d{1,3}mm(?:\s+(?:prime|anamorphic|wide(?:-angle)?|macro))?)\s+lens\b/i
         );
-        const lensNote = fixedLensMatch
-          ? `Fixed ${fixedLensMatch[1]} lens perspective`
-          : pickedShot.includes('Close-Up')
-            ? 'Shot on 85mm portrait prime lens'
-            : 'Shot on 35mm cinema lens';
+        const lensNote =
+          splitStyleFam !== 'photoreal' && !fixedLensMatch
+            ? ''
+            : fixedLensMatch
+              ? `Fixed ${fixedLensMatch[1]} lens perspective`
+              : pickedShot.includes('Close-Up')
+                ? 'Shot on 85mm portrait prime lens'
+                : 'Shot on 35mm cinema lens';
         const primaryLocName = Object.keys(locationSheet || {})[0] || styleProfile.eraAndSetting || 'the surrounding setting';
         const compactSetting = buildCompactCharacterAnchor(primaryLocName, 10).replace(/[.!?]+$/, '').trim() || 'the scene setting';
-        const focusedBody = hasConcreteDetailCue
-          ? `${pickedShot}, ${pickedAngle} isolating crisp surface details of ${cleanSubPhrase} inside ${compactSetting}. ${lensNote}.`
-          : `${pickedShot}, ${pickedAngle} shifting perspective toward ${cleanSubPhrase} set across ${compactSetting}. ${lensNote}.`;
+        const coreDesc = hasConcreteDetailCue
+          ? `${pickedShot}, ${pickedAngle} isolating crisp surface details of ${cleanSubPhrase} inside ${compactSetting}.`
+          : `${pickedShot}, ${pickedAngle} shifting perspective toward ${cleanSubPhrase} set across ${compactSetting}.`;
+        const focusedBody = lensNote ? `${coreDesc} ${lensNote}.` : coreDesc;
 
         const formattedSub = formatFinalBeatPrompt(
           {

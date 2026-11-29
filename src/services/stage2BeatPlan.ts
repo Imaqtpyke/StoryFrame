@@ -14,6 +14,7 @@ import {
   CustomSceneDefinition,
 } from '../types';
 import { NumberedWord } from './stage0Prepare';
+import { splitPhraseIntoSubBeats } from './beatSplitting';
 import { executeGeminiSchemaCall, executeJsonLlmCall } from './unifiedAiService';
 
 export interface PacingConfig {
@@ -417,6 +418,83 @@ export function buildPlannedScenesFromCustomScenes(
 }
 
 /**
+ * Splits oversized Image Mode beats (>= 8 spoken words) deterministically at grammatical phrase
+ * boundaries BEFORE Stage 3 writes per-beat visual prompts, keeping wordRange indices 100% contiguous.
+ */
+export function splitOversizedImageBeats(
+  scenes: PlannedScene[],
+  words: NumberedWord[],
+  generationMode: GenerationMode = 'image'
+): PlannedScene[] {
+  if (generationMode === 'video' || !Array.isArray(scenes) || scenes.length === 0) {
+    return scenes;
+  }
+
+  const shotVariants = ['close-up', 'medium', 'extreme close-up', 'wide'];
+  const angleVariants = ['eye level', 'low', 'high', 'dutch tilt'];
+
+  return scenes.map((scene) => {
+    const nextBeats: PlannedBeat[] = [];
+    for (let bIdx = 0; bIdx < scene.beats.length; bIdx++) {
+      const b = scene.beats[bIdx];
+      const wordSpanLen = Math.max(1, b.wordRange[1] - b.wordRange[0] + 1);
+      const textWc = (b.textSpan || '').trim().split(/\s+/).filter(Boolean).length;
+      if (Math.max(wordSpanLen, textWc) < 8) {
+        nextBeats.push(b);
+        continue;
+      }
+
+      const subPhrases = splitPhraseIntoSubBeats(b.textSpan, 6);
+      if (subPhrases.length <= 1) {
+        nextBeats.push(b);
+        continue;
+      }
+
+      let cursor = b.wordRange[0];
+      const maxEnd = b.wordRange[1];
+
+      subPhrases.forEach((phrase, sIdx) => {
+        const phraseWc = Math.max(1, phrase.trim().split(/\s+/).filter(Boolean).length);
+        const isLast = sIdx === subPhrases.length - 1;
+        const subStart = Math.min(cursor, maxEnd);
+        const subEnd = isLast ? maxEnd : Math.min(maxEnd, subStart + phraseWc - 1);
+        cursor = Math.min(maxEnd, subEnd + 1);
+
+        const sliceWords = words.slice(subStart, subEnd + 1);
+        const startSec = sliceWords[0]?.startSec ?? 0;
+        const endSec = sliceWords[sliceWords.length - 1]?.endSec ?? startSec + 1.2;
+        const subDuration = Math.max(0.6, Math.min(2.6, Math.round((endSec - startSec) * 10) / 10));
+        const cleanPhrase = phrase.replace(/^[.,;:!?'"-]+|[.,;:!?'"-]+$/g, '').trim();
+
+        nextBeats.push({
+          ...b,
+          beatIndex: nextBeats.length + 1,
+          wordRange: [subStart, subEnd],
+          textSpan: sliceWords.length > 0 ? sliceWords.map((w) => w.word).join(' ') : phrase,
+          depicts:
+            sIdx === 0
+              ? b.depicts
+              : `Distinct visual follow-up focusing tightly on: ${cleanPhrase}`,
+          shotSize: sIdx === 0 ? b.shotSize : shotVariants[(bIdx + sIdx) % shotVariants.length],
+          angle: sIdx === 0 ? b.angle : angleVariants[(bIdx + sIdx) % angleVariants.length],
+          newInfo: sIdx === 0 ? b.newInfo : `Fresh visual cut for "${cleanPhrase}"`,
+          estimatedSeconds: subDuration,
+        });
+      });
+    }
+
+    const reindexed = nextBeats.map((b, i) => ({ ...b, beatIndex: i + 1 }));
+    const totalSec = Math.round(reindexed.reduce((acc, b) => acc + b.estimatedSeconds, 0) * 10) / 10;
+    return {
+      ...scene,
+      beats: reindexed,
+      estimatedSeconds: totalSec > 0 ? totalSec : scene.estimatedSeconds,
+      averageBeatSeconds: reindexed.length > 0 ? Math.round((totalSec / reindexed.length) * 10) / 10 : scene.averageBeatSeconds,
+    };
+  });
+}
+
+/**
  * Stage 2 directive and deterministic framing contrast for Opening 3s Visual Hook Priority.
  */
 export function buildOpeningHookStage2Guidance(isVideoMode: boolean): string {
@@ -527,11 +605,11 @@ export async function stage2GenerateBeatPlan(
 
   const segmentationRule1 = isVideoMode
     ? `1. COHESIVE ${clipSeconds}-SECOND CLIP BUDGETING: Each Scene represents ONE continuous ~${clipSeconds}s video clip (keep spoken narration ~${maxWordsPerVideoScene} words max per Scene; if a sentence is longer, spill cleanly across consecutive Scenes). Within each Scene clip, plan ${videoBeatsPerClip} cohesive beats sharing a continuous physical space and subject progression. Never isolate meaningless fragments ("with a", "of the") into solo beats.`
-    : '1. PHRASE-LEVEL VISUAL SEGMENTATION (2-6 WORDS PER BEAT): Split spoken narration at natural grammatical/syntactic phrase boundaries aiming for ~2 to 6 words per beat (example: "If you pay off" | "your mortgage" | "ten years early," | "your lender" | "might hit you" | "with a massive penalty"). NEVER strand bare articles, possessives, or hanging prepositions away from their noun (never leave "with a" or "of the" as a solo beat). Give EVERY phrase beat a distinct focal subject, shotSize, or angle so adjacent beats never depict the same frozen shot.';
+    : '1. MULTI-SCENE STRUCTURE + PHRASE-LEVEL VISUAL SEGMENTATION (2-6 WORDS PER BEAT): Whenever narration exceeds ~22 words OR shifts between distinct settings, interior/exterior spaces, or lightingArc phases (e.g. dark flooded interior -> sunlit exterior surface), split into 2 to 5 chronological Scenes (each with its own matching timeOfDay and lightingState). Never collapse an entire 25+ word multi-location story into 1 giant Scene. Inside each Scene, split spoken narration at natural grammatical/syntactic phrase boundaries aiming for ~2 to 6 words per beat (~0.7s to 2.4s each). NEVER strand bare articles or hanging prepositions ("with a", "of the") alone, and give EVERY beat a distinct focal subject, shotSize, or angle.';
 
   const dynamicRule5 = isVideoMode
     ? '5. FAST CUTS & CLIP COHESION: Fast cuts (< 1.2s) allowed ONLY if intensity="high" and newInfo adds a distinct visual action. Never pack two contradictory location jumps inside one 4s clip.'
-    : '5. VISUAL SHIFT PER PHRASE: Each 2-6 word beat MUST vary shotSize, angle, or focal subject/detail in depicts & newInfo (e.g. action closeup -> mortgaged house -> calendar turning -> lender silhouette -> warning stamp).';
+    : '5. VISUAL SHIFT PER PHRASE & CLOSING META CUES: Each 2-6 word beat MUST vary shotSize, angle, or focal subject/detail in depicts & newInfo. If narration ends with transition/credit lines ("screen cuts to black", "fades to black", "built this project", "subscribe"), depict a silent receding silhouette into an empty shadow void or wordless closing story horizon (NEVER invent CRT/computer monitors or write "white text" / credits).';
 
   const indexedWordsText = words
     .map((w) => `[${w.index}] ${w.word} (${w.startSec}s-${w.endSec}s)`)
@@ -655,6 +733,7 @@ Output valid JSON matching the schema without em dashes.`;
   });
 
   const pacedScenes = enforceStage2Pacing(rawScenes, words, format, generationMode, targetVideoDuration);
-  return openingHookPriority ? applyOpeningHookContrast(pacedScenes) : pacedScenes;
+  const splitScenes = splitOversizedImageBeats(pacedScenes, words, generationMode);
+  return openingHookPriority ? applyOpeningHookContrast(splitScenes) : splitScenes;
 }
 

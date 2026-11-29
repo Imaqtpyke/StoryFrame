@@ -212,8 +212,32 @@ function normalizeStoryBibleResult(bible: StoryBible, characterStyle?: string): 
     }
   }
 
+  const sanitizedWorldStyle = (bible.worldStyle || '')
+    .replace(
+      /(?:,\s*|\s+)?\b(?:throughout|inside|within|across)\s+(?:the\s+)?(?:cramped\s+|dark\s+|rusted\s+|flooded\s+|industrial\s+|metal\s+)?(?:cabin|room|bedroom|corridor|basement|attic|chamber|hallway|house|submersible|submarine|vessel|cockpit|bridge|cave|tunnel|alley|shop|kitchen|office)(?:\s+interior)?\b/gi,
+      ''
+    )
+    .replace(/,\s*,+/g, ',')
+    .replace(/,\s*\./g, '.')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  const sanitizedThreat = bible.threat
+    ? {
+        ...bible.threat,
+        canonicalLook: (bible.threat.canonicalLook || '')
+          .replace(/\b(?:and\s+)?metallic\s+groaning\s+(?:sounds?|noises?|creaks?|echoes?)\b/gi, 'and strained warping metal plates')
+          .replace(/\b(?:and\s+)?groaning\s+(?:sounds?|noises?|creaks?|echoes?)\b/gi, 'and warped metal seams')
+          .replace(/\b(?:loud|deafening|eerie)\s+(?:sounds?|noises?|roars?|screeches?)\b/gi, 'stark physical disturbance')
+          .replace(/\s{2,}/g, ' ')
+          .trim(),
+      }
+    : bible.threat;
+
   return {
     ...bible,
+    threat: sanitizedThreat,
+    worldStyle: sanitizedWorldStyle || bible.worldStyle,
     cast: normalizedCast,
     styleFamily: inferredFamily,
   };
@@ -260,12 +284,12 @@ ${narration}
 RULES FOR THE STORY BIBLE:
 1. CAST: Extract EVERY named person, creature/spirit, parent/relative, AND distinct child/adult age variant mentioned in the text as separate entries. Fill "visualLock", "permanentAnatomy" (immutable age, build, facial geometry, hair, skin/surface material), and "eraWardrobe" (locked outfit layers and footwear). Never invent unstated wings or extra limbs. Where silent, choose the simplest story-consistent option and record it in "assumptions".
 2. PARALLEL CAST: If a character appears across different ages, flashbacks, or parallel states, link them in "parallelCast" (sourceId, parallelId, continuityBridge) AND include BOTH IDs inside "cast".
-3. THREAT: Define one canonical physical description for antagonists/creatures/monsters (or "none" if non-horror/explainer). Kept strictly separate from global art style.
+3. THREAT: Define one canonical strictly VISUAL/PHYSICAL description for antagonists/creatures/hazards (or "none" if non-horror/explainer). ZERO audio, sound, groaning, or noise words. Kept strictly separate from global art style.
 4. LOCATIONS & SPATIAL MAP: Extract real environments with physical architecture, "spatialPlacement" (doorways, tables, left/right sightlines), and "stateTimeline" showing how each location physically changes over the story. Summarize overall geography in "spatialMap".
 5. MOTIFS & REFERENTS: List recurring physical props in "motifs". For every figurative, hyperbolic, or abstract statement, map it in "referents" to the concrete story-world entity/object it depicts.
 6. WITHHELD & FORBIDDEN: Identify mysteries the narration deliberately conceals in "withheld" (prompts must show only physical effects/reactions, never the hidden cause). List forbidden anachronisms or unstated invented tropes in "forbidden".
 7. LIGHTING ARC: Define 2 to 4 sequential phases in "lightingArc" using strictly natural descriptive lighting words ("cold grey twilight", "flickering tallow candlelight", "soft overhead desk lamp"). ZERO Kelvin numbers (never 3200K/5600K) and ZERO em dashes.
-8. WORLD STYLE & FAMILY: Set "worldStyle" to a single coherent medium matching the requested style, palette, natural light words, and mood (under 40 words), and set "styleFamily" accurately.
+8. WORLD STYLE & FAMILY: Set "worldStyle" to a single coherent medium matching the requested style, palette, rendering texture, and mood (under 40 words), and set "styleFamily" accurately. NEVER embed single-scene room clauses like "throughout the cabin interior" or "inside the bedroom" inside "worldStyle" because worldStyle applies globally to all scenes including exteriors.
 9. ASSUMPTIONS & THUMBNAIL HOOK: Record every gap-filling assumption. Populate "thumbnailHook" with a crisp, story-specific peak heroMoment, intense expression, 2-to-4 word ALL CAPS hookText (never generic like "THE UNTOLD STORY"), and 2 alternateHooks.
 
 Output valid JSON matching the schema.`;

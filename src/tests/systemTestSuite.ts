@@ -137,11 +137,14 @@ import {
 import {
   buildOpeningHookStage2Guidance,
   applyOpeningHookContrast,
+  splitOversizedImageBeats,
 } from '../services/stage2BeatPlan';
 import {
   buildOpeningHookStage3Guidance,
   getOpeningHookBeatIndices,
 } from '../services/stage3PromptWriter';
+import { verifyTextLeaks } from '../services/stage4VerifyRepair';
+import { NumberedWord } from '../services/stage0Prepare';
 import { Scene, Beat, StyleProfile, StoryGenerationResult, GenerateStoryRequest, AssistantImageAttachment, AssistantChatMessage } from '../types';
 
 interface TestResult {
@@ -6112,6 +6115,163 @@ function runTestSuite48() {
   );
 }
 
+// ============================================================================
+// SUITE 49: SUBMARINE AUDIT REGRESSION FIXES (LOW-POLY, GRAMMAR, LOCATION & CTA)
+// ============================================================================
+function runTestSuite49() {
+  console.log('\n--- Running Test Suite 49: Submarine Audit Regression Fixes ---');
+
+  // 49.1 Low-polygon 1990s hardware classifies as stylized_3d, omits photoreal 35mm/85mm lenses, and fixes Beat 13 wide-open mismatch
+  const lowPolyStyle: StyleProfile = {
+    artStyle: 'Low polygon pixelated graphics mimicking original 1990s hardware throughout the cabin interior',
+    colorPalette: 'Rust orange, seafoam blue, deep shadow charcoal',
+    lighting: 'Harsh red alarm strobe against dark steel',
+    eraAndSetting: 'submarine cabin, ocean surface',
+  };
+  const lowPolyFamily = classifyVisualStyleFamily(lowPolyStyle.artStyle);
+
+  const sanitizedLowPolyBeat = formatFinalBeatPrompt(
+    {
+      beatIndex: 13,
+      textSpan: 'They escape onto the',
+      shotType: 'Wide Establishing Shot',
+      cameraAngle: 'low-angle',
+      cameraMovement: 'Static Frame',
+      estimatedSeconds: 1.4,
+      imagePrompt:
+        'Vertical 9:16 portrait composition, Medium Shot, low angle, showing the rusted industrial cabin hatch swung wide open, revealing a calm ocean surface above.',
+    },
+    false,
+    false,
+    { styleProfile: lowPolyStyle }
+  );
+
+  assert(
+    lowPolyFamily === 'stylized_3d' &&
+      !/\bShot\s+on\s+(?:24|50|85)mm\b/i.test(sanitizedLowPolyBeat.imagePrompt) &&
+      sanitizedLowPolyBeat.shotType === 'Medium Shot' &&
+      !sanitizedLowPolyBeat.imagePrompt.includes('throughout the cabin interior'),
+    'Suite 49: Submarine Audit Regression Fixes',
+    '49.1 Classifies Low Polygon Hardware as stylized_3d, Omits 85mm/50mm Lenses, Strips Location Bleed & Syncs Beat 13 Medium Shot',
+    `fam=${lowPolyFamily} | shot=${sanitizedLowPolyBeat.shotType} | prompt=${sanitizedLowPolyBeat.imagePrompt}`
+  );
+
+  // 49.2 Pre-noun flickering/swirling grammar, audio word scrubbing, and closing text-leak bans
+  const fixedFlickerAndSwirl = sanitizeStillImageMotionAndOptics(
+    'Submerged hallway with flickering low-fidelity lighting, flickering red indicator lights, a swirling mass of air particles, metallic groaning aesthetic, fading into white text.',
+    'Wide Establishing Shot',
+    false,
+    lowPolyStyle
+  );
+  const fixedKineticSwirl = sanitizeKineticMotionForImage(
+    'Sunlight pierces a swirling mass of air bubbles alongside flickering overhead illumination.'
+  );
+  const leakCheckWhiteText = verifyTextLeaks({
+    beatIndex: 19,
+    wordRange: [0, 3],
+    textSpan: 'Imaqtpyke built this project.',
+    depicts: 'Credits',
+    kind: 'literal',
+    intensity: 'low',
+    subjectIds: [],
+    shotSize: 'wide',
+    angle: 'eye level',
+    newInfo: 'Closing frame',
+    imagePrompt: 'Wide calm ocean surface fading into white text.',
+    estimatedSeconds: 1.8,
+  });
+
+  assert(
+    !fixedFlickerAndSwirl.includes('frozen in mid-glow low-fidelity') &&
+      fixedFlickerAndSwirl.includes('still-lit low-fidelity lighting') &&
+      fixedFlickerAndSwirl.includes('still-lit red indicator lights') &&
+      !fixedFlickerAndSwirl.includes('frozen in curved spiral patterns mass') &&
+      fixedFlickerAndSwirl.includes('mass of air particles frozen in curved spiral patterns') &&
+      !/\bgroaning\b/i.test(fixedFlickerAndSwirl) &&
+      !/\bwhite\s+text\b/i.test(fixedFlickerAndSwirl) &&
+      fixedKineticSwirl.includes('mass of air bubbles frozen in curved spiral patterns') &&
+      fixedKineticSwirl.includes('still-lit overhead illumination') &&
+      !leakCheckWhiteText.passed,
+    'Suite 49: Submarine Audit Regression Fixes',
+    '49.2 Fixes Pre-Noun Flickering/Swirling Grammar, Scrubs Image Audio Words & Flags White Text Leaks',
+    `optics=${fixedFlickerAndSwirl} | kinetic=${fixedKineticSwirl} | leakIssues=${leakCheckWhiteText.issues.join(',')}`
+  );
+
+  // 49.3 Stage 2 splits oversized 10-word Image beats, cleans thumbnail underscores & routes Underwater Escape CTA
+  const longBeatWordsText = 'causing the character to reach for the glowing escape pod button';
+  const tokens = longBeatWordsText.split(/\s+/);
+  const numberedWords: NumberedWord[] = tokens.map((word, index) => ({
+    index,
+    word,
+    cleanWord: word.toLowerCase().replace(/[^a-z0-9]/g, ''),
+    startSec: Math.round(index * 0.45 * 10) / 10,
+    endSec: Math.round((index + 1) * 0.45 * 10) / 10,
+    isEstimated: true,
+  }));
+  const splitPlanned = splitOversizedImageBeats(
+    [
+      {
+        index: 1,
+        narratorLine: longBeatWordsText,
+        estimatedSeconds: 4.7,
+        averageBeatSeconds: 4.7,
+        fastCutRatio: 0,
+        beats: [
+          {
+            beatIndex: 1,
+            wordRange: [0, tokens.length - 1],
+            textSpan: longBeatWordsText,
+            depicts: 'Character reaching toward red button',
+            kind: 'literal',
+            intensity: 'high',
+            subjectIds: ['Character'],
+            shotSize: 'medium',
+            angle: 'eye level',
+            newInfo: 'Escape attempt',
+            estimatedSeconds: 4.7,
+          },
+        ],
+      },
+    ],
+    numberedWords,
+    'image'
+  );
+
+  const subThumb = compileThumbnailPrompt({
+    storyPremise: 'A diver escapes a flooding submarine onto the sunlit ocean surface.',
+    styleProfile: lowPolyStyle,
+    characterSheet: { Diver: 'Low-poly orange wetsuit diver' },
+    rawThumbnail: {
+      heroMoment: 'Diver reaches for the hatch under icy alarm glow',
+      expression: 'wide-eyed panic',
+      bgDescription: 'submarine_cabin, ocean_surface',
+      accentColor: 'icy cold crimson-and-cyan',
+      hookText: 'HATCH FLOODING',
+    },
+    format: 'short',
+    platform: 'tiktok',
+  });
+
+  const subCta = inferStoryAdaptiveCtaQuestion(
+    'A character is trapped inside a submarine cabin. The pressure gauge drops and water floods into the room, causing the character to reach for the glowing escape pod button before escaping onto the ocean surface.',
+    'The Diver'
+  );
+
+  assert(
+    splitPlanned[0].beats.length >= 2 &&
+      splitPlanned[0].beats[0].wordRange[0] === 0 &&
+      splitPlanned[0].beats[splitPlanned[0].beats.length - 1].wordRange[1] === tokens.length - 1 &&
+      splitPlanned[0].beats.every((b) => b.estimatedSeconds <= 2.6) &&
+      !subThumb.compiledPrompt.includes('ocean_surface') &&
+      subThumb.compiledPrompt.includes('submarine cabin, ocean surface') &&
+      /flooding|hatch|escape pod/i.test(subCta.primaryQuestion) &&
+      !/stayed behind, or fled the moment things went dark/i.test(subCta.primaryQuestion),
+    'Suite 49: Submarine Audit Regression Fixes',
+    '49.3 Splits Oversized Image Beats, Scrubs Thumbnail Underscores & Matches Underwater Survival CTA',
+    `splitLen=${splitPlanned[0].beats.length} | thumb=${subThumb.compiledPrompt} | cta=${subCta.primaryQuestion}`
+  );
+}
+
 runTestSuite21().then(async () => {
   runTestSuite23();
   runTestSuite24();
@@ -6139,6 +6299,7 @@ runTestSuite21().then(async () => {
   runTestSuite46();
   runTestSuite47();
   runTestSuite48();
+  runTestSuite49();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

@@ -198,7 +198,7 @@ export async function stage3WriteScenePrompts(
     : `
 7. FROZEN STILL-FRAME DISCIPLINE:
    - Use crisp frozen peak-action moments (never video tracking/panning prose).
-   - Strictly FORBID audio, foley, sound, or music words.`;
+   - Strictly FORBID audio, foley, sound, groaning, blaring, or music words (depict purely silent visual states like strained warped metal or flashing warning beacons).`;
 
   const openingHookDirective =
     openingHookPriority && sceneIndex === 1
@@ -248,9 +248,10 @@ CRITICAL RULES FOR WRITING EACH PROMPT (35 to 60 crisp words per beat prompt - n
       ${format === 'short' ? 'PORTRAIT SAFE ZONES: Keep the bottom fifth and lateral sides clear of key subjects/heads. Position key heads and action in the upper-middle vertical third.' : 'LANDSCAPE FRAMING: Place primary subjects on a third with visible environmental negative space.'}
    e. Active natural lighting in descriptive words ("cold grey twilight", "warm amber desk lamp").
    f. Style-native craft + worldStyle summary once at the end (honor ${ctx.styleFamily} textures; NEVER force 35mm film grain or bokeh onto clay/3D/2D/minimalist art).
-2. ABSOLUTE TEXT BAN & CLEAN ICON PROPS:
+2. ABSOLUTE TEXT BAN & CLEAN CLOSING/ICON PROPS:
    - NEVER quote or paraphrase spoken narration. ZERO quotation marks (""), dialogue, or voiceover lines.
-   - NEVER mention text, words, letters, captions, subtitles, titles, signage, typography, lettering, numbers, years, digits, or "on-screen".
+   - NEVER mention text, white text, black text, credits, words, letters, captions, subtitles, titles, signage, typography, lettering, numbers, years, digits, or "on-screen".
+   - If a beat responds to "screen cuts to black" or "fades to black", depict an empty pure shadow void or silent receding story silhouette (NEVER invent a monitor/CRT screen or write "white text"). If a beat responds to a creator credit line ("built this project", "subscribe"), depict a silent wordless atmospheric closing view of the story world with ZERO text or lettering.
    - If a beat depicts an abstract UI/explainer prop (speech bubble, card, document, plaque), describe ONLY blank surfaces or simple icon shapes ("blank grey speech bubble bearing one bold question-mark icon", "blank ivory card stamped with a crimson X mark").
 3. NO STYLE BLEED:
    - Threat features must appear ONLY in beats where the threat is an explicit subject.

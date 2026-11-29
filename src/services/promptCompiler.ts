@@ -16,6 +16,7 @@ import {
   buildCompactCharacterAnchor,
   buildSharedContextIgnoreTokens,
   CHARACTER_ANCHOR_MAX_WORDS,
+  classifyVisualStyleFamily,
   computeVisualPromptSimilarity,
   expandEntityKeysInPrompt,
   hasDistinctMontageFocalSubject,
@@ -28,6 +29,8 @@ import {
   stripLeadingOrientationPrefixes,
   stripTransientExpressionsAndPoses,
 } from './beatProgressionEngine';
+
+export { classifyVisualStyleFamily };
 
 export type TargetModel = 'universal' | 'midjourney' | 'kling' | 'runway' | 'luma';
 
@@ -49,49 +52,7 @@ export interface LintIssue {
   beatIndex?: number;
 }
 
-/**
- * Classifies any requested visual artStyle into its native rendering family
- * so stylized 3D, claymation, 2D illustration, and minimalist art never inherit
- * mismatched live-action 35mm film grain or bokeh boilerplate.
- */
-export function classifyVisualStyleFamily(artStyle?: string): VisualStyleFamily {
-  const lower = (artStyle || '').toLowerCase();
-  if (!lower) return 'photoreal';
-
-  if (
-    /\b(?:clay|claymation|stop[- ]?motion|polymer\s+clay|plasticine|diorama|miniature|felt|papercraft|paper[- ]cut|cutout|puppet|handmade\s+miniature)\b/i.test(
-      lower
-    )
-  ) {
-    return 'stop_motion';
-  }
-
-  if (
-    /\b(?:stick\s*man|stick\s*figure|minimalist|flat\s+vector|flat\s+2d|simple\s+2d|infographic|whiteboard|motion\s+graphic)\b/i.test(
-      lower
-    )
-  ) {
-    return 'minimalist_flat';
-  }
-
-  if (
-    /\b(?:3d|blender|unreal|low[- ]poly|lowpoly|pixar|cgi|stylized\s+3d|3d\s+render|3d\s+animation|voxel|machinima)\b/i.test(
-      lower
-    )
-  ) {
-    return 'stylized_3d';
-  }
-
-  if (
-    /\b(?:anime|manga|cartoon|comic|rubber[- ]hose|watercolor|gouache|storybook|ink|charcoal|etching|woodcut|cel[- ]shaded|2d|illustrated|illustration|oil\s+painting|painterly|noir\s+ink)\b/i.test(
-      lower
-    )
-  ) {
-    return 'illustration_2d';
-  }
-
-  return 'photoreal';
-}
+// classifyVisualStyleFamily is canonically defined in beatProgressionEngine.ts and re-exported above.
 
 /**
  * Returns style-native rendering cues tailored to the medium and modality.
@@ -177,16 +138,21 @@ export function sanitizeKineticMotionForImage(prompt: string): string {
   cleaned = cleaned.replace(/\bswirling\s+vortex\s+of\b/gi, 'radiant spiral pattern of');
   cleaned = cleaned.replace(/\b(?:clouds?\s+)?swirls?\s+above\b/gi, 'dense curved storm-cloud formations hang frozen above');
   cleaned = cleaned.replace(
-    /\b(the\s+|a\s+|an\s+)?swirling\s+((?:storm\s+)?(?:rain|snow|mist|fog|smoke|dust|ash|clouds?|leaves|water|petals|sparks|embers|wind|spray))\b/gi,
+    /\b(the\s+|a\s+|an\s+)?swirling\s+((?:storm\s+)?(?:rain|snow|mist|fog|smoke|dust|ash|clouds?|leaves|water|petals|sparks|embers|wind|spray|foam|bubbles?|particles?|sediment|silt|debris|currents?|air\s+particles?|mass(?:\s+of\s+(?:[a-z0-9-]+\s+){0,2}?(?:bubbles?|particles?|water|foam|debris|dust|smoke))?))\b/gi,
     '$1$2 frozen in curved spiral patterns'
   );
+  cleaned = cleaned.replace(/\bswirling(?=\s+[a-z0-9-]{2,})/gi, 'spiraling');
   cleaned = cleaned.replace(/\bswirling\b/gi, 'frozen in curved spiral patterns');
   cleaned = cleaned.replace(/\blashing\s+violently\s+against\b/gi, 'frozen mid-lash against');
   cleaned = cleaned.replace(/\blashing\s+against\b/gi, 'pressed mid-splash against');
   cleaned = cleaned.replace(/\bsweeping\s+out\s+over\b/gi, 'stretching across');
   cleaned = cleaned.replace(/\bslicing\s+through\b/gi, 'cutting sharply through');
   cleaned = cleaned.replace(/\bflickers?\b/gi, 'captured in a single frozen lightning strike');
-  cleaned = cleaned.replace(/\bflickering\s+((?:[a-z]+\s+){0,2}?(?:bulb|lamp|light|candle|lantern|flame|sign|screen|monitor|neon|tube))\b/gi, 'still-lit $1');
+  cleaned = cleaned.replace(
+    /\bflickering\s+((?:[a-z0-9-]+\s+){0,3}?(?:bulbs?|lamps?|lights?|lighting|illumination|glows?|candles?|lanterns?|flames?|signs?|screens?|monitors?|neons?|tubes?|indicators?|gauges?|displays?|panels?|beams?|textures?|radiance))\b/gi,
+    'still-lit $1'
+  );
+  cleaned = cleaned.replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, 'uneven still-lit');
   cleaned = cleaned.replace(/\bflickering\b/gi, 'frozen in mid-glow');
   cleaned = cleaned.replace(/\bchurns?\b/gi, 'has crisp frozen ripples');
   cleaned = cleaned.replace(/\bchurning\b/gi, 'crisp frozen ripples');
@@ -867,7 +833,7 @@ export function compileThumbnailPrompt(params: {
 
   const cleanExpression = expression.replace(/[.!?]+$/, '').trim();
   let cleanHeroMoment = heroMoment.replace(/[.!?]+$/, '').trim();
-  const cleanBgDescription = bgDescription.replace(/[.!?]+$/, '').trim();
+  const cleanBgDescription = bgDescription.replace(/_/g, ' ').replace(/[.!?]+$/, '').trim();
 
   // Expand secondary character mentions in Visual Conflict (e.g. "faces Rowan" -> "faces Adult Rowan (locked visual identity: ...)")
   if (characters.length > 1) {
@@ -967,6 +933,26 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
   const text = (storyPremise || '').toLowerCase();
   const rawChar = characterName ? characterName.trim() : 'the protagonist';
   const char = rawChar.toLowerCase() === 'protagonist' ? 'the protagonist' : rawChar;
+
+  // Underwater / Submarine Flooding Survival (evaluated BEFORE generic dark-room Horror escape branch, distinct from Deep-Sea Sonar Discovery)
+  if (
+    !/\b(?:library|journal|books?|lighthouse|keeper|bioluminescent|sonar\s+city|ancient\s+city|giant\s+structure|coral\s+citadel)\b/i.test(
+      text
+    ) &&
+    /\b(?:pressure\s+gauge|escape\s+pod|cabin\s+hatch|hull\s+breach|water\s+(?:floods?|rises?)|floods?\s+into|sinking|drown(?:ing)?)\b/i.test(
+      text
+    )
+  ) {
+    return {
+      primaryQuestion: 'Would you risk opening the hatch while water is still flooding the cabin, or hold your breath for the escape pod?',
+      alternateQuestions: [
+        'How many seconds do you think you could keep your cool inside that flooding cabin before panicking?',
+        'What was the tensest moment: the dropping pressure gauge, the rising water, or swimming for the surface?',
+        `Would you have reached the ocean surface in time in ${char}'s shoes if the hatch jammed?`,
+        'What do you think ruptured the submarine hull in the first place?',
+      ],
+    };
+  }
 
   // Horror / Supernatural / Mirror / Psychological Suspense (evaluated BEFORE incidental moral words like "lie")
   const hasStorybookFableCue =

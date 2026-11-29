@@ -437,3 +437,16 @@
 - **Date:** 2026-11-28
 - **Status:** Active
 
+## Low-Polygon Submarine Audit Quality Fixes (Suite 49)
+- **Fact/Decision:** Fixed 6 quality regressions surfaced in the Gemini 3.1 Flash Text-to-Image export:
+  1. Unified `classifyVisualStyleFamily` in `beatProgressionEngine.ts` (re-exported via `promptCompiler.ts`) matching `low polygon`, `pixelated`, `1990s hardware`, `ps1`, and `retro 3d` as `'stylized_3d'`, omitting fallback live-action `24mm`/`50mm`/`85mm` camera lens boilerplate across non-photoreal styles while preserving explicit user/caller optics, and fixed `detectShotFromWindow` so `"swung wide open"` never triggers `Wide Establishing Shot` over `Medium Shot`.
+  2. Fixed pre-noun `flickering` (including hyphenated modifiers like `low-fidelity lighting`, `red indicator lights`, `overhead illumination`) and `swirling` (`mass of air particles/bubbles`) grammar in `sanitizeStillImageMotionAndOptics` and `sanitizeKineticMotionForImage`, and scrubbed Image Mode audio leaks (`metallic groaning`) and fade-to-text strings (`white text`).
+  3. Stripped single-room location tails (`throughout the cabin interior`) from global `worldStyle` / `sanitizeSharedVisualStyle` and `stage1StoryBible.ts`.
+  4. Formatted `location.id` underscores out of `eraAndSetting` (`ocean_surface` -> `ocean surface`) and thumbnail backgrounds, ran `formatFinalBeatPrompt` cleanly on finalized Stage 4 beats in `groundedPipeline.ts`, and added closing fade/credit visual guidance + `white text`/`black text` leak detection (`stage2BeatPlan.ts`, `stage3PromptWriter.ts`, `stage4VerifyRepair.ts`).
+  5. Added Image Mode multi-scene splitting guidance + deterministic `splitOversizedImageBeats` (`>= 8` word beats split into 2-6 word phrase cuts with contiguous word indices before Stage 3).
+  6. Added an Underwater / Submarine Flooding Survival CTA branch (`inferStoryAdaptiveCtaQuestion` in `promptCompiler.ts`, isolated from Deep-Sea Sonar Discovery) and icy crimson-and-cyan rim light selection in `groundedPipeline.ts` for cold maritime/flooding escapes.
+- **Context:** Eliminates lens bleed, broken pre-noun grammar, room bleed onto outdoor ocean beats, single-scene collapse, raw underscore tokens, invented CRT monitors / `"white text"`, and generic Horror CTA fallbacks (`275 / 275` tests passing).
+- **Date:** 2026-11-28
+- **Status:** Active
+
+
