@@ -529,6 +529,28 @@ export default function GeneratorForm({
     }
   };
 
+  const handleAutoInsertBeatMarkers = () => {
+    const clean = story.replace(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi, '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const rawClauses = clean
+      .split(/(?<=[.!?;,])\s+/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const clauses: string[] = [];
+    for (const part of rawClauses) {
+      const words = part.split(/\s+/).filter(Boolean);
+      if (words.length <= 10) {
+        clauses.push(part);
+      } else {
+        for (let i = 0; i < words.length; i += 6) {
+          clauses.push(words.slice(i, i + 6).join(' '));
+        }
+      }
+    }
+    const marked = clauses.map((c, idx) => `${c} (beat ${idx + 1})`).join(' ');
+    setStory(marked);
+  };
+
   const isManuscriptFormat =
     /(?:###\s*Clip\s*\d+|Clip\s*\d+:)/i.test(story) &&
     /(?:\*\*Voice-over:\*\*|\*\*Visual:\*\*|Voice-over:|Visual:)/i.test(story);
@@ -645,7 +667,7 @@ export default function GeneratorForm({
       }
     }
 
-    const effectiveBeatMode = parsedCustomScenes ? 'custom' : beatMode;
+    const effectiveBeatMode = parsedCustomScenes ? 'custom' : 'automatic';
 
     onSubmit({
       story: story.trim(),
@@ -832,9 +854,20 @@ export default function GeneratorForm({
                 <span>
                   Manual Beats: place <strong>(beat 1)</strong>, <strong>(beat 2)</strong>, <strong>(beat 3)</strong> after each phrase.
                 </span>
-                <span className="font-mono tabular-nums text-amber-400 font-semibold">
-                  {(story.match(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi) || []).length} beats detected
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    id="auto-insert-beat-markers-btn"
+                    disabled={isLoading || !story.trim()}
+                    onClick={handleAutoInsertBeatMarkers}
+                    className="px-2 py-1 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 border border-amber-400/40 rounded-[2px] text-[11px] font-display transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    Auto-Insert Markers
+                  </button>
+                  <span className="font-mono tabular-nums text-amber-400 font-semibold">
+                    {(story.match(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi) || []).length} beats detected
+                  </span>
+                </div>
               </div>
             )}
           </div>

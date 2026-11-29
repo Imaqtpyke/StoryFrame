@@ -400,13 +400,55 @@ export default function ResultsView({
   const [ctaPlatform, setCtaPlatform] = useState<CtaPlatform>(() => {
     if (platform.toLowerCase().includes('youtube')) return 'youtube_shorts';
     if (platform.toLowerCase().includes('tiktok')) return 'tiktok';
-    return 'tiktok';
+    return 'general';
   });
   const [ctaModality, setCtaModality] = useState<CtaModality>(result.generationMode === 'video' ? 'video' : 'image');
   const [ctaEngagementType, setCtaEngagementType] = useState<CtaEngagementType>('question');
   const [ctaPromptMode, setCtaPromptMode] = useState<'full' | 'clean'>('full');
   const [customCtaQuestion, setCustomCtaQuestion] = useState<string>('');
   const [isEditingQuestion, setIsEditingQuestion] = useState<boolean>(false);
+  const [useAssistantCtaOverride, setUseAssistantCtaOverride] = useState<boolean>(
+    Boolean(result.ctaPrompt?.isAssistantRevised && result.ctaPrompt?.compiledPrompt)
+  );
+
+  // Sync CTA and expanded scenes whenever a different story is loaded (e.g. from History)
+  const loadedStoryKeyRef = useRef<string>('');
+  useEffect(() => {
+    const firstNarration = result.scenes?.[0]?.narratorLine || '';
+    const nextKey = `${result.title || ''}::${firstNarration.slice(0, 60)}::${result.scenes?.length || 0}::${result.generationMode || 'image'}::${platform}`;
+    if (loadedStoryKeyRef.current !== nextKey) {
+      loadedStoryKeyRef.current = nextKey;
+      const expanded: Record<number, boolean> = {};
+      (result.scenes || []).forEach((s) => {
+        expanded[s.index] = true;
+      });
+      setExpandedScenes(expanded);
+      setCtaPlatform(
+        platform.toLowerCase().includes('youtube')
+          ? 'youtube_shorts'
+          : platform.toLowerCase().includes('tiktok')
+            ? 'tiktok'
+            : 'general'
+      );
+      setCtaModality(result.generationMode === 'video' ? 'video' : 'image');
+      setCtaEngagementType('question');
+      setCustomCtaQuestion('');
+      setIsEditingQuestion(false);
+      setUseAssistantCtaOverride(
+        Boolean(result.ctaPrompt?.isAssistantRevised && result.ctaPrompt?.compiledPrompt)
+      );
+    }
+  }, [result.title, result.scenes, result.generationMode, platform, result.ctaPrompt?.isAssistantRevised, result.ctaPrompt?.compiledPrompt]);
+
+  // Re-activate Assistant CTA override whenever Assistant writes or undoes a CTA revision
+  const prevAssistantCtaRef = useRef<string | undefined>(result.ctaPrompt?.compiledPrompt);
+  useEffect(() => {
+    const nextPrompt = result.ctaPrompt?.compiledPrompt;
+    if (nextPrompt !== prevAssistantCtaRef.current) {
+      prevAssistantCtaRef.current = nextPrompt;
+      setUseAssistantCtaOverride(Boolean(result.ctaPrompt?.isAssistantRevised && nextPrompt));
+    }
+  }, [result.ctaPrompt?.compiledPrompt, result.ctaPrompt?.isAssistantRevised]);
 
   const isStoryboardReadyForOutro = !isGeneratingMore && normalizedScenes.length > 0;
 
@@ -425,7 +467,7 @@ export default function ResultsView({
 
   const activeCta = useMemo(() => {
     if (!isStoryboardReadyForOutro) return null;
-    return compileCtaPrompt({
+    const base = compileCtaPrompt({
       storyPremise: fullScript || '',
       styleProfile: result.styleProfile,
       characterSheet: cleanedCharacterSheet,
@@ -435,7 +477,32 @@ export default function ResultsView({
       questionText: customCtaQuestion,
       engagementType: ctaEngagementType,
     });
-  }, [isStoryboardReadyForOutro, fullScript, result.styleProfile, cleanedCharacterSheet, format, ctaPlatform, ctaModality, customCtaQuestion, ctaEngagementType]);
+    if (
+      useAssistantCtaOverride &&
+      result.ctaPrompt?.isAssistantRevised &&
+      result.ctaPrompt?.compiledPrompt
+    ) {
+      return {
+        ...base,
+        compiledPrompt: result.ctaPrompt.compiledPrompt,
+        isAssistantRevised: true,
+      };
+    }
+    return base;
+  }, [
+    isStoryboardReadyForOutro,
+    fullScript,
+    result.styleProfile,
+    cleanedCharacterSheet,
+    format,
+    ctaPlatform,
+    ctaModality,
+    customCtaQuestion,
+    ctaEngagementType,
+    useAssistantCtaOverride,
+    result.ctaPrompt?.isAssistantRevised,
+    result.ctaPrompt?.compiledPrompt,
+  ]);
 
   const effectiveTotalDuration = useMemo(() => {
     const sum = Math.round(normalizedScenes.reduce((acc, s) => acc + (s.estimatedSeconds || 0), 0) * 10) / 10;
@@ -765,6 +832,8 @@ export default function ResultsView({
 
     normalizedScenes.forEach((scene) => {
       (scene.beats || []).forEach((beat) => {
+        const compiledPrompt =
+          compiledPromptByKey.get(buildBeatCopyKey(scene.index, beat.beatIndex)) || beat.imagePrompt;
         const row = [
           `Scene ${scene.index}`,
           `SCENE ${toRomanNumeral(scene.index)}`,
@@ -774,7 +843,7 @@ export default function ResultsView({
           beat.cameraAngle || 'Eye-level',
           beat.cameraMovement || 'Static',
           `"${beat.textSpan.replace(/"/g, '""')}"`,
-          `"${beat.imagePrompt.replace(/"/g, '""')}"`,
+          `"${compiledPrompt.replace(/"/g, '""')}"`,
         ];
         rows.push(row);
       });
@@ -848,16 +917,10 @@ export default function ResultsView({
       md += `| Beat | Duration | Shot Size | Angle | Movement | Spoken Words | ${isVideoExport ? 'Visual Video Prompt' : 'Visual Image Prompt'} |\n`;
       md += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
       (scene.beats || []).forEach((b) => {
-        let cleanPrompt = (b.imagePrompt || '').replace(/\|/g, '-');
-        cleanPrompt = cleanPrompt.replace(/\s*--ar\s+[0-9:]+/gi, '').replace(/,\s*ar\s+[0-9:]+[.,]?/gi, '').replace(/\bar\s+[0-9:]+[.,]?/gi, '').trim();
-        cleanPrompt = cleanPrompt.replace(/\s+([,.;!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
-        if (cleanPrompt && !/[.!?]$/.test(cleanPrompt)) cleanPrompt += '.';
-        const formattedPrompt = isVideoExport
-          ? cleanPrompt
-          : cleanPrompt
-          ? `${cleanPrompt} --ar ${format === 'long' ? '16:9' : '9:16'}`
-          : '';
-        md += `| Beat ${b.beatIndex} | ~${b.estimatedSeconds}s | ${b.shotType || 'Medium Shot'} | ${b.cameraAngle || 'Eye-level'} | ${b.cameraMovement || 'Static'} | "${b.textSpan.replace(/\|/g, '-')}" | ${formattedPrompt} |\n`;
+        const rawCompiled =
+          compiledPromptByKey.get(buildBeatCopyKey(scene.index, b.beatIndex)) || b.imagePrompt || '';
+        const cleanPrompt = rawCompiled.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
+        md += `| Beat ${b.beatIndex} | ~${b.estimatedSeconds}s | ${b.shotType || 'Medium Shot'} | ${b.cameraAngle || 'Eye-level'} | ${b.cameraMovement || 'Static'} | "${b.textSpan.replace(/\|/g, '-')}" | ${cleanPrompt} |\n`;
       });
       md += `\n`;
     });
@@ -1636,7 +1699,10 @@ export default function ResultsView({
                     <div className="inline-flex w-full p-0.5 bg-[#161614] border border-white/10 rounded-[3px]">
                       <button
                         type="button"
-                        onClick={() => setCtaPlatform('tiktok')}
+                        onClick={() => {
+                          setUseAssistantCtaOverride(false);
+                          setCtaPlatform('tiktok');
+                        }}
                         className={`flex-1 py-1.5 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
                           ctaPlatform === 'tiktok' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
@@ -1645,7 +1711,10 @@ export default function ResultsView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCtaPlatform('youtube_shorts')}
+                        onClick={() => {
+                          setUseAssistantCtaOverride(false);
+                          setCtaPlatform('youtube_shorts');
+                        }}
                         className={`flex-1 py-1.5 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
                           ctaPlatform === 'youtube_shorts' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
@@ -1654,7 +1723,10 @@ export default function ResultsView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCtaPlatform('general')}
+                        onClick={() => {
+                          setUseAssistantCtaOverride(false);
+                          setCtaPlatform('general');
+                        }}
                         className={`flex-1 py-1.5 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
                           ctaPlatform === 'general' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
@@ -1671,7 +1743,10 @@ export default function ResultsView({
                     <div className="inline-flex w-full p-0.5 bg-[#161614] border border-white/10 rounded-[3px]">
                       <button
                         type="button"
-                        onClick={() => setCtaModality('video')}
+                        onClick={() => {
+                          setUseAssistantCtaOverride(false);
+                          setCtaModality('video');
+                        }}
                         className={`flex-1 py-1.5 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
                           ctaModality === 'video' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
@@ -1680,7 +1755,10 @@ export default function ResultsView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCtaModality('image')}
+                        onClick={() => {
+                          setUseAssistantCtaOverride(false);
+                          setCtaModality('image');
+                        }}
                         className={`flex-1 py-1.5 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
                           ctaModality === 'image' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
@@ -1697,7 +1775,10 @@ export default function ResultsView({
                     <div className="inline-flex w-full p-0.5 bg-[#161614] border border-white/10 rounded-[3px]">
                       <button
                         type="button"
-                        onClick={() => setCtaEngagementType('question')}
+                        onClick={() => {
+                          setUseAssistantCtaOverride(false);
+                          setCtaEngagementType('question');
+                        }}
                         className={`flex-1 py-1.5 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
                           ctaEngagementType === 'question' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
@@ -1706,7 +1787,10 @@ export default function ResultsView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCtaEngagementType('follow_subscribe')}
+                        onClick={() => {
+                          setUseAssistantCtaOverride(false);
+                          setCtaEngagementType('follow_subscribe');
+                        }}
                         className={`flex-1 py-1.5 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
                           ctaEngagementType === 'follow_subscribe' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
@@ -1715,7 +1799,10 @@ export default function ResultsView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCtaEngagementType('dilemma')}
+                        onClick={() => {
+                          setUseAssistantCtaOverride(false);
+                          setCtaEngagementType('dilemma');
+                        }}
                         className={`flex-1 py-1.5 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
                           ctaEngagementType === 'dilemma' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
@@ -1769,49 +1856,54 @@ export default function ResultsView({
 
                     {isEditingQuestion ? (
                       <div className="space-y-2">
-                        <input
-                          type="text"
-                          value={customCtaQuestion || activeCta.questionText}
-                          onChange={(e) => setCustomCtaQuestion(e.target.value)}
-                          placeholder="Type custom closing question..."
-                          className="w-full px-3 py-2 bg-[#161614] border border-white/20 rounded-[3px] text-xs text-white focus:outline-none focus:border-white/50"
-                        />
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setIsEditingQuestion(false)}
-                            className="px-3 py-1 bg-white text-black text-xs font-display font-medium rounded-[3px] cursor-pointer"
-                          >
-                            Apply
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCustomCtaQuestion('');
-                              setIsEditingQuestion(false);
+                          <input
+                            type="text"
+                            value={customCtaQuestion || activeCta.questionText}
+                            onChange={(e) => {
+                              setUseAssistantCtaOverride(false);
+                              setCustomCtaQuestion(e.target.value);
                             }}
-                            className="px-3 py-1 bg-[#181816] text-[#A0A09A] hover:text-white text-xs font-display rounded-[3px] border border-white/10 cursor-pointer"
-                          >
-                            Reset
-                          </button>
+                            placeholder="Type custom closing question..."
+                            className="w-full px-3 py-2 bg-[#161614] border border-white/20 rounded-[3px] text-xs text-white focus:outline-none focus:border-white/50"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setIsEditingQuestion(false)}
+                              className="px-3 py-1 bg-white text-black text-xs font-display font-medium rounded-[3px] cursor-pointer"
+                            >
+                              Apply
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUseAssistantCtaOverride(false);
+                                setCustomCtaQuestion('');
+                                setIsEditingQuestion(false);
+                              }}
+                              className="px-3 py-1 bg-[#181816] text-[#A0A09A] hover:text-white text-xs font-display rounded-[3px] border border-white/10 cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ) : (
-                      <div className="text-sm font-display font-bold text-white">
-                        &ldquo;{activeCta.questionText}&rdquo;
-                      </div>
-                    )}
+                      ) : (
+                        <div className="text-sm font-display font-bold text-white">
+                          &ldquo;{activeCta.questionText}&rdquo;
+                        </div>
+                      )}
 
-                    {activeCta.alternateQuestions && activeCta.alternateQuestions.length > 0 && (
-                      <div className="pt-1 flex flex-wrap gap-1.5">
-                        {activeCta.alternateQuestions.map((alt, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => {
-                              setCustomCtaQuestion(alt);
-                              setIsEditingQuestion(false);
-                            }}
+                      {activeCta.alternateQuestions && activeCta.alternateQuestions.length > 0 && (
+                        <div className="pt-1 flex flex-wrap gap-1.5">
+                          {activeCta.alternateQuestions.map((alt, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => {
+                                setUseAssistantCtaOverride(false);
+                                setCustomCtaQuestion(alt);
+                                setIsEditingQuestion(false);
+                              }}
                             className={`text-xs font-narrative px-2.5 py-1 border rounded-[3px] transition-colors text-left cursor-pointer ${
                               customCtaQuestion === alt
                                 ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'

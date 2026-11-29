@@ -16,7 +16,9 @@ import { ApiKeyProvider, useApiKey } from './context/ApiKeyContext';
 import { generateStoryDirectly } from './services/geminiClient';
 import { getGroundedProgressForRequest, clearGroundedProgressForRequest } from './services/groundedPipeline';
 import { getHistoryItems, addHistoryItem, deleteHistoryItem, clearAllHistory, updateHistoryResult } from './services/historyStorage';
-import { ActivePage, Beat, GenerateStoryRequest, HistoryItem, StoryGenerationResult } from './types';
+import { normalizeUnicodeAndDashes, synchronizeBeatMetadataWithPrompt } from './services/beatProgressionEngine';
+import { compileCtaPrompt, compileThumbnailPrompt } from './services/promptCompiler';
+import { ActivePage, Beat, CtaPlatform, GenerateStoryRequest, HistoryItem, StoryGenerationResult } from './types';
 
 function isForbiddenError(msg: string | null): boolean {
   if (!msg) return false;
@@ -217,11 +219,24 @@ function StoryFrameMain() {
   // Live prompt revision handlers for assistant and storyboard
   const handleUpdateBeatPrompt = (sceneIndex: number, beatIndex: number, newPrompt: string) => {
     if (!result) return;
+    let cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
+    if (result.generationMode === 'video') {
+      cleanPrompt = cleanPrompt
+        .replace(/\s*--ar\s+[0-9:]+/gi, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    }
     const updatedScenes = result.scenes.map((scene) => {
       if (scene.index === sceneIndex) {
         const updatedBeats = scene.beats.map((beat) => {
           if (beat.beatIndex === beatIndex) {
-            return { ...beat, imagePrompt: newPrompt };
+            const synced = synchronizeBeatMetadataWithPrompt({
+              ...beat,
+              imagePrompt: cleanPrompt,
+              userRewritten: true,
+              flaggedIssue: undefined,
+            });
+            return synced;
           }
           return beat;
         });
@@ -261,12 +276,22 @@ function StoryFrameMain() {
   };
 
   const handleUpdateThumbnailPrompt = (newPrompt: string) => {
-    if (!result || !result.thumbnail) return;
+    if (!result) return;
+    const cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
+    const baseThumbnail =
+      result.thumbnail ||
+      compileThumbnailPrompt({
+        styleProfile: result.styleProfile,
+        characterSheet: result.characterSheet,
+        storyPremise: result.scenes.map((s) => s.narratorLine).join(' '),
+        format: lastRequest?.format || 'short',
+        platform: lastRequest?.platform || 'TikTok',
+      });
     const updatedResult: StoryGenerationResult = {
       ...result,
       thumbnail: {
-        ...result.thumbnail,
-        compiledPrompt: newPrompt,
+        ...baseThumbnail,
+        compiledPrompt: cleanPrompt,
       },
     };
     setResult(updatedResult);
@@ -275,12 +300,30 @@ function StoryFrameMain() {
   };
 
   const handleUpdateCtaPrompt = (newPrompt: string) => {
-    if (!result || !result.ctaPrompt) return;
+    if (!result) return;
+    const cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
+    const rawPlatformLower = (lastRequest?.platform || '').toLowerCase();
+    const ctaPlatform: CtaPlatform = rawPlatformLower.includes('youtube')
+      ? 'youtube_shorts'
+      : rawPlatformLower.includes('tiktok')
+        ? 'tiktok'
+        : 'general';
+    const baseCta =
+      result.ctaPrompt ||
+      compileCtaPrompt({
+        storyPremise: result.scenes.map((s) => s.narratorLine).join(' '),
+        styleProfile: result.styleProfile,
+        characterSheet: result.characterSheet,
+        format: lastRequest?.format || 'short',
+        platform: ctaPlatform,
+        modality: result.generationMode === 'video' ? 'video' : 'image',
+      });
     const updatedResult: StoryGenerationResult = {
       ...result,
       ctaPrompt: {
-        ...result.ctaPrompt,
-        compiledPrompt: newPrompt,
+        ...baseCta,
+        compiledPrompt: cleanPrompt,
+        isAssistantRevised: Boolean(cleanPrompt),
       },
     };
     setResult(updatedResult);

@@ -580,8 +580,8 @@ export function inferStoryAdaptiveFont(styleText = '', narrativeText = ''): stri
     combined.includes('survival') ||
     combined.includes('decay') ||
     combined.includes('infection') ||
-    /\b(?:terror|whisper|nightmare|haunt(?:ed|ing)?|dread|ghost|shadows?|flicker|pitch\s+black)\b/i.test(combined) ||
-    /\bdark\b[^.]*\bmidnight\b|\bmidnight\b[^.]*\bdark\b/i.test(combined);
+    /\b(?:terror|whisper|nightmare|haunt(?:ed|ing)?|dread|ghost|flicker|pitch\s+black)\b/i.test(combined) ||
+    /\b(?:dark|creeping)\b[^.]*\b(?:midnight|shadows?)\b|\bmidnight\b[^.]*\bdark\b/i.test(combined);
 
   if (isRetroPixelOrLowPoly && hasHorrorTone) {
     return 'distressed jagged retro-pixel horror display typography with sharp stepped edges';
@@ -595,6 +595,12 @@ export function inferStoryAdaptiveFont(styleText = '', narrativeText = ''): stri
     );
   if (hasExplicitSciFi) {
     return 'sleek futuristic geometric sans-serif with subtle luminous neon edging';
+  }
+  if (isRetroPixelOrLowPoly) {
+    return 'crisp geometric beveled display sans-serif with sharp polygonal edges';
+  }
+  if (/\b(?:watercolor|storybook|pastel|cozy|gouache|paper[-\s]?cut|whimsical)\b/i.test(combined)) {
+    return 'warm hand-lettered storybook serif with soft organic letterforms';
   }
   if (
     combined.includes('medieval') ||
@@ -630,6 +636,9 @@ export function inferStoryAdaptiveFont(styleText = '', narrativeText = ''): stri
   ) {
     return 'bold hand-crafted chunky display serif with clean tactile edges';
   }
+  if (/\b(?:anime|manga|sumi[-\s]?e|ink\s+wash|comic\s+ink)\b/i.test(combined)) {
+    return 'ultra-heavy condensed industrial grotesque with high-impact angular cuts';
+  }
   if (
     combined.includes('documentary') ||
     combined.includes('historical') ||
@@ -641,9 +650,6 @@ export function inferStoryAdaptiveFont(styleText = '', narrativeText = ''): stri
     /\b1[89]\d\d\b/.test(combined)
   ) {
     return 'bold editorial headline serif with classic broadsheet typography';
-  }
-  if (/\b(?:anime|manga|sumi[-\s]?e|ink\s+wash|comic\s+ink)\b/i.test(combined)) {
-    return 'ultra-heavy condensed industrial grotesque with high-impact angular cuts';
   }
   if (
     combined.includes('noir') ||
@@ -786,9 +792,10 @@ export function compileThumbnailPrompt(params: {
   };
 
   const characters = Object.entries(params.characterSheet || {});
-  let primaryCharClause = 'The protagonist';
+  const hasCharacters = characters.length > 0;
+  let primaryCharClause = '';
   let primaryName = '';
-  if (characters.length > 0) {
+  if (hasCharacters) {
     const [name, desc] = characters[0];
     primaryName = name;
     const rawIdentityDesc = (stripTransientExpressionsAndPoses(desc) || desc).replace(/[.!?]+$/, '').trim();
@@ -902,12 +909,16 @@ export function compileThumbnailPrompt(params: {
     ? `Background setting: ${cleanBgDescription}, accented with deep shadows and ${cleanAccentColor} highlights.`
     : `Deep shadows, ${rimLightPhrase}: ${inlineBgDescription}.`;
 
+  const thumbHeroLine = hasCharacters
+    ? `Hero Subject: ${primaryCharClause}, expression: ${cleanExpression}. ${subjectPlacement}.`
+    : `Focal Centerpiece: ${cleanHeroMoment}. ${subjectPlacement}.`;
+
   // Full compiled prompt with typography
   const compiledPrompt = normalizeUnicodeAndDashes([
     `STATIC THUMBNAIL IMAGE ONLY. Single high-impact cover frame. No animation, video, camera movement, or motion blur.`,
     `Framed in ${aspectRatio} aspect ratio for a high-CTR ${targetPlatform} cover.`,
     `Style continuity: ${cleanThumbArtStyle}, ${cleanPalette}.`,
-    `Hero Subject: ${primaryCharClause}, expression: ${cleanExpression}. ${subjectPlacement}.`,
+    thumbHeroLine,
     `Visual Conflict: Climactic turning point: ${cleanHeroMoment}. ${bgLightingSentence}`,
     `${safeZoneGuidance}`,
     `Typography & Text Overlay: Graphic headline text "${cleanHook}" rendered in ${storyAdaptiveFont}, in bold uppercase with a thick dark outline and high-contrast fill, positioned ${textPlacement}. Text appears exactly once, perfectly spelled, perfectly legible at small mobile thumbnail scale. No other lettering, subtitles, dialogue, or watermarks.`,
@@ -919,7 +930,7 @@ export function compileThumbnailPrompt(params: {
     `STATIC THUMBNAIL IMAGE ONLY. Single high-impact background plate. No animation, video, camera movement, or motion blur.`,
     `Framed in ${aspectRatio} aspect ratio for a ${targetPlatform} cover.`,
     `Style continuity: ${cleanThumbArtStyle}, ${cleanPalette}.`,
-    `Hero Subject: ${primaryCharClause}, expression: ${cleanExpression}. ${subjectPlacement}.`,
+    thumbHeroLine,
     `Visual Conflict: Climactic turning point: ${cleanHeroMoment}. ${bgLightingSentence}`,
     `${safeZoneGuidance}`,
     `Negative Space & Clean Plate: Clean negative space ${textPlacement}, left completely empty without any text, lettering, words, watermarks, or logos, designed as a clean text-free background plate for custom graphic overlay.`,
@@ -1318,10 +1329,15 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
   }
 
   // General / Viral short-form engagement default
+  const isCharacterless = !characterName || /^the\s+story$/i.test(char);
   return {
-    primaryQuestion: `What would you have chosen in ${char}'s position? Tell us below.`,
+    primaryQuestion: isCharacterless
+      ? 'What moment in this story struck you the most? Tell us below.'
+      : `What would you have chosen in ${char}'s position? Tell us below.`,
     alternateQuestions: [
-      'Did they make the right call at the end, or a huge mistake?',
+      isCharacterless
+        ? 'What detail stood out most to you at the end?'
+        : 'Did they make the right call at the end, or a huge mistake?',
       'How would you have handled this turning point?',
       'Do you believe there was another way out?',
       'What do you predict happens in Episode 2?',
@@ -1376,9 +1392,10 @@ export function compileCtaPrompt(params: {
 
   const isMono = isMonochromeStyle(params.styleProfile);
   const characters = Object.entries(params.characterSheet || {});
-  let primaryCharName = 'the protagonist';
-  let primaryCharClause = 'the protagonist';
-  if (characters.length > 0) {
+  const hasCharacters = characters.length > 0;
+  let primaryCharName = 'the story';
+  let primaryCharClause = 'the central visual centerpiece';
+  if (hasCharacters) {
     const [rawName, rawDesc] = characters[0];
     const cleanDesc = sanitizeMonochromeLighting(
       (stripTransientExpressionsAndPoses(rawDesc) || rawDesc).replace(/[.!?]+$/, '').trim(),
@@ -1391,9 +1408,10 @@ export function compileCtaPrompt(params: {
 
   // Question resolution (strip production age prefixes & trailing "the <role>" epithet from named characters like "Joon the Photographer" -> "Joon")
   const namedShortSubject = primaryCharName.replace(/\s+the\s+[a-z][a-z\s-]+$/i, '').trim();
-  const ctaQuestionSubject =
-    (namedShortSubject || primaryCharName).replace(/^(?:Adult|Young|Old|Older|Teen|Child|Elder)\s+/i, '').trim() ||
-    primaryCharName;
+  const ctaQuestionSubject = hasCharacters
+    ? (namedShortSubject || primaryCharName).replace(/^(?:Adult|Young|Old|Older|Teen|Child|Elder)\s+/i, '').trim() ||
+      primaryCharName
+    : 'the story';
   const { primaryQuestion, alternateQuestions } = inferStoryAdaptiveCtaQuestion(params.storyPremise, ctaQuestionSubject);
   const activeQuestion =
     params.questionText && params.questionText.trim().length > 0
@@ -1517,13 +1535,23 @@ export function compileCtaPrompt(params: {
 
   if (modality === 'video') {
     modalityHeader = `CINEMATIC 3-SECOND OUTRO VIDEO LOOP. ${platformLabel} moving video plate. Continuous seamless atmospheric loop. No jump cuts, no flashing strobes.`;
-    visualActionClause = `Camera motion: slow subtle cinematic dolly in pushing slowly toward ${primaryCharClause}. Atmospheric ambient dust particles drift through ${inlineLighting}. ${
-      isWarmOrBittersweet
-        ? 'The subject holds a gentle, knowing stillness toward the camera lens with quiet bittersweet warmth.'
-        : isWonderOrDiscovery
-          ? 'The figure holds quiet awe and tense wonder facing the mysterious horizon.'
-          : 'The subject holds a lingering, unresolved, emotionally resonant stance toward the camera lens in quiet suspense.'
-    }`;
+    if (!hasCharacters) {
+      visualActionClause = `Camera motion: slow subtle cinematic dolly in pushing smoothly into the atmospheric focal centerpiece of the story world. Ambient atmospheric particles drift through ${inlineLighting}. ${
+        isWarmOrBittersweet
+          ? 'The environment holds a serene, luminous stillness with quiet bittersweet warmth.'
+          : isWonderOrDiscovery
+            ? 'The landscape holds quiet awe and vast scale toward the distant horizon.'
+            : 'The setting holds a lingering, unresolved stillness in quiet dramatic suspense.'
+      }`;
+    } else {
+      visualActionClause = `Camera motion: slow subtle cinematic dolly in pushing slowly toward ${primaryCharClause}. Atmospheric ambient dust particles drift through ${inlineLighting}. ${
+        isWarmOrBittersweet
+          ? 'The subject holds a gentle, knowing stillness toward the camera lens with quiet bittersweet warmth.'
+          : isWonderOrDiscovery
+            ? 'The figure holds quiet awe and tense wonder facing the mysterious horizon.'
+            : 'The subject holds a lingering, unresolved, emotionally resonant stance toward the camera lens in quiet suspense.'
+      }`;
+    }
   } else {
     modalityHeader = `STATIC OUTRO FRAME ONLY. ${platformLabel} closing freeze frame. Single ${
       isWarmOrBittersweet || isWonderOrDiscovery ? 'expressive' : 'high-tension'
@@ -1538,7 +1566,13 @@ export function compileCtaPrompt(params: {
     const dofFocusClause = usePhotographicDof ? 'Shallow depth of field, sharp cinematic focus' : 'Crisp sharp focus';
     const silhouetteFocusClause = usePhotographicDof ? 'Shallow depth of field, crisp focus' : 'Crisp sharp focus';
 
-    if (hasHelmetOrVisor) {
+    if (!hasCharacters) {
+      visualActionClause = isWarmOrBittersweet
+        ? `Composition: Atmospheric closing vista framing the central setting and focal centerpiece in serene, glowing stillness. ${dofFocusClause} across the centerpiece details, ${ctaBackdropPhrase}.`
+        : isWonderOrDiscovery
+          ? `Composition: Atmospheric closing vista framing the central setting and focal centerpiece in quiet awe and vast scale. ${dofFocusClause} across the centerpiece details, ${ctaBackdropPhrase}.`
+          : `Composition: Atmospheric closing vista framing the central setting and focal centerpiece in stark, dramatic stillness. ${dofFocusClause} across the centerpiece details, ${ctaBackdropPhrase}.`;
+    } else if (hasHelmetOrVisor) {
       const tonePosture = isWarmOrBittersweet
         ? 'holding a quiet, gentle stillness, helmeted silhouette angled toward the viewer'
         : isWonderOrDiscovery

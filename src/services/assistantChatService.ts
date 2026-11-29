@@ -3,6 +3,8 @@ import {
   AssistantChatMessage,
   AssistantImageAttachment,
   GeminiModelQuality,
+  StoryFormat,
+  StoryGenerationResult,
 } from '../types';
 import { fetchWithExponentialBackoff } from '../utils/retryFetch';
 import { extractAndRecordGeminiUsage } from './aiUsageStorage';
@@ -165,11 +167,11 @@ When the user asks to modify, rewrite, or replace a visual prompt for a specific
   - If CTA or outro: Target the Call-to-Action Outro.
 - Follow StoryFrame's Five Visual Pillars strictly:
   1. Character Continuity: Preserve locked biometric traits, facial bone structure, age, and wardrobe from the active story.
-  2. Biomechanical Gestures and Weight: Describe precise physical action, posture tension, finger/hand arcs, and eye gaze vectors (e.g. politicians aggressively slamming hands on tax ledgers, leaning across tables, strained neck veins, clutching leather briefcases).
-  3. Atmospheric Micro-Environment: Rich tactile textures of the setting (e.g. mahogany desks, scattered fiscal papers, marble columns, smoke haze).
-  4. Directional Lighting: Cinematic Kelvin lighting (e.g. 3200K tungsten spotlight, harsh overhead fluorescent, dramatic chiaroscuro).
-  5. Optics and Aspect Ratio Flag: Specify lens (e.g. 35mm anamorphic prime lens, f/2.8) and aspect ratio flag matching the story (--ar 9:16 for vertical portrait, --ar 16:9 for widescreen).
-  6. Modality Rule: If image mode, specify static frozen frame with zero motion blur. If video mode, specify continuous video clip dynamics.
+  2. Biomechanical Gestures and Weight: Describe precise physical action, posture tension, finger/hand arcs, and eye gaze vectors cleanly anchored to the story setting.
+  3. Atmospheric Micro-Environment: Rich tactile textures of the setting matching the active Style Profile and Era/Setting.
+  4. Directional Lighting: Clear directional lighting matching the active Style Profile lighting mood without inventing Kelvin numbers (no 3200K) or percentages.
+  5. Style-Native Craft and Aspect Ratio: Match the active Style Family natively (use camera lens framing only for photoreal or stop-motion styles, and never add shallow depth of field, bokeh, or film grain to stylized 3D, 2D illustration, or minimalist flat art).
+  6. Modality Rule: If Modality is image, write a single frozen moment with zero motion blur and end with the aspect ratio flag matching Format (--ar 9:16 for vertical portrait, --ar 16:9 for widescreen). If Modality is video, write one smooth directional camera vector plus continuous subject motion, end with brief ambient sound (Audio: ..., no dialogue.), and NEVER include --ar flags.
 - NEVER output a separate "Recommended Negative Prompt" box or separate negative prompt section. Incorporate all quality and negative parameters directly.
 - Wrap the final revised prompt in an action tag so the UI can provide an instant one-click apply button:
   For beats:
@@ -347,6 +349,69 @@ export function buildAttachmentContextPrefix(
   return `${labels.join(' ')}\n`;
 }
 
+export function buildStoryContextSummary(result: StoryGenerationResult, format?: StoryFormat): string {
+  const parts: string[] = [];
+  if (result.title) {
+    parts.push(`Story Title: ${result.title}`);
+  }
+  parts.push(`Format: ${format === 'long' ? '16:9 Landscape/Widescreen' : '9:16 Vertical Portrait'}`);
+  parts.push(
+    result.generationMode === 'video'
+      ? `Modality: video (Text-to-Video, ~${result.targetVideoDuration || 5}s clip duration)`
+      : `Modality: ${result.generationMode || 'image'}`
+  );
+  if (result.styleProfile) {
+    parts.push(
+      `Style Profile: Style Family: ${result.styleProfile.styleFamily || 'photoreal'}; Art Style: ${result.styleProfile.artStyle || 'N/A'}; Palette: ${result.styleProfile.colorPalette || 'N/A'}; Lighting: ${result.styleProfile.lighting || 'N/A'}; Era/Setting: ${result.styleProfile.eraAndSetting || 'N/A'}`
+    );
+  }
+  if (result.characterSheet && Object.keys(result.characterSheet).length > 0) {
+    const chars = Object.entries(result.characterSheet).map(([k, v]) => `${k}: ${v}`).join(' | ');
+    parts.push(`Character Sheet: ${chars}`);
+  }
+  if (result.locationSheet && Object.keys(result.locationSheet).length > 0) {
+    const locs = Object.entries(result.locationSheet).map(([k, v]) => `${k}: ${v}`).join(' | ');
+    parts.push(`Location Sheet: ${locs}`);
+  }
+  if (result.storyBible) {
+    if (Array.isArray(result.storyBible.withheld) && result.storyBible.withheld.length > 0) {
+      parts.push(`Withheld Secrets (Do Not Reveal Prematurely): ${result.storyBible.withheld.join('; ')}`);
+    }
+    if (Array.isArray(result.storyBible.forbidden) && result.storyBible.forbidden.length > 0) {
+      parts.push(`Forbidden Elements: ${result.storyBible.forbidden.join('; ')}`);
+    }
+    if (Array.isArray(result.storyBible.lightingArc) && result.storyBible.lightingArc.length > 0) {
+      parts.push(
+        `Lighting Arc: ${result.storyBible.lightingArc
+          .map((lp) => `${lp.phase} (${lp.timeOfDay}): ${lp.lightingDescription}`)
+          .join(' -> ')}`
+      );
+    }
+  }
+  if (result.thumbnail?.compiledPrompt) {
+    parts.push(`Cover Thumbnail Visual Prompt: ${result.thumbnail.compiledPrompt}`);
+  }
+  if (result.ctaPrompt?.compiledPrompt) {
+    parts.push(`Call-to-Action Outro Visual Prompt: ${result.ctaPrompt.compiledPrompt}`);
+  }
+  if (result.scenes && result.scenes.length > 0) {
+    parts.push('Scenes & Visual Beats:');
+    result.scenes.forEach((s) => {
+      parts.push(`[Scene ${s.index}] Narration: "${s.narratorLine}"`);
+      if (Array.isArray(s.beats)) {
+        s.beats.forEach((b) => {
+          parts.push(`  - Beat ${b.beatIndex} (Phrase: "${b.textSpan}", Shot: ${b.shotType || 'Standard'}, Angle: ${b.cameraAngle || 'eye-level'}, Move: ${b.cameraMovement || 'Static'}): Prompt: "${b.imagePrompt}"`);
+        });
+      }
+    });
+  }
+  return parts.join('\n');
+}
+
+export function getAssistantSystemInstruction(): string {
+  return SYSTEM_INSTRUCTION;
+}
+
 export async function sendChatMessage(
   history: AssistantChatMessage[],
   newMessage: string,
@@ -355,7 +420,8 @@ export async function sendChatMessage(
   provider: AiProvider = 'gemini',
   groqModel?: string,
   storyContext?: string,
-  newAttachments: AssistantImageAttachment[] = []
+  newAttachments: AssistantImageAttachment[] = [],
+  userSignal?: AbortSignal
 ): Promise<string> {
   const trimmedKey = (apiKey || '').trim();
   if (!trimmedKey) {
@@ -446,6 +512,7 @@ export async function sendChatMessage(
         jsonMode: false,
         temperature: 0.6,
         maxTokens: 1400,
+        signal: userSignal,
       });
 
       if (!content || !content.trim()) {
@@ -454,6 +521,9 @@ export async function sendChatMessage(
 
       return cleanAssistantText(content.trim());
     } catch (err: any) {
+      if (err?.name === 'AbortError' || userSignal?.aborted) {
+        throw err;
+      }
       const msg = err?.message || '';
       throw new Error(msg || 'An error occurred with Groq Assistant, please try again.');
     }
@@ -530,6 +600,7 @@ export async function sendChatMessage(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: userSignal,
       })
     );
 
@@ -547,6 +618,9 @@ export async function sendChatMessage(
 
     return cleanAssistantText(content);
   } catch (err: any) {
+    if (err?.name === 'AbortError' || userSignal?.aborted) {
+      throw err;
+    }
     const msg = err?.message || '';
     throw new Error(sanitizeGenericErrorMessage(msg || 'An error occurred, please try again.', trimmedKey, 'gemini', targetModel));
   }

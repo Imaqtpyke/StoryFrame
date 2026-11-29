@@ -95,7 +95,7 @@ import {
   saveGroundedCheckpoint,
   summarizeGroundedCheckpoint,
 } from '../services/groundedCheckpoint';
-import { getGroundedProgressForRequest, clearGroundedProgressForRequest } from '../services/groundedPipeline';
+import { getGroundedProgressForRequest, clearGroundedProgressForRequest, assembleGroundedStoryResult } from '../services/groundedPipeline';
 import {
   extractAndRecordGeminiUsage,
   extractAndRecordGroqUsage,
@@ -115,6 +115,8 @@ import {
   getMaxImagesForProvider,
   selectSendableAttachmentIds,
   sendChatMessage,
+  buildStoryContextSummary,
+  getAssistantSystemInstruction,
 } from '../services/assistantChatService';
 import {
   buildStoryFingerprint,
@@ -145,7 +147,7 @@ import {
   buildOpeningHookStage3Guidance,
   getOpeningHookBeatIndices,
 } from '../services/stage3PromptWriter';
-import { verifyTextLeaks, verifyNearDuplicates, verifyStyleBleed } from '../services/stage4VerifyRepair';
+import { verifyTextLeaks, verifyNearDuplicates, verifyStyleBleed, verifyShotLabelMatch } from '../services/stage4VerifyRepair';
 import { NumberedWord } from '../services/stage0Prepare';
 import { Scene, Beat, StyleProfile, StoryGenerationResult, GenerateStoryRequest, AssistantImageAttachment, AssistantChatMessage, StoryBible } from '../types';
 
@@ -6615,6 +6617,298 @@ function runTestSuite50() {
   );
 }
 
+// ============================================================================
+// Suite 51: Multi-Style, Multi-Genre & Assistant End-to-End Verification
+// ============================================================================
+function runTestSuite51() {
+  console.log('\nRunning Suite 51: Multi-Style, Multi-Genre & Assistant End-to-End Verification...');
+
+  // 51.1 No-Character Nature / Cosmic Story does not fabricate "the protagonist" face/eyes in Thumbnail or CTA
+  const cosmicStyle: StyleProfile = {
+    artStyle: 'Luminous watercolor storybook painting with fine mineral pigment granulation',
+    colorPalette: 'Deep indigo sky and soft silver starlight',
+    lighting: 'Cool celestial starlight across drifting nebula clouds',
+    eraAndSetting: 'Outer space observatory ridge at night',
+    styleFamily: 'illustration_2d',
+  };
+  const cosmicStory =
+    'Far above the sleeping valley, a silent brass telescope tilted toward the northern sky. Shadows stretched over the mountain ridge as ancient constellations turned slowly over the frost-covered dome.';
+
+  const cosmicThumb = compileThumbnailPrompt({
+    storyPremise: cosmicStory,
+    styleProfile: cosmicStyle,
+    characterSheet: {},
+    rawThumbnail: {
+      heroMoment: 'Brass telescope aimed at swirling constellations above the frost-covered dome',
+      bgDescription: 'mountain ridge under cold starlight',
+      hookText: 'ANCIENT CONSTELLATIONS',
+    },
+    format: 'short',
+    platform: 'TikTok',
+  });
+  const cosmicCtaImage = compileCtaPrompt({
+    storyPremise: cosmicStory,
+    styleProfile: cosmicStyle,
+    characterSheet: {},
+    format: 'short',
+    platform: 'tiktok',
+    modality: 'image',
+  });
+  const cosmicCtaVideo = compileCtaPrompt({
+    storyPremise: cosmicStory,
+    styleProfile: cosmicStyle,
+    characterSheet: {},
+    format: 'long',
+    platform: 'general',
+    modality: 'video',
+  });
+  const cozyShadowFont = inferStoryAdaptiveFont(cosmicStyle.artStyle, cosmicStory);
+
+  assert(
+    !/the protagonist/i.test(cosmicThumb.compiledPrompt) &&
+      cosmicThumb.compiledPrompt.includes('Focal Centerpiece:') &&
+      !/the protagonist/i.test(cosmicCtaImage.compiledPrompt) &&
+      !/eyes meeting|facial expression/i.test(cosmicCtaImage.compiledPrompt) &&
+      !/the protagonist/i.test(cosmicCtaVideo.compiledPrompt) &&
+      !cosmicCtaImage.questionText.toLowerCase().includes("protagonist's position") &&
+      cozyShadowFont.includes('storybook serif') &&
+      !cozyShadowFont.includes('stencil'),
+    'Suite 51: Multi-Style, Multi-Genre & Assistant End-to-End Verification',
+    '51.1 No-Character Cozy Watercolor Cosmic Story Avoids Protagonist Portrait Hallucination & False Horror Font',
+    `thumb=${cosmicThumb.compiledPrompt} | ctaImg=${cosmicCtaImage.compiledPrompt} | font=${cozyShadowFont}`
+  );
+
+  // 51.2 Low-Poly Non-Horror Nocturnal Story & Stage 2/4 Location-Aware OTS + None Threat Guard
+  const lowPolyBible: StoryBible = {
+    worldStyle: 'Low polygon stylized 3D graphics with crisp bevels and dusty stone greys.',
+    styleFamily: 'stylized_3d',
+    cast: [
+      {
+        id: 'archivist',
+        role: 'Protagonist',
+        visualLock: 'Middle-aged scholar with wire-rimmed spectacles and heavy slate wool robe.',
+      },
+    ],
+    locations: [
+      {
+        id: 'observatory',
+        visualLock: 'Circular stone observatory chamber with brass astrolabe and vaulted skylights.',
+      },
+      {
+        id: 'subterranean_chamber',
+        visualLock: 'Vaulted underground stone archive lined with carved sandstone shelves.',
+      },
+    ],
+    motifs: [],
+    threat: {
+      canonicalLook: 'No active physical threat',
+      allowedVariants: [],
+    },
+    events: ['Archivist inspects astrolabe under starlight', 'Starlight reveals celestial map'],
+    referents: [],
+    lightingArc: [
+      { phase: 'Opening', timeOfDay: 'Midnight', lightingDescription: 'Cool silver starlight through skylights' },
+    ],
+    withheld: ['The celestial map points to an extinct solar system'],
+    forbidden: ['modern digital tablets', 'glowing holographic UI'],
+    assumptions: [],
+    thumbnailHook: {
+      heroMoment: 'Archivist holding brass astrolabe inside vaulted observatory under starlight',
+      expression: 'focused awe',
+      hookText: 'EXTINCT STAR MAP',
+    },
+  };
+
+  const lowPolyFont = inferStoryAdaptiveFont(lowPolyBible.worldStyle, 'An archivist opens an ancient astrolabe inside an observatory.');
+  const sampleWords: NumberedWord[] = [
+    { index: 0, word: 'An', cleanWord: 'an', startSec: 0, endSec: 0.25, isEstimated: true },
+    { index: 1, word: 'archivist', cleanWord: 'archivist', startSec: 0.25, endSec: 0.6, isEstimated: true },
+    { index: 2, word: 'opens', cleanWord: 'opens', startSec: 0.6, endSec: 0.9, isEstimated: true },
+    { index: 3, word: 'the', cleanWord: 'the', startSec: 0.9, endSec: 1.1, isEstimated: true },
+    { index: 4, word: 'brass', cleanWord: 'brass', startSec: 1.1, endSec: 1.4, isEstimated: true },
+    { index: 5, word: 'astrolabe', cleanWord: 'astrolabe', startSec: 1.4, endSec: 1.8, isEstimated: true },
+    { index: 6, word: 'inside', cleanWord: 'inside', startSec: 1.8, endSec: 2.1, isEstimated: true },
+    { index: 7, word: 'Cairo', cleanWord: 'cairo', startSec: 2.1, endSec: 2.5, isEstimated: true },
+  ];
+
+  const repairedOtsScenes = normalizeAndRepairStage2Scenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'An archivist opens the brass astrolabe inside Cairo',
+        estimatedSeconds: 2.5,
+        averageBeatSeconds: 2.5,
+        fastCutRatio: 0,
+        beats: [
+          {
+            beatIndex: 1,
+            wordRange: [0, 7],
+            textSpan: 'An archivist opens the brass astrolabe inside Cairo',
+            depicts: 'Archivist rotating brass astrolabe rings inside observatory',
+            kind: 'literal',
+            intensity: 'medium',
+            subjectIds: ['archivist', 'observatory'],
+            shotSize: 'over-the-shoulder',
+            angle: 'eye level',
+            newInfo: 'Astrolabe reveal',
+            estimatedSeconds: 2.5,
+          },
+        ],
+      },
+    ],
+    sampleWords,
+    lowPolyBible
+  );
+
+  const stage4SoloOtsCheck = verifyShotLabelMatch(
+    {
+      beatIndex: 1,
+      wordRange: [0, 7],
+      textSpan: 'An archivist opens the brass astrolabe inside Cairo',
+      depicts: 'Archivist inside observatory',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: ['archivist', 'observatory'],
+      shotSize: 'over-the-shoulder',
+      angle: 'eye level',
+      newInfo: 'Astrolabe reveal',
+      estimatedSeconds: 2.0,
+      imagePrompt: 'Over-the-shoulder shot of archivist inspecting brass astrolabe inside circular stone observatory.',
+    },
+    'image',
+    lowPolyBible
+  );
+
+  const noneThreatCheck = verifyStyleBleed(
+    {
+      beatIndex: 1,
+      wordRange: [0, 7],
+      textSpan: 'An archivist opens the brass astrolabe inside Cairo',
+      depicts: 'Archivist inside observatory',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: ['archivist', 'observatory'],
+      shotSize: 'medium',
+      angle: 'eye level',
+      newInfo: 'Astrolabe reveal',
+      estimatedSeconds: 2.0,
+      imagePrompt: 'Medium shot of Middle-aged scholar with wire-rimmed spectacles turning a brass astrolabe inside circular stone observatory with cool starlight.',
+    },
+    lowPolyBible,
+    'image'
+  );
+
+  assert(
+    lowPolyFont.includes('beveled display') &&
+      repairedOtsScenes[0].beats[0].shotSize !== 'over-the-shoulder' &&
+      !stage4SoloOtsCheck.passed &&
+      noneThreatCheck.passed,
+    'Suite 51: Multi-Style, Multi-Genre & Assistant End-to-End Verification',
+    '51.2 Low-Poly Non-Horror Font, Location-Aware Solo OTS Rejection (Stage 2 & 4) & None-Threat Containment',
+    `font=${lowPolyFont} | repairedShot=${repairedOtsScenes[0].beats[0].shotSize} | otsPassed=${stage4SoloOtsCheck.passed} | threatIssues=${noneThreatCheck.issues.join(',')}`
+  );
+
+  // 51.3 Nocturnal Starlight Thumbnail Accent + Assembled Video Claymation Result (With CTA & Hook Priority)
+  const clayVideoReq: GenerateStoryRequest = {
+    story: 'Inside the observatory in Cairo, the archivist tilted the brass mirror toward midnight starlight.',
+    characterStyle: 'Stop-motion claymation miniatures with handcrafted clay textures',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'preset',
+    durationSeconds: 4,
+    generationMode: 'video',
+    targetVideoDuration: 4,
+    openingHookPriority: true,
+  };
+  const clayBible: StoryBible = {
+    ...lowPolyBible,
+    worldStyle: 'Stop-motion claymation miniatures with tactile sculpted fingerprints and matte clay surfaces',
+    styleFamily: 'stop_motion',
+  };
+  const assembledClayVideo = assembleGroundedStoryResult({
+    req: clayVideoReq,
+    bible: clayBible,
+    cleanNarration: clayVideoReq.story,
+    scenes: [
+      {
+        index: 1,
+        narratorLine: clayVideoReq.story,
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'In Cairo.',
+            imagePrompt: 'Close-up of clay archivist adjusting brass mirror on cobblestone desk, slow dolly in, soft ambient breeze, no dialogue.',
+            estimatedSeconds: 2,
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-level',
+            cameraMovement: 'Slow Dolly In',
+            userRewritten: true,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'the archivist tilted the mirror.',
+            imagePrompt: 'Medium shot of clay archivist angling brass lens toward starlight skylight, slow pan right, faint creak, no dialogue.',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Low-angle',
+            cameraMovement: 'Pan Right',
+          },
+        ],
+      },
+    ],
+    isPartial: false,
+  });
+
+  // Ensure normalizeStoryboardForDisplay preserves userRewritten: true on short geographic span ("In Cairo.")
+  const normalizedClayDisplay = normalizeStoryboardForDisplay(assembledClayVideo.scenes, {
+    isVideoMode: true,
+    isLongForm: false,
+    targetVideoDuration: 4,
+    styleProfile: assembledClayVideo.styleProfile,
+    characterSheet: assembledClayVideo.characterSheet,
+    locationSheet: assembledClayVideo.locationSheet,
+  });
+
+  // 51.4 AI Assistant Context Summary & Instruction Verification across Styles/Modes + Action Tag Parsing
+  const assistantContext = buildStoryContextSummary(assembledClayVideo, 'short');
+  const assistantRules = getAssistantSystemInstruction();
+  const mockAssistantReply = [
+    'I tightened Scene 1 Beat 1 to match the stop-motion clay craft and video duration without adding aspect flags.',
+    '[REVISE_BEAT scene=1 beat=1]',
+    'Macro close-up of clay scholar pressing sculpted fingertips onto brass astrolabe ring inside stone observatory, slow push in, soft ambient wind, no dialogue.',
+    '[/REVISE_BEAT]',
+    '[REVISE_CTA]',
+    'CINEMATIC 3-SECOND OUTRO VIDEO LOOP. TikTok 9:16 Vertical moving video plate. Slow subtle dolly in on clay scholar under starlight.',
+    '[/REVISE_CTA]',
+    '[APPLY_CHARACTER_STYLE]',
+    'Stop-motion claymation miniatures with tactile matte clay skin, brass instruments, and cool silver starlight.',
+    '[/APPLY_CHARACTER_STYLE]',
+  ].join('\n');
+  const parsedSegments = parseMessageSegments(mockAssistantReply, 'msg-51-4');
+
+  assert(
+    Boolean(assembledClayVideo.thumbnail) &&
+      assembledClayVideo.thumbnail!.compiledPrompt.includes('cool silver starlight') &&
+      Boolean(assembledClayVideo.ctaPrompt) &&
+      assembledClayVideo.ctaPrompt!.modality === 'video' &&
+      assembledClayVideo.openingHookPriority === true &&
+      normalizedClayDisplay[0].beats[0].imagePrompt.includes('brass mirror') &&
+      !normalizedClayDisplay[0].beats[0].imagePrompt.includes('parchment map') &&
+      assistantContext.includes('Style Family: stop_motion') &&
+      assistantContext.includes('Withheld Secrets') &&
+      assistantContext.includes('Forbidden Elements') &&
+      assistantContext.includes('Call-to-Action Outro Visual Prompt:') &&
+      assistantRules.includes('NEVER include --ar flags') &&
+      parsedSegments.some((s) => s.type === 'revise_beat' && s.scene === 1 && s.beat === 1) &&
+      parsedSegments.some((s) => s.type === 'revise_cta') &&
+      parsedSegments.some((s) => s.type === 'apply_character_style'),
+    'Suite 51: Multi-Style, Multi-Genre & Assistant End-to-End Verification',
+    '51.3-51.4 Nocturnal Accent, Assembled Clay Video + CTA, User-Rewritten Cartographic Preservation & Assistant Context/Tags',
+    `thumb=${assembledClayVideo.thumbnail?.compiledPrompt} | ctaMod=${assembledClayVideo.ctaPrompt?.modality} | beat0=${normalizedClayDisplay[0].beats[0].imagePrompt}`
+  );
+}
+
 runTestSuite21().then(async () => {
   runTestSuite23();
   runTestSuite24();
@@ -6644,6 +6938,7 @@ runTestSuite21().then(async () => {
   runTestSuite48();
   runTestSuite49();
   runTestSuite50();
+  runTestSuite51();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

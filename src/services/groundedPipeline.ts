@@ -28,6 +28,7 @@ import {
 import { stage4VerifyAndRepairScene } from './stage4VerifyRepair';
 import {
   compileThumbnailPrompt,
+  compileCtaPrompt,
   buildStoryDerivedHookFallback,
   classifyVisualStyleFamily,
 } from './promptCompiler';
@@ -90,7 +91,7 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
 
 // Story-derived hook fallback is imported from promptCompiler
 
-function assembleGroundedStoryResult(params: {
+export function assembleGroundedStoryResult(params: {
   req: GenerateStoryRequest;
   bible: StoryBible;
   scenes: Scene[];
@@ -159,10 +160,18 @@ function assembleGroundedStoryResult(params: {
     ) &&
     !/\b(?:campfire|bonfire|fireplace|sunset|golden\s+hour|autumn\s+leaves|desert)\b/i.test(req.story || '');
   const isSciFiCyberNeon = /\b(?:cyberpunk|neon|synthwave|hologram|sci-fi|android|neural|starship)\b/i.test(moodContext);
+  const isSunlitMood = /\b(?:sunset|golden\s+hour|sunrise|sunny|sunlit|morning|meadow)\b/i.test(
+    req.story || ''
+  );
   const isDarkMidnightHorror =
-    /\b(?:midnight|dark|shadow|shadows|whisper|terror|horror|ghost|haunt|blank|creep|pitch\s+black)\b/i.test(
+    /\b(?:whisper|terror|horror|ghost|haunt|nightmare|zombie|apocalypse|murder|killer|creep|dread|pitch\s+black)\b/i.test(
       moodContext
-    ) && !/\b(?:sunset|golden\s+hour|sunrise|sunny|sunlit|morning|meadow)\b/i.test(req.story || '');
+    ) && !isSunlitMood;
+
+  const isCelestialOrNocturnal =
+    /\b(?:midnight|night|starlight|moonlight|subterranean|cavern|underground|outer\s+space|cosmos|solar\s+system|observatory|astronomy|constellation|eclipse|lantern|twilight|candle(?:light)?)\b/i.test(
+      moodContext
+    ) && !isSunlitMood;
 
   const thumbAccentColor = isColdMaritimeOrIceStory
     ? 'icy cold crimson-and-cyan'
@@ -170,7 +179,9 @@ function assembleGroundedStoryResult(params: {
       ? 'electric cyan and neon magenta'
       : isDarkMidnightHorror
         ? 'stark pale moonlight and eerie cold cyan'
-        : 'golden hour amber';
+        : isCelestialOrNocturnal
+          ? 'cool silver starlight and soft moonlit cyan'
+          : 'golden hour amber';
 
   const thumbnail = isPartial
     ? undefined
@@ -198,6 +209,24 @@ function assembleGroundedStoryResult(params: {
         platform: req.platform,
       });
 
+  const normalizedPlatformLower = (req.platform || '').toLowerCase();
+  const ctaPlatform = normalizedPlatformLower.includes('youtube')
+    ? 'youtube_shorts'
+    : normalizedPlatformLower.includes('tiktok')
+      ? 'tiktok'
+      : 'general';
+
+  const ctaPrompt = isPartial
+    ? undefined
+    : compileCtaPrompt({
+        storyPremise: req.story,
+        styleProfile,
+        characterSheet,
+        format: req.format,
+        platform: ctaPlatform,
+        modality: isVideo ? 'video' : 'image',
+      });
+
   const lastScene = scenes[scenes.length - 1];
   const defaultStageLabel =
     scenes.length > 0 && lastScene
@@ -216,6 +245,7 @@ function assembleGroundedStoryResult(params: {
     targetVideoDuration: req.targetVideoDuration || (isVideo ? 5 : undefined),
     openingHookPriority: req.openingHookPriority ? true : undefined,
     thumbnail,
+    ctaPrompt,
     storyBible: bible,
     assumptions: bible.assumptions,
     authorNotes,

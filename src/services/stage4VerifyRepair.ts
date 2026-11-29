@@ -279,8 +279,16 @@ export function verifyForbiddenElements(beat: WrittenPromptBeat, bible: StoryBib
 
 function extractDynamicThreatKeywords(bible: StoryBible): string[] {
   const baseline = ['glowing amber eyes', 'cracked parchment skin', 'black ink veins', 'ink veins'];
-  const canonical = (bible.threat?.canonicalLook || '').toLowerCase();
-  if (!canonical) return baseline;
+  const rawCanonical = (bible.threat?.canonicalLook || '').trim();
+  if (
+    !rawCanonical ||
+    /^(?:none|n\/a|no\s+(?:threat|active(?:\s+physical)?\s+threat|antagonist|monster|hazard)|not\s+applicable)[.\s]*$/i.test(
+      rawCanonical
+    )
+  ) {
+    return baseline;
+  }
+  const canonical = rawCanonical.toLowerCase();
 
   const castText = (bible.cast || []).map((c) => c.visualLock.toLowerCase()).join(' | ');
   const dynamic = canonical
@@ -348,15 +356,39 @@ export function verifyStyleBleed(
 
 export function verifyShotLabelMatch(
   beat: WrittenPromptBeat,
-  generationMode: GenerationMode = 'image'
+  generationMode: GenerationMode = 'image',
+  bible?: StoryBible
 ): BeatCheckResult {
   const issues: string[] = [];
   const lowerPrompt = beat.imagePrompt.toLowerCase();
   const shotSize = (beat.shotSize || '').toLowerCase();
 
-  // OTS requires at least two subjects
-  if ((shotSize.includes('over-the-shoulder') || shotSize.includes('ots')) && (beat.subjectIds || []).length < 2) {
-    issues.push('Over-the-shoulder (OTS) shot requires at least two people/subjects in metadata');
+  // OTS requires at least two non-location subjects
+  if (shotSize.includes('over-the-shoulder') || shotSize.includes('ots')) {
+    const locationIds = new Set((bible?.locations || []).map((l) => l.id.toLowerCase().trim()));
+    const castIds = new Set([
+      ...(bible?.cast || []).map((c) => c.id.toLowerCase().trim()),
+      ...(bible?.parallelCast || []).flatMap((pc) => [
+        pc.sourceId.toLowerCase().trim(),
+        pc.parallelId.toLowerCase().trim(),
+      ]),
+    ]);
+    const locRegex =
+      /\b(?:aisle|room|hallway|library|cabin|church|street|sky|ocean|forest|house|corridor|observatory|chamber|workshop|kitchen|diner|cavern|lab|laboratory|cockpit|mansion|alley|bridge|harbor|beach|shore|tower|train|car|boat|ship|stage|studio|booth|cell|vault|ruins|desert|oasis|jungle|mountain|cave|tunnel|office|classroom|hospital|clinic|garden|yard|market|plaza|square|crossroads|stall|scene)\b/i;
+    const personSubjects = (beat.subjectIds || []).filter((id) => {
+      const lower = id.toLowerCase().trim();
+      if (!lower || locationIds.has(lower) || locRegex.test(lower)) return false;
+      if (castIds.size > 0) {
+        return (
+          castIds.has(lower) ||
+          /\b(?:threat|monster|dead|crowd|villagers|peasants|guards|soldiers|crew|operatives)\b/i.test(lower)
+        );
+      }
+      return true;
+    });
+    if (personSubjects.length < 2) {
+      issues.push('Over-the-shoulder (OTS) shot requires at least two people/subjects in metadata');
+    }
   }
 
   // Contradiction checks
@@ -444,7 +476,7 @@ export function verifyBeatCodeChecks(
   if (!styleCheck.passed) issues.push(...styleCheck.issues);
 
   // Check 6: Shot-label match & video motion vector consistency
-  const labelCheck = verifyShotLabelMatch(beat, generationMode);
+  const labelCheck = verifyShotLabelMatch(beat, generationMode, bible);
   if (!labelCheck.passed) issues.push(...labelCheck.issues);
 
   // Check 7: Entity whitelist
@@ -687,7 +719,9 @@ export async function stage4VerifyAndRepairScene(
 
       if (!secondCheck.passed) {
         // Flag in output instead of hiding
-        repaired.flaggedIssue = secondCheck.issues.join('; ');
+        repaired = { ...repaired, flaggedIssue: secondCheck.issues.join('; ') };
+      } else {
+        repaired = { ...repaired, flaggedIssue: undefined };
       }
       currentBeat = repaired;
     }

@@ -868,11 +868,29 @@ export function normalizeAndRepairStage2Scenes(
       const endSec = spanWords[spanWords.length - 1]?.endSec ?? startSec + 1.2;
       const dur = Math.max(0.5, Math.round((endSec - startSec) * 10) / 10);
 
-      // Guard against Over-the-Shoulder (OTS) when fewer than 2 characters exist in the story/beat
+      // Guard against Over-the-Shoulder (OTS) when fewer than 2 animate/cast subjects exist in the beat
       let shotSize = b.shotSize || 'medium';
-      const personSubCount = (b.subjectIds || []).filter(
-        (id) => !/\b(?:aisle|room|hallway|library|cabin|church|street|sky|ocean|forest|house|corridor)\b/i.test(id)
-      ).length;
+      const bibleLocationIds = new Set((bible?.locations || []).map((l) => l.id.toLowerCase().trim()));
+      const bibleCastIds = new Set([
+        ...(bible?.cast || []).map((c) => c.id.toLowerCase().trim()),
+        ...(bible?.parallelCast || []).flatMap((pc) => [
+          pc.sourceId.toLowerCase().trim(),
+          pc.parallelId.toLowerCase().trim(),
+        ]),
+      ]);
+      const locationNounRegex =
+        /\b(?:aisle|room|hallway|library|cabin|church|street|sky|ocean|forest|house|corridor|observatory|chamber|workshop|kitchen|diner|cavern|lab|laboratory|cockpit|mansion|alley|bridge|harbor|beach|shore|tower|train|car|boat|ship|stage|studio|booth|cell|vault|ruins|desert|oasis|jungle|mountain|cave|tunnel|office|classroom|hospital|clinic|garden|yard|market|plaza|square|crossroads|stall|scene)\b/i;
+      const personSubCount = (b.subjectIds || []).filter((id) => {
+        const lower = id.toLowerCase().trim();
+        if (!lower || bibleLocationIds.has(lower) || locationNounRegex.test(lower)) return false;
+        if (bibleCastIds.size > 0) {
+          return (
+            bibleCastIds.has(lower) ||
+            /\b(?:threat|monster|dead|crowd|villagers|peasants|guards|soldiers|crew|operatives)\b/i.test(lower)
+          );
+        }
+        return true;
+      }).length;
       if (shotSize === 'over-the-shoulder' && (castCount < 2 || personSubCount < 2)) {
         shotSize = bIdx % 2 === 0 ? 'close-up' : 'medium';
       }

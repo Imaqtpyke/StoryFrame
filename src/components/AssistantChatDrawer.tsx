@@ -32,7 +32,8 @@ import {
   buildDefaultImagePrompt,
   isGroqVisionModel,
   getMaxImagesForProvider,
-  parseMessageSegments
+  parseMessageSegments,
+  buildStoryContextSummary
 } from '../services/assistantChatService';
 import {
   MAX_ASSISTANT_IMAGES,
@@ -52,44 +53,6 @@ interface AssistantChatDrawerProps {
   onUpdateBeatPrompt?: (sceneIndex: number, beatIndex: number, newPrompt: string) => void;
   onUpdateThumbnailPrompt?: (newPrompt: string) => void;
   onUpdateCtaPrompt?: (newPrompt: string) => void;
-}
-
-function buildStoryContextSummary(result: StoryGenerationResult, format?: StoryFormat): string {
-  const parts: string[] = [];
-  if (result.title) {
-    parts.push(`Story Title: ${result.title}`);
-  }
-  parts.push(`Format: ${format === 'long' ? '16:9 Landscape/Widescreen' : '9:16 Vertical Portrait'}`);
-  parts.push(`Modality: ${result.generationMode || 'image'}`);
-  if (result.styleProfile) {
-    parts.push(`Style Profile: Art Style: ${result.styleProfile.artStyle || 'N/A'}; Palette: ${result.styleProfile.colorPalette || 'N/A'}; Lighting: ${result.styleProfile.lighting || 'N/A'}; Era/Setting: ${result.styleProfile.eraAndSetting || 'N/A'}; Lens/Optics: ${result.styleProfile.lensAndFilmStock || 'N/A'}`);
-  }
-  if (result.characterSheet && Object.keys(result.characterSheet).length > 0) {
-    const chars = Object.entries(result.characterSheet).map(([k, v]) => `${k}: ${v}`).join(' | ');
-    parts.push(`Character Sheet: ${chars}`);
-  }
-  if (result.locationSheet && Object.keys(result.locationSheet).length > 0) {
-    const locs = Object.entries(result.locationSheet).map(([k, v]) => `${k}: ${v}`).join(' | ');
-    parts.push(`Location Sheet: ${locs}`);
-  }
-  if (result.thumbnail?.compiledPrompt) {
-    parts.push(`Cover Thumbnail Visual Prompt: ${result.thumbnail.compiledPrompt}`);
-  }
-  if (result.ctaPrompt?.compiledPrompt) {
-    parts.push(`Call-to-Action Outro Visual Prompt: ${result.ctaPrompt.compiledPrompt}`);
-  }
-  if (result.scenes && result.scenes.length > 0) {
-    parts.push('Scenes & Visual Beats:');
-    result.scenes.forEach((s) => {
-      parts.push(`[Scene ${s.index}] Narration: "${s.narratorLine}"`);
-      if (Array.isArray(s.beats)) {
-        s.beats.forEach((b) => {
-          parts.push(`  - Beat ${b.beatIndex} (Phrase: "${b.textSpan}", Shot: ${b.shotType || 'Standard'}, Angle: ${b.cameraAngle || 'eye-level'}, Move: ${b.cameraMovement || 'Static'}): Prompt: "${b.imagePrompt}"`);
-        });
-      }
-    });
-  }
-  return parts.join('\n');
 }
 
 export default function AssistantChatDrawer({
@@ -118,6 +81,7 @@ export default function AssistantChatDrawer({
   const [appliedStyleRevisions, setAppliedStyleRevisions] = useState<Record<string, { previousStyle: string }>>({});
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const requestAbortRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -321,6 +285,10 @@ export default function AssistantChatDrawer({
     }
     setIsSending(true);
 
+    requestAbortRef.current?.abort();
+    const controller = new AbortController();
+    requestAbortRef.current = controller;
+
     try {
       const reply = await sendChatMessage(
         previousMessages,
@@ -330,7 +298,8 @@ export default function AssistantChatDrawer({
         aiProvider,
         groqModel,
         storyContext,
-        attachmentsToSend
+        attachmentsToSend,
+        controller.signal
       );
       const assistantMessage: AssistantChatMessage = {
         id: `assistant-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -346,13 +315,32 @@ export default function AssistantChatDrawer({
         setInputText(rawText);
         setPendingAttachments(attachmentsToSend);
       }
-      setErrorMessage(
-        err?.message || 'An error occurred while connecting to the assistant. Please try again.'
-      );
+      if (err?.name !== 'AbortError') {
+        setErrorMessage(
+          err?.message || 'An error occurred while connecting to the assistant. Please try again.'
+        );
+      }
     } finally {
+      if (requestAbortRef.current === controller) {
+        requestAbortRef.current = null;
+      }
       setIsSending(false);
     }
   };
+
+  useEffect(() => {
+    if (!isOpen && requestAbortRef.current) {
+      requestAbortRef.current.abort();
+      requestAbortRef.current = null;
+      setIsSending(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      requestAbortRef.current?.abort();
+    };
+  }, []);
 
   const handleEditPrompt = (text: string) => {
     if (isSending) return;
@@ -369,17 +357,47 @@ export default function AssistantChatDrawer({
   };
 
   const handleClearHistory = () => {
+    requestAbortRef.current?.abort();
     clearStoredChatHistory();
     setMessages([]);
     setPendingAttachments([]);
     setAppliedStyleRevisions({});
     setErrorMessage(null);
+    setIsSending(false);
   };
 
-  const handleCopyText = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopyText = async (id: string, text: string) => {
+    let copied = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+    } else {
+      setErrorMessage('Unable to copy to clipboard. Check browser permissions and try again.');
+    }
   };
 
   const handleApplyToGenerator = (id: string, text: string) => {
@@ -851,7 +869,7 @@ export default function AssistantChatDrawer({
 
                             if (seg.type === 'revise_cta') {
                               const isApplied = Boolean(appliedRevisions[seg.tagId]);
-                              const isTargetAvailable = Boolean(currentResult?.ctaPrompt);
+                              const isTargetAvailable = Boolean(currentResult);
 
                               return (
                                 <div

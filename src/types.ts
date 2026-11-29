@@ -152,6 +152,7 @@ export interface CtaPromptData {
   aspectRatio: '16:9' | '9:16';
   compiledPrompt: string;
   cleanPlatePrompt: string;
+  isAssistantRevised?: boolean;
 }
 
 export interface StoryGenerationResult {
