@@ -50,10 +50,49 @@ const VIDEO_CAMERA_MOTIONS = [
   'Low Dolly Glide',
 ];
 
+export function deriveDynamicColorPalette(
+  characterStyle?: string,
+  worldStyle?: string,
+  lighting?: string,
+  styleFamily?: string
+): string {
+  const combined = `${characterStyle || ''} ${worldStyle || ''} ${lighting || ''}`.toLowerCase();
+  if (/\b(?:monochrome|black\s+and\s+white|noir|ink\s+wash|sumi-e|charcoal)\b/.test(combined)) {
+    return 'Monochrome charcoal black, stark ivory paper whites, and slate halftone grays';
+  }
+  if (/\b(?:cyberpunk|neon|synthwave|hologram|arcade)\b/.test(combined)) {
+    return 'Electric cyan, neon magenta, sodium street amber, and deep asphalt indigo';
+  }
+  if (/\b(?:watercolor|aquarelle|gouache|storybook)\b/.test(combined)) {
+    if (/\b(?:cosmic|space|galaxy|nebula|starlight|celestial|lantern|night)\b/.test(combined)) {
+      return 'Luminous midnight indigo, warm lantern gold, nebula violet, and soft ivory paper whites';
+    }
+    if (/\b(?:autumn|sunset|golden|forest|meadow|cottage|tea)\b/.test(combined)) {
+      return 'Warm burnt sienna, mossy sage green, pale sky cerulean, and soft cream highlights';
+    }
+    return 'Translucent layered cobalt blue, warm ochre gold, soft rose, and luminous paper whites';
+  }
+  if (/\b(?:underwater|ocean|submarine|arctic|ice|frost|abyss)\b/.test(combined)) {
+    return 'Deep abyssal teal, glacial slate blue, cold seafoam highlights, and warning coral amber';
+  }
+  if (/\b(?:horror|haunt|ghost|nightmare|terror|blood|dread|dark)\b/.test(combined)) {
+    return 'Deep obsidian shadows, pale moonlight slate, desaturated ash gray, and muted crimson';
+  }
+  if (styleFamily === 'anime_cel' || /\b(?:anime|cel|ghibli|studio)\b/.test(combined)) {
+    return 'Rich sky blues, warm twilight amber, crisp shadow indigo, and balanced cel tones';
+  }
+  if (/\b(?:sunset|golden\s+hour|warm|candle|fireplace|desert|vintage|retro)\b/.test(combined)) {
+    return 'Warm amber gold, muted terracotta, deep sepia shadows, and soft cream highlights';
+  }
+  return 'Rich atmospheric slate shadows balanced with warm key highlights and grounded natural tones';
+}
+
 export function getGroundedProgressForRequest(req: GenerateStoryRequest | null | undefined): GroundedCheckpointProgress | null {
   if (!req || !req.story || !req.story.trim()) return null;
 
-  const prepared = stage0PrepareNarration(req.story);
+  const prepared = stage0PrepareNarration(req.story, undefined, {
+    stripNumericBeatMarkers: req.beatMode === 'custom',
+  });
   if (prepared.words.length === 0) return null;
 
   const isVideo = req.generationMode === 'video';
@@ -72,7 +111,9 @@ export function getGroundedProgressForRequest(req: GenerateStoryRequest | null |
 
 export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null | undefined): void {
   if (!req || !req.story || !req.story.trim()) return;
-  const prepared = stage0PrepareNarration(req.story);
+  const prepared = stage0PrepareNarration(req.story, undefined, {
+    stripNumericBeatMarkers: req.beatMode === 'custom',
+  });
   if (prepared.words.length === 0) return;
 
   const isVideo = req.generationMode === 'video';
@@ -139,10 +180,16 @@ export function assembleGroundedStoryResult(params: {
   const rawOpeningLighting = bible.lightingArc?.[0]?.lightingDescription || 'Natural atmospheric lighting';
   const openingLighting =
     sanitizeAudioFromLighting(rawOpeningLighting, !isVideo) || rawOpeningLighting;
+  const dynamicPalette = deriveDynamicColorPalette(
+    req.characterStyle,
+    bible.worldStyle,
+    openingLighting,
+    styleFamily
+  );
 
   const styleProfile: StyleProfile = {
     artStyle: bible.worldStyle,
-    colorPalette: 'Grounded period tones',
+    colorPalette: dynamicPalette,
     lighting: openingLighting,
     eraAndSetting: bible.locations.map((l) => l.id.replace(/_/g, ' ')).join(', '),
     styleFamily,
@@ -153,15 +200,15 @@ export function assembleGroundedStoryResult(params: {
   const fallbackHook = buildStoryDerivedHookFallback(cleanNarration, bible.events || []);
   const hookText = (bible.thumbnailHook?.hookText || '').trim() || fallbackHook;
 
-  const moodContext = `${req.story || ''} ${styleProfile.eraAndSetting} ${openingLighting}`;
+  const moodContext = `${cleanNarration} ${styleProfile.eraAndSetting} ${openingLighting}`;
   const isColdMaritimeOrIceStory =
     /\b(?:submarine|submersible|flood|flooding|underwater|ocean|arctic|ice|frost|blizzard|shipwreck|drown)\b/i.test(
       moodContext
     ) &&
-    !/\b(?:campfire|bonfire|fireplace|sunset|golden\s+hour|autumn\s+leaves|desert)\b/i.test(req.story || '');
-  const isSciFiCyberNeon = /\b(?:cyberpunk|neon|synthwave|hologram|sci-fi|android|neural|starship)\b/i.test(moodContext);
+    !/\b(?:campfire|bonfire|fireplace|sunset|golden\s+hour|autumn\s+leaves|desert)\b/i.test(cleanNarration);
+  const isSciFiCyberNeon = /\b(?:cyberpunk|synthwave|hologram|sci-fi|android|neural|starship|spaceship)\b/i.test(moodContext);
   const isSunlitMood = /\b(?:sunset|golden\s+hour|sunrise|sunny|sunlit|morning|meadow)\b/i.test(
-    req.story || ''
+    cleanNarration
   );
   const isDarkMidnightHorror =
     /\b(?:whisper|terror|horror|ghost|haunt|nightmare|zombie|apocalypse|murder|killer|creep|dread|pitch\s+black)\b/i.test(
@@ -204,7 +251,7 @@ export function assembleGroundedStoryResult(params: {
         },
         styleProfile,
         characterSheet,
-        storyPremise: req.story,
+        storyPremise: cleanNarration,
         format: req.format,
         platform: req.platform,
       });
@@ -219,7 +266,7 @@ export function assembleGroundedStoryResult(params: {
   const ctaPrompt = isPartial
     ? undefined
     : compileCtaPrompt({
-        storyPremise: req.story,
+        storyPremise: cleanNarration,
         styleProfile,
         characterSheet,
         format: req.format,
@@ -282,7 +329,9 @@ export async function executeGroundedPipeline(
   // Stage 0: Preparation (Strip NOTES: from narration, index words, parse timings)
   // --------------------------------------------------------------------------
   if (onStatusMessage) onStatusMessage('Stage 0: Preparing narration, stripping notes & indexing words...');
-  const prepared = stage0PrepareNarration(req.story);
+  const prepared = stage0PrepareNarration(req.story, undefined, {
+    stripNumericBeatMarkers: req.beatMode === 'custom',
+  });
 
   if (prepared.words.length === 0) {
     throw new Error('Narration contains no readable words. Please enter a story.');
@@ -464,12 +513,19 @@ export async function executeGroundedPipeline(
   }
 
   const rawPipelineLighting = bible.lightingArc?.[0]?.lightingDescription || 'Natural atmospheric lighting';
+  const pipelineStyleFamily = bible.styleFamily || classifyVisualStyleFamily(req.characterStyle || bible.worldStyle);
+  const pipelineLighting = sanitizeAudioFromLighting(rawPipelineLighting, !isVideo) || rawPipelineLighting;
   const pipelineStyleProfile: StyleProfile = {
     artStyle: bible.worldStyle,
-    colorPalette: 'Grounded period tones',
-    lighting: sanitizeAudioFromLighting(rawPipelineLighting, !isVideo) || rawPipelineLighting,
+    colorPalette: deriveDynamicColorPalette(
+      req.characterStyle,
+      bible.worldStyle,
+      pipelineLighting,
+      pipelineStyleFamily
+    ),
+    lighting: pipelineLighting,
     eraAndSetting: bible.locations.map((l) => l.id.replace(/_/g, ' ')).join(', '),
-    styleFamily: bible.styleFamily || classifyVisualStyleFamily(req.characterStyle || bible.worldStyle),
+    styleFamily: pipelineStyleFamily,
   };
   const pipelineCharacterSheet: Record<string, string> = {};
   for (const c of bible.cast) {

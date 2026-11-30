@@ -32,6 +32,17 @@ export function resolveGeminiModelId(modelQuality?: GeminiModelQuality): string 
   return 'gemini-4-hydrogen';
 }
 
+export function resolveThinkingLevelForModel(
+  modelId: string,
+  requested?: 'minimal' | 'low' | 'medium' | 'high'
+): 'minimal' | 'low' | 'medium' | 'high' {
+  const level = requested || 'minimal';
+  if ((modelId === 'gemini-3.1-pro-preview' || modelId === 'gemini-4-hydrogen') && level === 'minimal') {
+    return 'low';
+  }
+  return level;
+}
+
 export function getGeminiModelDisplayName(modelId?: string): string {
   if (!modelId) return 'the selected Gemini model';
   if (modelId === 'gemini-3.1-flash-lite') return 'Gemini 3.1 Flash Lite (gemini-3.1-flash-lite)';
@@ -274,7 +285,7 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
     if (isThinkingModel) {
       if (level !== 'none') {
         generationConfig.thinkingConfig = {
-          thinkingLevel: targetModel === 'gemini-3.1-pro-preview' && level === 'minimal' ? 'low' : level,
+          thinkingLevel: resolveThinkingLevelForModel(targetModel, level),
         };
       }
     } else {
@@ -298,14 +309,14 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
   };
 
   try {
-    const requestedLevel = thinkingLevel || defaultThinking;
+    const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel || defaultThinking);
     let resp = await fetchWithExponentialBackoff(
-      () =>
+      (attemptSignal) =>
         fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(buildGeminiPayload(requestedLevel)),
-          signal: userSignal,
+          signal: attemptSignal || userSignal,
         }),
       {
         signal: userSignal,
@@ -323,19 +334,27 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
       const firstErrText = await resp.text().catch(() => '');
       if (/\bthink/i.test(firstErrText)) {
         const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-        resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildGeminiPayload(nextLevel)),
-          signal: userSignal,
-        });
+        resp = await fetchWithExponentialBackoff(
+          (attemptSignal) =>
+            fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(buildGeminiPayload(nextLevel)),
+              signal: attemptSignal || userSignal,
+            }),
+          { signal: userSignal, maxAttempts: 3 }
+        );
         if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
-          resp = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(buildGeminiPayload('none')),
-            signal: userSignal,
-          });
+          resp = await fetchWithExponentialBackoff(
+            (attemptSignal) =>
+              fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(buildGeminiPayload('none')),
+                signal: attemptSignal || userSignal,
+              }),
+            { signal: userSignal, maxAttempts: 3 }
+          );
         }
       } else {
         throw new Error(`API error (${resp.status}): ${firstErrText}`);
@@ -395,7 +414,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     modelName === 'gemini-4-hydrogen' ||
     modelName === 'gemini-3.1-pro-preview' ||
     modelName === 'gemini-3.1-flash-lite';
-  const requestedLevel = modelName === 'gemini-3.1-pro-preview' && thinkingLevel === 'minimal' ? 'low' : thinkingLevel;
+  const requestedLevel = resolveThinkingLevelForModel(modelName, thinkingLevel);
 
   const buildPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
     const generationConfig: Record<string, any> = {};
@@ -405,7 +424,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     if (isThinkingModel) {
       if (level !== 'none') {
         generationConfig.thinkingConfig = {
-          thinkingLevel: modelName === 'gemini-3.1-pro-preview' && level === 'minimal' ? 'low' : level,
+          thinkingLevel: resolveThinkingLevelForModel(modelName, level),
         };
       }
     } else {
@@ -419,12 +438,12 @@ export async function executeGeminiSchemaCall<T = any>(params: {
   };
 
   let response = await fetchWithExponentialBackoff(
-    () =>
+    (attemptSignal) =>
       fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildPayload(requestedLevel)),
-        signal: userSignal,
+        signal: attemptSignal || userSignal,
       }),
     {
       initialDelayMs: 2000,
@@ -440,19 +459,27 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     const firstErrText = await response.text().catch(() => '');
     if (/\bthink/i.test(firstErrText)) {
       const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-      response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildPayload(nextLevel)),
-        signal: userSignal,
-      });
+      response = await fetchWithExponentialBackoff(
+        (attemptSignal) =>
+          fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(buildPayload(nextLevel)),
+            signal: attemptSignal || userSignal,
+          }),
+        { signal: userSignal, maxAttempts: 3 }
+      );
       if (!response.ok && response.status === 400 && nextLevel === 'low') {
-        response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildPayload('none')),
-          signal: userSignal,
-        });
+        response = await fetchWithExponentialBackoff(
+          (attemptSignal) =>
+            fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(buildPayload('none')),
+              signal: attemptSignal || userSignal,
+            }),
+          { signal: userSignal, maxAttempts: 3 }
+        );
       }
     } else {
       throw new Error(sanitizeGenericErrorMessage(`${errorContext} (${response.status}): ${firstErrText}`, apiKey, 'gemini', modelName));
@@ -958,7 +985,7 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
       }
 
       return fetchWithExponentialBackoff(
-        () =>
+        (attemptSignal) =>
           fetch(GROQ_API_BASE_URL, {
             method: 'POST',
             headers: {
@@ -966,11 +993,12 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
               Authorization: `Bearer ${trimmedKey}`,
             },
             body: JSON.stringify(attemptPayload),
-            signal: userSignal,
+            signal: attemptSignal || userSignal,
           }),
         {
           initialDelayMs: 2000,
           maxAttempts: 4,
+          timeoutMs: 90000,
           signal: userSignal,
           onRetry: (attempt, maxAttempts, delayMs) => {
             if (onStatusMessage) {
@@ -1085,10 +1113,7 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
     targetModel === 'gemini-4-hydrogen' ||
     targetModel === 'gemini-3.1-pro-preview' ||
     targetModel === 'gemini-3.1-flash-lite';
-  const requestedLevel =
-    targetModel === 'gemini-3.1-pro-preview' && (thinkingLevel === 'minimal' || !thinkingLevel)
-      ? 'low'
-      : thinkingLevel || 'minimal';
+  const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel);
 
   const buildPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
     const generationConfig: Record<string, any> = {
@@ -1097,7 +1122,7 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
     if (isThinkingModel) {
       if (level !== 'none') {
         generationConfig.thinkingConfig = {
-          thinkingLevel: targetModel === 'gemini-3.1-pro-preview' && level === 'minimal' ? 'low' : level,
+          thinkingLevel: resolveThinkingLevelForModel(targetModel, level),
         };
       }
     } else {
@@ -1115,15 +1140,16 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
 
   try {
     let resp = await fetchWithExponentialBackoff(
-      () =>
+      (attemptSignal) =>
         fetch(streamEndpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(buildPayload(requestedLevel)),
-          signal: userSignal,
+          signal: attemptSignal || userSignal,
         }),
       {
         signal: userSignal,
+        timeoutMs: 90000,
         onRetry: (attempt, maxAttempts, delayMs, err) => {
           if (onStatusMessage) {
             const sec = Math.ceil(delayMs / 1000);
@@ -1138,19 +1164,27 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
       const errText = await resp.text().catch(() => '');
       if (/\bthink/i.test(errText)) {
         const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-        resp = await fetch(streamEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildPayload(nextLevel)),
-          signal: userSignal,
-        });
+        resp = await fetchWithExponentialBackoff(
+          (attemptSignal) =>
+            fetch(streamEndpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(buildPayload(nextLevel)),
+              signal: attemptSignal || userSignal,
+            }),
+          { signal: userSignal, timeoutMs: 90000, maxAttempts: 3 }
+        );
         if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
-          resp = await fetch(streamEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(buildPayload('none')),
-            signal: userSignal,
-          });
+          resp = await fetchWithExponentialBackoff(
+            (attemptSignal) =>
+              fetch(streamEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(buildPayload('none')),
+                signal: attemptSignal || userSignal,
+              }),
+            { signal: userSignal, timeoutMs: 90000, maxAttempts: 3 }
+          );
         }
       } else {
         throw new Error(`API error (${resp.status}): ${errText}`);

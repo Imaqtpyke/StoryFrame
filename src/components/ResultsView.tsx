@@ -722,6 +722,14 @@ export default function ResultsView({
     }
   };
 
+  const handleCancelRewrite = () => {
+    rewriteAbortRef.current?.abort();
+    rewriteAbortRef.current = null;
+    setRewritingBeatKey(null);
+    setIsDesktopRewriteOpen(false);
+    setRewriteError(null);
+  };
+
   const handleUndoRewrite = (sceneIndex: number, beatIndex: number) => {
     const bKey = buildBeatCopyKey(sceneIndex, beatIndex);
     const previousBeat = rewriteUndoMap[bKey];
@@ -1192,14 +1200,21 @@ export default function ResultsView({
 
               {characterEntries.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {characterEntries.map(([name]) => (
-                    <span
-                      key={name}
-                      className="px-2 py-1 bg-[#161614] border border-white/10 rounded-[3px] text-[11px] font-mono text-[#D4D4D0]"
-                    >
-                      {name}
-                    </span>
-                  ))}
+                  {characterEntries.map(([name]) => {
+                    const cleanLabel = name.replace(/_/g, ' ').trim();
+                    const displayLabel =
+                      cleanLabel === cleanLabel.toLowerCase()
+                        ? cleanLabel.replace(/\b([a-z])([a-z0-9']*)/g, (_m, f: string, r: string) => f.toUpperCase() + r)
+                        : cleanLabel;
+                    return (
+                      <span
+                        key={name}
+                        className="px-2 py-1 bg-[#161614] border border-white/10 rounded-[3px] text-[11px] font-mono text-[#D4D4D0]"
+                      >
+                        {displayLabel}
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1344,7 +1359,7 @@ export default function ResultsView({
                           </div>
                           {isVideoMode ? (
                             <span className="stamp-chip bg-amber-950/70 text-amber-300 border-amber-700/80 text-[9px]">
-                              {beats.length} SHOTS (~{result.targetVideoDuration || scene.estimatedSeconds || 5}S CLIP)
+                              {beats.length} {beats.length === 1 ? 'SHOT' : 'SHOTS'} (~{result.targetVideoDuration || scene.estimatedSeconds || 5}S CLIP)
                             </span>
                           ) : (
                             <span className="stamp-chip text-[9px]">
@@ -1622,10 +1637,17 @@ export default function ResultsView({
                   </span>
                   <span className="font-mono text-xs text-[#9C9C96]">
                     {ctaPlatform === 'tiktok'
-                      ? 'TikTok 9:16'
+                      ? format === 'long'
+                        ? 'TikTok 16:9'
+                        : 'TikTok 9:16'
                       : ctaPlatform === 'youtube_shorts'
-                        ? 'YouTube Shorts 9:16'
-                        : 'General'} · {ctaModality === 'video' ? 'Video Loop' : 'Still Frame'}
+                        ? format === 'long'
+                          ? 'YouTube 16:9'
+                          : 'YouTube Shorts 9:16'
+                        : format === 'long'
+                          ? 'General 16:9'
+                          : 'General 9:16'}{' '}
+                    · {ctaModality === 'video' ? 'Video Loop' : 'Still Frame'}
                   </span>
                 </div>
                 <h3 className="text-base sm:text-lg font-medium font-display text-white">
@@ -1719,7 +1741,7 @@ export default function ResultsView({
                           ctaPlatform === 'youtube_shorts' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
                       >
-                        Shorts
+                        {format === 'long' ? 'YouTube' : 'Shorts'}
                       </button>
                       <button
                         type="button"
@@ -1923,9 +1945,13 @@ export default function ResultsView({
                     </span>
                     <p className="text-xs text-[#A8A8A2] leading-relaxed">
                       {ctaPlatform === 'tiktok'
-                        ? 'Right 18% clear for reaction stack. Bottom 22% clear for captions. Center band (35%-65% height) safe.'
+                        ? format === 'long'
+                          ? '10% border clearance. Lower 15% clear for widescreen player controls.'
+                          : 'Right 18% clear for reaction stack. Bottom 22% clear for captions. Center band (35%-65% height) safe.'
                         : ctaPlatform === 'youtube_shorts'
-                          ? 'Bottom 20% clear for avatar and Subscribe button. Right 15% clear for action rail.'
+                          ? format === 'long'
+                            ? 'Lower 15% clear for scrub bar. Bottom-right corner clear for duration badge. End-screen margins balanced.'
+                            : 'Bottom 20% clear for avatar and Subscribe button. Right 15% clear for action rail.'
                           : 'Universal 10% perimeter clearance across all borders for cross-platform players.'}
                     </p>
                   </div>
@@ -2449,12 +2475,8 @@ export default function ResultsView({
                           <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
-                              onClick={() => {
-                                setIsDesktopRewriteOpen(false);
-                                setRewriteError(null);
-                              }}
-                              disabled={isRewritingThis}
-                              className="px-3 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-[#1B1B19] border border-white/15 rounded-[3px] cursor-pointer disabled:opacity-40"
+                              onClick={handleCancelRewrite}
+                              className="px-3 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-[#1B1B19] border border-white/15 rounded-[3px] cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -2546,6 +2568,7 @@ export default function ResultsView({
             styleProfile={result.styleProfile}
             format={format}
             onRewriteBeat={handleRewriteBeat}
+            onCancelRewrite={handleCancelRewrite}
             onUndoRewrite={handleUndoRewrite}
             canUndoRewrite={Boolean(sheetBeatKey && rewriteUndoMap[sheetBeatKey])}
             isRewritingAny={Boolean(rewritingBeatKey)}

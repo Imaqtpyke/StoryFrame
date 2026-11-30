@@ -142,7 +142,12 @@ export function buildSingleBeatRewritePrompt(params: {
     bible.styleFamily ||
     result.styleProfile?.styleFamily ||
     classifyVisualStyleFamily(result.styleProfile?.artStyle || bible.worldStyle);
-  const renderCue = getStyleNativeRenderCue(styleFamily, isVideoMode);
+  const renderCue = getStyleNativeRenderCue(
+    styleFamily,
+    isVideoMode,
+    undefined,
+    result.styleProfile?.artStyle || bible.worldStyle
+  );
 
   const castLines =
     bible.cast.length > 0
@@ -292,7 +297,7 @@ export function normalizeRewrittenBeat(params: {
     locationSheet: result.locationSheet,
   });
 
-  const assembledPrompt = assembleCleanPrompt(formatted.imagePrompt, isLongForm);
+  const assembledPrompt = assembleCleanPrompt(formatted.imagePrompt, isLongForm, isVideoMode);
   const synced = synchronizeBeatMetadataWithPrompt({
     ...formatted,
     imagePrompt: isVideoMode ? assembledPrompt.replace(/\s*--ar\s+[0-9:]+/gi, '').trim() : assembledPrompt,

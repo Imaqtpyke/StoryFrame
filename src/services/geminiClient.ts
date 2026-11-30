@@ -239,7 +239,8 @@ export function enforceBeatToBeatProgression(beats: Beat[]): Beat[] {
  */
 export function assembleCleanPrompt(
   prompt: string,
-  isLongForm: boolean
+  isLongForm: boolean,
+  isVideoMode: boolean = false
 ): string {
   if (!prompt || typeof prompt !== 'string') return '';
   let cleaned = sanitizeFakePrecisionMath(prompt.trim());
@@ -281,7 +282,9 @@ export function assembleCleanPrompt(
   const orientationText = isLongForm ? 'Cinematic 16:9 widescreen composition' : 'Vertical 9:16 portrait composition';
   const arFlag = isLongForm ? '--ar 16:9' : '--ar 9:16';
 
-  return `${orientationText}, ${cleaned} ${arFlag}`.trim();
+  return isVideoMode
+    ? `${orientationText}, ${cleaned}`.trim()
+    : `${orientationText}, ${cleaned} ${arFlag}`.trim();
 }
 
 export function normalizeStoryBibleResponse(rawInput: any): {
@@ -429,7 +432,7 @@ export function buildPartialStoryResultFromStream(params: {
           const cameraMovement = preSynced.cameraMovement;
           prompt = sanitizeStillImageMotionAndOptics(prompt, shotType, isVideoMode);
           prompt = cleanAndDeduplicatePrompt(prompt, isVideoMode);
-          prompt = assembleCleanPrompt(prompt, isLongForm);
+          prompt = assembleCleanPrompt(prompt, isLongForm, isVideoMode);
 
           return {
             beatIndex,

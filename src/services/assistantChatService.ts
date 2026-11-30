@@ -92,14 +92,16 @@ export function clearStoredChatHistory(): void {
   }
 }
 
-function cleanAssistantText(text: string): string {
+export function cleanAssistantText(text: string): string {
   if (!text) return '';
   return text
     // Remove all asterisks completely (e.g. from markdown bolding or bullets)
     .replace(/\*/g, '')
     // Replace em dashes and en dashes with comma or hyphen
     .replace(/[\u2014\u2013]/g, ', ')
-    .replace(/\s*--\s*/g, ', ')
+    // Replace prose double-dash dividers without corrupting parameter flags such as --ar 9:16
+    .replace(/\s+--(?![a-z0-9])\s*/gi, ', ')
+    .replace(/\s+--$/g, '')
     // Strip emojis
     .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1FA70}-\u{1FAFF}]/gu, '')
     .trim();
@@ -170,7 +172,7 @@ When the user asks to modify, rewrite, or replace a visual prompt for a specific
   2. Biomechanical Gestures and Weight: Describe precise physical action, posture tension, finger/hand arcs, and eye gaze vectors cleanly anchored to the story setting.
   3. Atmospheric Micro-Environment: Rich tactile textures of the setting matching the active Style Profile and Era/Setting.
   4. Directional Lighting: Clear directional lighting matching the active Style Profile lighting mood without inventing Kelvin numbers (no 3200K) or percentages.
-  5. Style-Native Craft and Aspect Ratio: Match the active Style Family natively (use camera lens framing only for photoreal or stop-motion styles, and never add shallow depth of field, bokeh, or film grain to stylized 3D, 2D illustration, or minimalist flat art).
+  5. Style-Native Craft and Aspect Ratio: Match the active Style Family natively (use camera lens framing only for photoreal or stop-motion styles, and never add shallow depth of field, bokeh, or film grain to stylized 3D, 2D illustration, or minimalist flat art). Describe the desired medium positively (for example, crisp translucent watercolor pigment washes on textured paper instead of negative phrases like "without cel shading").
   6. Modality Rule: If Modality is image, write a single frozen moment with zero motion blur and end with the aspect ratio flag matching Format (--ar 9:16 for vertical portrait, --ar 16:9 for widescreen). If Modality is video, write one smooth directional camera vector plus continuous subject motion, end with brief ambient sound (Audio: ..., no dialogue.), and NEVER include --ar flags.
 - NEVER output a separate "Recommended Negative Prompt" box or separate negative prompt section. Incorporate all quality and negative parameters directly.
 - Wrap the final revised prompt in an action tag so the UI can provide an instant one-click apply button:
@@ -579,7 +581,7 @@ export async function sendChatMessage(
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${trimmedKey}`;
 
   const generationConfig: Record<string, any> = {
-    maxOutputTokens: 1400,
+    maxOutputTokens: 2048,
   };
   if (targetModel !== 'gemini-4-hydrogen') {
     generationConfig.temperature = 0.6;
@@ -595,13 +597,15 @@ export async function sendChatMessage(
   };
 
   try {
-    const resp = await fetchWithExponentialBackoff(() =>
-      fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: userSignal,
-      })
+    const resp = await fetchWithExponentialBackoff(
+      (attemptSignal) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: attemptSignal || userSignal,
+        }),
+      { signal: userSignal }
     );
 
     if (!resp.ok) {

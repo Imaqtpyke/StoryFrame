@@ -11,6 +11,7 @@ import {
   GeminiModelQuality,
   StoryGenerationResult,
 } from '../types';
+import { stripInlineBeatMarkers } from '../services/stage0Prepare';
 import {
   Sliders,
   RefreshCw,
@@ -637,8 +638,9 @@ export default function GeneratorForm({
         const match = token.match(/\((?:beat\s*)?(\d+)\)|\[(?:beat\s*)?(\d+)\]/i);
         if (match) {
           const beatNum = parseInt(match[1] || match[2] || String(markerCount), 10);
-          if (currentText.trim()) {
-            parsedBeats.push({ text: currentText.trim(), beatIndex: beatNum });
+          const cleanedClause = stripInlineBeatMarkers(currentText, true);
+          if (cleanedClause) {
+            parsedBeats.push({ text: cleanedClause, beatIndex: beatNum });
             currentText = '';
           }
           markerCount++;
@@ -646,16 +648,18 @@ export default function GeneratorForm({
           currentText += token;
         }
       }
-      if (currentText.trim()) {
-        parsedBeats.push({ text: currentText.trim(), beatIndex: markerCount });
+      const trailingClause = stripInlineBeatMarkers(currentText, true);
+      if (trailingClause) {
+        parsedBeats.push({ text: trailingClause, beatIndex: markerCount });
       }
 
       if (parsedBeats.length > 0) {
+        const cleanCustomNarratorLine = stripInlineBeatMarkers(story, true).replace(/\s+/g, ' ').trim();
         parsedCustomScenes = [
           {
             id: 'scene-1',
             sceneIndex: 1,
-            narratorLine: story.replace(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi, '').replace(/\s+/g, ' ').trim(),
+            narratorLine: cleanCustomNarratorLine,
             beats: parsedBeats.map((pb, idx) => ({
               id: `beat-${idx + 1}`,
               textSpan: pb.text,
@@ -687,7 +691,8 @@ export default function GeneratorForm({
     });
   };
 
-  const wordCount = story.trim().split(/\s+/).filter(Boolean).length;
+  const spokenStoryForCount = stripInlineBeatMarkers(story, beatMode === 'custom');
+  const wordCount = spokenStoryForCount.split(/\s+/).filter(Boolean).length;
   const activeModelSummary =
     aiProvider === 'groq'
       ? `Groq: ${groqModel}`

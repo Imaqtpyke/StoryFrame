@@ -216,7 +216,7 @@ export async function callGroqChatCompletion(
 
   const executeRequest = async (currentPayload: Record<string, any>) => {
     return fetchWithExponentialBackoff(
-      () =>
+      (attemptSignal) =>
         fetch(GROQ_API_BASE_URL, {
           method: 'POST',
           headers: {
@@ -224,11 +224,12 @@ export async function callGroqChatCompletion(
             Authorization: `Bearer ${trimmedKey}`,
           },
           body: JSON.stringify(currentPayload),
-          signal: options.signal,
+          signal: attemptSignal || options.signal,
         }),
       {
         initialDelayMs: 2000,
         maxAttempts: 4,
+        signal: options.signal,
         onRetry: (attempt, _max, delayMs) => {
           if (options.onStatusMessage) {
             options.onStatusMessage(

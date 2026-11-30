@@ -49,6 +49,23 @@ export function extractAuthorNotes(input: string): { cleanStory: string; notes?:
 }
 
 /**
+ * Removes inline manual beat markers such as "(beat 1)", "[beat 2]", or "(1)" when requested,
+ * cleaning residual double spaces and orphaned spaces before punctuation.
+ */
+export function stripInlineBeatMarkers(input: string, stripNumericMarkers = false): string {
+  if (!input) return '';
+  let cleaned = input.replace(/\(\s*beat\s*\d+\s*\)|\[\s*beat\s*\d+\s*\]/gi, ' ');
+  if (stripNumericMarkers) {
+    cleaned = cleaned.replace(/\(\s*\d+\s*\)|\[\s*\d+\s*\]/g, ' ');
+  }
+  return cleaned
+    .replace(/\s+([.,;!?])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .trim();
+}
+
+/**
  * Parses optional SRT subtitle text to extract timed spans
  */
 export function parseSrtTiming(srtContent: string): TimingSpan[] {
@@ -142,9 +159,14 @@ export function parseJsonWordTiming(jsonContent: string): TimingSpan[] {
  */
 export function stage0PrepareNarration(
   rawInput: string,
-  timingPayload?: string
+  timingPayload?: string,
+  options?: { stripNumericBeatMarkers?: boolean }
 ): PreparedNarration {
-  const { cleanStory, notes } = extractAuthorNotes(rawInput);
+  const { cleanStory: extractedStory, notes } = extractAuthorNotes(rawInput);
+  const cleanStory = stripInlineBeatMarkers(
+    extractedStory,
+    Boolean(options?.stripNumericBeatMarkers)
+  );
 
   // Split into raw words preserving whitespace separation
   const rawWords = cleanStory.split(/\s+/).filter(Boolean);

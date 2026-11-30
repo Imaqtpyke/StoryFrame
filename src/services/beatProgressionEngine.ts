@@ -422,13 +422,17 @@ export function sanitizeAudioFromLighting(desc: string, freezeFlickerForImage = 
     .replace(/\bglow\s+glow\b/gi, 'glow');
 
   if (freezeFlickerForImage) {
+    const keepCase = (matched: string, replacement: string): string =>
+      /^[A-Z]/.test(matched)
+        ? replacement.charAt(0).toUpperCase() + replacement.slice(1)
+        : replacement;
     cleaned = cleaned
       .replace(
-        /\bflickering\s+((?:[a-z0-9-]+\s+){0,3}?(?:bulbs?|lamps?|lights?|lighting|illumination|glows?|candles?|lanterns?|flames?|electric\s+glow|overhead\s+bulbs?))\b/gi,
-        'still-lit $1'
+        /\bflickering\s+((?:[a-z0-9-]+\s+){0,3}?(?:bulbs?|lamps?|lights?|lighting|illumination|glows?|candles?|lanterns?|flames?|electric\s+glow|overhead\s+bulbs?|signs?|screens?|monitors?|neons?|tubes?|indicators?|gauges?|displays?|panels?|beams?|textures?|radiance))\b/gi,
+        (m, noun: string) => keepCase(m, `still-lit ${noun}`)
       )
-      .replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, 'uneven still-lit')
-      .replace(/\bflickering\b/gi, 'still-lit');
+      .replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, (m) => keepCase(m, 'uneven still-lit'))
+      .replace(/\bflickering\b/gi, (m) => keepCase(m, 'still-lit'));
   }
 
   return cleaned.replace(/,\s*,+/g, ',').replace(/\s{2,}/g, ' ').trim();
@@ -668,10 +672,15 @@ export function sanitizeStillImageMotionAndOptics(
       .replace(/\bfluttering\s+in\s+(?:the\s+)?breeze\b/gi, 'frozen mid-billow')
       .replace(
         /\bflickering\s+((?:[a-z0-9-]+\s+){0,3}?(?:bulbs?|lamps?|lights?|lighting|illumination|glows?|candles?|lanterns?|flames?|signs?|screens?|monitors?|neons?|tubes?|indicators?|gauges?|displays?|panels?|beams?|textures?|radiance))\b/gi,
-        'still-lit $1'
+        (m, noun: string) =>
+          /^[A-Z]/.test(m) ? `Still-lit ${noun}` : `still-lit ${noun}`
       )
-      .replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, 'uneven still-lit')
-      .replace(/\bflickering\b/gi, 'frozen in mid-glow')
+      .replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, (m) =>
+        /^[A-Z]/.test(m) ? 'Uneven still-lit' : 'uneven still-lit'
+      )
+      .replace(/\bflickering\b/gi, (m) =>
+        /^[A-Z]/.test(m) ? 'Frozen in mid-glow' : 'frozen in mid-glow'
+      )
       .replace(/\bchurning\b/gi, 'crisp frozen ripples')
       .replace(/\bliquid\s+motion\b/gi, 'frozen liquid details')
       // Scrub residual audio-only descriptors & leaked overlay text phrases in Image Mode
@@ -1930,7 +1939,13 @@ export function formatFinalBeatPrompt(
             beatEra
           );
     if (eraArtStyle) {
-      body = `${body.replace(/[.,\s]+$/, '')}. Visual Style: ${eraArtStyle}.`;
+      const escapedArt = eraArtStyle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const trailingEchoRegex = new RegExp(`(?:[.,]\\s*|\\s+)${escapedArt}[.,]?\\s*$`, 'i');
+      if (trailingEchoRegex.test(body)) {
+        body = body.replace(trailingEchoRegex, `. Visual Style: ${eraArtStyle}.`);
+      } else {
+        body = `${body.replace(/[.,\s]+$/, '')}. Visual Style: ${eraArtStyle}.`;
+      }
     }
   }
 
@@ -2183,7 +2198,11 @@ export function formatFinalBeatPrompt(
   const orientationText = isLongForm ? 'Cinematic 16:9 widescreen composition' : 'Vertical 9:16 portrait composition';
   const arFlag = isLongForm ? '--ar 16:9' : '--ar 9:16';
 
-  const assembled = body ? `${orientationText}, ${body} ${arFlag}` : '';
+  const assembled = body
+    ? isVideoMode
+      ? `${orientationText}, ${body}`
+      : `${orientationText}, ${body} ${arFlag}`
+    : '';
 
   const assembledBeat: Beat = {
     ...synced,

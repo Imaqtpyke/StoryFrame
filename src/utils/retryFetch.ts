@@ -8,6 +8,7 @@ export interface RetryOptions {
   initialDelayMs?: number;
   maxDelayMs?: number;
   maxRateLimitWaitMs?: number;
+  timeoutMs?: number;
   signal?: AbortSignal;
   onRetry?: (attempt: number, maxAttempts: number, delayMs: number, error: any) => void;
 }
@@ -104,13 +105,14 @@ export function isNonRetryableQuotaExhaustion(status: number, bodyText: string):
 }
 
 export async function fetchWithExponentialBackoff(
-  fetchFn: () => Promise<Response>,
+  fetchFn: (attemptSignal?: AbortSignal) => Promise<Response>,
   options: RetryOptions = {}
 ): Promise<Response> {
   const maxAttempts = options.maxAttempts ?? 4;
   const initialDelayMs = options.initialDelayMs ?? 2000;
   const maxDelayMs = options.maxDelayMs ?? 30000;
   const maxRateLimitWaitMs = options.maxRateLimitWaitMs ?? 65000;
+  const timeoutMs = options.timeoutMs ?? 45000;
 
   let attempt = 1;
   while (true) {
@@ -118,8 +120,43 @@ export async function fetchWithExponentialBackoff(
       throw new DOMException('Generation request was cancelled by user.', 'AbortError');
     }
 
+    const attemptController = new AbortController();
+    let timedOut = false;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+    const onCallerAbort = () => {
+      attemptController.abort();
+    };
+    if (options.signal) {
+      options.signal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+
     try {
-      const response = await fetchFn();
+      const response = await new Promise<Response>((resolve, reject) => {
+        if (timeoutMs > 0) {
+          timeoutId = setTimeout(() => {
+            timedOut = true;
+            attemptController.abort();
+            reject(new Error(`Request timed out after ${Math.ceil(timeoutMs / 1000)}s.`));
+          }, timeoutMs);
+        }
+
+        fetchFn(attemptController.signal).then(resolve, (err) => {
+          if (timedOut && !options.signal?.aborted) {
+            reject(new Error(`Request timed out after ${Math.ceil(timeoutMs / 1000)}s.`));
+          } else {
+            reject(err);
+          }
+        });
+      });
+
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
+      if (options.signal) {
+        options.signal.removeEventListener('abort', onCallerAbort);
+      }
 
       if (response.status === 429) {
         const bodyText = await response.clone().text().catch(() => '');
@@ -176,8 +213,16 @@ export async function fetchWithExponentialBackoff(
 
       return response;
     } catch (err: any) {
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
+      if (options.signal) {
+        options.signal.removeEventListener('abort', onCallerAbort);
+      }
+
       // Never retry user-cancelled requests
-      if (err?.name === 'AbortError' || options.signal?.aborted) {
+      if (options.signal?.aborted || (!timedOut && err?.name === 'AbortError')) {
         throw err;
       }
       if (attempt < maxAttempts) {

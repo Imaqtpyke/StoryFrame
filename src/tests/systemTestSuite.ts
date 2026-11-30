@@ -71,6 +71,7 @@ import {
   robustJsonParse,
   extractCompletedStoryboardFields,
   resolveGeminiModelId,
+  resolveThinkingLevelForModel,
   formatGemini429Error,
   sanitizeGenericErrorMessage,
   streamJsonLlmWithSceneProgress,
@@ -117,6 +118,7 @@ import {
   sendChatMessage,
   buildStoryContextSummary,
   getAssistantSystemInstruction,
+  cleanAssistantText,
 } from '../services/assistantChatService';
 import {
   buildStoryFingerprint,
@@ -148,7 +150,7 @@ import {
   getOpeningHookBeatIndices,
 } from '../services/stage3PromptWriter';
 import { verifyTextLeaks, verifyNearDuplicates, verifyStyleBleed, verifyShotLabelMatch } from '../services/stage4VerifyRepair';
-import { NumberedWord } from '../services/stage0Prepare';
+import { NumberedWord, stripInlineBeatMarkers } from '../services/stage0Prepare';
 import { Scene, Beat, StyleProfile, StoryGenerationResult, GenerateStoryRequest, AssistantImageAttachment, AssistantChatMessage, StoryBible } from '../types';
 
 interface TestResult {
@@ -413,16 +415,6 @@ assert(!resBad.passes, 'Zack D Films Hook Validation', 'Strictly rejects banned 
 // 7. ASSISTANT TEXT SANITIZER & ERROR MAPPING
 // ============================================================================
 console.log('--- Running Test Suite 7: Assistant Sanitizer & Error Handling ---');
-
-function cleanAssistantText(text: string): string {
-  if (!text) return '';
-  return text
-    .replace(/\*/g, '')
-    .replace(/[\u2014\u2013]/g, ', ')
-    .replace(/\s*--\s*/g, ', ')
-    .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F900}-\u{1F9FF}\u{1FA70}-\u{1FAFF}]/gu, '')
-    .trim();
-}
 
 const rawAssistantText = "**Scene 1:** If you swallow a magnet—it can be dangerous! 🚀 Here is why: *do not wait*.";
 const cleanedAssistant = cleanAssistantText(rawAssistantText);
@@ -6909,6 +6901,220 @@ function runTestSuite51() {
   );
 }
 
+// ============================================================================
+// TEST SUITE 52: LIVE AUDIT UNIVERSAL FIXES (BUGS #1-#12 REGRESSION GUARDS)
+// ============================================================================
+function runTestSuite52() {
+  // 52.1 Thinking model level resolution maps minimal -> low for Hydrogen & Pro, preserves minimal on Flash Lite
+  const hydroMin = resolveThinkingLevelForModel('gemini-4-hydrogen', 'minimal');
+  const proMin = resolveThinkingLevelForModel('gemini-3.1-pro-preview', 'minimal');
+  const liteMin = resolveThinkingLevelForModel('gemini-3.1-flash-lite', 'minimal');
+  assert(
+    hydroMin === 'low' && proMin === 'low' && liteMin === 'minimal',
+    'Suite 52: Live Audit Universal Fixes',
+    '52.1 Maps Minimal Thinking Level to Low for Gemini 4 Hydrogen & 3.1 Pro Preview',
+    `hydro=${hydroMin} | pro=${proMin} | lite=${liteMin}`
+  );
+
+  // 52.2 AR Placement (Image at Very End Only, Video Zero --ar) & Assistant --ar Flag Preservation
+  const wcStyle: StyleProfile = {
+    artStyle: 'Luminous storybook watercolor wash on cold-press textured cotton paper with soft ink outlines',
+    colorPalette: 'Luminous midnight indigo, warm lantern gold, nebula violet, and soft ivory paper whites',
+    lighting: 'flickering neon and lantern glow',
+    eraAndSetting: 'cosmic threshold',
+    styleFamily: 'illustration_2d',
+  };
+  const imgBeatCompiled = compileBeatPrompt(
+    {
+      beatIndex: 1,
+      textSpan: 'A lone lantern drifts.',
+      shotType: 'Wide Establishing Shot',
+      cameraAngle: 'High-angle',
+      cameraMovement: 'Static Frame',
+      imagePrompt: 'Wide Establishing Shot, high-angle of a floating brass lantern. --ar 9:16',
+      estimatedSeconds: 2.0,
+    },
+    { index: 1, narratorLine: 'A lone lantern drifts.', estimatedSeconds: 2.0, beats: [], lightingState: 'flickering neon beside calm water' },
+    wcStyle,
+    'universal',
+    'short',
+    'image'
+  );
+  const vidBeatCompiled = compileBeatPrompt(
+    {
+      beatIndex: 1,
+      textSpan: 'He walks past.',
+      shotType: 'Medium Shot',
+      cameraAngle: 'Eye-level',
+      cameraMovement: 'Slow Push-In',
+      imagePrompt: 'Medium shot of traveler walking past neon glass --ar 9:16',
+      estimatedSeconds: 4.0,
+    },
+    { index: 1, narratorLine: 'He walks past.', estimatedSeconds: 4.0, beats: [] },
+    wcStyle,
+    'universal',
+    'short',
+    'video'
+  );
+  const vidAssembled = assembleCleanPrompt('Medium shot of traveler walking.', false, true);
+  const vidCta = compileCtaPrompt({
+    storyPremise: 'A lone traveler drifts past a cosmic gateway.',
+    styleProfile: wcStyle,
+    characterSheet: {},
+    format: 'short',
+    platform: 'tiktok',
+    modality: 'video',
+  });
+  const assistantPreservedAr = cleanAssistantText(
+    'Updated prompt — crisp ink wash --ar 9:16'
+  );
+  assert(
+    imgBeatCompiled.promptText.endsWith('--ar 9:16') &&
+      imgBeatCompiled.promptText.match(/--ar\s+9:16/g)?.length === 1 &&
+      !vidBeatCompiled.promptText.includes('--ar') &&
+      !vidAssembled.includes('--ar') &&
+      !vidCta.compiledPrompt.includes('--ar') &&
+      !vidCta.cleanPlatePrompt.includes('--ar') &&
+      assistantPreservedAr.includes('--ar 9:16') &&
+      !assistantPreservedAr.includes(', ar 9:16') &&
+      !assistantPreservedAr.includes('—'),
+    'Suite 52: Live Audit Universal Fixes',
+    '52.2 Places --ar Strictly at End in Image Mode, Omits --ar in Video Beats/CTA, & Preserves --ar in Assistant Cleanup',
+    `imgEnd=${imgBeatCompiled.promptText.slice(-30)} | vidBeat=${vidBeatCompiled.promptText} | vidCta=${vidCta.compiledPrompt.slice(-30)} | asst=${assistantPreservedAr}`
+  );
+
+  // 52.3 Manual Beats (beat N) Stripping & Dynamic Color Palette
+  const rawBeatTagged = '(beat 1) A neon sign hums in the rain. (beat 2) The vending machine dispenses a warm memory.';
+  const preparedManual = stage0PrepareNarration(rawBeatTagged, undefined, { stripNumericBeatMarkers: true });
+  const strippedDirect = stripInlineBeatMarkers('(1) Rain falls . (2) Door opens !', true);
+  const neonBible: StoryBible = {
+    cast: [{ id: 'kenji', role: 'Salaryman', visualLock: 'Tired office worker in damp coat' }],
+    threat: { canonicalLook: 'None', allowedVariants: [] },
+    locations: [{ id: 'tokyo_alley', visualLock: 'Wet asphalt corner beside glowing convenience store' }],
+    motifs: [],
+    events: ['Kenji buys a warm memory'],
+    referents: [],
+    withheld: [],
+    forbidden: [],
+    lightingArc: [{ phase: 'opening', timeOfDay: 'night', lightingDescription: 'Wet rain reflections under cyberpunk neon glow' }],
+    worldStyle: '1990s retro anime film cel aesthetic',
+    styleFamily: 'illustration_2d',
+    assumptions: [],
+  };
+  const neonAssembled = assembleGroundedStoryResult({
+    req: {
+      story: rawBeatTagged,
+      characterStyle: 'Retro 1990s neon cyberpunk anime',
+      format: 'long',
+      platform: 'YouTube',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      beatMode: 'custom',
+    },
+    bible: neonBible,
+    scenes: [],
+    cleanNarration: preparedManual.cleanNarration,
+  });
+  assert(
+    !preparedManual.cleanNarration.includes('(beat') &&
+      preparedManual.words.every((w) => !/^\(?beat/i.test(w.word)) &&
+      strippedDirect === 'Rain falls. Door opens!' &&
+      neonAssembled.styleProfile.colorPalette !== 'Grounded period tones' &&
+      /cyan|magenta|amber|indigo/i.test(neonAssembled.styleProfile.colorPalette),
+    'Suite 52: Live Audit Universal Fixes',
+    '52.3 Strips (beat N) Markers Before Word Indexing & Derives Dynamic Style-Matched Color Palettes',
+    `clean=${preparedManual.cleanNarration} | palette=${neonAssembled.styleProfile.colorPalette}`
+  );
+
+  // 52.4 Watercolor Craft (No Cel Shading), Anime-with-Painted-BG Guard, Case-Preserved Image Lighting Sanitization & No Double Shot Label
+  const wcRenderCue = getStyleNativeRenderCue('illustration_2d', false, undefined, wcStyle.artStyle);
+  const animePaintedBgCue = getStyleNativeRenderCue(
+    'illustration_2d',
+    false,
+    undefined,
+    '1990s retro anime film cel animation with painted watercolor backgrounds'
+  );
+  const casedKinetic = sanitizeKineticMotionForImage('Flickering neon light hits water. flickering bulb glows.');
+  const tokyoFlickerCta = compileCtaPrompt({
+    storyPremise: 'In 1998 rainy Tokyo, a vending machine dispenses warm memories instead of soda.',
+    styleProfile: {
+      ...wcStyle,
+      artStyle: '1990s retro anime film cel animation with flickering neon bloom effects',
+    },
+    characterSheet: {},
+    format: 'long',
+    platform: 'youtube_shorts',
+    modality: 'image',
+  });
+  assert(
+    wcRenderCue.toLowerCase().includes('watercolor') &&
+      !wcRenderCue.toLowerCase().includes('cel shading') &&
+      !animePaintedBgCue.toLowerCase().includes('cold-press paper') &&
+      casedKinetic.startsWith('Still-lit neon') &&
+      casedKinetic.includes('. still-lit bulb') &&
+      imgBeatCompiled.promptText.includes('still-lit neon') &&
+      !imgBeatCompiled.promptText.includes('flickering neon') &&
+      !tokyoFlickerCta.compiledPrompt.includes('flickering neon') &&
+      !imgBeatCompiled.promptText.includes('Wide Establishing Shot, High-angle. Wide Establishing Shot'),
+    'Suite 52: Live Audit Universal Fixes',
+    '52.4 Uses Watercolor Pigment Craft (No Cel Shading), Sanitizes Image Lighting & Preserves Case, & Blocks Double Shot Labels',
+    `cue=${wcRenderCue} | anime=${animePaintedBgCue} | kin=${casedKinetic} | beat=${imgBeatCompiled.promptText} | cta=${tokyoFlickerCta.compiledPrompt}`
+  );
+
+  // 52.5 Title-Case Character Keys, Non-Humanoid Lantern Guard, YouTube 16:9 CTA Safe Zones & Accurate CTA Topic Inference
+  const lanternThumb = compileThumbnailPrompt({
+    rawThumbnail: {
+      heroMoment: 'The floating lantern pauses before a cosmic portal',
+      expression: 'serene cosmic luminescence',
+      bgDescription: 'deep indigo nebula',
+      accentColor: 'warm lantern gold',
+      hookText: 'BEYOND THE STARS',
+    },
+    styleProfile: wcStyle,
+    characterSheet: {
+      lantern_spirit: 'a glowing brass paper lantern with no facial features drifting through starlight',
+      mira: 'a young traveler in a wool cloak',
+    },
+    storyPremise: 'A lone lantern drifts through a hidden doorway between galaxies.',
+    format: 'short',
+    platform: 'TikTok',
+  });
+  const lanternCta = compileCtaPrompt({
+    storyPremise: 'A lone lantern drifts through a hidden doorway between galaxies.',
+    styleProfile: wcStyle,
+    characterSheet: {
+      lantern_spirit: 'a glowing brass paper lantern with no facial features drifting through starlight',
+    },
+    format: 'long',
+    platform: 'youtube_shorts',
+    modality: 'image',
+  });
+  const tokyoMemoryCta = inferStoryAdaptiveCtaQuestion(
+    'In 1998 rainy Tokyo, a neon convenience store hides a vending machine that dispenses warm memories instead of soda.',
+    'mira'
+  );
+  const cosmicLanternExact = inferStoryAdaptiveCtaQuestion(
+    'A lone paper lantern drifts past a cracked stone archway and discovers a quiet doorway suspended between two violet galaxies.',
+    'Paper Lantern'
+  );
+  assert(
+    !lanternThumb.compiledPrompt.includes('lantern_spirit') &&
+      !lanternThumb.compiledPrompt.includes('above the hero shoulders') &&
+      lanternThumb.compiledPrompt.includes('clear of the focal centerpiece') &&
+      !lanternCta.compiledPrompt.includes('facial expression') &&
+      lanternCta.compiledPrompt.includes('YouTube Widescreen 16:9') &&
+      lanternCta.compiledPrompt.includes('lower 15%') &&
+      !lanternCta.questionText.toLowerCase().includes('single clue') &&
+      !tokyoMemoryCta.primaryQuestion.toLowerCase().includes('accept this technology') &&
+      /memory|vending machine/i.test(tokyoMemoryCta.primaryQuestion) &&
+      /galaxies|doorway/i.test(cosmicLanternExact.primaryQuestion) &&
+      !/warm meal/i.test(cosmicLanternExact.primaryQuestion),
+    'Suite 52: Live Audit Universal Fixes',
+    '52.5 Formats Sheet Names Cleanly, Guards Non-Humanoid Lanterns, Adapts YouTube 16:9 Safe Zones & Fixes Neon/Hidden CTA Inference',
+    `thumb=${lanternThumb.compiledPrompt} | cta=${lanternCta.compiledPrompt} | ctaQ=${lanternCta.questionText} | tokyoQ=${tokyoMemoryCta.primaryQuestion} | cosmicQ=${cosmicLanternExact.primaryQuestion}`
+  );
+}
+
 runTestSuite21().then(async () => {
   runTestSuite23();
   runTestSuite24();
@@ -6939,6 +7145,7 @@ runTestSuite21().then(async () => {
   runTestSuite49();
   runTestSuite50();
   runTestSuite51();
+  runTestSuite52();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

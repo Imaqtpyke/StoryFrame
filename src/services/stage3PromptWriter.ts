@@ -73,7 +73,7 @@ function formatBibleContextForStage3(bible: StoryBible, format: StoryFormat, isV
   renderCue: string;
 } {
   const styleFamily: VisualStyleFamily = bible.styleFamily || classifyVisualStyleFamily(bible.worldStyle);
-  const renderCue = getStyleNativeRenderCue(styleFamily, isVideoMode);
+  const renderCue = getStyleNativeRenderCue(styleFamily, isVideoMode, undefined, bible.worldStyle);
 
   const castDescriptions = (bible.cast || [])
     .map((c) => {

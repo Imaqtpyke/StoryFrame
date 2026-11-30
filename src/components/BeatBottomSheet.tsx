@@ -44,6 +44,7 @@ interface BeatBottomSheetProps {
   format?: StoryFormat;
   // Extra #5: Single-beat Quick Rewrite
   onRewriteBeat?: (sceneIndex: number, beatIndex: number, instruction: string) => Promise<boolean>;
+  onCancelRewrite?: () => void;
   onUndoRewrite?: (sceneIndex: number, beatIndex: number) => void;
   canUndoRewrite?: boolean;
   isRewritingAny?: boolean;
@@ -78,6 +79,7 @@ export default function BeatBottomSheet({
   styleProfile,
   format = 'short',
   onRewriteBeat,
+  onCancelRewrite,
   onUndoRewrite,
   canUndoRewrite = false,
   isRewritingAny = false,
@@ -483,9 +485,11 @@ export default function BeatBottomSheet({
                     <div className="flex items-center justify-end gap-2">
                       <button
                         type="button"
-                        onClick={() => setIsRewriteOpen(false)}
-                        disabled={isRewritingThisBeat}
-                        className="px-3 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-[#1B1B19] border border-white/15 rounded-[3px] cursor-pointer disabled:opacity-40"
+                        onClick={() => {
+                          onCancelRewrite?.();
+                          setIsRewriteOpen(false);
+                        }}
+                        className="px-3 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-[#1B1B19] border border-white/15 rounded-[3px] cursor-pointer"
                       >
                         Cancel
                       </button>

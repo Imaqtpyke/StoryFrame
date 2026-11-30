@@ -61,7 +61,8 @@ export interface LintIssue {
 export function getStyleNativeRenderCue(
   styleFamily: VisualStyleFamily,
   isVideoMode: boolean,
-  explicitOptics?: string
+  explicitOptics?: string,
+  artStyle?: string
 ): string {
   switch (styleFamily) {
     case 'stop_motion':
@@ -72,10 +73,25 @@ export function getStyleNativeRenderCue(
       return isVideoMode
         ? 'Render Craft: clean stylized 3D shading, crisp material specular highlights, smooth directional motion blur.'
         : 'Render Craft: clean stylized 3D surface shading, crisp bevels and material reflections, balanced depth.';
-    case 'illustration_2d':
+    case 'illustration_2d': {
+      const lowerArt = (artStyle || '').toLowerCase();
+      if (
+        !/\b(?:anime|cel\s+animation|film\s+cel|cartoon)\b/.test(lowerArt) &&
+        /\b(?:watercolor|aquarelle|gouache|storybook\s+wash)\b/.test(lowerArt)
+      ) {
+        return isVideoMode
+          ? 'Render Craft: translucent layered watercolor pigment washes, subtle cold-press paper texture, luminous hand-painted keyframe motion.'
+          : 'Render Craft: translucent layered watercolor pigment washes, subtle cold-press paper texture, luminous hand-painted edges.';
+      }
+      if (/\b(?:pencil|charcoal|sketch|woodcut|engraving|etching|ink\s+wash|sumi-e)\b/.test(lowerArt)) {
+        return isVideoMode
+          ? 'Render Craft: tactile hand-drawn linework, textured paper tooth shading, fluid illustrated keyframe motion.'
+          : 'Render Craft: tactile hand-drawn linework, subtle paper grain and cross-hatched shading, crisp illustrated contours.';
+      }
       return isVideoMode
         ? 'Render Craft: expressive 2D linework and cohesive hand-crafted shading, fluid drawn keyframe motion.'
         : 'Render Craft: crisp 2D linework, cohesive painterly/cel shading, clean graphic silhouettes.';
+    }
     case 'minimalist_flat':
       return isVideoMode
         ? 'Render Craft: bold clean silhouettes, solid flat color blocking, uncluttered composition.'
@@ -134,50 +150,54 @@ export function buildVideoMotionDirective(cameraMovement: string): string {
  */
 export function sanitizeKineticMotionForImage(prompt: string): string {
   let cleaned = prompt;
+  const preserveCase = (matched: string, replacement: string): string =>
+    /^[A-Z]/.test(matched)
+      ? replacement.charAt(0).toUpperCase() + replacement.slice(1)
+      : replacement;
 
   // Replace process verbs with frozen static states
-  cleaned = cleaned.replace(/\bswirling\s+vortex\s+of\b/gi, 'radiant spiral pattern of');
-  cleaned = cleaned.replace(/\b(?:clouds?\s+)?swirls?\s+above\b/gi, 'dense curved storm-cloud formations hang frozen above');
+  cleaned = cleaned.replace(/\bswirling\s+vortex\s+of\b/gi, (m) => preserveCase(m, 'radiant spiral pattern of'));
+  cleaned = cleaned.replace(/\b(?:clouds?\s+)?swirls?\s+above\b/gi, (m) => preserveCase(m, 'dense curved storm-cloud formations hang frozen above'));
   cleaned = cleaned.replace(/\b(particles|dust|ash|smoke|mist|embers|sparks|leaves)\s+swirls?(?:\s+violently|\s+rapidly|\s+wildly)?\b/gi, '$1 hang frozen in curved spiral patterns');
   cleaned = cleaned.replace(/\bswirls?(?:\s+violently|\s+rapidly|\s+wildly)?\b/gi, 'hangs frozen in a curved spiral pattern');
   cleaned = cleaned.replace(
     /\b(the\s+|a\s+|an\s+)?swirling\s+((?:storm\s+)?(?:rain|snow|mist|fog|smoke|dust|ash|clouds?|leaves|water|petals|sparks|embers|wind|spray|foam|bubbles?|particles?|sediment|silt|debris|currents?|air\s+particles?|mass(?:\s+of\s+(?:[a-z0-9-]+\s+){0,2}?(?:bubbles?|particles?|water|foam|debris|dust|smoke))?))\b/gi,
     '$1$2 frozen in curved spiral patterns'
   );
-  cleaned = cleaned.replace(/\bswirling(?=\s+[a-z0-9-]{2,})/gi, 'spiraling');
-  cleaned = cleaned.replace(/\bswirling\b/gi, 'frozen in curved spiral patterns');
-  cleaned = cleaned.replace(/\bmagically\s+appearing\b/gi, 'faintly glowing');
+  cleaned = cleaned.replace(/\bswirling(?=\s+[a-z0-9-]{2,})/gi, (m) => preserveCase(m, 'spiraling'));
+  cleaned = cleaned.replace(/\bswirling\b/gi, (m) => preserveCase(m, 'frozen in curved spiral patterns'));
+  cleaned = cleaned.replace(/\bmagically\s+appearing\b/gi, (m) => preserveCase(m, 'faintly glowing'));
   cleaned = cleaned.replace(/\bpixel[-\s]?font\s+text\b/gi, 'faint glowing ink marks');
   cleaned = cleaned.replace(/\b(?:a\s+)?(?:single\s+)?(?:line|lines)\s+of\s+text\b/gi, 'a faint dark ink mark');
   cleaned = cleaned.replace(/\blashing\s+violently\s+against\b/gi, 'frozen mid-lash against');
   cleaned = cleaned.replace(/\blashing\s+against\b/gi, 'pressed mid-splash against');
-  cleaned = cleaned.replace(/\bsweeping\s+out\s+over\b/gi, 'stretching across');
-  cleaned = cleaned.replace(/\bslicing\s+through\b/gi, 'cutting sharply through');
+  cleaned = cleaned.replace(/\bsweeping\s+out\s+over\b/gi, (m) => preserveCase(m, 'stretching across'));
+  cleaned = cleaned.replace(/\bslicing\s+through\b/gi, (m) => preserveCase(m, 'cutting sharply through'));
   cleaned = cleaned.replace(/\bflickers?\b/gi, 'captured in a single frozen lightning strike');
   cleaned = cleaned.replace(
     /\bflickering\s+((?:[a-z0-9-]+\s+){0,3}?(?:bulbs?|lamps?|lights?|lighting|illumination|glows?|candles?|lanterns?|flames?|signs?|screens?|monitors?|neons?|tubes?|indicators?|gauges?|displays?|panels?|beams?|textures?|radiance))\b/gi,
-    'still-lit $1'
+    (m, noun: string) => preserveCase(m, `still-lit ${noun}`)
   );
-  cleaned = cleaned.replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, 'uneven still-lit');
-  cleaned = cleaned.replace(/\bflickering\b/gi, 'frozen in mid-glow');
+  cleaned = cleaned.replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, (m) => preserveCase(m, 'uneven still-lit'));
+  cleaned = cleaned.replace(/\bflickering\b/gi, (m) => preserveCase(m, 'frozen in mid-glow'));
   cleaned = cleaned.replace(/\bchurns?\b/gi, 'has crisp frozen ripples');
-  cleaned = cleaned.replace(/\bchurning\b/gi, 'crisp frozen ripples');
-  cleaned = cleaned.replace(/\bstreaming\s+in\s+a\s+thin\s+ribbon\b/gi, 'suspended in a thin frozen ribbon');
-  cleaned = cleaned.replace(/\bstreaming\b/gi, 'suspended mid-pour');
-  cleaned = cleaned.replace(/\bpouring\b/gi, 'suspended mid-pour');
+  cleaned = cleaned.replace(/\bchurning\b/gi, (m) => preserveCase(m, 'crisp frozen ripples'));
+  cleaned = cleaned.replace(/\bstreaming\s+in\s+a\s+thin\s+ribbon\b/gi, (m) => preserveCase(m, 'suspended in a thin frozen ribbon'));
+  cleaned = cleaned.replace(/\bstreaming\b/gi, (m) => preserveCase(m, 'suspended mid-pour'));
+  cleaned = cleaned.replace(/\bpouring\b/gi, (m) => preserveCase(m, 'suspended mid-pour'));
   cleaned = cleaned.replace(/\b(particles|embers|sparks|steam|mist|dust|smoke)\s+rising\b/gi, '$1 suspended mid-air');
-  cleaned = cleaned.replace(/\bvibrating\s+with\s+pulsating\b/gi, 'etched with glowing');
-  cleaned = cleaned.replace(/\boutward-expanding\b/gi, 'frozen outward concentric');
-  cleaned = cleaned.replace(/\bpulsating\b/gi, 'glowing');
-  cleaned = cleaned.replace(/\bvibrating\b/gi, 'charged');
+  cleaned = cleaned.replace(/\bvibrating\s+with\s+pulsating\b/gi, (m) => preserveCase(m, 'etched with glowing'));
+  cleaned = cleaned.replace(/\boutward-expanding\b/gi, (m) => preserveCase(m, 'frozen outward concentric'));
+  cleaned = cleaned.replace(/\bpulsating\b/gi, (m) => preserveCase(m, 'glowing'));
+  cleaned = cleaned.replace(/\bvibrating\b/gi, (m) => preserveCase(m, 'charged'));
   cleaned = cleaned.replace(/\bas\s+it\s+emits\s+musical\s+harmonic\s+pulses\b/gi, 'radiating crisp luminous concentric rings');
   cleaned = cleaned.replace(/\bmusical\s+harmonic\s+pulses\b/gi, 'luminous concentric ring patterns');
-  cleaned = cleaned.replace(/\bhovering\b/gi, 'hanging motionless');
-  cleaned = cleaned.replace(/\bdrift(?:ing|s)?\s+(?:into|across|through)\b/gi, 'suspended in');
-  cleaned = cleaned.replace(/\bfluttering\s+in\s+(?:the\s+)?breeze\b/gi, 'frozen mid-billow');
+  cleaned = cleaned.replace(/\bhovering\b/gi, (m) => preserveCase(m, 'hanging motionless'));
+  cleaned = cleaned.replace(/\bdrift(?:ing|s)?\s+(?:into|across|through)\b/gi, (m) => preserveCase(m, 'suspended in'));
+  cleaned = cleaned.replace(/\bfluttering\s+in\s+(?:the\s+)?breeze\b/gi, (m) => preserveCase(m, 'frozen mid-billow'));
   cleaned = cleaned.replace(/\bfluid\s+motion\b/gi, 'hand-drawn line work');
   cleaned = cleaned.replace(/\bliquid\s+motion\b/gi, 'frozen liquid details');
-  cleaned = cleaned.replace(/\bmoving\b/gi, 'static');
+  cleaned = cleaned.replace(/\bmoving\b/gi, (m) => preserveCase(m, 'static'));
 
   return cleaned;
 }
@@ -249,19 +269,24 @@ export function compileBeatPrompt(
   const { prompt: promptWithoutStyleConflict, artStyle } = resolveStyleAndCastingCompatibility(rawBasePrompt, rawArtStyle);
   const styleFamily = styleProfile?.styleFamily || classifyVisualStyleFamily(artStyle);
 
-  // 2. Sanitize kinetic process verbs for image mode and strip duplicate orientation prefix
+  // 2. Sanitize kinetic process verbs for image mode, strip duplicate orientation prefix, and strip inline --ar flags so --ar is always placed strictly at the end in Image Mode only
   const sanitizedKinetic = isImageMode
     ? sanitizeKineticMotionForImage(promptWithoutStyleConflict)
     : promptWithoutStyleConflict;
-  const baseImagePrompt = normalizeUnicodeAndDashes(stripLeadingOrientationPrefixes(sanitizedKinetic));
+  const baseImagePrompt = normalizeUnicodeAndDashes(
+    stripLeadingOrientationPrefixes(sanitizedKinetic)
+      .replace(/\s*--ar\s+[0-9:]+/gi, '')
+      .trim()
+  );
 
   const shotType = beat.shotType || 'Medium Shot';
   const cameraAngle = beat.cameraAngle || 'Eye-level';
   const cameraMovement = normalizeCameraMovement(beat.cameraMovement);
   const rawLighting = scene?.lightingState || styleProfile?.lighting || 'natural cinematic lighting';
-  const lighting = isMonochromeStyle(styleProfile)
+  const lightingBase = isMonochromeStyle(styleProfile)
     ? sanitizeMonochromeLighting(rawLighting, styleProfile) || 'stark high-contrast chiaroscuro ink lighting with crisp cast shadows'
     : rawLighting;
+  const lighting = isImageMode ? sanitizeKineticMotionForImage(lightingBase) : lightingBase;
 
   const parameters: Record<string, string> = {
     ar: aspectRatio,
@@ -286,9 +311,13 @@ export function compileBeatPrompt(
         : 'sudden cuts, frame jitter, morphing, deformed hands, extra limbs, blur, low resolution, watermark, text overlays, warped faces';
   }
 
-  // B. Framing & Angle (only add if baseImagePrompt doesn't already open with the exact shotType)
+  // B. Framing & Angle (only add if baseImagePrompt doesn't already open with camera framing)
   const lowerBase = baseImagePrompt.toLowerCase();
-  const alreadyOpensWithFraming = lowerBase.startsWith(shotType.toLowerCase());
+  const alreadyOpensWithFraming =
+    lowerBase.startsWith(shotType.toLowerCase()) ||
+    /^(?:extreme\s+wide|wide(?:\s+establishing)?|medium\s+close-up|medium|extreme\s+close-up|close-up|macro|over-the-shoulder|point-of-view|whip[-\s]*pan)\b/i.test(
+      baseImagePrompt
+    );
   if (!alreadyOpensWithFraming) {
     components.push(`${shotType}, ${cameraAngle}.`);
   }
@@ -315,18 +344,23 @@ export function compileBeatPrompt(
     lowerBase.includes('render craft:') ||
     lowerBase.includes('polymer clay') ||
     lowerBase.includes('stop-motion') ||
-    lowerBase.includes('cel-shaded');
+    lowerBase.includes('cel-shaded') ||
+    lowerBase.includes('watercolor') ||
+    lowerBase.includes('gouache') ||
+    lowerBase.includes('cold-press') ||
+    lowerBase.includes('pigment wash');
   if (!hasExplicitRenderOrOptics) {
-    components.push(getStyleNativeRenderCue(styleFamily, !isImageMode, beat.optics));
+    components.push(getStyleNativeRenderCue(styleFamily, !isImageMode, beat.optics, artStyle));
   }
 
   // F. Visual Style & Palette Continuity (if not already embedded)
-  if (!lowerBase.includes('visual style:') && !lowerBase.includes(artStyle.toLowerCase().slice(0, 15))) {
+  const fullStyleLower = artStyle.toLowerCase().replace(/[.!?]+$/, '').trim();
+  if (!lowerBase.includes('visual style:') && (!fullStyleLower || !lowerBase.includes(fullStyleLower))) {
     components.push(`Visual Style: ${artStyle}.`);
   }
 
-  // G. Aspect ratio parameter flag (Image mode keeps --ar for Midjourney/Flux compatibility; Video mode omits --ar clutter unless already present)
-  if (isImageMode && !baseImagePrompt.includes('--ar')) {
+  // G. Aspect ratio parameter flag (Image mode places --ar strictly as the very final token; Video mode omits --ar)
+  if (isImageMode) {
     components.push(`${arFlag}`);
   }
 
@@ -766,6 +800,32 @@ export function compileThumbnailPrompt(params: {
   const storyAdaptiveFont = rawStoryAdaptiveFont.replace(/[.,;:!?]+$/, '').trim();
 
   // Primary character extraction for identity lock (strip transient expressions so thumbnail emotion never clashes)
+  const toTitleCase = (val: string): string =>
+    val.replace(/\b([a-z])([a-z0-9']*)/g, (_m, first: string, rest: string) => first.toUpperCase() + rest);
+
+  const isNonHumanoidOrFeaturelessSubject = (subjectName: string, subjectDesc: string): boolean => {
+    const combined = `${subjectName} ${subjectDesc}`;
+    const hasHumanMarker =
+      /\b(?:girl|boy|woman|man|person|human|keeper|traveler|child|mother|father|photographer|detective|soldier|scientist|biologist|engineer|doctor|archivist|diver|courier|pilot|captain|officer|knight|king|queen|elder|monk|priest|witch|wizard)\b/i.test(
+        combined
+      );
+    if (
+      /\b(?:featureless|no\s+facial\s+features|faceless|glowing\s+orb|floating\s+(?:lantern|orb|beacon|wisp|crystal)|stone\s+monolith)\b/i.test(
+        combined
+      )
+    ) {
+      return !hasHumanMarker;
+    }
+    if (
+      /\b(?:lantern|spirit|wisp|orb|beacon|cat|stray\s+cat|dog|fox|wolf|owl|raven|crow|deer|creature|drone|spacecraft|starship|submersible|locomotive)\b/i.test(
+        subjectName.replace(/_/g, ' ')
+      )
+    ) {
+      return !hasHumanMarker;
+    }
+    return false;
+  };
+
   const formatSheetSubjectName = (rawKey: string, capitalizeStart: boolean): string => {
     const trimmed = rawKey.trim();
     const hasCamelBoundary = /[a-z0-9][A-Z]/.test(trimmed) || /[A-Z]{2,}[a-z]/.test(trimmed);
@@ -782,22 +842,24 @@ export function compileThumbnailPrompt(params: {
     const lower = spaced.toLowerCase();
     const isGenericRole =
       hasCamelBoundary ||
-      /\b(?:protagonist|narrator|photographer|detective|soldier|scientist|survivor|child|mother|father|driver|archivist|diver|doctor|stranger|victim|hero|explorer|journalist|writer|teacher|student|guard|pilot|captain|officer|knight|king|queen|engineer|astronaut|astronauts|courier|nurse|surgeon|worker|researcher|operative|operatives|enforcers|guards|soldiers|nomad|pilgrim|hermit|scout|tracker|beast|guardian)\b$/i.test(
+      /\b(?:protagonist|narrator|photographer|detective|soldier|scientist|survivor|child|mother|father|driver|archivist|diver|doctor|stranger|victim|hero|explorer|journalist|writer|teacher|student|guard|pilot|captain|officer|knight|king|queen|engineer|astronaut|astronauts|courier|nurse|surgeon|worker|researcher|operative|operatives|enforcers|guards|soldiers|nomad|pilgrim|hermit|scout|tracker|beast|guardian|cat|dog|fox|wolf|deer|owl|raven|crow|creature|companion|lantern|spirit|wisp|orb|beacon|drone)\b$/i.test(
         lower
       );
     if (isGenericRole) {
       return capitalizeStart ? `The ${lower}` : `the ${lower}`;
     }
-    return spaced;
+    return spaced === lower ? toTitleCase(spaced) : spaced;
   };
 
   const characters = Object.entries(params.characterSheet || {});
   const hasCharacters = characters.length > 0;
   let primaryCharClause = '';
   let primaryName = '';
+  let isNonHumanoidThumb = false;
   if (hasCharacters) {
     const [name, desc] = characters[0];
     primaryName = name;
+    isNonHumanoidThumb = isNonHumanoidOrFeaturelessSubject(name, desc);
     const rawIdentityDesc = (stripTransientExpressionsAndPoses(desc) || desc).replace(/[.!?]+$/, '').trim();
     const cleanIdentityDesc = sanitizeMonochromeLighting(rawIdentityDesc, params.styleProfile);
     const displayName = formatSheetSubjectName(name, true);
@@ -811,7 +873,9 @@ export function compileThumbnailPrompt(params: {
 
   const textPlacement = isWidescreen
     ? 'in the upper-right third of the frame'
-    : 'in the center-upper safe zone, above the hero shoulders';
+    : !hasCharacters || isNonHumanoidThumb
+      ? 'in the center-upper safe zone, clear of the focal centerpiece'
+      : 'in the center-upper safe zone, above the hero shoulders';
 
   const safeZoneGuidance = isWidescreen
     ? 'Platform safe zone: strictly keep the bottom-right corner clear of text and faces for the YouTube timestamp duration badge; keep lower 10% clear for the scrub bar.'
@@ -836,11 +900,11 @@ export function compileThumbnailPrompt(params: {
     : 'present';
 
   const sharedThumbStyle = sanitizeSharedVisualStyle(params.styleProfile?.artStyle || 'Cinematic realistic') || 'Cinematic realistic';
-  const cleanThumbArtStyle = (
-    sanitizeStyleForEra(sharedThumbStyle, thumbEra) || sharedThumbStyle
-  )
-    .replace(/[.!?]+$/, '')
-    .trim();
+  const cleanThumbArtStyle = sanitizeKineticMotionForImage(
+    (sanitizeStyleForEra(sharedThumbStyle, thumbEra) || sharedThumbStyle)
+      .replace(/[.!?]+$/, '')
+      .trim()
+  );
   const rawCleanPalette = (
     sanitizeStyleForEra(
       sanitizeMonochromeLighting(
@@ -1038,13 +1102,13 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
   }
 
   const isSciFiPremise =
-    /\b(?:ai|robot|space|cyber|cyberpunk|dystopian|simulation|alien|tech|technology|memory-chip|hologram|neon|enforcers|android|neural)\b/i.test(
+    /\b(?:ai|robot|outer\s+space|deep\s+space|spacecraft|spaceship|space\s+station|space\s+suit|cyber|cyberpunk|dystopian|simulation|alien|high[-\s]?tech|biotech|nanotech|futuristic\s+technology|advanced\s+technology|uploaded\s+consciousness|brain\s+implant|memory-chip|hologram|enforcers|android|neural)\b/i.test(
       text
     ) ||
     /\b(?:distant\s+future|far\s+future|future\s+world|year\s+2\d{3}|time\s+travel)\b/i.test(text);
 
   const isFuturisticSciFi =
-    /\b(?:cyber|cyberpunk|dystopian|simulation|alien|memory-chip|hologram|neon|enforcers|android|neural|robot|ai)\b/i.test(
+    /\b(?:cyber|cyberpunk|dystopian|simulation|alien|memory-chip|hologram|enforcers|android|neural|robot|ai)\b/i.test(
       text
     );
 
@@ -1053,10 +1117,16 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
       text
     );
 
+  const isNostalgicOrMagicalFiction =
+    /\b(?:warm\s+memor(?:y|ies)|dispenses\s+(?:warm\s+)?memor(?:y|ies)|vending\s+machine|wandering\s+ghosts?|spirits?\s+and\s+wandering|doorway\s+between|magical|enchanted|storybook)\b/i.test(
+      text
+    );
+
   // Documentary / Historical / Space / Science Pioneer (evaluated before generic Sci-Fi "space" or default fallback)
   if (
     !isFuturisticSciFi &&
     !isFictionalArchiveOrCosmic &&
+    !isNostalgicOrMagicalFiction &&
     /\b(?:19\d\d|18\d\d|17\d\d|16\d\d|nasa|apollo|moon landing|lunar|astronaut|history|historic|historical|historian|pioneer|invented|invention|discovered|scientist|swedish|mission|century|archival|true story|real-life|world war)\b/i.test(
       text
     )
@@ -1123,14 +1193,20 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
     };
   }
 
-  // Mystery / Detective / Secret (do not let incidental "truth" or archive "secret history" hijack Sci-Fi, reunion, or lost-archive dilemmas)
+  // Mystery / Detective / Secret (do not let incidental "truth", peaceful wonder "hidden doorway", or archive "secret history" hijack Sci-Fi, reunion, or slice-of-life nostalgia)
+  const hasInvestigativeMysteryCue =
+    /\b(?:mystery|clue|clues|detective|murder|killer|suspect|crime|forensic|whodunit|secret\s+(?:plot|identity|agent|door|code|message|motive)|conspiracy|disappear|vanish)\b/i.test(
+      text
+    );
+  const hasPeacefulWonderOrNostalgia =
+    /\b(?:galaxies|galaxy|nebula|constellation|lantern|warm\s+memor(?:y|ies)|vending\s+machine|warm\s+broth|ramen|cozy|peaceful|kindness|stray\s+cat|cosmic)\b/i.test(
+      text
+    );
   if (
     !(isFictionalArchiveOrCosmic && !isHardMystery) &&
-    (text.includes('mystery') ||
-      text.includes('clue') ||
+    !hasPeacefulWonderOrNostalgia &&
+    (hasInvestigativeMysteryCue ||
       text.includes('secret') ||
-      text.includes('detective') ||
-      text.includes('murder') ||
       ((text.includes('hidden') || text.includes('truth')) && !isSciFiPremise))
   ) {
     return {
@@ -1276,10 +1352,24 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
 
   // Nostalgic / Memory / Comfort Sanctuary / Spirit Folklore
   if (
-    /\b(?:restores?\s+mortal\s+memor(?:y|ies)|forgotten\s+memor(?:y|ies)|lost\s+memor(?:y|ies)|nostalg|warm\s+broth|ramen|(?:paper\s+|glowing\s+|wooden\s+|warm\s+)?lantern(?!\s+(?:room|tower|chamber|housing))|wandering\s+ghosts?|spirits?\s+and\s+wandering|comfort\s+food|healing\s+meal)\b/i.test(
+    !/\b(?:galax(?:y|ies)|cosmic|nebula|doorway\s+between)\b/i.test(text) &&
+    /\b(?:restores?\s+mortal\s+memor(?:y|ies)|warm\s+memor(?:y|ies)|dispenses\s+(?:warm\s+)?memor(?:y|ies)|forgotten\s+memor(?:y|ies)|lost\s+memor(?:y|ies)|nostalg|warm\s+broth|ramen|vending\s+machine|(?:paper\s+|glowing\s+|wooden\s+|warm\s+)?lantern(?!\s+(?:room|tower|chamber|housing|drifts\b))|wandering\s+ghosts?|spirits?\s+and\s+wandering|comfort\s+food|healing\s+meal)\b/i.test(
       text
     )
   ) {
+    const isMemoryDrinkOrSnack = /\b(?:vending\s+machine|warm\s+memor(?:y|ies)|dispenses)\b/i.test(text);
+    if (isMemoryDrinkOrSnack) {
+      return {
+        primaryQuestion:
+          'If a late-night vending machine dispensed one warm memory from your past, which moment would you press for?',
+        alternateQuestions: [
+          'What childhood scent, song, or midnight stop takes you straight back to another decade?',
+          'Would you keep revisiting a warm memory on hard nights, or leave the machine behind?',
+          'Who is someone from an earlier chapter of your life you would share that quiet night with?',
+          'What everyday corner spot in your city feels almost like a portal to the past?',
+        ],
+      };
+    }
     return {
       primaryQuestion:
         'If one warm meal could bring back any forgotten memory, which moment from your life would you choose?',
@@ -1288,6 +1378,24 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
         'Do you think forgotten memories fade away, or wait quietly until something brings them back?',
         'What scent or comfort dish instantly unlocks your clearest memory?',
         'Would you rather revisit your happiest memory once, or heal a quiet regret?',
+      ],
+    };
+  }
+
+  // Cosmic Wonder / Celestial Threshold / Portal Between Worlds
+  if (
+    /\b(?:between\s+(?:worlds|galaxies|stars)|galaxies|nebula|constellation|celestial|doorway\s+between|cosmic|drifting\s+lantern|lone\s+lantern)\b/i.test(
+      text
+    )
+  ) {
+    return {
+      primaryQuestion:
+        'If a quiet doorway opened between galaxies right in front of you, would you step through without knowing what lies beyond?',
+      alternateQuestions: [
+        'Where do you imagine a lone lantern drifting between stars would lead?',
+        'Would you follow an unknown light into another cosmos, or watch from the threshold?',
+        'What world beyond our stars would you hope to find on the other side?',
+        'Does that quiet threshold feel like an ending, or the start of a new journey?',
       ],
     };
   }
@@ -1367,6 +1475,9 @@ export function compileCtaPrompt(params: {
   const isWidescreen = params.format === 'long';
   const aspectRatio: '16:9' | '9:16' = isWidescreen ? '16:9' : '9:16';
 
+  const toCtaTitleCase = (val: string): string =>
+    val.replace(/\b([a-z])([a-z0-9']*)/g, (_m, first: string, rest: string) => first.toUpperCase() + rest);
+
   // Primary character extraction for identity lock (expression-free)
   const formatCtaRoleName = (rawKey: string): string => {
     const trimmed = rawKey.trim();
@@ -1384,10 +1495,13 @@ export function compileCtaPrompt(params: {
     const lower = spaced.toLowerCase();
     const isGenericRole =
       hasCamelBoundary ||
-      /\b(?:protagonist|narrator|photographer|detective|soldier|scientist|survivor|child|mother|father|driver|archivist|diver|doctor|stranger|victim|hero|explorer|journalist|writer|teacher|student|guard|pilot|captain|officer|knight|king|queen|engineer|astronaut|astronauts|courier|nurse|surgeon|worker|researcher|operative|operatives|enforcers|guards|soldiers|chef|cook|baker|keeper|owner|master|vendor|merchant|waiter|barista|bartender|host|elder|monk|priest|witch|wizard|healer|guardian|warden|ghost|spirit|patron|traveler|wanderer|blacksmith|clockmaker|tinker|shoemaker|tailor|librarian|caretaker|watchman|nomad|pilgrim|hermit|scout|tracker|beast)\b$/i.test(
+      /\b(?:protagonist|narrator|photographer|detective|soldier|scientist|survivor|child|mother|father|driver|archivist|diver|doctor|stranger|victim|hero|explorer|journalist|writer|teacher|student|guard|pilot|captain|officer|knight|king|queen|engineer|astronaut|astronauts|courier|nurse|surgeon|worker|researcher|operative|operatives|enforcers|guards|soldiers|chef|cook|baker|keeper|owner|master|vendor|merchant|waiter|barista|bartender|host|elder|monk|priest|witch|wizard|healer|guardian|warden|ghost|spirit|patron|traveler|wanderer|blacksmith|clockmaker|tinker|shoemaker|tailor|librarian|caretaker|watchman|nomad|pilgrim|hermit|scout|tracker|beast|cat|dog|fox|wolf|deer|owl|raven|crow|creature|companion|lantern|wisp|orb|beacon|drone)\b$/i.test(
         lower
       );
-    return isGenericRole ? `the ${lower}` : spaced;
+    if (isGenericRole) {
+      return `the ${lower}`;
+    }
+    return spaced === lower ? toCtaTitleCase(spaced) : spaced;
   };
 
   const isMono = isMonochromeStyle(params.styleProfile);
@@ -1395,8 +1509,11 @@ export function compileCtaPrompt(params: {
   const hasCharacters = characters.length > 0;
   let primaryCharName = 'the story';
   let primaryCharClause = 'the central visual centerpiece';
+  let primaryRawDesc = '';
+  let isNonHumanoidCta = false;
   if (hasCharacters) {
     const [rawName, rawDesc] = characters[0];
+    primaryRawDesc = rawDesc || '';
     const cleanDesc = sanitizeMonochromeLighting(
       (stripTransientExpressionsAndPoses(rawDesc) || rawDesc).replace(/[.!?]+$/, '').trim(),
       params.styleProfile
@@ -1404,6 +1521,19 @@ export function compileCtaPrompt(params: {
     const formattedName = formatCtaRoleName(rawName);
     primaryCharName = formattedName;
     primaryCharClause = `${formattedName} (locked visual identity: ${cleanDesc})`;
+    const combinedEntityText = `${rawName.replace(/_/g, ' ')} ${rawDesc}`;
+    const hasHumanEntity =
+      /\b(?:girl|boy|woman|man|person|human|keeper|traveler|child|mother|father|photographer|detective|soldier|scientist|biologist|engineer|doctor|archivist|diver|courier|pilot|captain|officer|knight|king|queen|elder|monk|priest|witch|wizard)\b/i.test(
+        combinedEntityText
+      );
+    if (
+      !hasHumanEntity &&
+      /\b(?:featureless|no\s+facial\s+features|faceless|glowing\s+orb|floating\s+(?:lantern|orb|beacon|wisp|crystal)|stone\s+monolith|lantern|spirit|wisp|orb|beacon|cat|stray\s+cat|dog|fox|wolf|owl|raven|crow|deer|creature|drone|spacecraft|starship|submersible|locomotive)\b/i.test(
+        combinedEntityText
+      )
+    ) {
+      isNonHumanoidCta = true;
+    }
   }
 
   // Question resolution (strip production age prefixes & trailing "the <role>" epithet from named characters like "Joon the Photographer" -> "Joon")
@@ -1419,7 +1549,8 @@ export function compileCtaPrompt(params: {
       : primaryQuestion;
 
   const rawArtStyle = sanitizeSharedVisualStyle(params.styleProfile?.artStyle || 'Cinematic realistic') || 'Cinematic realistic';
-  const artStyle = (sanitizeStyleForEra(rawArtStyle, 'present') || rawArtStyle).replace(/[.!?]+$/, '').trim();
+  const eraScopedArtStyle = (sanitizeStyleForEra(rawArtStyle, 'present') || rawArtStyle).replace(/[.!?]+$/, '').trim();
+  const artStyle = modality === 'image' ? sanitizeKineticMotionForImage(eraScopedArtStyle) : eraScopedArtStyle;
   const rawPalette = params.styleProfile?.colorPalette || 'high-contrast dramatic lighting, rich atmospheric haze';
   const rawColorPalette = (
     sanitizeStyleForEra(
@@ -1463,35 +1594,40 @@ export function compileCtaPrompt(params: {
   let cleanPlateGuidance = '';
 
   if (platform === 'tiktok') {
-    platformLabel = 'TikTok 9:16 Vertical';
-    safeZoneGuidance =
-      'TikTok safe zone layout: Keep the right 18% completely empty to avoid overlap with vertical like, comment, bookmark, and share icon buttons. Keep the bottom 22% clear for account name, video caption lines, and audio disc. Keep top 12% clear for search and feed tabs.';
+    platformLabel = isWidescreen ? 'TikTok Widescreen 16:9' : 'TikTok 9:16 Vertical';
+    safeZoneGuidance = isWidescreen
+      ? 'TikTok 16:9 widescreen safe zone layout: Maintain 10% clearance around all edges and keep the bottom 15% free of critical text for player controls.'
+      : 'TikTok safe zone layout: Keep the right 18% completely empty to avoid overlap with vertical like, comment, bookmark, and share icon buttons. Keep the bottom 22% clear for account name, video caption lines, and audio disc. Keep top 12% clear for search and feed tabs.';
 
     if (engagementType === 'question') {
-      uiCalloutGuidance = `UI Engagement Callout: Center safe-zone graphic card displaying the intriguing question "${activeQuestion}" in bold readable sans-serif, with a subtle dark backdrop bar. Below the question, an action tag: "Drop your verdict in the comments". Positioned safely in the center vertical band (y: 35% to 65%), strictly clear of the right icon column and bottom caption area.`;
+      uiCalloutGuidance = `UI Engagement Callout: Center safe-zone graphic card displaying the intriguing question "${activeQuestion}" in bold readable sans-serif, with a subtle dark backdrop bar. Below the question, an action tag: "Drop your verdict in the comments". Positioned safely in the center band, strictly clear of UI overlays.`;
     } else if (engagementType === 'follow_subscribe') {
-      uiCalloutGuidance = `UI Engagement Callout: Center safe-zone graphic card displaying "${activeQuestion}" with a prominent follow badge: "[+] Follow for more" and comment cue "What would you do?", positioned in the safe center-left quadrant, strictly clear of the right action rail and bottom caption.`;
+      uiCalloutGuidance = `UI Engagement Callout: Center safe-zone graphic card displaying "${activeQuestion}" with a prominent follow badge: "[+] Follow for more" and comment cue "What would you do?", positioned in the safe center-left quadrant, strictly clear of UI controls.`;
     } else {
-      uiCalloutGuidance = `UI Engagement Callout: Center safe-zone graphic card displaying the moral dilemma "${activeQuestion}" with voting tags "[Option A] vs [Option B] · Comment your choice", positioned in the center vertical safe zone.`;
+      uiCalloutGuidance = `UI Engagement Callout: Center safe-zone graphic card displaying the moral dilemma "${activeQuestion}" with voting tags "[Option A] vs [Option B] · Comment your choice", positioned in the center safe zone.`;
     }
 
     cleanPlateGuidance =
-      'Clean Plate & Negative Space: Center safe-zone (x: 10% to 80%, y: 30% to 70%) kept completely empty with clean atmospheric depth and dark vignette. No text, letters, question marks, logos, or UI buttons anywhere in frame, designed as a pristine background plate for editors to overlay questions and stickers in CapCut or Premiere.';
+      'Clean Plate & Negative Space: Center safe-zone kept completely empty with clean atmospheric depth and dark vignette. No text, letters, question marks, logos, or UI buttons anywhere in frame, designed as a pristine background plate for editors to overlay questions and stickers in CapCut or Premiere.';
   } else if (platform === 'youtube_shorts') {
-    platformLabel = 'YouTube Shorts 9:16 Vertical';
-    safeZoneGuidance =
-      'YouTube Shorts safe zone layout: Keep the bottom 20% strictly clear of text and focal faces for the channel avatar, channel name, and subscribe button. Keep the right 15% clear for engagement icons (thumbs up, comments, share, remix). Keep top 10% clear.';
+    platformLabel = isWidescreen ? 'YouTube Widescreen 16:9' : 'YouTube Shorts 9:16 Vertical';
+    safeZoneGuidance = isWidescreen
+      ? 'YouTube 16:9 widescreen safe zone layout: Keep the lower 15% strictly clear for the progress scrub bar and player controls, keep the bottom-right corner clear for duration and watermark badges, and leave upper-right and lower-left end-screen card zones balanced.'
+      : 'YouTube Shorts safe zone layout: Keep the bottom 20% strictly clear of text and focal faces for the channel avatar, channel name, and subscribe button. Keep the right 15% clear for engagement icons (thumbs up, comments, share, remix). Keep top 10% clear.';
 
     if (engagementType === 'question') {
-      uiCalloutGuidance = `UI Engagement Callout: Upper-middle safe zone graphic displaying "${activeQuestion}" in high-contrast clean typography with sharp drop shadow. Below it, a subtle prompt line: "Share your thoughts in the comments · Subscribe for more stories".`;
+      uiCalloutGuidance = isWidescreen
+        ? `UI Engagement Callout: Upper-center safe zone end-screen graphic displaying "${activeQuestion}" in high-contrast clean typography with sharp drop shadow. Below it, a subtle prompt line: "Share your thoughts in the comments · Subscribe for more stories".`
+        : `UI Engagement Callout: Upper-middle safe zone graphic displaying "${activeQuestion}" in high-contrast clean typography with sharp drop shadow. Below it, a subtle prompt line: "Share your thoughts in the comments · Subscribe for more stories".`;
     } else if (engagementType === 'follow_subscribe') {
-      uiCalloutGuidance = `UI Engagement Callout: Upper-middle safe zone displaying "${activeQuestion}" along with a clean "Subscribe" action indicator and bell reminder, placed safely above the lower 25% boundary.`;
+      uiCalloutGuidance = `UI Engagement Callout: Upper-middle safe zone displaying "${activeQuestion}" along with a clean "Subscribe" action indicator and bell reminder, placed safely clear of lower player overlays.`;
     } else {
       uiCalloutGuidance = `UI Engagement Callout: Centered safe zone displaying "${activeQuestion}" with interactive prompt: "Drop your verdict below · Subscribe for the sequel".`;
     }
 
-    cleanPlateGuidance =
-      'Clean Plate & Negative Space: Center and upper-center safe zone kept completely empty with atmospheric lighting. Zero text, no typography, no watermarks, no channel logos, engineered as a clean plate for native Shorts text and sticker tools.';
+    cleanPlateGuidance = isWidescreen
+      ? 'Clean Plate & Negative Space: Center and upper-center safe zone kept completely empty with atmospheric lighting. Zero text, no typography, no watermarks, no channel logos, engineered as a clean widescreen plate for YouTube end-screen cards and editor overlays.'
+      : 'Clean Plate & Negative Space: Center and upper-center safe zone kept completely empty with atmospheric lighting. Zero text, no typography, no watermarks, no channel logos, engineered as a clean plate for native Shorts text and sticker tools.';
   } else {
     // General / Multi-platform
     platformLabel = isWidescreen ? 'General Widescreen 16:9' : 'General Portrait 9:16';
@@ -1520,7 +1656,7 @@ export function compileCtaPrompt(params: {
     );
 
   const isWonderOrDiscovery =
-    /\b(?:deep[-\s]*sea|mariana|trench|submersible|underwater\s+(?:city|metropolis)|illuminated|sonar|harmonic(?:s)?|biologist|discovery|wonder|uncharted|oasis|mirage|crystallized|nomad|caravan|dune\s+sea)\b/i.test(
+    /\b(?:deep[-\s]*sea|mariana|trench|submersible|underwater\s+(?:city|metropolis)|illuminated|sonar|harmonic(?:s)?|biologist|discovery|wonder|uncharted|oasis|mirage|crystallized|nomad|caravan|dune\s+sea|galax(?:y|ies)|nebula|cosmic|starlight|celestial|doorway)\b/i.test(
       `${params.storyPremise || ''}`
     ) &&
     !/\b(?:horror|murder|killer|trap|betray|revenge|entity|mimic|monster|survival|crime)\b/i.test(
@@ -1542,6 +1678,14 @@ export function compileCtaPrompt(params: {
           : isWonderOrDiscovery
             ? 'The landscape holds quiet awe and vast scale toward the distant horizon.'
             : 'The setting holds a lingering, unresolved stillness in quiet dramatic suspense.'
+      }`;
+    } else if (isNonHumanoidCta) {
+      visualActionClause = `Camera motion: slow subtle cinematic dolly in pushing smoothly toward ${primaryCharClause}. Ambient atmospheric particles drift through ${inlineLighting}. ${
+        isWarmOrBittersweet
+          ? 'The centerpiece holds a serene, luminous stillness with quiet bittersweet warmth.'
+          : isWonderOrDiscovery
+            ? 'The focal subject holds quiet wonder and radiant calm against the vast atmosphere.'
+            : 'The focal subject holds a lingering, enigmatic stillness in quiet atmospheric tension.'
       }`;
     } else {
       visualActionClause = `Camera motion: slow subtle cinematic dolly in pushing slowly toward ${primaryCharClause}. Atmospheric ambient dust particles drift through ${inlineLighting}. ${
@@ -1572,6 +1716,13 @@ export function compileCtaPrompt(params: {
         : isWonderOrDiscovery
           ? `Composition: Atmospheric closing vista framing the central setting and focal centerpiece in quiet awe and vast scale. ${dofFocusClause} across the centerpiece details, ${ctaBackdropPhrase}.`
           : `Composition: Atmospheric closing vista framing the central setting and focal centerpiece in stark, dramatic stillness. ${dofFocusClause} across the centerpiece details, ${ctaBackdropPhrase}.`;
+    } else if (isNonHumanoidCta) {
+      const entityTone = isWarmOrBittersweet
+        ? 'in serene, luminous stillness with warm rim highlights tracing its surface contours'
+        : isWonderOrDiscovery
+          ? 'in quiet celestial wonder, rim light tracing its silhouette and glowing details against the vast backdrop'
+          : 'in stark dramatic stillness, sharp rim highlights tracing its silhouette against deep shadows';
+      visualActionClause = `Composition: Atmospheric closing portrait framing ${primaryCharClause} ${entityTone}. ${silhouetteFocusClause} on its silhouette and surface details, ${ctaBackdropPhrase}.`;
     } else if (hasHelmetOrVisor) {
       const tonePosture = isWarmOrBittersweet
         ? 'holding a quiet, gentle stillness, helmeted silhouette angled toward the viewer'
@@ -1595,27 +1746,35 @@ export function compileCtaPrompt(params: {
     }
   }
 
-  // Full compiled prompt with typography (universal clean flags without legacy --style raw --v 6.1)
-  const compiledPrompt = normalizeUnicodeAndDashes([
+  const framingScopeLabel = isWidescreen ? 'widescreen' : 'short-form';
+
+  // Full compiled prompt with typography (Image mode keeps --ar at very end; Video mode omits --ar)
+  const fullParts = [
     modalityHeader,
-    `Framed in ${aspectRatio} aspect ratio for high-retention short-form outro engagement.`,
+    `Framed in ${aspectRatio} aspect ratio for high-retention ${framingScopeLabel} outro engagement.`,
     `Style continuity: ${artStyle}, ${colorPalette}.`,
     visualActionClause,
     safeZoneGuidance,
     uiCalloutGuidance,
-    `--ar ${aspectRatio}`,
-  ].join(' '));
+  ];
+  if (modality === 'image') {
+    fullParts.push(`--ar ${aspectRatio}`);
+  }
+  const compiledPrompt = normalizeUnicodeAndDashes(fullParts.join(' '));
 
   // Clean plate prompt (background only, text-free)
-  const cleanPlatePrompt = normalizeUnicodeAndDashes([
+  const cleanPlateParts = [
     modalityHeader,
-    `Framed in ${aspectRatio} aspect ratio for high-retention short-form outro engagement.`,
+    `Framed in ${aspectRatio} aspect ratio for high-retention ${framingScopeLabel} outro engagement.`,
     `Style continuity: ${artStyle}, ${colorPalette}.`,
     visualActionClause,
     safeZoneGuidance,
     cleanPlateGuidance,
-    `--ar ${aspectRatio}`,
-  ].join(' '));
+  ];
+  if (modality === 'image') {
+    cleanPlateParts.push(`--ar ${aspectRatio}`);
+  }
+  const cleanPlatePrompt = normalizeUnicodeAndDashes(cleanPlateParts.join(' '));
 
   return {
     questionText: activeQuestion,
