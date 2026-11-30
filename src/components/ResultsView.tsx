@@ -1068,13 +1068,15 @@ export default function ResultsView({
               <div className="text-xs sm:text-sm font-display font-medium text-white">
                 {result.progress?.stageLabel?.includes('All scenes finished')
                   ? `Step 3: Compiling Cover Thumbnail & CTA Outro (${normalizedScenes.length} ${normalizedScenes.length === 1 ? 'Scene' : 'Scenes'} Ready)`
-                  : normalizedScenes.length > 0
-                    ? `Step 2: Streaming Scene ${normalizedScenes[normalizedScenes.length - 1].index}, Beat ${normalizedScenes[normalizedScenes.length - 1].beats.length} (${totalBeatsCount} ${totalBeatsCount === 1 ? 'Beat' : 'Beats'} Total)`
-                    : 'Step 1: Story Bible Locked - Preparing Scene 1, Beat 1'}
+                  : generationStatusMessage && /^(?:Stage 4|Repairing|Server busy)/i.test(generationStatusMessage)
+                    ? `Step 2B: Verifying & Polishing Visual Prompts (${normalizedScenes.length} ${normalizedScenes.length === 1 ? 'Scene' : 'Scenes'}, ${totalBeatsCount} ${totalBeatsCount === 1 ? 'Beat' : 'Beats'})`
+                    : normalizedScenes.length > 0
+                      ? `Step 2: Streaming Scene ${normalizedScenes[normalizedScenes.length - 1].index}, Beat ${normalizedScenes[normalizedScenes.length - 1].beats.length} (${totalBeatsCount} ${totalBeatsCount === 1 ? 'Beat' : 'Beats'} Total)`
+                      : 'Step 1: Story Bible Locked - Preparing Scene 1, Beat 1'}
               </div>
               <p className="text-xs text-[#A0A09A] truncate">
-                {result.progress?.stageLabel ||
-                  generationStatusMessage ||
+                {generationStatusMessage ||
+                  result.progress?.stageLabel ||
                   'Completed beats appear below live as they finish. Thumbnail and CTA Outro compile after the final scene.'}
               </p>
             </div>

@@ -393,6 +393,8 @@ export async function executeGeminiSchemaCall<T = any>(params: {
   errorContext?: string;
   userSignal?: AbortSignal;
   onRetryMessage?: (attempt: number, maxAttempts: number, delayMs: number) => void;
+  maxAttempts?: number;
+  timeoutMs?: number;
 }): Promise<T | string> {
   const {
     apiKey,
@@ -405,6 +407,8 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     errorContext = 'Gemini request',
     userSignal,
     onRetryMessage,
+    maxAttempts = 4,
+    timeoutMs = 45000,
   } = params;
 
   const modelName = resolveGeminiModelId(modelQuality);
@@ -447,10 +451,11 @@ export async function executeGeminiSchemaCall<T = any>(params: {
       }),
     {
       initialDelayMs: 2000,
-      maxAttempts: 4,
+      maxAttempts,
+      timeoutMs,
       signal: userSignal,
-      onRetry: (attempt, maxAttempts, delayMs) => {
-        if (onRetryMessage) onRetryMessage(attempt, maxAttempts, delayMs);
+      onRetry: (attempt, maxAttemptsCount, delayMs) => {
+        if (onRetryMessage) onRetryMessage(attempt, maxAttemptsCount, delayMs);
       },
     }
   );

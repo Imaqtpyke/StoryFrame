@@ -483,13 +483,13 @@ export function verifyBeatCodeChecks(
   const entityCheck = verifyEntityWhitelist(beat, bible);
   if (!entityCheck.passed) issues.push(...entityCheck.issues);
 
-  // Pacing boundaries (Image Phrase Cuts allow 2-word phrases down to 0.45s without triggering repairs)
+  // Pacing boundaries (Image Phrase Cuts allow 2-6 word phrases up to ~2.8s at 140 WPM without triggering repairs)
   const minDwell = generationMode === 'video' ? 0.8 : 0.45;
   const maxDwell =
     generationMode === 'video'
       ? Math.max(format === 'short' ? 2.2 : 3.0, targetVideoDuration || 4.0)
       : format === 'short'
-        ? 2.2
+        ? 2.8
         : 3.0;
   if (beat.estimatedSeconds < minDwell || beat.estimatedSeconds > maxDwell) {
     issues.push(`Beat duration (~${beat.estimatedSeconds}s) violates dwell bounds (${minDwell}s - ${maxDwell}s)`);
@@ -570,6 +570,8 @@ Return ONLY the corrected prompt text as plain string with no markdown formattin
         thinkingLevel: 'minimal',
         errorContext: 'Beat repair',
         userSignal,
+        maxAttempts: 2,
+        timeoutMs: 18000,
       });
       if (typeof fixedText === 'string' && fixedText.trim()) {
         return {
@@ -701,20 +703,24 @@ export async function stage4VerifyAndRepairScene(
 
     let currentBeat = beats[i];
     const initialCheck = verifyBeatCodeChecks(currentBeat, beats, bible, format, genMode, targetVideoDuration);
+    const isPromptRewritableIssue = (issue: string): boolean => !/^Beat duration \(/i.test(issue);
+    const rewritableInitialIssues = initialCheck.issues.filter(isPromptRewritableIssue);
 
-    if (!initialCheck.passed) {
+    if (rewritableInitialIssues.length > 0) {
       if (onStatusMessage) {
         onStatusMessage(`Repairing Beat ${currentBeat.beatIndex} in Scene ${sceneIndex}...`);
       }
 
       // Round 1 Repair
-      let repaired = await repairFailingBeat(currentBeat, initialCheck.issues, bible, apiKey, modelQuality, provider, groqModel, userSignal, genMode);
+      let repaired = await repairFailingBeat(currentBeat, rewritableInitialIssues, bible, apiKey, modelQuality, provider, groqModel, userSignal, genMode);
       let secondCheck = verifyBeatCodeChecks(repaired, beats, bible, format, genMode, targetVideoDuration);
+      let rewritableSecondIssues = secondCheck.issues.filter(isPromptRewritableIssue);
 
-      // Round 2 Repair if still failing
-      if (!secondCheck.passed) {
-        repaired = await repairFailingBeat(repaired, secondCheck.issues, bible, apiKey, modelQuality, provider, groqModel, userSignal, genMode);
+      // Round 2 Repair if prompt-rewritable issues persist
+      if (rewritableSecondIssues.length > 0) {
+        repaired = await repairFailingBeat(repaired, rewritableSecondIssues, bible, apiKey, modelQuality, provider, groqModel, userSignal, genMode);
         secondCheck = verifyBeatCodeChecks(repaired, beats, bible, format, genMode, targetVideoDuration);
+        rewritableSecondIssues = secondCheck.issues.filter(isPromptRewritableIssue);
       }
 
       if (!secondCheck.passed) {
@@ -724,6 +730,8 @@ export async function stage4VerifyAndRepairScene(
         repaired = { ...repaired, flaggedIssue: undefined };
       }
       currentBeat = repaired;
+    } else if (!initialCheck.passed) {
+      currentBeat = { ...currentBeat, flaggedIssue: initialCheck.issues.join('; ') };
     }
 
     verifiedBeats.push(currentBeat);

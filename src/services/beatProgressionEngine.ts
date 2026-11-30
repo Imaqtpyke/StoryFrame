@@ -667,7 +667,8 @@ export function sanitizeStillImageMotionAndOptics(
       .replace(/\b(steam|particles|embers|dust)\s+rising\s+in\b/gi, '$1 suspended in')
       .replace(/\bstreaming\s+in\s+a\s+thin\s+ribbon\b/gi, 'suspended in a thin frozen ribbon')
       .replace(/\btriggering\s+([^,.]+?)\s+to\s+hover\b/gi, 'illuminating $1 suspended')
-      .replace(/\bdrift(?:ing|s)?\s+(?:into|across|through)\b/gi, 'suspended in')
+      .replace(/\bdrift(?:ing|s)?\s+(across|through)\b/gi, (_m, prep: string) => `suspended ${prep.toLowerCase()}`)
+      .replace(/\bdrift(?:ing|s)?\s+into\b/gi, 'suspended in')
       .replace(/\bhovering\b/gi, 'hanging motionless')
       .replace(/\bfluttering\s+in\s+(?:the\s+)?breeze\b/gi, 'frozen mid-billow')
       .replace(
@@ -1970,6 +1971,30 @@ export function formatFinalBeatPrompt(
     .replace(
       /^(?:an?\s+)?close[-\s]*up\s+(eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt)(?:\s+(?:perspective|view|shot|framing))?\b/i,
       (_m, ang: string) => `Close-Up, ${ang.toLowerCase().replace(/\s+/g, '-')}`
+    )
+    .replace(
+      /^(?:an?\s+)?(overhead|top[-\s]*down|birds?[-\s]*eye|low[-\s]*angle|high[-\s]*angle|worms?[-\s]*eye|dutch[-\s]*tilt|eye[-\s]*level)\s+(extreme\s+wide\s+shot|wide\s+(?:establishing\s+)?shot|medium\s+close[-\s]*up|medium\s+shot|extreme\s+close[-\s]*up|close[-\s]*up)(?:\s+of\b)?/i,
+      (_m, ang: string, shot: string) => {
+        const lowerAng = ang.toLowerCase().replace(/\s+/g, '-');
+        const normAng = /^(?:overhead|top-down|bird)/.test(lowerAng)
+          ? 'birds-eye'
+          : /^worm/.test(lowerAng)
+            ? 'worms-eye'
+            : lowerAng;
+        const lowerShot = shot.toLowerCase();
+        const normShot = lowerShot.includes('extreme wide')
+          ? 'Extreme Wide Shot'
+          : lowerShot.includes('wide')
+            ? 'Wide Establishing Shot'
+            : lowerShot.includes('medium close')
+              ? 'Medium Close-Up'
+              : lowerShot.includes('medium')
+                ? 'Medium Shot'
+                : lowerShot.includes('extreme close')
+                  ? 'Extreme Close-Up'
+                  : 'Close-Up';
+        return `${normShot}, ${normAng}`;
+      }
     );
 
   // Check if prose already opens with shot framing; strip contradictory trailing shot-size labels, or prepend framing when absent
