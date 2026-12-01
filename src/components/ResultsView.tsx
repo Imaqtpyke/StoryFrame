@@ -7,7 +7,7 @@ import StyleAndCharactersSection from './StyleAndCharactersSection';
 import SeriesRoadmapModal from './SeriesRoadmapModal';
 import { getPreviewText } from '../services/beatSplitting';
 import { normalizeStoryboardForDisplay, normalizeContinuitySheetKeys, sanitizePromptGrammarAndTypos } from '../services/beatProgressionEngine';
-import { compileBeatPrompt, lintStoryboard, compileThumbnailPrompt, compileCtaPrompt } from '../services/promptCompiler';
+import { compileBeatPrompt, compileBeatI2VPair, lintStoryboard, compileThumbnailPrompt, compileCtaPrompt } from '../services/promptCompiler';
 import { generateCMX3600EDL, generateSRTSubtitles, calculatePacing } from '../services/timelineExport';
 import {
   Copy,
@@ -165,6 +165,7 @@ export default function ResultsView({
 
   // Modal states
   const [isRefModalOpen, setIsRefModalOpen] = useState<boolean>(false);
+  const [refModalSection, setRefModalSection] = useState<'characters' | 'locations'>('characters');
   const [isStyleModalOpen, setIsStyleModalOpen] = useState<boolean>(false);
   const [isRoadmapModalOpen, setIsRoadmapModalOpen] = useState<boolean>(false);
   const [isContinuitySaved, setIsContinuitySaved] = useState<boolean>(() => hasSavedSeriesContinuity());
@@ -391,7 +392,9 @@ export default function ResultsView({
     [result.locationSheet]
   );
   const characterEntries = Object.entries<string>(cleanedCharacterSheet);
+  const locationEntries = Object.entries<string>(cleanedLocationSheet);
   const isVideoMode = result.generationMode === 'video';
+  const isI2VWorkflow = isVideoMode && result.videoWorkflow === 'i2v';
 
   // Thumbnail & CTA states
   const [isThumbnailExpanded, setIsThumbnailExpanded] = useState<boolean>(false);
@@ -536,18 +539,23 @@ export default function ResultsView({
   const compiledPromptByKey = useMemo(() => {
     const map = new Map<string, string>();
     flatBeatRefs.forEach(({ scene, beat }) => {
-      const compiled = compileBeatPrompt(
-        beat,
-        scene,
-        result.styleProfile,
-        'universal',
-        format,
-        result.generationMode
-      );
-      map.set(buildBeatCopyKey(scene.index, beat.beatIndex), compiled.promptText);
+      if (isI2VWorkflow) {
+        const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format);
+        map.set(buildBeatCopyKey(scene.index, beat.beatIndex), pair.motionPrompt);
+      } else {
+        const compiled = compileBeatPrompt(
+          beat,
+          scene,
+          result.styleProfile,
+          'universal',
+          format,
+          result.generationMode
+        );
+        map.set(buildBeatCopyKey(scene.index, beat.beatIndex), compiled.promptText);
+      }
     });
     return map;
-  }, [flatBeatRefs, result.styleProfile, format, result.generationMode]);
+  }, [flatBeatRefs, result.styleProfile, format, result.generationMode, isI2VWorkflow]);
 
   const copiedBeatsCount = useMemo(() => {
     return countCopiedBeats(
@@ -761,16 +769,23 @@ export default function ResultsView({
     const lines: string[] = [];
     normalizedScenes.forEach((scene) => {
       (scene.beats || []).forEach((b) => {
-        const compiled = compileBeatPrompt(
-          b,
-          scene,
-          result.styleProfile,
-          'universal',
-          format,
-          result.generationMode
-        );
         const shotTag = b.shotType ? `[${b.shotType}] ` : '';
-        lines.push(`SCENE ${toRomanNumeral(scene.index)} - BEAT ${b.beatIndex} ${shotTag}:\n${compiled.promptText}`);
+        if (isI2VWorkflow) {
+          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format);
+          lines.push(
+            `SCENE ${toRomanNumeral(scene.index)} - BEAT ${b.beatIndex} ${shotTag}:\n[START FRAME]: ${pair.startFramePrompt}\n[FLOW MOTION]: ${pair.motionPrompt}`
+          );
+        } else {
+          const compiled = compileBeatPrompt(
+            b,
+            scene,
+            result.styleProfile,
+            'universal',
+            format,
+            result.generationMode
+          );
+          lines.push(`SCENE ${toRomanNumeral(scene.index)} - BEAT ${b.beatIndex} ${shotTag}:\n${compiled.promptText}`);
+        }
       });
     });
     copyToClipboard(lines.join('\n\n'), 'all-prompts');
@@ -783,7 +798,11 @@ export default function ResultsView({
   // Export functions
   const downloadEdlExport = () => {
     setIsExportMenuOpen(false);
-    const edlContent = generateCMX3600EDL(normalizedScenes, platform);
+    const edlContent = generateCMX3600EDL(normalizedScenes, platform, 24, {
+      enabled: isI2VWorkflow,
+      styleProfile: result.styleProfile,
+      format,
+    });
     const dataStr = 'data:text/plain;charset=utf-8,' + encodeURIComponent(edlContent);
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
@@ -825,35 +844,64 @@ export default function ResultsView({
   const downloadCsvExport = () => {
     setIsExportMenuOpen(false);
     const isVideoExport = result.generationMode === 'video';
-    const headers = [
-      'Scene',
-      'Roman Scene',
-      'Beat',
-      'Estimated Seconds',
-      'Shot Type',
-      'Camera Angle',
-      'Camera Movement',
-      'Spoken Narration',
-      isVideoExport ? 'Visual Video Prompt' : 'Visual Image Prompt',
-    ];
+    const headers = isI2VWorkflow
+      ? [
+          'Scene',
+          'Roman Scene',
+          'Beat',
+          'Estimated Seconds',
+          'Shot Type',
+          'Camera Angle',
+          'Camera Movement',
+          'Spoken Narration',
+          'Start Frame Prompt (Still)',
+          'Flow Motion Prompt (I2V)',
+        ]
+      : [
+          'Scene',
+          'Roman Scene',
+          'Beat',
+          'Estimated Seconds',
+          'Shot Type',
+          'Camera Angle',
+          'Camera Movement',
+          'Spoken Narration',
+          isVideoExport ? 'Visual Video Prompt' : 'Visual Image Prompt',
+        ];
     const rows: string[][] = [headers];
 
     normalizedScenes.forEach((scene) => {
       (scene.beats || []).forEach((beat) => {
-        const compiledPrompt =
-          compiledPromptByKey.get(buildBeatCopyKey(scene.index, beat.beatIndex)) || beat.imagePrompt;
-        const row = [
-          `Scene ${scene.index}`,
-          `SCENE ${toRomanNumeral(scene.index)}`,
-          `Beat ${beat.beatIndex}`,
-          `${beat.estimatedSeconds}s`,
-          beat.shotType || 'Medium Shot',
-          beat.cameraAngle || 'Eye-level',
-          beat.cameraMovement || 'Static',
-          `"${beat.textSpan.replace(/"/g, '""')}"`,
-          `"${compiledPrompt.replace(/"/g, '""')}"`,
-        ];
-        rows.push(row);
+        if (isI2VWorkflow) {
+          const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format);
+          rows.push([
+            `Scene ${scene.index}`,
+            `SCENE ${toRomanNumeral(scene.index)}`,
+            `Beat ${beat.beatIndex}`,
+            `${beat.estimatedSeconds}s`,
+            beat.shotType || 'Medium Shot',
+            beat.cameraAngle || 'Eye-level',
+            beat.cameraMovement || 'Static',
+            `"${beat.textSpan.replace(/"/g, '""')}"`,
+            `"${pair.startFramePrompt.replace(/"/g, '""')}"`,
+            `"${pair.motionPrompt.replace(/"/g, '""')}"`,
+          ]);
+        } else {
+          const compiledPrompt =
+            compiledPromptByKey.get(buildBeatCopyKey(scene.index, beat.beatIndex)) || beat.imagePrompt;
+          const row = [
+            `Scene ${scene.index}`,
+            `SCENE ${toRomanNumeral(scene.index)}`,
+            `Beat ${beat.beatIndex}`,
+            `${beat.estimatedSeconds}s`,
+            beat.shotType || 'Medium Shot',
+            beat.cameraAngle || 'Eye-level',
+            beat.cameraMovement || 'Static',
+            `"${beat.textSpan.replace(/"/g, '""')}"`,
+            `"${compiledPrompt.replace(/"/g, '""')}"`,
+          ];
+          rows.push(row);
+        }
       });
     });
 
@@ -870,7 +918,13 @@ export default function ResultsView({
     setIsExportMenuOpen(false);
     let md = `# Production Storyboard & Shot List\n\n`;
     md += `**Platform**: ${platform} (${format === 'long' ? '16:9 Widescreen' : '9:16 Vertical'})\n`;
-    md += `**Generation Mode**: ${result.generationMode === 'video' ? `Text to Video (~${result.targetVideoDuration || 5}s clips)` : 'Text to Image'}\n`;
+    md += `**Generation Mode**: ${
+      result.generationMode === 'video'
+        ? isI2VWorkflow
+          ? `Text to Video - Flow I2V (Start Frame + Motion, ~${result.targetVideoDuration || 5}s clips)`
+          : `Text to Video (~${result.targetVideoDuration || 5}s clips)`
+        : 'Text to Image'
+    }\n`;
     md += `**Estimated Duration**: ~${formatSecondsToMinutes(effectiveTotalDuration)}\n`;
     md += `**Total Scenes**: ${normalizedScenes.length} | **Total Visual Beats**: ${totalBeatsCount}\n\n`;
 
@@ -894,7 +948,6 @@ export default function ResultsView({
       md += `\n`;
     }
 
-    const locationEntries = Object.entries<string>(cleanedLocationSheet);
     if (locationEntries.length > 0) {
       md += `## Location Continuity Sheet\n`;
       locationEntries.forEach(([name, desc]) => {
@@ -922,14 +975,25 @@ export default function ResultsView({
       md += `### SCENE ${toRomanNumeral(scene.index)} (~${effectiveSec}s)\n`;
       md += `**Narrator Line**:\n"${scene.narratorLine}"\n\n`;
 
-      md += `| Beat | Duration | Shot Size | Angle | Movement | Spoken Words | ${isVideoExport ? 'Visual Video Prompt' : 'Visual Image Prompt'} |\n`;
-      md += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
-      (scene.beats || []).forEach((b) => {
-        const rawCompiled =
-          compiledPromptByKey.get(buildBeatCopyKey(scene.index, b.beatIndex)) || b.imagePrompt || '';
-        const cleanPrompt = rawCompiled.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
-        md += `| Beat ${b.beatIndex} | ~${b.estimatedSeconds}s | ${b.shotType || 'Medium Shot'} | ${b.cameraAngle || 'Eye-level'} | ${b.cameraMovement || 'Static'} | "${b.textSpan.replace(/\|/g, '-')}" | ${cleanPrompt} |\n`;
-      });
+      if (isI2VWorkflow) {
+        md += `| Beat | Duration | Shot Size | Angle | Movement | Spoken Words | Start Frame Prompt | Flow Motion Prompt |\n`;
+        md += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
+        (scene.beats || []).forEach((b) => {
+          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format);
+          const cleanStart = pair.startFramePrompt.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
+          const cleanMotion = pair.motionPrompt.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
+          md += `| Beat ${b.beatIndex} | ~${b.estimatedSeconds}s | ${b.shotType || 'Medium Shot'} | ${b.cameraAngle || 'Eye-level'} | ${b.cameraMovement || 'Static'} | "${b.textSpan.replace(/\|/g, '-')}" | ${cleanStart} | ${cleanMotion} |\n`;
+        });
+      } else {
+        md += `| Beat | Duration | Shot Size | Angle | Movement | Spoken Words | ${isVideoExport ? 'Visual Video Prompt' : 'Visual Image Prompt'} |\n`;
+        md += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
+        (scene.beats || []).forEach((b) => {
+          const rawCompiled =
+            compiledPromptByKey.get(buildBeatCopyKey(scene.index, b.beatIndex)) || b.imagePrompt || '';
+          const cleanPrompt = rawCompiled.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
+          md += `| Beat ${b.beatIndex} | ~${b.estimatedSeconds}s | ${b.shotType || 'Medium Shot'} | ${b.cameraAngle || 'Eye-level'} | ${b.cameraMovement || 'Static'} | "${b.textSpan.replace(/\|/g, '-')}" | ${cleanPrompt} |\n`;
+        });
+      }
       md += `\n`;
     });
 
@@ -991,7 +1055,11 @@ export default function ResultsView({
           <span className="text-white/20 hidden sm:inline">/</span>
           <span className="text-xs font-mono text-[#9C9C96] tabular-nums">
             {normalizedScenes.length} Scenes · {totalBeatsCount} Beats · ~{formatSecondsToMinutes(effectiveTotalDuration)} · {platform}
-            {isVideoMode ? ` · ${result.targetVideoDuration || 5}s Video Clips` : ' · Image Mode'}
+            {isVideoMode
+              ? isI2VWorkflow
+                ? ` · ${result.targetVideoDuration || 5}s Flow I2V Clips`
+                : ` · ${result.targetVideoDuration || 5}s Video Clips`
+              : ' · Image Mode'}
           </span>
         </div>
 
@@ -1015,6 +1083,21 @@ export default function ResultsView({
               </>
             )}
           </button>
+
+          {(characterEntries.length > 0 || locationEntries.length > 0) && (
+            <button
+              type="button"
+              id="open-reference-plates-btn"
+              onClick={() => {
+                setRefModalSection(characterEntries.length > 0 ? 'characters' : 'locations');
+                setIsRefModalOpen(true);
+              }}
+              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] cursor-pointer"
+            >
+              <Sparkles size={13} className="mr-1.5 text-amber-400" />
+              <span>Reference Plates</span>
+            </button>
+          )}
 
           {(result.styleProfile || characterEntries.length > 0) && (
             <button
@@ -2140,13 +2223,18 @@ export default function ResultsView({
                 format,
                 result.generationMode
               );
+              const i2vPair = isI2VWorkflow
+                ? compileBeatI2VPair(inspBeat, inspScene, result.styleProfile, format)
+                : null;
+              const activePromptText = i2vPair ? i2vPair.motionPrompt : compiled.promptText;
               const isPersistedInspCopied = isBeatCopiedMatch(
                 copiedBeatHashes,
                 inspScene.index,
                 inspBeat.beatIndex,
-                compiled.promptText
+                activePromptText
               );
               const isCopiedPrompt = copiedIndex === `prompt-${beatKey}` || isPersistedInspCopied;
+              const isCopiedStartFrame = copiedIndex === `start-frame-${beatKey}`;
               const isCopiedText = copiedIndex === `text-${beatKey}`;
               const isRewritingThis = rewritingBeatKey === persistentKey;
               const canUndoThis = Boolean(rewriteUndoMap[persistentKey]);
@@ -2302,71 +2390,169 @@ export default function ResultsView({
                       </div>
                     )}
 
-                    {/* Beat Prompt */}
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-xs font-medium text-white flex items-center gap-1.5">
-                          {isVideoMode ? (
-                            <>
-                              <Clapperboard size={13} className="text-amber-400" />
-                              <span className="text-amber-300">Video Beat Prompt</span>
-                            </>
-                          ) : (
-                            <>
-                              <ImageIcon size={13} className="text-[#C4C4BE]" />
-                              <span>Structured Image Prompt</span>
-                            </>
-                          )}
-                        </span>
-                        <button
-                          type="button"
-                          id="desktop-copy-prompt-btn"
-                          onClick={() =>
-                            handleCopyBeatPrompt(
-                              compiled.promptText,
-                              inspScene.index,
-                              inspBeat.beatIndex,
-                              false,
-                              false
-                            )
-                          }
-                          className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
-                        >
-                          {isCopiedPrompt ? (
-                            <>
-                              <Check size={12} className="text-emerald-400" />
-                              <span className="text-emerald-400">Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy size={12} />
-                              <span>{isVideoMode ? 'Copy Video Prompt' : 'Copy Prompt'}</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
+                    {/* Beat Prompt (or Flow I2V Start Frame + Motion Pair) */}
+                    <div className="space-y-3">
+                      {isI2VWorkflow && i2vPair ? (
+                        <>
+                          {/* 1. Start Frame Prompt */}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-display text-xs font-medium text-white flex items-center gap-1.5">
+                                <ImageIcon size={13} className="text-[#C4C4BE]" />
+                                <span>1. Start Frame (Generate Still First)</span>
+                              </span>
+                              <button
+                                type="button"
+                                id="desktop-copy-start-frame-btn"
+                                onClick={() => copyToClipboard(i2vPair.startFramePrompt, `start-frame-${beatKey}`)}
+                                className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                              >
+                                {isCopiedStartFrame ? (
+                                  <>
+                                    <Check size={12} className="text-emerald-400" />
+                                    <span className="text-emerald-400">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} />
+                                    <span>Copy Start Frame</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            {isRewritingThis ? (
+                              <div
+                                aria-busy="true"
+                                aria-label="Rewriting beat prompt"
+                                className="p-3.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] space-y-2 animate-pulse"
+                              >
+                                <div className="h-3 w-5/6 bg-white/10 rounded-[2px]" />
+                                <div className="h-3 w-full bg-white/10 rounded-[2px]" />
+                              </div>
+                            ) : (
+                              <div className="text-xs leading-relaxed p-3.5 bg-[#0C0C0B] border border-white/15 text-[#E8E8E2] rounded-[3px] font-mono selection:bg-white selection:text-black">
+                                {i2vPair.startFramePrompt}
+                              </div>
+                            )}
+                          </div>
 
-                      {isRewritingThis ? (
-                        <div
-                          aria-busy="true"
-                          aria-label="Rewriting beat prompt"
-                          className="p-3.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] space-y-2 animate-pulse"
-                        >
-                          <div className="h-3 w-5/6 bg-white/10 rounded-[2px]" />
-                          <div className="h-3 w-full bg-white/10 rounded-[2px]" />
-                          <div className="h-3 w-4/5 bg-white/10 rounded-[2px]" />
-                          <div className="h-3 w-2/3 bg-white/10 rounded-[2px]" />
-                        </div>
+                          {/* 2. Flow I2V Motion Prompt */}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-display text-xs font-medium text-amber-300 flex items-center gap-1.5">
+                                <Clapperboard size={13} className="text-amber-400" />
+                                <span>2. Flow Motion (Frames-to-Video)</span>
+                              </span>
+                              <button
+                                type="button"
+                                id="desktop-copy-prompt-btn"
+                                onClick={() =>
+                                  handleCopyBeatPrompt(
+                                    activePromptText,
+                                    inspScene.index,
+                                    inspBeat.beatIndex,
+                                    false,
+                                    false
+                                  )
+                                }
+                                className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-amber-700/50 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                              >
+                                {isCopiedPrompt ? (
+                                  <>
+                                    <Check size={12} className="text-emerald-400" />
+                                    <span className="text-emerald-400">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} />
+                                    <span>Copy Motion</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            {isRewritingThis ? (
+                              <div
+                                aria-busy="true"
+                                aria-label="Rewriting beat prompt"
+                                className="p-3.5 bg-[#0C0C0B] border border-amber-700/40 rounded-[3px] space-y-2 animate-pulse"
+                              >
+                                <div className="h-3 w-5/6 bg-white/10 rounded-[2px]" />
+                                <div className="h-3 w-2/3 bg-white/10 rounded-[2px]" />
+                              </div>
+                            ) : (
+                              <div className="text-xs leading-relaxed p-3.5 bg-[#0C0C0B] border border-amber-700/40 text-[#F0EFEA] rounded-[3px] font-mono selection:bg-white selection:text-black">
+                                {activePromptText}
+                              </div>
+                            )}
+                          </div>
+                        </>
                       ) : (
-                        <div
-                          className={`text-xs leading-relaxed p-3.5 border rounded-[3px] font-mono selection:bg-white selection:text-black ${
-                            isVideoMode
-                              ? 'bg-[#0C0C0B] border-amber-700/40 text-[#F0EFEA]'
-                              : 'bg-[#0C0C0B] border-white/15 text-[#E8E8E2]'
-                          }`}
-                        >
-                          {compiled.promptText}
-                        </div>
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-display text-xs font-medium text-white flex items-center gap-1.5">
+                              {isVideoMode ? (
+                                <>
+                                  <Clapperboard size={13} className="text-amber-400" />
+                                  <span className="text-amber-300">Video Beat Prompt</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ImageIcon size={13} className="text-[#C4C4BE]" />
+                                  <span>Structured Image Prompt</span>
+                                </>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              id="desktop-copy-prompt-btn"
+                              onClick={() =>
+                                handleCopyBeatPrompt(
+                                  activePromptText,
+                                  inspScene.index,
+                                  inspBeat.beatIndex,
+                                  false,
+                                  false
+                                )
+                              }
+                              className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                            >
+                              {isCopiedPrompt ? (
+                                <>
+                                  <Check size={12} className="text-emerald-400" />
+                                  <span className="text-emerald-400">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={12} />
+                                  <span>{isVideoMode ? 'Copy Video Prompt' : 'Copy Prompt'}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {isRewritingThis ? (
+                            <div
+                              aria-busy="true"
+                              aria-label="Rewriting beat prompt"
+                              className="p-3.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] space-y-2 animate-pulse"
+                            >
+                              <div className="h-3 w-5/6 bg-white/10 rounded-[2px]" />
+                              <div className="h-3 w-full bg-white/10 rounded-[2px]" />
+                              <div className="h-3 w-4/5 bg-white/10 rounded-[2px]" />
+                              <div className="h-3 w-2/3 bg-white/10 rounded-[2px]" />
+                            </div>
+                          ) : (
+                            <div
+                              className={`text-xs leading-relaxed p-3.5 border rounded-[3px] font-mono selection:bg-white selection:text-black ${
+                                isVideoMode
+                                  ? 'bg-[#0C0C0B] border-amber-700/40 text-[#F0EFEA]'
+                                  : 'bg-[#0C0C0B] border-white/15 text-[#E8E8E2]'
+                              }`}
+                            >
+                              {activePromptText}
+                            </div>
+                          )}
+                        </>
                       )}
 
                       {/* Primary Action Bar: Quick Rewrite + Undo + Cross-Scene Copy & Next Beat */}
@@ -2406,7 +2592,7 @@ export default function ResultsView({
                             id="desktop-copy-next-beat-btn"
                             onClick={() =>
                               handleCopyBeatPrompt(
-                                compiled.promptText,
+                                activePromptText,
                                 inspScene.index,
                                 inspBeat.beatIndex,
                                 true,
@@ -2420,7 +2606,7 @@ export default function ResultsView({
                             }`}
                           >
                             <Copy size={12} className="text-black" />
-                            <span>Copy &amp; Next Beat</span>
+                            <span>{isI2VWorkflow ? 'Copy Motion & Next' : 'Copy & Next Beat'}</span>
                             <ChevronRight size={13} className="text-black" />
                           </button>
                         )}
@@ -2567,6 +2753,7 @@ export default function ResultsView({
               handleCopyBeatPrompt(promptText, sIdx, bIdx, advanceNext, true)
             }
             generationMode={result.generationMode || 'image'}
+            videoWorkflow={result.videoWorkflow || 'standard'}
             styleProfile={result.styleProfile}
             format={format}
             onRewriteBeat={handleRewriteBeat}
@@ -2622,8 +2809,9 @@ export default function ResultsView({
                   copiedIndex={copiedIndex}
                   onCopy={copyToClipboard}
                   isModal
-                  onOpenReferencePacket={() => {
+                  onOpenReferencePacket={(section = 'characters') => {
                     setIsStyleModalOpen(false);
+                    setRefModalSection(section);
                     setIsRefModalOpen(true);
                   }}
                 />
@@ -2633,11 +2821,13 @@ export default function ResultsView({
           document.body
         )}
 
-      {/* Multi-Angle Character Reference Packet Modal */}
+      {/* Multi-Angle Character & Location Master Reference Modal */}
       <CharacterReferenceModal
         isOpen={isRefModalOpen}
         onClose={() => setIsRefModalOpen(false)}
-        characterSheet={result.characterSheet || {}}
+        characterSheet={cleanedCharacterSheet}
+        locationSheet={cleanedLocationSheet}
+        initialSection={refModalSection}
         styleProfile={result.styleProfile}
         format={format}
       />

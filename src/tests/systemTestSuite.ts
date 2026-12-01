@@ -81,6 +81,7 @@ import {
   sanitizeKineticMotionForImage,
   resolveStyleAndCastingCompatibility,
   compileBeatPrompt,
+  compileBeatI2VPair,
   lintStoryboard,
   inferStoryAdaptiveFont,
   compileThumbnailPrompt,
@@ -89,6 +90,10 @@ import {
   classifyVisualStyleFamily,
   getStyleNativeRenderCue,
 } from '../services/promptCompiler';
+import {
+  generateCharacterReferencePacket,
+  generateLocationMasterPlate,
+} from '../services/characterContinuity';
 import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
@@ -7115,6 +7120,239 @@ function runTestSuite52() {
   );
 }
 
+function runTestSuite53() {
+  const clayStyle: StyleProfile = {
+    artStyle: 'Handcrafted matte stop-motion claymation miniature animation with subtle thumbprint textures',
+    colorPalette: 'Warm terracotta, olive green, limestone cream, sunlit Mediterranean ochre',
+    lighting: 'Warm sunlit Mediterranean courtyard key light with soft miniature fill',
+    eraAndSetting: 'Ancient Athenian stone courtyard',
+    styleFamily: 'stop_motion',
+  };
+
+  // 53.1 Style-native Cast Reference Packet for stop-motion clay (no Midjourney photoreal bleed)
+  const socratesPacket = generateCharacterReferencePacket(
+    'Socrates',
+    'elderly snub-nosed philosopher sculpted in matte gray-beige clay, shaggy gray beard, cream draped chiton robe',
+    clayStyle,
+    'short'
+  );
+  assert(
+    !socratesPacket.frontPortraitPrompt.includes('--v 6.1') &&
+      !socratesPacket.frontPortraitPrompt.includes('5600K') &&
+      !socratesPacket.frontPortraitPrompt.includes('85mm') &&
+      !socratesPacket.threeQuarterPrompt.includes('50mm') &&
+      socratesPacket.frontPortraitPrompt.includes('--ar 9:16') &&
+      socratesPacket.threeQuarterPrompt.includes('--ar 9:16') &&
+      socratesPacket.fullBodyActionPrompt.includes('--ar 9:16') &&
+      /google flow/i.test(socratesPacket.midjourneyCrefAdvice) &&
+      /matte/i.test(socratesPacket.frontPortraitPrompt),
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.1 Generates Style-Native Claymation Cast Reference Packet Without Midjourney Photoreal Bleed',
+    `front=${socratesPacket.frontPortraitPrompt} | advice=${socratesPacket.midjourneyCrefAdvice}`
+  );
+
+  // 53.2 Empty Environment Master Plate ("Location Ingredient", zero characters)
+  const courtyardPortraitPlate = generateLocationMasterPlate(
+    'Athenian_Courtyard',
+    'sun-baked terracotta flagstones, fluted limestone colonnade, olive tree branch overhang',
+    clayStyle,
+    'short'
+  );
+  const courtyardWidePlate = generateLocationMasterPlate(
+    'Athenian_Courtyard',
+    'sun-baked terracotta flagstones, fluted limestone colonnade, olive tree branch overhang',
+    clayStyle,
+    'long'
+  );
+  assert(
+    courtyardPortraitPlate.emptySetPrompt.includes('No characters, no people, no figures') &&
+      courtyardPortraitPlate.emptySetPrompt.includes('Athenian Courtyard') &&
+      courtyardPortraitPlate.emptySetPrompt.includes('fluted limestone colonnade') &&
+      courtyardPortraitPlate.emptySetPrompt.trim().endsWith('--ar 9:16') &&
+      courtyardWidePlate.emptySetPrompt.trim().endsWith('--ar 16:9'),
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.2 Generates Empty Environment Master Plate With Zero Characters and Correct Aspect Ratio',
+    `short=${courtyardPortraitPlate.emptySetPrompt} | long=${courtyardWidePlate.emptySetPrompt}`
+  );
+
+  // 53.3 compileBeatI2VPair: frozen 9:16 caption-safe Start Frame + concise Flow Motion Prompt (no --ar)
+  const clayScene: Scene = {
+    index: 1,
+    narratorLine: 'Socrates tilts his clay chin and pauses beside the olive tree.',
+    estimatedSeconds: 6,
+    lightingState: 'Warm sunlit courtyard key light',
+    beats: [
+      {
+        beatIndex: 1,
+        textSpan: 'Socrates tilts his clay chin',
+        imagePrompt:
+          'Medium Close-Up, Eye-level. Camera slowly pushes in while Socrates gently tilts his clay chin beside the sunlit limestone column. Audio: gentle courtyard breeze and distant cicadas.',
+        estimatedSeconds: 6,
+        shotType: 'Medium Close-Up',
+        cameraAngle: 'Eye-level',
+        cameraMovement: 'Slow Push-In',
+        soundCue: 'soft courtyard breeze, subtle clay footsteps',
+      },
+    ],
+  };
+  const i2vPair = compileBeatI2VPair(clayScene.beats[0], clayScene, clayStyle, 'short');
+  assert(
+    i2vPair.startFramePrompt.startsWith('Generate a single still Start Frame of: Vertical 9:16 portrait composition') &&
+      i2vPair.startFramePrompt.includes('clean lower-third space clear for captions') &&
+      i2vPair.startFramePrompt.trim().endsWith('--ar 9:16') &&
+      !/\bAudio\s*:/i.test(i2vPair.startFramePrompt) &&
+      i2vPair.motionPrompt.includes('Animate from the Start Frame (6s clip):') &&
+      i2vPair.motionPrompt.includes('stop-motion clay physics') &&
+      i2vPair.motionPrompt.includes('Audio: soft courtyard breeze, subtle clay footsteps.') &&
+      !i2vPair.motionPrompt.includes('--ar'),
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.3 Compiles Frozen Caption-Safe Start Frame (--ar 9:16) + Concise Stop-Motion Flow Motion Prompt (No --ar)',
+    `start=${i2vPair.startFramePrompt} | motion=${i2vPair.motionPrompt}`
+  );
+
+  // 53.4 Quick Rewrite cache busting + Google Flow 3s minimum / 15s maximum duration clamping
+  const rewrittenShortBeat: Beat = {
+    beatIndex: 1,
+    textSpan: 'Plato opens a tiny clay scroll.',
+    imagePrompt: 'Close-Up, Eye-level. Plato unrolls a miniature clay scroll near the stone bench.',
+    startFramePrompt: 'Generate a single still Start Frame of: STALE OLD PROMPT --ar 9:16',
+    i2vMotionPrompt: 'Animate from the Start Frame: STALE OLD MOTION',
+    userRewritten: true,
+    estimatedSeconds: 2,
+    shotType: 'Close-Up',
+    cameraAngle: 'Eye-level',
+    cameraMovement: 'Static Frame',
+  };
+  const rewrittenShortPair = compileBeatI2VPair(
+    rewrittenShortBeat,
+    { ...clayScene, estimatedSeconds: 2, beats: [rewrittenShortBeat] },
+    clayStyle,
+    'short'
+  );
+  const longMaxPair = compileBeatI2VPair(
+    { ...rewrittenShortBeat, userRewritten: false, startFramePrompt: undefined, i2vMotionPrompt: undefined, estimatedSeconds: 22 },
+    { ...clayScene, estimatedSeconds: 22, beats: [rewrittenShortBeat] },
+    clayStyle,
+    'long'
+  );
+  assert(
+    !rewrittenShortPair.startFramePrompt.includes('STALE OLD PROMPT') &&
+      rewrittenShortPair.startFramePrompt.includes('miniature clay scroll') &&
+      !rewrittenShortPair.motionPrompt.includes('STALE OLD MOTION') &&
+      rewrittenShortPair.motionPrompt.includes('(3s clip)') &&
+      longMaxPair.motionPrompt.includes('(15s clip)') &&
+      longMaxPair.startFramePrompt.trim().endsWith('--ar 16:9'),
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.4 Re-derives I2V Pair After Quick Rewrite and Clamps Clip Duration to Google Flow 3s-15s Range',
+    `rewrittenStart=${rewrittenShortPair.startFramePrompt} | rewrittenMotion=${rewrittenShortPair.motionPrompt} | longMotion=${longMaxPair.motionPrompt}`
+  );
+
+  // 53.5 assembleGroundedStoryResult preserves videoWorkflow: 'i2v' only in video mode
+  const flowBible: StoryBible = {
+    cast: [{ id: 'Socrates', role: 'Philosopher', visualLock: 'Matte beige clay elder with shaggy beard' }],
+    threat: { canonicalLook: 'None', allowedVariants: [] },
+    locations: [{ id: 'Courtyard', visualLock: 'Sunlit limestone courtyard' }],
+    motifs: [],
+    events: ['Socrates pauses to think'],
+    referents: [],
+    withheld: [],
+    forbidden: [],
+    lightingArc: [{ phase: 'opening', timeOfDay: 'afternoon', lightingDescription: 'Warm Mediterranean sunlight' }],
+    worldStyle: clayStyle.artStyle,
+    styleFamily: 'stop_motion',
+    assumptions: [],
+  };
+  const i2vVideoRes = assembleGroundedStoryResult({
+    req: {
+      story: 'Socrates pauses beside the olive tree.',
+      characterStyle: clayStyle.artStyle,
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'preset',
+      durationSeconds: 4,
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 4,
+    },
+    bible: flowBible,
+    scenes: [clayScene],
+    cleanNarration: 'Socrates tilts his clay chin and pauses beside the olive tree.',
+  });
+  const imageWorkflowRes = assembleGroundedStoryResult({
+    req: {
+      story: 'Socrates pauses beside the olive tree.',
+      characterStyle: clayStyle.artStyle,
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'preset',
+      durationSeconds: 4,
+      generationMode: 'image',
+      videoWorkflow: 'i2v',
+    },
+    bible: flowBible,
+    scenes: [clayScene],
+    cleanNarration: 'Socrates tilts his clay chin and pauses beside the olive tree.',
+  });
+  assert(
+    i2vVideoRes.videoWorkflow === 'i2v' && imageWorkflowRes.videoWorkflow === undefined,
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.5 assembleGroundedStoryResult Preserves videoWorkflow: i2v in Video Mode and Omits in Image Mode',
+    `videoWorkflow=${String(i2vVideoRes.videoWorkflow)} | imageWorkflow=${String(imageWorkflowRes.videoWorkflow)}`
+  );
+
+  // 53.6 buildCheckpointKey isolates Flow I2V from Standard Video while keeping Image Mode unaffected
+  const stdVideoKey = buildCheckpointKey('Socrates pauses.', undefined, 'short', 'video', 'standard', clayStyle.artStyle, 4, false, 'standard');
+  const i2vCkptKey = buildCheckpointKey('Socrates pauses.', undefined, 'short', 'video', 'standard', clayStyle.artStyle, 4, false, 'i2v');
+  const imageCkptKey = buildCheckpointKey('Socrates pauses.', undefined, 'short', 'image', 'standard', clayStyle.artStyle, undefined, false, 'i2v');
+  assert(
+    stdVideoKey !== i2vCkptKey &&
+      i2vCkptKey.endsWith('_i2v') &&
+      !stdVideoKey.endsWith('_i2v') &&
+      !imageCkptKey.endsWith('_i2v'),
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.6 Isolates Flow I2V Checkpoint Key Without Affecting Standard Video or Image Mode Checkpoints',
+    `std=${stdVideoKey} | i2v=${i2vCkptKey} | img=${imageCkptKey}`
+  );
+
+  // 53.7 Dynamic EDL I2V fallback and Style Preset videoWorkflow persistence
+  const edlOutput = generateCMX3600EDL([clayScene], 'Clay_Flow_Test', 24, {
+    enabled: true,
+    styleProfile: clayStyle,
+    format: 'short',
+  });
+  clearAllStylePresets();
+  const { saved: savedFlowPreset } = saveStylePreset({
+    name: 'Claymation Flow',
+    characterStyle: clayStyle.artStyle,
+    includeFormatAndDuration: true,
+    format: 'short',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+    targetVideoDuration: 4,
+  });
+  const appliedFlowPreset = applyStylePresetToState(savedFlowPreset);
+  const { saved: savedStyleOnlyFlow } = saveStylePreset({
+    name: 'Clay Style Only',
+    characterStyle: clayStyle.artStyle,
+    includeFormatAndDuration: false,
+    format: 'short',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+  });
+  const appliedStyleOnlyFlow = applyStylePresetToState(savedStyleOnlyFlow);
+  clearAllStylePresets();
+  assert(
+    edlOutput.includes('* START FRAME: Generate a single still Start Frame of:') &&
+      edlOutput.includes('* MOTION PROMPT: Animate from the Start Frame (6s clip):') &&
+      appliedFlowPreset.videoWorkflow === 'i2v' &&
+      appliedFlowPreset.targetVideoDuration === 4 &&
+      appliedStyleOnlyFlow.videoWorkflow === undefined,
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.7 Emits Dynamic Start Frame + Motion in EDL and Saves/Applies videoWorkflow in Opt-In Presets Only',
+    `edlOk=${edlOutput.includes('* START FRAME:')} | presetWorkflow=${String(appliedFlowPreset.videoWorkflow)} | styleOnly=${String(appliedStyleOnlyFlow.videoWorkflow)}`
+  );
+}
+
 runTestSuite21().then(async () => {
   runTestSuite23();
   runTestSuite24();
@@ -7146,6 +7384,7 @@ runTestSuite21().then(async () => {
   runTestSuite50();
   runTestSuite51();
   runTestSuite52();
+  runTestSuite53();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

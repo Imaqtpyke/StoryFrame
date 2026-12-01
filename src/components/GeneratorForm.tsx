@@ -5,6 +5,7 @@ import {
   StoryFormat,
   GenerateStoryRequest,
   GenerationMode,
+  VideoWorkflowMode,
   CustomSceneDefinition,
   ActivePage,
   AiProvider,
@@ -80,7 +81,8 @@ const LONG_PLATFORMS: DropdownOption[] = [
 ];
 
 const VIDEO_DURATIONS: DropdownOption[] = [
-  { value: '4', label: '4 seconds', sublabel: 'Fast cut short-form clip' },
+  { value: '3', label: '3 seconds', sublabel: 'Google Flow minimum fast cut' },
+  { value: '4', label: '4 seconds', sublabel: 'Fast cut / short reaction' },
   { value: '5', label: '5 seconds', sublabel: 'Kling / Runway / Luma standard' },
   { value: '6', label: '6 seconds', sublabel: 'Standard AI clip duration' },
   { value: '7', label: '7 seconds', sublabel: 'Extended shot' },
@@ -196,6 +198,7 @@ export default function GeneratorForm({
   } = useApiKey();
 
   const [generationMode, setGenerationMode] = useState<GenerationMode>(initialValues?.generationMode || 'image');
+  const [videoWorkflow, setVideoWorkflow] = useState<VideoWorkflowMode>(initialValues?.videoWorkflow || 'standard');
   const [beatMode, setBeatMode] = useState<'automatic' | 'custom'>(initialValues?.beatMode || 'automatic');
   const [customScenes, setCustomScenes] = useState<CustomSceneDefinition[]>(initialValues?.customScenes || []);
   const [story, setStory] = useState(initialValues?.story || '');
@@ -238,6 +241,7 @@ export default function GeneratorForm({
       if (initialValues.format !== undefined) setFormat(initialValues.format);
       if (initialValues.platform !== undefined) setPlatform(initialValues.platform);
       if (initialValues.generationMode !== undefined) setGenerationMode(initialValues.generationMode);
+      if (initialValues.videoWorkflow !== undefined) setVideoWorkflow(initialValues.videoWorkflow);
       if (initialValues.beatMode !== undefined) setBeatMode(initialValues.beatMode);
       if (initialValues.customScenes !== undefined) setCustomScenes(initialValues.customScenes);
       if (initialValues.targetVideoDuration !== undefined) setVideoDurationValue(String(initialValues.targetVideoDuration));
@@ -424,6 +428,7 @@ export default function GeneratorForm({
         includeFormatAndDuration: presetIncludeFormat,
         format,
         generationMode,
+        videoWorkflow: generationMode === 'video' ? videoWorkflow : undefined,
         targetVideoDuration: generationMode === 'video' ? parsedVideoDuration : undefined,
       });
       setStylePresets(presets);
@@ -450,6 +455,9 @@ export default function GeneratorForm({
     }
     if (applied.generationMode) {
       setGenerationMode(applied.generationMode);
+    }
+    if (applied.videoWorkflow) {
+      setVideoWorkflow(applied.videoWorkflow);
     }
     if (typeof applied.targetVideoDuration === 'number' && applied.targetVideoDuration > 0) {
       const strVal = String(applied.targetVideoDuration);
@@ -567,6 +575,8 @@ export default function GeneratorForm({
       try {
         const parsed = parseManuscriptMarkdown(story);
         if (onDirectResult) {
+          const resolvedWorkflow: VideoWorkflowMode | undefined =
+            parsed.generationMode === 'video' ? videoWorkflow : undefined;
           const directRequest: GenerateStoryRequest = {
             story: story.trim(),
             characterStyle: characterStyle.trim() || parsed.storyResult.styleProfile.artStyle,
@@ -575,10 +585,15 @@ export default function GeneratorForm({
             durationMode: 'preset',
             durationSeconds: parsed.totalDurationSeconds,
             generationMode: parsed.generationMode,
+            videoWorkflow: resolvedWorkflow,
             targetVideoDuration: parsed.clips[0]?.durationSeconds || 4,
             beatMode: 'automatic',
           };
-          onDirectResult(parsed.storyResult, directRequest);
+          const resultWithWorkflow: StoryGenerationResult = {
+            ...parsed.storyResult,
+            videoWorkflow: resolvedWorkflow,
+          };
+          onDirectResult(resultWithWorkflow, directRequest);
           return;
         }
       } catch (err: any) {
@@ -610,7 +625,12 @@ export default function GeneratorForm({
     if (generationMode === 'video') {
       if (videoDurationValue === 'custom') {
         const num = parseFloat(customVideoSeconds);
-        if (!num || isNaN(num) || num < 1 || num > 60) {
+        if (videoWorkflow === 'i2v') {
+          if (!num || isNaN(num) || num < 3 || num > 15) {
+            setFormValidationNotice('Flow I2V clip duration must be between 3 and 15 seconds for Google Flow.');
+            return;
+          }
+        } else if (!num || isNaN(num) || num < 1 || num > 60) {
           setFormValidationNotice('Please enter a custom clip duration between 1 and 60 seconds.');
           return;
         }
@@ -684,6 +704,7 @@ export default function GeneratorForm({
       modelQuality,
       groqModel,
       generationMode,
+      videoWorkflow: generationMode === 'video' ? videoWorkflow : undefined,
       targetVideoDuration,
       beatMode: effectiveBeatMode,
       customScenes: parsedCustomScenes,
@@ -1221,38 +1242,84 @@ export default function GeneratorForm({
               />
 
               {generationMode === 'video' ? (
-                <div className="space-y-2">
-                  <CustomDropdown
-                    id="video-duration-select"
-                    label="Clip Duration"
-                    options={VIDEO_DURATIONS}
-                    selectedValue={videoDurationValue}
-                    onSelect={setVideoDurationValue}
-                    disabled={isLoading}
-                    helperText="Aligns narration pacing and camera beats to your video generator clip length."
-                  />
-                  {videoDurationValue === 'custom' && (
-                    <div className="pt-1 space-y-1.5">
-                      <label
-                        htmlFor="custom-video-numeric-input"
-                        className="block font-editorial-meta text-[10px] text-[#9C9C96]"
-                      >
-                        CUSTOM CLIP DURATION (1 - 60 SECONDS)
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="60"
-                        id="custom-video-numeric-input"
-                        value={customVideoSeconds}
-                        onChange={(e) => setCustomVideoSeconds(e.target.value)}
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <CustomDropdown
+                      id="video-duration-select"
+                      label="Clip Duration"
+                      options={VIDEO_DURATIONS}
+                      selectedValue={videoDurationValue}
+                      onSelect={setVideoDurationValue}
+                      disabled={isLoading}
+                      helperText="Calibrated for Google Flow (3s minimum to 15s maximum per clip) and Veo / Kling pacing."
+                    />
+                    {videoDurationValue === 'custom' && (
+                      <div className="pt-1 space-y-1.5">
+                        <label
+                          htmlFor="custom-video-numeric-input"
+                          className="block font-editorial-meta text-[10px] text-[#9C9C96]"
+                        >
+                          {videoWorkflow === 'i2v'
+                            ? 'CUSTOM CLIP DURATION (3 - 15 SECONDS FOR FLOW I2V)'
+                            : 'CUSTOM CLIP DURATION (1 - 60 SECONDS)'}
+                        </label>
+                        <input
+                          type="number"
+                          min={videoWorkflow === 'i2v' ? 3 : 1}
+                          max={videoWorkflow === 'i2v' ? 15 : 60}
+                          id="custom-video-numeric-input"
+                          value={customVideoSeconds}
+                          onChange={(e) => setCustomVideoSeconds(e.target.value)}
+                          disabled={isLoading}
+                          placeholder={videoWorkflow === 'i2v' ? 'e.g. 3' : 'e.g. 4'}
+                          className="w-full px-3.5 h-[42px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
+                          required
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block font-editorial-meta text-[10px] sm:text-[11px] text-[#9C9C96]">
+                      VIDEO WORKFLOW
+                    </label>
+                    <div
+                      id="video-workflow-toggle-group"
+                      className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[42px] items-center rounded-[3px]"
+                      role="group"
+                      aria-label="Video prompt workflow selection"
+                    >
+                      <button
+                        type="button"
+                        id="video-workflow-standard-btn"
                         disabled={isLoading}
-                        placeholder="e.g. 4"
-                        className="w-full px-3.5 h-[42px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
-                        required
-                      />
+                        onClick={() => setVideoWorkflow('standard')}
+                        className={`flex-1 h-full px-3 text-xs sm:text-sm transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                          videoWorkflow === 'standard'
+                            ? 'bg-white text-black font-semibold'
+                            : 'text-[#9C9C96] hover:text-white'
+                        }`}
+                      >
+                        Standard Video
+                      </button>
+                      <button
+                        type="button"
+                        id="video-workflow-i2v-btn"
+                        disabled={isLoading}
+                        onClick={() => setVideoWorkflow('i2v')}
+                        className={`flex-1 h-full px-3 text-xs sm:text-sm transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                          videoWorkflow === 'i2v'
+                            ? 'bg-amber-400 text-black font-semibold'
+                            : 'text-[#9C9C96] hover:text-white'
+                        }`}
+                      >
+                        Flow I2V (Start + Motion)
+                      </button>
                     </div>
-                  )}
+                    <p className="text-[11px] text-[#8C8C86] leading-relaxed font-narrative">
+                      Flow I2V pairs a frozen Start Frame prompt (for image Ingredients) with a clean Motion prompt for Frames-to-Video.
+                    </p>
+                  </div>
                 </div>
               ) : null}
 

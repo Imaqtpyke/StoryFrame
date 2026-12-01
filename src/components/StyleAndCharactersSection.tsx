@@ -8,7 +8,7 @@ interface StyleAndCharactersProps {
   copiedIndex: string | null;
   onCopy: (text: string, identifier: string) => void;
   isModal?: boolean;
-  onOpenReferencePacket?: (characterName?: string) => void;
+  onOpenReferencePacket?: (section?: 'characters' | 'locations') => void;
 }
 
 export default function StyleAndCharactersSection({
@@ -127,9 +127,9 @@ export default function StyleAndCharactersSection({
                 <button
                   type="button"
                   id={`${isModal ? 'modal-' : ''}open-ref-packet-btn`}
-                  onClick={() => onOpenReferencePacket()}
+                  onClick={() => onOpenReferencePacket('characters')}
                   className="inline-flex items-center font-display text-xs px-3 py-1.5 text-white bg-[#1f1f1d] hover:bg-[#2a2a27] border border-white/20 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
-                  title="Generate multi-angle character reference prompts for Midjourney, Kling, and Runway"
+                  title="Generate multi-angle character reference prompts for Google Flow, Kling, and Runway"
                 >
                   <Sparkles size={12} className="mr-1.5 text-amber-400" />
                   <span>Reference Packets</span>
@@ -199,16 +199,30 @@ export default function StyleAndCharactersSection({
           id={isModal ? 'modal-location-sheet-panel' : 'location-sheet-panel'}
           className="bg-[#121211] border border-white/10 rounded-[3px] p-4 sm:p-5 space-y-4"
         >
-          <div className="flex items-center justify-between border-b border-white/10 pb-3">
+          <div className="flex items-center justify-between border-b border-white/10 pb-3 flex-wrap gap-2">
             <div className="flex items-center space-x-2">
               <MapPin size={15} className="text-white shrink-0" />
               <h3 className="font-display text-sm sm:text-base font-medium text-white">
                 Location Continuity Sheet
               </h3>
             </div>
-            <span className="stamp-chip text-[10px]">
-              {locationEntries.length} {locationEntries.length === 1 ? 'LOCATION' : 'LOCATIONS'}
-            </span>
+            <div className="flex items-center gap-2">
+              {onOpenReferencePacket && (
+                <button
+                  type="button"
+                  id={`${isModal ? 'modal-' : ''}open-loc-plate-btn`}
+                  onClick={() => onOpenReferencePacket('locations')}
+                  className="inline-flex items-center font-display text-xs px-3 py-1.5 text-white bg-[#1f1f1d] hover:bg-[#2a2a27] border border-white/20 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                  title="Generate empty background master plates for Google Flow Ingredients"
+                >
+                  <Sparkles size={12} className="mr-1.5 text-amber-400" />
+                  <span>Master Set Plates</span>
+                </button>
+              )}
+              <span className="stamp-chip text-[10px]">
+                {locationEntries.length} {locationEntries.length === 1 ? 'LOCATION' : 'LOCATIONS'}
+              </span>
+            </div>
           </div>
 
           <p className="text-xs text-[#9C9C96] leading-relaxed font-narrative">

@@ -1,4 +1,4 @@
-import { GenerationMode, StoryFormat } from '../types';
+import { GenerationMode, StoryFormat, VideoWorkflowMode } from '../types';
 
 export const STYLE_PRESETS_STORAGE_KEY = 'storyframe_style_presets_v1';
 const MAX_PRESETS = 30;
@@ -10,6 +10,7 @@ export interface StylePreset {
   includeFormatAndDuration: boolean;
   format?: StoryFormat;
   generationMode?: GenerationMode;
+  videoWorkflow?: VideoWorkflowMode;
   targetVideoDuration?: number;
   updatedAt: number;
 }
@@ -21,6 +22,7 @@ export interface SaveStylePresetInput {
   includeFormatAndDuration: boolean;
   format?: StoryFormat;
   generationMode?: GenerationMode;
+  videoWorkflow?: VideoWorkflowMode;
   targetVideoDuration?: number;
 }
 
@@ -116,6 +118,7 @@ export function saveStylePreset(input: SaveStylePresetInput): {
       ? {
           format: input.format,
           generationMode: input.generationMode,
+          videoWorkflow: input.generationMode === 'video' ? input.videoWorkflow : undefined,
           targetVideoDuration: input.targetVideoDuration,
         }
       : {}),
@@ -152,6 +155,7 @@ export function applyStylePresetToState(preset: StylePreset): {
   characterStyle: string;
   format?: StoryFormat;
   generationMode?: GenerationMode;
+  videoWorkflow?: VideoWorkflowMode;
   targetVideoDuration?: number;
 } {
   if (!preset.includeFormatAndDuration) {
@@ -163,6 +167,7 @@ export function applyStylePresetToState(preset: StylePreset): {
     characterStyle: preset.characterStyle,
     format: preset.format,
     generationMode: preset.generationMode,
+    videoWorkflow: preset.videoWorkflow,
     targetVideoDuration: preset.targetVideoDuration,
   };
 }

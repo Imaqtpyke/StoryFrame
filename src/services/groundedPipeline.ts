@@ -29,6 +29,7 @@ import { stage4VerifyAndRepairScene } from './stage4VerifyRepair';
 import {
   compileThumbnailPrompt,
   compileCtaPrompt,
+  compileBeatI2VPair,
   buildStoryDerivedHookFallback,
   classifyVisualStyleFamily,
 } from './promptCompiler';
@@ -104,7 +105,8 @@ export function getGroundedProgressForRequest(req: GenerateStoryRequest | null |
     req.modelQuality || 'standard',
     req.characterStyle,
     isVideo ? req.targetVideoDuration : undefined,
-    req.openingHookPriority
+    req.openingHookPriority,
+    isVideo ? req.videoWorkflow : undefined
   );
   return summarizeGroundedCheckpoint(key);
 }
@@ -125,7 +127,8 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
     req.modelQuality || 'standard',
     req.characterStyle,
     isVideo ? req.targetVideoDuration : undefined,
-    req.openingHookPriority
+    req.openingHookPriority,
+    isVideo ? req.videoWorkflow : undefined
   );
   clearGroundedCheckpoint(key);
 }
@@ -289,6 +292,7 @@ export function assembleGroundedStoryResult(params: {
     locationSheet,
     scenes: [...scenes],
     generationMode,
+    videoWorkflow: isVideo ? (req.videoWorkflow || 'standard') : undefined,
     targetVideoDuration: req.targetVideoDuration || (isVideo ? 5 : undefined),
     openingHookPriority: req.openingHookPriority ? true : undefined,
     thumbnail,
@@ -345,7 +349,8 @@ export async function executeGroundedPipeline(
     modelQuality,
     req.characterStyle,
     targetVideoDuration,
-    req.openingHookPriority
+    req.openingHookPriority,
+    isVideo ? req.videoWorkflow : undefined
   );
 
   let checkpoint = getGroundedCheckpoint(checkpointKey);
@@ -576,11 +581,32 @@ export async function executeGroundedPipeline(
 
       if (!finalizeFormat) return rawBeat;
 
-      return formatFinalBeatPrompt(rawBeat, format === 'long', isVideo, {
+      const formattedBeat = formatFinalBeatPrompt(rawBeat, format === 'long', isVideo, {
         styleProfile: pipelineStyleProfile,
         characterSheet: pipelineCharacterSheet,
         locationSheet: pipelineLocationSheet,
       });
+
+      if (isVideo && req.videoWorkflow === 'i2v') {
+        const pair = compileBeatI2VPair(
+          formattedBeat,
+          {
+            index: 1,
+            narratorLine: formattedBeat.textSpan || '',
+            estimatedSeconds: targetVideoDuration || formattedBeat.estimatedSeconds || 4,
+            beats: [formattedBeat],
+          },
+          pipelineStyleProfile,
+          format
+        );
+        return {
+          ...formattedBeat,
+          startFramePrompt: pair.startFramePrompt,
+          i2vMotionPrompt: pair.motionPrompt,
+        };
+      }
+
+      return formattedBeat;
     });
 
   const batchSize = format === 'short' || plannedScenes.length <= 8 ? 4 : 2;

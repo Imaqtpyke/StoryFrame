@@ -51,12 +51,14 @@ export function buildCheckpointKey(
   modelQuality: string,
   characterStyle?: string,
   targetVideoDuration?: number,
-  openingHookPriority?: boolean
+  openingHookPriority?: boolean,
+  videoWorkflow?: string
 ): string {
   const baseHash = hashStoryInput(cleanNarration, authorNotes, characterStyle);
   const clipTag = generationMode === 'video' && targetVideoDuration ? `_clip${targetVideoDuration}s` : '';
   const hookTag = openingHookPriority ? '_hook3s' : '';
-  return `${baseHash}_${format}_${generationMode}_${modelQuality}_${normalizeStyleForKey(characterStyle)}${clipTag}${hookTag}`;
+  const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
+  return `${baseHash}_${format}_${generationMode}_${modelQuality}_${normalizeStyleForKey(characterStyle)}${clipTag}${hookTag}${workflowTag}`;
 }
 
 export function getGroundedCheckpoint(key: string): GroundedPipelineCheckpoint | null {

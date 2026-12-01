@@ -1,4 +1,5 @@
-import { Scene, Beat, StoryFormat } from '../types';
+import { Scene, Beat, StoryFormat, StyleProfile } from '../types';
+import { compileBeatI2VPair } from './promptCompiler';
 
 export interface PacingMetrics {
   wordCount: number;
@@ -77,7 +78,12 @@ function secondsToSRTTime(seconds: number): string {
 export function generateCMX3600EDL(
   scenes: Scene[],
   title: string = 'STORYBOARD_SEQUENCE',
-  fps: number = 24
+  fps: number = 24,
+  i2vOptions?: {
+    enabled?: boolean;
+    styleProfile?: StyleProfile;
+    format?: StoryFormat;
+  }
 ): string {
   const lines: string[] = [];
   lines.push(`TITLE: ${title.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`);
@@ -120,7 +126,26 @@ export function generateCMX3600EDL(
         lines.push(`* FROM CLIP NAME: ${clipName}`);
         lines.push(`* SHOT TYPE: ${beat.shotType || 'Medium Shot'} | CAMERA: ${beat.cameraMovement || 'Static'}`);
         lines.push(`* DIALOGUE: ${beat.textSpan.replace(/[\r\n]+/g, ' ').slice(0, 90)}`);
-        lines.push(`* PROMPT: ${beat.imagePrompt.replace(/[\r\n]+/g, ' ').slice(0, 120)}`);
+        let startFrameText = beat.startFramePrompt;
+        let motionText = beat.i2vMotionPrompt;
+        if (i2vOptions?.enabled && (!startFrameText || !motionText || beat.userRewritten)) {
+          const pair = compileBeatI2VPair(
+            beat,
+            scene,
+            i2vOptions.styleProfile,
+            i2vOptions.format || 'short'
+          );
+          startFrameText = pair.startFramePrompt;
+          motionText = pair.motionPrompt;
+        }
+        if (startFrameText) {
+          lines.push(`* START FRAME: ${startFrameText.replace(/[\r\n]+/g, ' ').slice(0, 120)}`);
+        }
+        if (motionText) {
+          lines.push(`* MOTION PROMPT: ${motionText.replace(/[\r\n]+/g, ' ').slice(0, 120)}`);
+        } else {
+          lines.push(`* PROMPT: ${beat.imagePrompt.replace(/[\r\n]+/g, ' ').slice(0, 120)}`);
+        }
         lines.push('');
         eventNumber++;
       });

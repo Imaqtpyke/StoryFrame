@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Beat, GenerationMode, Scene, StyleProfile, StoryFormat } from '../types';
-import { compileBeatPrompt } from '../services/promptCompiler';
+import { Beat, GenerationMode, VideoWorkflowMode, Scene, StyleProfile, StoryFormat } from '../types';
+import { compileBeatPrompt, compileBeatI2VPair } from '../services/promptCompiler';
 import {
   X,
   Copy,
@@ -40,6 +40,7 @@ interface BeatBottomSheetProps {
   onCopy: (text: string, identifier: string) => Promise<boolean> | void;
   onCopyBeatPrompt?: (compiledPrompt: string, sceneIdx: number, beatIdx: number, advanceNext: boolean) => Promise<boolean> | void;
   generationMode?: GenerationMode;
+  videoWorkflow?: VideoWorkflowMode;
   styleProfile?: StyleProfile;
   format?: StoryFormat;
   // Extra #5: Single-beat Quick Rewrite
@@ -76,6 +77,7 @@ export default function BeatBottomSheet({
   onCopy,
   onCopyBeatPrompt,
   generationMode = 'image',
+  videoWorkflow = 'standard',
   styleProfile,
   format = 'short',
   onRewriteBeat,
@@ -164,7 +166,12 @@ export default function BeatBottomSheet({
     format,
     generationMode
   );
-  const promptToUse = compiled.promptText;
+  const isI2VWorkflow = isVideoMode && videoWorkflow === 'i2v';
+  const i2vPair = isI2VWorkflow
+    ? compileBeatI2VPair(beat, activeScene, styleProfile, format)
+    : null;
+  const promptToUse = i2vPair ? i2vPair.motionPrompt : compiled.promptText;
+  const isCopiedStartFrame = copiedIndex === `start-frame-${beatKey}`;
 
   const handleSubmitRewrite = async () => {
     if (!onRewriteBeat) return;
@@ -341,173 +348,267 @@ export default function BeatBottomSheet({
             </div>
           )}
 
-          {/* Structured Visual / Video Prompt */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-display text-xs tracking-wide flex items-center gap-1.5">
-                {isVideoMode ? (
-                  <>
-                    <Clapperboard size={12} className="text-amber-400" />
-                    <span className="text-amber-300 font-medium">Text to Video Prompt</span>
-                  </>
-                ) : (
-                  <>
+          {/* Structured Visual / Video Prompt (or Flow I2V Start Frame + Motion Pair) */}
+          {isI2VWorkflow && i2vPair ? (
+            <div className="space-y-3">
+              {/* 1. Start Frame Prompt */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-xs tracking-wide flex items-center gap-1.5">
                     <ImageIcon size={12} className="text-[#C4C4BE]" />
-                    <span className="text-white font-medium">Structured Image Prompt</span>
-                  </>
-                )}
-              </span>
-              <button
-                type="button"
-                id={`mobile-copy-prompt-btn-${beat.beatIndex}`}
-                onClick={() => {
-                  if (onCopyBeatPrompt) {
-                    onCopyBeatPrompt(promptToUse, sceneIndex, beat.beatIndex, false);
-                  } else {
-                    onCopy(promptToUse, `prompt-${beatKey}`);
-                  }
-                }}
-                className="font-display text-xs px-2.5 py-1.5 bg-[#222220] hover:bg-[#2C2C28] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
-              >
-                {isCopiedPrompt ? (
-                  <>
-                    <Check size={11} className="text-emerald-400" />
-                    <span className="text-emerald-400">Copied</span>
-                  </>
+                    <span className="text-white font-medium">1. Start Frame (Generate Still First)</span>
+                  </span>
+                  <button
+                    type="button"
+                    id={`mobile-copy-start-frame-btn-${beat.beatIndex}`}
+                    onClick={() => onCopy(i2vPair.startFramePrompt, `start-frame-${beatKey}`)}
+                    className="font-display text-xs px-2.5 py-1.5 bg-[#222220] hover:bg-[#2C2C28] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                  >
+                    {isCopiedStartFrame ? (
+                      <>
+                        <Check size={11} className="text-emerald-400" />
+                        <span className="text-emerald-400">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={11} />
+                        <span>Copy Start Frame</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                {isRewritingThisBeat ? (
+                  <div
+                    aria-busy="true"
+                    aria-label="Rewriting beat prompt"
+                    className="p-3 bg-[#0C0C0B] border border-white/15 rounded-[3px] space-y-2 animate-pulse"
+                  >
+                    <div className="h-3 w-5/6 bg-white/10 rounded-[2px]" />
+                    <div className="h-3 w-full bg-white/10 rounded-[2px]" />
+                  </div>
                 ) : (
-                  <>
-                    <Copy size={11} />
-                    <span>Copy Prompt</span>
-                  </>
+                  <div className="text-xs leading-relaxed p-3 bg-[#0C0C0B] border border-white/15 text-[#E8E8E2] rounded-[3px] selection:bg-white selection:text-black font-mono">
+                    {i2vPair.startFramePrompt}
+                  </div>
                 )}
-              </button>
+              </div>
+
+              {/* 2. Flow I2V Motion Prompt */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-xs tracking-wide flex items-center gap-1.5">
+                    <Clapperboard size={12} className="text-amber-400" />
+                    <span className="text-amber-300 font-medium">2. Flow Motion (Frames-to-Video)</span>
+                  </span>
+                  <button
+                    type="button"
+                    id={`mobile-copy-prompt-btn-${beat.beatIndex}`}
+                    onClick={() => {
+                      if (onCopyBeatPrompt) {
+                        onCopyBeatPrompt(promptToUse, sceneIndex, beat.beatIndex, false);
+                      } else {
+                        onCopy(promptToUse, `prompt-${beatKey}`);
+                      }
+                    }}
+                    className="font-display text-xs px-2.5 py-1.5 bg-[#222220] hover:bg-[#2C2C28] text-white border border-amber-700/50 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                  >
+                    {isCopiedPrompt ? (
+                      <>
+                        <Check size={11} className="text-emerald-400" />
+                        <span className="text-emerald-400">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={11} />
+                        <span>Copy Motion</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                {isRewritingThisBeat ? (
+                  <div
+                    aria-busy="true"
+                    aria-label="Rewriting beat prompt"
+                    className="p-3 bg-[#0C0C0B] border border-amber-700/40 rounded-[3px] space-y-2 animate-pulse"
+                  >
+                    <div className="h-3 w-5/6 bg-white/10 rounded-[2px]" />
+                    <div className="h-3 w-2/3 bg-white/10 rounded-[2px]" />
+                  </div>
+                ) : (
+                  <div className="text-xs leading-relaxed p-3 bg-[#0C0C0B] border border-amber-700/40 text-[#F0EFEA] rounded-[3px] selection:bg-white selection:text-black font-mono">
+                    {promptToUse}
+                  </div>
+                )}
+              </div>
             </div>
-
-            {isRewritingThisBeat ? (
-              <div
-                aria-busy="true"
-                aria-label="Rewriting beat prompt"
-                className="p-3 bg-[#0C0C0B] border border-white/15 rounded-[3px] space-y-2 animate-pulse"
-              >
-                <div className="h-3 w-5/6 bg-white/10 rounded-[2px]" />
-                <div className="h-3 w-full bg-white/10 rounded-[2px]" />
-                <div className="h-3 w-4/5 bg-white/10 rounded-[2px]" />
-                <div className="h-3 w-2/3 bg-white/10 rounded-[2px]" />
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display text-xs tracking-wide flex items-center gap-1.5">
+                  {isVideoMode ? (
+                    <>
+                      <Clapperboard size={12} className="text-amber-400" />
+                      <span className="text-amber-300 font-medium">Text to Video Prompt</span>
+                    </>
+                  ) : (
+                    <>
+                      <ImageIcon size={12} className="text-[#C4C4BE]" />
+                      <span className="text-white font-medium">Structured Image Prompt</span>
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  id={`mobile-copy-prompt-btn-${beat.beatIndex}`}
+                  onClick={() => {
+                    if (onCopyBeatPrompt) {
+                      onCopyBeatPrompt(promptToUse, sceneIndex, beat.beatIndex, false);
+                    } else {
+                      onCopy(promptToUse, `prompt-${beatKey}`);
+                    }
+                  }}
+                  className="font-display text-xs px-2.5 py-1.5 bg-[#222220] hover:bg-[#2C2C28] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                >
+                  {isCopiedPrompt ? (
+                    <>
+                      <Check size={11} className="text-emerald-400" />
+                      <span className="text-emerald-400">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={11} />
+                      <span>Copy Prompt</span>
+                    </>
+                  )}
+                </button>
               </div>
-            ) : (
-              <div
-                className={`text-xs leading-relaxed p-3 border rounded-[3px] selection:bg-white selection:text-black font-mono ${
-                  isVideoMode
-                    ? 'bg-[#0C0C0B] border-amber-700/40 text-[#F0EFEA]'
-                    : 'bg-[#0C0C0B] border-white/15 text-[#E8E8E2]'
-                }`}
-              >
-                {promptToUse}
-              </div>
-            )}
 
-            {/* Quick Rewrite & Undo Action Row */}
-            {onRewriteBeat && (
-              <div className="space-y-2.5 pt-1">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
+              {isRewritingThisBeat ? (
+                <div
+                  aria-busy="true"
+                  aria-label="Rewriting beat prompt"
+                  className="p-3 bg-[#0C0C0B] border border-white/15 rounded-[3px] space-y-2 animate-pulse"
+                >
+                  <div className="h-3 w-5/6 bg-white/10 rounded-[2px]" />
+                  <div className="h-3 w-full bg-white/10 rounded-[2px]" />
+                  <div className="h-3 w-4/5 bg-white/10 rounded-[2px]" />
+                  <div className="h-3 w-2/3 bg-white/10 rounded-[2px]" />
+                </div>
+              ) : (
+                <div
+                  className={`text-xs leading-relaxed p-3 border rounded-[3px] selection:bg-white selection:text-black font-mono ${
+                    isVideoMode
+                      ? 'bg-[#0C0C0B] border-amber-700/40 text-[#F0EFEA]'
+                      : 'bg-[#0C0C0B] border-white/15 text-[#E8E8E2]'
+                  }`}
+                >
+                  {promptToUse}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Quick Rewrite & Undo Action Row */}
+          {onRewriteBeat && (
+            <div className="space-y-2.5 pt-1">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    id={`mobile-quick-rewrite-toggle-${beat.beatIndex}`}
+                    onClick={() => setIsRewriteOpen((prev) => !prev)}
+                    disabled={isRewritingAny}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display font-medium bg-[#1B1B19] hover:bg-[#252522] text-[#E5E5DF] border border-white/15 rounded-[3px] transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    <RefreshCw size={12} className={isRewritingThisBeat ? 'animate-spin' : ''} />
+                    <span>Quick Rewrite</span>
+                  </button>
+
+                  {canUndoRewrite && onUndoRewrite && (
                     <button
                       type="button"
-                      id={`mobile-quick-rewrite-toggle-${beat.beatIndex}`}
-                      onClick={() => setIsRewriteOpen((prev) => !prev)}
+                      id={`mobile-undo-rewrite-btn-${beat.beatIndex}`}
+                      onClick={() => onUndoRewrite(sceneIndex, beat.beatIndex)}
                       disabled={isRewritingAny}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display font-medium bg-[#1B1B19] hover:bg-[#252522] text-[#E5E5DF] border border-white/15 rounded-[3px] transition-colors cursor-pointer disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display font-medium text-[#C4C4BE] hover:text-white bg-transparent hover:bg-white/10 border border-white/10 rounded-[3px] transition-colors cursor-pointer disabled:opacity-40"
                     >
-                      <RefreshCw size={12} className={isRewritingThisBeat ? 'animate-spin' : ''} />
-                      <span>Quick Rewrite</span>
+                      <RotateCcw size={12} />
+                      <span>Undo Rewrite</span>
                     </button>
-
-                    {canUndoRewrite && onUndoRewrite && (
-                      <button
-                        type="button"
-                        id={`mobile-undo-rewrite-btn-${beat.beatIndex}`}
-                        onClick={() => onUndoRewrite(sceneIndex, beat.beatIndex)}
-                        disabled={isRewritingAny}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display font-medium text-[#C4C4BE] hover:text-white bg-transparent hover:bg-white/10 border border-white/10 rounded-[3px] transition-colors cursor-pointer disabled:opacity-40"
-                      >
-                        <RotateCcw size={12} />
-                        <span>Undo Rewrite</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {rewriteSuccessMessage && (
-                    <span className="text-xs text-emerald-400 font-narrative">
-                      {rewriteSuccessMessage}
-                    </span>
                   )}
                 </div>
 
-                {isRewriteOpen && (
-                  <div className="p-3 bg-[#0E0E0D] border border-white/15 rounded-[3px] space-y-2.5">
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="mobile-beat-rewrite-input"
-                        className="block font-display text-xs font-medium text-white"
-                      >
-                        Rewrite Instruction
-                      </label>
-                      <input
-                        type="text"
-                        id="mobile-beat-rewrite-input"
-                        value={rewriteInstruction}
-                        onChange={(e) =>
-                          onRewriteInstructionChange && onRewriteInstructionChange(e.target.value)
-                        }
-                        disabled={isRewritingThisBeat}
-                        placeholder="e.g. tighter close-up on hands, warmer lamp glow"
-                        className="w-full px-3 py-2 bg-[#141412] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 rounded-[3px] text-xs focus:outline-none focus:border-white"
-                      />
-                    </div>
-
-                    {rewriteError && (
-                      <div
-                        role="alert"
-                        className="p-2.5 bg-red-950/35 border border-red-700/60 rounded-[3px] text-xs text-red-200 flex items-center justify-between gap-2"
-                      >
-                        <span>{rewriteError}</span>
-                        <button
-                          type="button"
-                          onClick={handleSubmitRewrite}
-                          disabled={isRewritingThisBeat}
-                          className="px-2 py-1 bg-white text-black font-display font-semibold rounded-[3px] text-[11px] shrink-0 cursor-pointer"
-                        >
-                          Retry
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onCancelRewrite?.();
-                          setIsRewriteOpen(false);
-                        }}
-                        className="px-3 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-[#1B1B19] border border-white/15 rounded-[3px] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        id="mobile-submit-rewrite-btn"
-                        onClick={handleSubmitRewrite}
-                        disabled={isRewritingAny}
-                        className="px-3 py-1.5 text-xs font-display font-semibold bg-white text-black hover:bg-[#EAEAE6] rounded-[3px] cursor-pointer disabled:opacity-40"
-                      >
-                        {isRewritingThisBeat ? 'Rewriting Beat...' : 'Rewrite Beat'}
-                      </button>
-                    </div>
-                  </div>
+                {rewriteSuccessMessage && (
+                  <span className="text-xs text-emerald-400 font-narrative">
+                    {rewriteSuccessMessage}
+                  </span>
                 )}
               </div>
-            )}
-          </div>
+
+              {isRewriteOpen && (
+                <div className="p-3 bg-[#0E0E0D] border border-white/15 rounded-[3px] space-y-2.5">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="mobile-beat-rewrite-input"
+                      className="block font-display text-xs font-medium text-white"
+                    >
+                      Rewrite Instruction
+                    </label>
+                    <input
+                      type="text"
+                      id="mobile-beat-rewrite-input"
+                      value={rewriteInstruction}
+                      onChange={(e) =>
+                        onRewriteInstructionChange && onRewriteInstructionChange(e.target.value)
+                      }
+                      disabled={isRewritingThisBeat}
+                      placeholder="e.g. tighter close-up on hands, warmer lamp glow"
+                      className="w-full px-3 py-2 bg-[#141412] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 rounded-[3px] text-xs focus:outline-none focus:border-white"
+                    />
+                  </div>
+
+                  {rewriteError && (
+                    <div
+                      role="alert"
+                      className="p-2.5 bg-red-950/35 border border-red-700/60 rounded-[3px] text-xs text-red-200 flex items-center justify-between gap-2"
+                    >
+                      <span>{rewriteError}</span>
+                      <button
+                        type="button"
+                        onClick={handleSubmitRewrite}
+                        disabled={isRewritingThisBeat}
+                        className="px-2 py-1 bg-white text-black font-display font-semibold rounded-[3px] text-[11px] shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCancelRewrite?.();
+                        setIsRewriteOpen(false);
+                      }}
+                      className="px-3 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-[#1B1B19] border border-white/15 rounded-[3px] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      id="mobile-submit-rewrite-btn"
+                      onClick={handleSubmitRewrite}
+                      disabled={isRewritingAny}
+                      className="px-3 py-1.5 text-xs font-display font-semibold bg-white text-black hover:bg-[#EAEAE6] rounded-[3px] cursor-pointer disabled:opacity-40"
+                    >
+                      {isRewritingThisBeat ? 'Rewriting Beat...' : 'Rewrite Beat'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Sheet Footer: Cross-Scene Beat Navigator + Copy & Next Beat */}

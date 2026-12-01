@@ -1787,3 +1787,159 @@ export function compileCtaPrompt(params: {
     cleanPlatePrompt,
   };
 }
+
+export interface CompiledI2VPair {
+  startFramePrompt: string;
+  motionPrompt: string;
+  aspectRatio: '16:9' | '9:16';
+}
+
+/**
+ * Compiles a beat into a Google Flow / Kling / Runway Image-to-Video (I2V) pair:
+ * 1) startFramePrompt: Frozen single still frame with locked visual style, caption-safe 9:16 framing,
+ *    zero motion blur, and --ar strictly at the end for Nano Banana / image reference generation.
+ * 2) motionPrompt: Concise motion-only prompt describing camera vector, single continuous micro-action,
+ *    environment physics, and ambient audio (no --ar, no redundant static wardrobe prose).
+ */
+export function compileBeatI2VPair(
+  beat: Beat,
+  scene: Scene,
+  styleProfile: StyleProfile | undefined,
+  format: StoryFormat = 'short'
+): CompiledI2VPair {
+  const isWidescreen = format === 'long';
+  const aspectRatio: '16:9' | '9:16' = isWidescreen ? '16:9' : '9:16';
+  const rawExistingStart = beat.userRewritten ? '' : (beat.startFramePrompt || '').trim();
+  const hasCompiledStart = /^Generate a single still Start Frame of:/i.test(rawExistingStart);
+  const rawBasePrompt = (hasCompiledStart ? beat.imagePrompt : rawExistingStart || beat.imagePrompt || '').trim();
+
+  const rawArtStyle =
+    sanitizeSharedVisualStyle(styleProfile?.artStyle || 'Cinematic photorealism') ||
+    'Cinematic photorealism';
+  const { prompt: promptWithoutStyleConflict, artStyle } = resolveStyleAndCastingCompatibility(
+    rawBasePrompt,
+    rawArtStyle
+  );
+  const styleFamily = styleProfile?.styleFamily || classifyVisualStyleFamily(artStyle);
+
+  // Build frozen Start Frame body
+  const sanitizedFrozenBody = sanitizeKineticMotionForImage(promptWithoutStyleConflict)
+    .replace(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*[^.;\n]+[.;]?/gi, '')
+    .replace(/\s*--ar\s+[0-9:]+/gi, '')
+    .trim();
+  const baseStartFrameBody = normalizeUnicodeAndDashes(
+    stripLeadingOrientationPrefixes(sanitizedFrozenBody)
+  );
+
+  const shotType = beat.shotType || 'Medium Shot';
+  const cameraAngle = beat.cameraAngle || 'Eye-level';
+  const cameraMovement = normalizeCameraMovement(beat.cameraMovement);
+  const rawLighting = scene?.lightingState || styleProfile?.lighting || 'natural cinematic lighting';
+  const lightingBase = isMonochromeStyle(styleProfile)
+    ? sanitizeMonochromeLighting(rawLighting, styleProfile) ||
+      'stark high-contrast chiaroscuro ink lighting with crisp cast shadows'
+    : rawLighting;
+  const startLighting = sanitizeKineticMotionForImage(lightingBase);
+
+  const orientationText = isWidescreen
+    ? 'Cinematic 16:9 widescreen composition'
+    : 'Vertical 9:16 portrait composition';
+  const captionSafeZone = isWidescreen
+    ? 'Balanced widescreen rule-of-thirds composition.'
+    : 'Subject framed in upper-middle third with clean lower-third space clear for captions.';
+
+  const startParts: string[] = [
+    `Generate a single still Start Frame of: ${orientationText}. Static reference keyframe, crisp edges, zero motion blur. ${captionSafeZone}`,
+  ];
+
+  const lowerBase = baseStartFrameBody.toLowerCase();
+  const alreadyOpensWithFraming =
+    lowerBase.startsWith(shotType.toLowerCase()) ||
+    /^(?:extreme\s+wide|wide(?:\s+establishing)?|medium\s+close-up|medium|extreme\s+close-up|close-up|macro|over-the-shoulder|point-of-view|whip[-\s]*pan)\b/i.test(
+      baseStartFrameBody
+    );
+  if (!alreadyOpensWithFraming) {
+    startParts.push(`${shotType}, ${cameraAngle}.`);
+  }
+
+  startParts.push(baseStartFrameBody);
+
+  if (
+    !lowerBase.includes('lighting:') &&
+    !lowerBase.includes('key light') &&
+    !lowerBase.includes('sunlight') &&
+    !lowerBase.includes('moonlight') &&
+    !lowerBase.includes('candlelight') &&
+    !lowerBase.includes('twilight')
+  ) {
+    startParts.push(`Atmospheric Lighting: ${startLighting}.`);
+  }
+
+  if (
+    !lowerBase.includes('shot on') &&
+    !lowerBase.includes('lens') &&
+    !lowerBase.includes('render craft:')
+  ) {
+    startParts.push(getStyleNativeRenderCue(styleFamily, false, beat.optics, artStyle));
+  }
+
+  const fullStyleLower = artStyle.toLowerCase().replace(/[.!?]+$/, '').trim();
+  if (!lowerBase.includes('visual style:') && (!fullStyleLower || !lowerBase.includes(fullStyleLower))) {
+    startParts.push(`Visual Style: ${artStyle}.`);
+  }
+
+  startParts.push(`--ar ${aspectRatio}`);
+  const startFramePrompt = hasCompiledStart
+    ? normalizeUnicodeAndDashes(rawExistingStart)
+    : normalizeUnicodeAndDashes(startParts.join(' '));
+
+  // Build concise Motion Prompt for Flow Frames-to-Video / Kling I2V
+  const explicitMotion = beat.userRewritten ? '' : (beat.i2vMotionPrompt || '').trim();
+  if (explicitMotion) {
+    return {
+      startFramePrompt,
+      motionPrompt: normalizeUnicodeAndDashes(
+        explicitMotion.replace(/\s*--ar\s+[0-9:]+/gi, '').trim()
+      ),
+      aspectRatio,
+    };
+  }
+
+  const motionDirective = buildVideoMotionDirective(cameraMovement);
+  const clipSec = Math.max(3, Math.min(15, Math.round(scene?.estimatedSeconds || beat.estimatedSeconds || 4)));
+  const strippedActionSource = stripLeadingOrientationPrefixes(rawBasePrompt)
+    .replace(/\b(?:Visual\s+Style|Render\s+Craft|Optics|Atmospheric\s+Lighting)\s*:\s*[^.;\n]+[.;]?/gi, '')
+    .replace(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*[^.;\n]+[.;]?/gi, '')
+    .replace(/\s*--ar\s+[0-9:]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  // Keep only the active motion/action sentence(s) concisely so Flow animates cleanly from the Start Frame
+  const conciseActionWords = strippedActionSource.split(/\s+/).filter(Boolean);
+  const conciseAction = conciseActionWords.slice(0, 32).join(' ').replace(/[.,;:]+$/, '');
+  const styleCadence =
+    styleFamily === 'stop_motion'
+      ? 'Preserve tactile 12fps stop-motion clay physics and unchanged surface texture.'
+      : styleFamily === 'illustration_2d'
+        ? 'Preserve consistent 2D hand-crafted linework and surface tone throughout motion.'
+        : 'Preserve identical character anatomy, wardrobe, lighting, and environment landmarks from the Start Frame.';
+
+  const soundCue =
+    beat.soundCue && beat.soundCue.trim()
+      ? beat.soundCue.trim().replace(/[.;]+$/, '')
+      : 'subtle natural environmental ambiance, zero spoken dialogue';
+
+  const motionParts = [
+    `Animate from the Start Frame (${clipSec}s clip): ${motionDirective}`,
+    conciseAction ? `Single continuous micro-action: ${conciseAction}.` : '',
+    styleCadence,
+    `Audio: ${soundCue}.`,
+  ].filter(Boolean);
+
+  return {
+    startFramePrompt,
+    motionPrompt: normalizeUnicodeAndDashes(motionParts.join(' ')),
+    aspectRatio,
+  };
+}
+

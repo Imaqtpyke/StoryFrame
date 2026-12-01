@@ -1,5 +1,6 @@
 export type StoryFormat = 'short' | 'long';
 export type GenerationMode = 'image' | 'video';
+export type VideoWorkflowMode = 'standard' | 'i2v';
 export type VisualStyleFamily = 'photoreal' | 'stylized_3d' | 'stop_motion' | 'illustration_2d' | 'minimalist_flat';
 export type ShotRole = 'story_action' | 'dialogue_acting' | 'explainer_cutaway' | 'visual_simile' | 'match_cut_pair';
 
@@ -108,6 +109,8 @@ export interface Beat {
   shotRole?: ShotRole;
   clipIndex?: number;
   userRewritten?: boolean;
+  startFramePrompt?: string;
+  i2vMotionPrompt?: string;
 }
 
 export interface Scene {
@@ -163,6 +166,7 @@ export interface StoryGenerationResult {
   locationSheet: Record<string, string>;
   scenes: Scene[];
   generationMode?: GenerationMode;
+  videoWorkflow?: VideoWorkflowMode;
   targetVideoDuration?: number;
   openingHookPriority?: boolean;
   thumbnail?: ThumbnailData;
@@ -209,6 +213,7 @@ export interface GenerateStoryRequest {
   modelQuality?: GeminiModelQuality;
   groqModel?: string;
   generationMode: GenerationMode;
+  videoWorkflow?: VideoWorkflowMode;
   targetVideoDuration?: number;
   beatMode?: 'automatic' | 'custom';
   customScenes?: CustomSceneDefinition[];
