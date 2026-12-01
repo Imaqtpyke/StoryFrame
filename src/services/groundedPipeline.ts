@@ -550,13 +550,18 @@ export async function executeGroundedPipeline(
     pipelineLocationSheet[l.id] = l.visualLock;
   }
 
-  const mapWrittenBeatsToSceneBeats = (writtenList: WrittenPromptBeat[], finalizeFormat = false): Beat[] =>
+  const mapWrittenBeatsToSceneBeats = (
+    writtenList: WrittenPromptBeat[],
+    finalizeFormat = false,
+    sceneContext?: { sceneIndex?: number; lightingState?: string; estimatedSeconds?: number }
+  ): Beat[] =>
     writtenList.map((vb) => {
       const lowerShot = (vb.shotSize || '').toLowerCase();
+      const motionOffset = Math.max(0, (sceneContext?.sceneIndex || 1) - 1 + (vb.beatIndex - 1));
       const videoMotion =
         lowerShot.includes('extreme close') || lowerShot.includes('macro')
           ? 'Static Frame'
-          : VIDEO_CAMERA_MOTIONS[(vb.beatIndex - 1) % VIDEO_CAMERA_MOTIONS.length];
+          : VIDEO_CAMERA_MOTIONS[motionOffset % VIDEO_CAMERA_MOTIONS.length];
 
       const rawBeat: Beat = {
         beatIndex: vb.beatIndex,
@@ -591,9 +596,10 @@ export async function executeGroundedPipeline(
         const pair = compileBeatI2VPair(
           formattedBeat,
           {
-            index: 1,
+            index: sceneContext?.sceneIndex || 1,
             narratorLine: formattedBeat.textSpan || '',
-            estimatedSeconds: targetVideoDuration || formattedBeat.estimatedSeconds || 4,
+            estimatedSeconds: targetVideoDuration || sceneContext?.estimatedSeconds || formattedBeat.estimatedSeconds || 4,
+            lightingState: sceneContext?.lightingState || pipelineStyleProfile.lighting,
             beats: [formattedBeat],
           },
           pipelineStyleProfile,
@@ -683,7 +689,11 @@ export async function executeGroundedPipeline(
                 index: sceneNum,
                 narratorLine: plannedScene.narratorLine,
                 estimatedSeconds: plannedScene.estimatedSeconds,
-                beats: mapWrittenBeatsToSceneBeats(partialBeats),
+                beats: mapWrittenBeatsToSceneBeats(partialBeats, false, {
+                  sceneIndex: sceneNum,
+                  lightingState: plannedScene.lightingState,
+                  estimatedSeconds: plannedScene.estimatedSeconds,
+                }),
                 timeOfDay: plannedScene.timeOfDay,
                 lightingState: plannedScene.lightingState,
                 beatToClipMap: plannedScene.beatToClipMap,
@@ -748,7 +758,11 @@ export async function executeGroundedPipeline(
         index: sceneNum,
         narratorLine: plannedScene.narratorLine,
         estimatedSeconds: plannedScene.estimatedSeconds,
-        beats: mapWrittenBeatsToSceneBeats(verifiedBeats, true),
+        beats: mapWrittenBeatsToSceneBeats(verifiedBeats, true, {
+          sceneIndex: sceneNum,
+          lightingState: plannedScene.lightingState,
+          estimatedSeconds: plannedScene.estimatedSeconds,
+        }),
         timeOfDay: plannedScene.timeOfDay,
         lightingState: plannedScene.lightingState,
         beatToClipMap: plannedScene.beatToClipMap,

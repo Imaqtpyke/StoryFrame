@@ -397,9 +397,13 @@ export function stripTransientExpressionsAndPoses(desc: string): string {
       /,?\s*\b(?:standing|sitting|kneeling|leaning|crouching|hunched)\s+(?:(?:slightly|quietly|nervously|stiffly|tensely|low|alone|still)\s+)*(?:hunched|slumped|forward|back|still|(?:in|on|near|beside|against|under|inside)\s+[^,.;]+)/gi,
       ''
     )
+    .replace(/,?\s*\b(?:terrified|horrified|fearful|defensive|guarded|tense|rigid)\s+posture\b/gi, '')
+    .replace(/,?\s*\bshoulders\s+(?:tensely\s+)?(?:hunched|slumped|raised)(?:\s+and\s+fixed\s+on\s+[^,.;]+)?/gi, '')
+    .replace(/,?\s*\b(?:gaze|eyes|stare)?\s*fixed\s+on\s+(?:the\s+)?[^,.;]+/gi, '')
     .replace(/,?\s*\b(?:slightly|stiffly|tensely|deeply)\s+hunched\b/gi, '')
     .replace(/\.?\s*\b(?:stance|posture)\s+is\s+(?:natural|relaxed|upright|tense|rigid|neutral|hunched)[^.]*\.?/gi, '')
     .replace(/,?\s*\bfeet\s+planted(?:\s+firmly)?\s+on\s+[^,.;]+/gi, '')
+    .replace(/\band\s*(?=,|$)/gi, '')
     .replace(/\s+,/g, ',')
     .replace(/,\s*,+/g, ',')
     .replace(/^[,.\s]+|[,.\s]+$/g, '')

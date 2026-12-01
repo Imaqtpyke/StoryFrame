@@ -7351,6 +7351,59 @@ function runTestSuite53() {
     '53.7 Emits Dynamic Start Frame + Motion in EDL and Saves/Applies videoWorkflow in Opt-In Presets Only',
     `edlOk=${edlOutput.includes('* START FRAME:')} | presetWorkflow=${String(appliedFlowPreset.videoWorkflow)} | styleOnly=${String(appliedStyleOnlyFlow.videoWorkflow)}`
   );
+
+  // 53.8 Noir 3s Flow I2V regression: complete micro-action (no 32-word chop), frozen Start Frame verbs, missing "of" repair, pose stripping & CTA flicker cleanup
+  const noirStyle: StyleProfile = {
+    artStyle:
+      'Gritty high-contrast black and white film noir with heavy 35mm film grain, peeling wallpaper textures, deep shadows, and flickering harsh light bulb illumination',
+    colorPalette: 'Monochrome charcoal black, stark ivory paper whites, and slate halftone grays',
+    lighting: 'Natural atmospheric lighting',
+    eraAndSetting: 'basement',
+    styleFamily: 'photoreal',
+  };
+  const noirSpinBeat: Beat = {
+    beatIndex: 1,
+    textSpan: 'When I turned to look, the room was empty,',
+    imagePrompt:
+      'Medium Shot, eye-level a mid-thirties male with lean build and angular facial structure, dark disheveled hair, sweat-beaded brow, wearing a thin cotton undershirt and tattered trousers. He spins rapidly in the center of a damp basement with peeling wallpaper, looking toward an empty corner. An elongated dark shape creeps across the floor while harsh light bulb illumination cuts through shadow. Gritty high-contrast black and white film noir with heavy 35mm film grain.',
+    estimatedSeconds: 3,
+    shotType: 'Medium Shot',
+    cameraAngle: 'eye-level',
+    cameraMovement: 'Tracking Subject',
+  };
+  const noirPair = compileBeatI2VPair(
+    noirSpinBeat,
+    { index: 5, narratorLine: noirSpinBeat.textSpan, estimatedSeconds: 3, beats: [noirSpinBeat] },
+    noirStyle,
+    'short'
+  );
+  const cleanedNoirLock = stripTransientExpressionsAndPoses(
+    'Terrified posture, shoulders hunched and fixed on the doorway, disheveled hair, sweat-beaded brow'
+  );
+  const noirCta = compileCtaPrompt({
+    platform: 'tiktok',
+    modality: 'video',
+    format: 'short',
+    storyPremise: 'The basement door creaked open, revealing a shadow.',
+    styleProfile: noirStyle,
+    characterSheet: { protagonist: `Lone figure: ${cleanedNoirLock}` },
+  });
+  assert(
+    noirPair.startFramePrompt.includes('Medium Shot, eye-level of a mid-thirties male') &&
+      noirPair.startFramePrompt.includes('pauses mid-turn in the center of a damp basement') &&
+      noirPair.startFramePrompt.includes('extends ominously across the floor') &&
+      !/\bAtmospheric Lighting:\s*Natural atmospheric lighting\./i.test(noirPair.startFramePrompt) &&
+      noirPair.motionPrompt.includes(
+        'Single continuous micro-action: He spins rapidly in the center of a damp basement with peeling wallpaper, looking toward an empty corner.'
+      ) &&
+      !cleanedNoirLock.toLowerCase().includes('doorway') &&
+      !cleanedNoirLock.toLowerCase().includes('terrified posture') &&
+      cleanedNoirLock.includes('disheveled hair') &&
+      !/\bflickering\b/i.test(noirCta.compiledPrompt),
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.8 Preserves Complete Flow I2V Micro-Actions, Freezes Start Frame Motion Verbs, Repairs "of" Grammar, & Strips Doorway/Flicker Leaks',
+    `start=${noirPair.startFramePrompt} | motion=${noirPair.motionPrompt} | lock=${cleanedNoirLock}`
+  );
 }
 
 runTestSuite21().then(async () => {

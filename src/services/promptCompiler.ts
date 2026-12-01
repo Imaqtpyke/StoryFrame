@@ -198,6 +198,19 @@ export function sanitizeKineticMotionForImage(prompt: string): string {
   cleaned = cleaned.replace(/\bfluid\s+motion\b/gi, 'hand-drawn line work');
   cleaned = cleaned.replace(/\bliquid\s+motion\b/gi, 'frozen liquid details');
   cleaned = cleaned.replace(/\bmoving\b/gi, (m) => preserveCase(m, 'static'));
+  cleaned = cleaned.replace(/\b(?:spins|whirls|twirls|turns)\s+(?:rapidly|violently|frantically|suddenly)\b/gi, (m) =>
+    preserveCase(m, 'pauses mid-turn')
+  );
+  cleaned = cleaned.replace(/\b(?:creeps|crawls|slithers|slides)\s+(across|along|toward|over)\b/gi, (m, prep: string) =>
+    preserveCase(m, `extends ominously ${prep.toLowerCase()}`)
+  );
+  cleaned = cleaned.replace(/\bdistorts\s+and\s+stretches\b/gi, (m) =>
+    preserveCase(m, 'extends in frozen distortion')
+  );
+  cleaned = cleaned.replace(/\b(?:slowly\s+)?morphing\s+into\b/gi, (m) => preserveCase(m, 'elongated into'));
+  cleaned = cleaned.replace(/\b(?:lunges|rushes|charges|darts)\s+(toward|forward|at)\b/gi, (m, prep: string) =>
+    preserveCase(m, `poised mid-stride ${prep.toLowerCase()}`)
+  );
 
   return cleaned;
 }
@@ -1550,7 +1563,10 @@ export function compileCtaPrompt(params: {
 
   const rawArtStyle = sanitizeSharedVisualStyle(params.styleProfile?.artStyle || 'Cinematic realistic') || 'Cinematic realistic';
   const eraScopedArtStyle = (sanitizeStyleForEra(rawArtStyle, 'present') || rawArtStyle).replace(/[.!?]+$/, '').trim();
-  const artStyle = modality === 'image' ? sanitizeKineticMotionForImage(eraScopedArtStyle) : eraScopedArtStyle;
+  const artStyle =
+    modality === 'image'
+      ? sanitizeKineticMotionForImage(eraScopedArtStyle)
+      : sanitizeAudioFromLighting(eraScopedArtStyle, true) || eraScopedArtStyle;
   const rawPalette = params.styleProfile?.colorPalette || 'high-contrast dramatic lighting, rich atmospheric haze';
   const rawColorPalette = (
     sanitizeStyleForEra(
@@ -1827,9 +1843,39 @@ export function compileBeatI2VPair(
     .replace(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*[^.;\n]+[.;]?/gi, '')
     .replace(/\s*--ar\s+[0-9:]+/gi, '')
     .trim();
-  const baseStartFrameBody = normalizeUnicodeAndDashes(
+  let baseStartFrameBody = normalizeUnicodeAndDashes(
     stripLeadingOrientationPrefixes(sanitizedFrozenBody)
   );
+
+  // Repair missing "of" directly between framing+angle and an article/subject ("Wide Establishing Shot, low-angle a mid-thirties male" -> "... low-angle of a mid-thirties male")
+  baseStartFrameBody = baseStartFrameBody.replace(
+    /^((?:Extreme\s+Wide\s+Shot|Wide\s+Establishing\s+Shot|Wide\s+Shot|Medium\s+Close-Up|Medium\s+Shot|Extreme\s+Close-Up|Close-Up|Over-the-Shoulder(?:\s*\(OTS\))?|Point-of-View(?:\s*\(POV\))?),\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt))\s+(?=(?:a|an|the|this|that|two|three|four|five|one|several|multiple)\b)/i,
+    '$1 of '
+  );
+
+  // Drop pure trailing style-echo sentence if it just repeats artStyle opener right before "Visual Style:"
+  const frozenArtStyle = sanitizeKineticMotionForImage(artStyle).replace(/[.!?]+$/, '').trim();
+  const styleLeadTokens = frozenArtStyle
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 4);
+  if (styleLeadTokens.length >= 3) {
+    const startSentences = baseStartFrameBody.split(/(?<=[.!?])\s+/).filter(Boolean);
+    if (startSentences.length > 1) {
+      const lastSentence = startSentences[startSentences.length - 1];
+      const lastLower = lastSentence.toLowerCase();
+      const matchesStyleOpener = styleLeadTokens.every((t) => lastLower.includes(t));
+      const hasActionVerb = /\b(?:stands?|sits?|hunches?|looks?|stares?|turns?|spins?|reaches?|pulls?|opens?|holds?|creeps?|extends?|casts?|tilts?|screams?)\b/i.test(
+        lastLower
+      );
+      if (matchesStyleOpener && !hasActionVerb) {
+        startSentences.pop();
+        baseStartFrameBody = startSentences.join(' ').trim();
+      }
+    }
+  }
 
   const shotType = beat.shotType || 'Medium Shot';
   const cameraAngle = beat.cameraAngle || 'Eye-level';
@@ -1864,14 +1910,11 @@ export function compileBeatI2VPair(
 
   startParts.push(baseStartFrameBody);
 
-  if (
-    !lowerBase.includes('lighting:') &&
-    !lowerBase.includes('key light') &&
-    !lowerBase.includes('sunlight') &&
-    !lowerBase.includes('moonlight') &&
-    !lowerBase.includes('candlelight') &&
-    !lowerBase.includes('twilight')
-  ) {
+  const hasExplicitLightingInBody =
+    /\b(?:lighting:|key light|sunlight|moonlight|candlelight|twilight|light bulb|bulb illumination|bare bulb|neon|lantern|flashlight|torchlight|rim light|firelight|daylight|overcast|lamp glow)\b/i.test(
+      lowerBase
+    );
+  if (!hasExplicitLightingInBody) {
     startParts.push(`Atmospheric Lighting: ${startLighting}.`);
   }
 
@@ -1883,9 +1926,9 @@ export function compileBeatI2VPair(
     startParts.push(getStyleNativeRenderCue(styleFamily, false, beat.optics, artStyle));
   }
 
-  const fullStyleLower = artStyle.toLowerCase().replace(/[.!?]+$/, '').trim();
+  const fullStyleLower = frozenArtStyle.toLowerCase().trim();
   if (!lowerBase.includes('visual style:') && (!fullStyleLower || !lowerBase.includes(fullStyleLower))) {
-    startParts.push(`Visual Style: ${artStyle}.`);
+    startParts.push(`Visual Style: ${frozenArtStyle}.`);
   }
 
   startParts.push(`--ar ${aspectRatio}`);
@@ -1914,9 +1957,61 @@ export function compileBeatI2VPair(
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  // Keep only the active motion/action sentence(s) concisely so Flow animates cleanly from the Start Frame
-  const conciseActionWords = strippedActionSource.split(/\s+/).filter(Boolean);
-  const conciseAction = conciseActionWords.slice(0, 32).join(' ').replace(/[.,;:]+$/, '');
+  // Extract complete action sentence(s) without chopping mid-clause or repeating static framing/wardrobe prose
+  const framingOpenerRegex =
+    /^(?:Extreme\s+Wide\s+Shot|Wide\s+Establishing\s+Shot|Wide\s+Shot|Medium\s+Close-Up|Medium\s+Shot|Extreme\s+Close-Up|Close-Up|Over-the-Shoulder(?:\s*\(OTS\))?|Point-of-View(?:\s*\(POV\))?|Macro)(?:\s*,\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt))?(?:\s+of\b|\s*[,.:])?\s*/i;
+  const rawSentences = strippedActionSource
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const isStyleSummarySentence = (s: string): boolean => {
+    const low = s.toLowerCase();
+    const matchesLead = styleLeadTokens.length >= 3 && styleLeadTokens.every((t) => low.includes(t));
+    const hasActionVerb = /\b(?:stands?|sits?|hunches?|looks?|stares?|turns?|spins?|reaches?|pulls?|opens?|holds?|creeps?|extends?|casts?|tilts?|screams?|moves?|steps?|unrolls?|walks?|raises?|drops?)\b/i.test(
+      low
+    );
+    return (matchesLead || /\b(?:heavy 35mm film grain|peeling wallpaper textures|still-lit|illumination)\b/i.test(low)) && !hasActionVerb;
+  };
+
+  let candidateSentences: string[] = [];
+  if (rawSentences.length > 1) {
+    const firstSentence = rawSentences[0];
+    const firstStartsWithFraming = framingOpenerRegex.test(firstSentence);
+    const tailSentences = rawSentences.slice(1).filter((s) => !isStyleSummarySentence(s));
+    if (firstStartsWithFraming && tailSentences.length > 0) {
+      candidateSentences = tailSentences;
+    } else {
+      candidateSentences = rawSentences
+        .map((s, idx) => (idx === 0 ? s.replace(framingOpenerRegex, '').trim() : s))
+        .filter((s) => s.length > 0 && !isStyleSummarySentence(s));
+    }
+  } else if (rawSentences.length === 1) {
+    const cleanSingle = rawSentences[0].replace(framingOpenerRegex, '').trim();
+    if (cleanSingle) candidateSentences = [cleanSingle];
+  }
+
+  let selectedAction = '';
+  let wordBudgetUsed = 0;
+  const chosenSentences: string[] = [];
+  for (const s of candidateSentences) {
+    const wc = s.split(/\s+/).filter(Boolean).length;
+    if (chosenSentences.length === 0) {
+      chosenSentences.push(s);
+      wordBudgetUsed += wc;
+    } else if (wordBudgetUsed + wc <= 40) {
+      chosenSentences.push(s);
+      wordBudgetUsed += wc;
+    } else {
+      break;
+    }
+  }
+  selectedAction = chosenSentences.join(' ').trim();
+  if (!selectedAction && beat.depicts && beat.depicts.trim()) {
+    selectedAction = beat.depicts.trim();
+  }
+  const conciseAction = selectedAction.replace(/[.,;:!?]+$/, '').trim();
+
   const styleCadence =
     styleFamily === 'stop_motion'
       ? 'Preserve tactile 12fps stop-motion clay physics and unchanged surface texture.'
