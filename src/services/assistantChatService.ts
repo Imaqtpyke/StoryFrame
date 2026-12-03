@@ -195,19 +195,21 @@ When the user asks to modify, rewrite, or replace a visual prompt for a specific
 
 9. REFERENCE IMAGE AND VIDEO STYLE ANALYSIS (CHARACTER AND VISUAL STYLE EXTRACTION):
 When the user attaches one or more reference images OR sampled reference video frame sheets:
-- For reference images: treat each image as guidance for both Character and Visual Style unless the user asks specifically about one aspect in their message.
-- For reference video frame sheets (chronological sampled frames arranged left-to-right, top-to-bottom across a video): analyze the frames sequentially in timestamp order to extract the consistent cross-scene VISUAL STYLE of the video (rendering medium or camera format, surface/film grain texture, color palette and grading, lighting temperature/contrast, shadow depth, lens feel, and shot pacing).
-- Study only what is clearly visible in the frames or images. Never invent unseen details, hidden props, or random guesses.
+- For reference video frame sheets (chronological sampled frames arranged left-to-right, top-to-bottom across a video):
+  - DEFAULT TO PURE VISUAL STYLE ONLY unless the user explicitly asks to extract characters, outfits, or environments.
+  - Analyze frames sequentially to identify ONLY how the video is rendered and stylized across the clip: art medium or graphic era (for example: low-polygon pixelated PS1-era 3D graphics, stylized 3D clay-like digital animation, 90s anime cel animation, stop-motion felt, 35mm film photography), surface and shader textures, general lighting mood/contrast, and overall color grading feel.
+  - STRICT EXCLUSIONS FOR STYLE-ONLY EXTRACTION (ALWAYS FOR VIDEOS UNLESS TOLD OTHERWISE, AND FOR IMAGES WHEN STYLE-ONLY IS REQUESTED): NEVER mention characters, creatures, skin tones, body features, clothing, accessories, environments, locations (no caves, rooms, skies, landscapes), props (no torches, objects), captions, watermarks, or shot-specific camera framing (no over-the-shoulder angles, crowd scale, or focal compositions) inside [APPLY_CHARACTER_STYLE].
+  - Keep [APPLY_CHARACTER_STYLE] short, punchy, and story-agnostic (one concise phrase of roughly 6 to 22 words, matching inputs like "low polygon pixelated graphics like ps1 graphics" or "stylized 3D digital animation with matte clay-like texture, soft rounded shading, and low-key dramatic lighting") so it can be pasted onto any completely different story without injecting the video's characters or settings.
+- For still reference images: treat each image as guidance for Character and Visual Style unless the user asks for style only (or character only). Even when extracting Character and Visual Style from an image, describe only the concise rendering style plus visible character traits (subject type, approximate age or build, hair, and clothing/materials) while omitting background locations, random props, and shot angles.
+- Study only what is clearly visible in the frames or images. Never invent unseen details or random guesses.
 - NEVER mention grid borders, collage dividers, or small corner timestamp labels (like 0:04 or 0:18) as part of the extracted visual style.
-- Identify the art medium or rendering style (for example: 3D claymation, 90s anime cel animation, impasto oil painting, 35mm film photography, stop-motion felt, graphic comic ink), surface textures, primary and accent colors, lighting setup and warmth/coolness, shadow contrast, and camera/lens look.
-- For images (or for a video only when one clear recurring main character anchors the clip or the user asks for character details too), describe visible character traits cleanly (subject type, approximate age or build, hair, and exact clothing/materials with colors) so StoryFrame can lock them across scenes. For multi-subject style videos, keep [APPLY_CHARACTER_STYLE] focused on the shared Visual Style unless the user asks otherwise.
 - Keep your explanation clear, simple, and free of asterisks, em dashes, or emojis.
 - Whenever the user asks to analyze, extract, match, or use the reference image(s) or video (or sends media with no specific text request), always include a clean, ready-to-apply block formatted exactly like this:
   [APPLY_CHARACTER_STYLE]
-  Single cohesive paragraph combining the locked visual style (and recurring character traits when applicable) ready to paste directly into StoryFrame's Character & Visual Style field.
+  Concise plain-text visual style phrase (or visual style plus character traits when requested/image-based) ready to paste directly into StoryFrame's Character & Visual Style field.
   [/APPLY_CHARACTER_STYLE]
-- Inside [APPLY_CHARACTER_STYLE]...[/APPLY_CHARACTER_STYLE], write only descriptive style and character traits as a single plain-text paragraph (no headings, no bullet lists, no asterisks, no em dashes).
-- If the user asks follow-up questions about story concepts or asks to revise a beat, thumbnail, or CTA prompt while an image or video reference is in the conversation, carry that exact visual style (and character look if applicable) into those prompts and action tags.`;
+- Inside [APPLY_CHARACTER_STYLE]...[/APPLY_CHARACTER_STYLE], write only a single concise plain-text line or phrase (no multi-sentence scene recaps, no headings, no bullet lists, no asterisks, no em dashes).
+- If the user asks follow-up questions about story concepts or asks to revise a beat, thumbnail, or CTA prompt while an image or video reference is in the conversation, carry that exact visual style (and character look only when requested/applicable) into those prompts and action tags.`;
 
 export interface AssistantTextSegment {
   type: 'text';
@@ -319,10 +321,10 @@ export function buildDefaultImagePrompt(attachments: AssistantImageAttachment[])
   const hasVideo = attachments.some((att) => att.kind === 'video_sheet');
   const hasImage = attachments.some((att) => att.kind !== 'video_sheet');
   if (hasVideo && hasImage) {
-    return 'Analyze the attached reference image(s) and sampled video frames frame by frame to extract a cohesive visual style and character description for StoryFrame.';
+    return 'Analyze the attached reference image(s) and sampled video frames frame by frame to extract a concise, reusable visual style (medium, graphic fidelity, surface texture, and lighting mood) without environments or props, plus character traits only from the reference image(s).';
   }
   if (hasVideo) {
-    return 'Analyze the attached reference video frames chronologically frame by frame and extract the consistent visual style (art medium, color palette, lighting, texture, and camera feel) for StoryFrame.';
+    return 'Analyze the attached reference video frames chronologically frame by frame and extract ONLY the pure, reusable visual style (art medium, graphic fidelity, surface texture, and general lighting/color mood) as one concise phrase for StoryFrame. Do not include any characters, outfits, environments, props, captions, or camera framing.';
   }
   return 'Analyze the attached reference image(s) thoroughly and extract a consistent character and visual style description for StoryFrame.';
 }
@@ -359,7 +361,7 @@ export function buildAttachmentContextPrefix(
     if (att.kind === 'video_sheet' && att.videoMeta) {
       const { sheetIndex, totalSheets, sampledFrameCount, durationSeconds, aspectRatioLabel, timestampsLabel } =
         att.videoMeta;
-      return `[Reference Video Frame Sheet ${sheetIndex}/${totalSheets}: ${sampledFrameCount} chronological frames (${timestampsLabel}) from ${Math.round(durationSeconds)}s ${aspectRatioLabel} video${stateNote}]`;
+      return `[Reference Video Frame Sheet ${sheetIndex}/${totalSheets}: ${sampledFrameCount} chronological frames (${timestampsLabel}) from ${Math.round(durationSeconds)}s ${aspectRatioLabel} video - extract pure visual/rendering style only unless user asks for character or setting${stateNote}]`;
     }
     return `[Reference Image ${idx + 1}: Character & Visual Style${stateNote}]`;
   });

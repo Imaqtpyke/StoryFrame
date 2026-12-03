@@ -5533,15 +5533,19 @@ async function runTestSuite45() {
 
   assert(
     vidDefaultPrompt.includes('chronologically frame by frame') &&
+      vidDefaultPrompt.includes('pure, reusable visual style') &&
+      vidDefaultPrompt.includes('Do not include any characters, outfits, environments, props') &&
       mixedDefaultPrompt.includes('image(s) and sampled video frames') &&
       vidContextPrefix.includes('Reference Video Frame Sheet 1/2: 9 chronological frames (0:00-0:36) from 75s 9:16 Vertical video') &&
+      vidContextPrefix.includes('extract pure visual/rendering style only') &&
       vidContextPrefix.includes('Reference Video Frame Sheet 2/2: 9 chronological frames (0:40-1:14)') &&
       qwenSelected.size === 2 &&
       qwenSelected.has('vid-1-sheet-1') &&
       qwenSelected.has('vid-1-sheet-2') &&
+      sysInst.includes('DEFAULT TO PURE VISUAL STYLE ONLY') &&
       sysInst.includes('NEVER mention grid borders, collage dividers, or small corner timestamp labels'),
     'Suite 45: AI Assistant Reference Image (Character & Visual Style)',
-    '45.5 Compiles Video Frame Sheet Context for All Vision Models (Gemini & Qwen 3-Slot Safe)',
+    '45.5 Compiles Style-Only Video Frame Sheet Context for All Vision Models (Gemini & Qwen 3-Slot Safe)',
     `qwenCount=${qwenSelected.size} | prefix=${vidContextPrefix}`
   );
 }

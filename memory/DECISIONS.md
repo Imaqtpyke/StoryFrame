@@ -457,3 +457,9 @@
 - **Context:** Prevents the duplicate `SCENE I` / missing opening narration bug, opener collisions, audio/bokeh leaks, and action repetition across any genre or visual style without hardcoding to a single story.
 - **Date:** 2026-11-29
 - **Status:** Active
+
+## Pure Visual-Style Video Extraction in AI Assistant
+- **Fact/Decision:** Updated `SYSTEM_INSTRUCTION` Section 9, `buildDefaultImagePrompt`, and `buildAttachmentContextPrefix` in `src/services/assistantChatService.ts` so reference video frame sheets default strictly to **pure visual/rendering style only** (concise 6-22 word story-agnostic phrase covering medium, graphic fidelity, surface texture, and lighting mood) while excluding characters, outfits, environments, props, captions, and shot framing unless the user explicitly asks for them.
+- **Context:** Prevents extracted video styles from injecting video-specific characters (like a green genie) or backgrounds (like rocky caves and torches) into unrelated stories via StoryFrame's `Character & Visual Style` input.
+- **Date:** 2026-12-02
+- **Status:** Active
