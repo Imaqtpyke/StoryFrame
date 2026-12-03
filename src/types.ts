@@ -229,6 +229,17 @@ export interface HistoryItem {
 }
 
 export type AssistantImageRole = 'both' | 'character' | 'style';
+export type AssistantAttachmentKind = 'image' | 'video_sheet';
+
+export interface AssistantVideoMeta {
+  sourceVideoId: string;
+  durationSeconds: number;
+  sampledFrameCount: number;
+  sheetIndex: number;
+  totalSheets: number;
+  aspectRatioLabel: string;
+  timestampsLabel: string;
+}
 
 export interface AssistantImageAttachment {
   id: string;
@@ -237,6 +248,8 @@ export interface AssistantImageAttachment {
   dataUrl: string;
   base64Data: string;
   role: AssistantImageRole;
+  kind?: AssistantAttachmentKind;
+  videoMeta?: AssistantVideoMeta;
   width?: number;
   height?: number;
 }

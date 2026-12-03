@@ -16,7 +16,8 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Palette,
-  AlertCircle
+  AlertCircle,
+  Film
 } from 'lucide-react';
 import {
   AssistantChatMessage,
@@ -39,6 +40,11 @@ import {
   MAX_ASSISTANT_IMAGES,
   processReferenceImageFile
 } from '../utils/imageAttachment';
+import {
+  formatVideoDurationShort,
+  isVideoReferenceFile,
+  processReferenceVideoFile
+} from '../utils/videoAttachment';
 import { useApiKey } from '../context/ApiKeyContext';
 
 interface AssistantChatDrawerProps {
@@ -73,12 +79,21 @@ export default function AssistantChatDrawer({
   const [inputText, setInputText] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<AssistantImageAttachment[]>([]);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
+  const [videoExtractProgress, setVideoExtractProgress] = useState<{
+    completed: number;
+    total: number;
+    fileName: string;
+  } | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [appliedId, setAppliedId] = useState<string | null>(null);
   const [appliedRevisions, setAppliedRevisions] = useState<Record<string, { previousPrompt: string; label: string }>>({});
   const [appliedStyleRevisions, setAppliedStyleRevisions] = useState<Record<string, { previousStyle: string }>>({});
+
+  const activeGroqModel = groqModel || (modelQuality === 'high' ? 'openai/gpt-oss-120b' : 'qwen/qwen3.8-27b');
+  const providerAttachmentCap = getMaxImagesForProvider(aiProvider, activeGroqModel);
+  const effectiveAttachmentSlotLimit = providerAttachmentCap > 0 ? providerAttachmentCap : MAX_ASSISTANT_IMAGES;
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const requestAbortRef = useRef<AbortController | null>(null);
@@ -178,46 +193,143 @@ export default function AssistantChatDrawer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  const groupAttachmentsForDisplay = (attachments: AssistantImageAttachment[]) => {
+    const groups: Array<{
+      key: string;
+      name: string;
+      dataUrl: string;
+      isVideo: boolean;
+      durationLabel?: string;
+      totalFrames?: number;
+      aspectRatioLabel?: string;
+      attachmentIds: string[];
+    }> = [];
+    const videoIndexBySource = new Map<string, number>();
+
+    for (const att of attachments) {
+      const sourceId = att.kind === 'video_sheet' ? att.videoMeta?.sourceVideoId : undefined;
+      if (sourceId && att.videoMeta) {
+        const existingIdx = videoIndexBySource.get(sourceId);
+        if (existingIdx !== undefined) {
+          const group = groups[existingIdx];
+          group.totalFrames = (group.totalFrames || 0) + att.videoMeta.sampledFrameCount;
+          group.attachmentIds.push(att.id);
+          if (!group.dataUrl && att.dataUrl) {
+            group.dataUrl = att.dataUrl;
+          }
+        } else {
+          videoIndexBySource.set(sourceId, groups.length);
+          groups.push({
+            key: sourceId,
+            name: att.name,
+            dataUrl: att.dataUrl,
+            isVideo: true,
+            durationLabel: formatVideoDurationShort(att.videoMeta.durationSeconds),
+            totalFrames: att.videoMeta.sampledFrameCount,
+            aspectRatioLabel: att.videoMeta.aspectRatioLabel,
+            attachmentIds: [att.id],
+          });
+        }
+      } else {
+        groups.push({
+          key: att.id,
+          name: att.name,
+          dataUrl: att.dataUrl,
+          isVideo: false,
+          attachmentIds: [att.id],
+        });
+      }
+    }
+
+    return groups;
+  };
+
+  const pendingDisplayGroups = useMemo(
+    () => groupAttachmentsForDisplay(pendingAttachments),
+    [pendingAttachments]
+  );
+
   const handleAddFiles = async (files: FileList | File[] | null) => {
-    if (!files || files.length === 0 || isSending) return;
+    if (!files || files.length === 0 || isSending || isProcessingImage) return;
     setErrorMessage(null);
 
     const fileArray = Array.from(files);
-    const remainingSlots = MAX_ASSISTANT_IMAGES - pendingAttachments.length;
-    if (remainingSlots <= 0) {
-      setErrorMessage(`You can attach up to ${MAX_ASSISTANT_IMAGES} reference images per message.`);
+    const initialRemaining = effectiveAttachmentSlotLimit - pendingAttachments.length;
+    if (initialRemaining <= 0) {
+      setErrorMessage(
+        `You can attach up to ${effectiveAttachmentSlotLimit} reference image/frame slots per message.`
+      );
       return;
     }
 
-    const filesToProcess = fileArray.slice(0, remainingSlots);
-    const truncatedNotice =
-      fileArray.length > remainingSlots
-        ? `Only the first ${remainingSlots} image${remainingSlots > 1 ? 's were' : ' was'} added (maximum ${MAX_ASSISTANT_IMAGES} per message).`
-        : null;
-
     setIsProcessingImage(true);
+    setVideoExtractProgress(null);
+    let currentUsedSlots = pendingAttachments.length;
+    const processed: AssistantImageAttachment[] = [];
+    let skippedNotice: string | null = null;
+
     try {
-      const processed: AssistantImageAttachment[] = [];
-      for (const file of filesToProcess) {
-        const attachment = await processReferenceImageFile(file, 'both');
-        processed.push(attachment);
+      for (const file of fileArray) {
+        const remainingSlots = effectiveAttachmentSlotLimit - currentUsedSlots;
+        if (remainingSlots <= 0) {
+          skippedNotice = `Attachment limit reached (${effectiveAttachmentSlotLimit} slots max for the active model). Extra files were skipped.`;
+          break;
+        }
+
+        if (isVideoReferenceFile(file)) {
+          const sheets = await processReferenceVideoFile(file, {
+            maxSheets: Math.min(2, remainingSlots),
+            onProgress: (completed, total) => {
+              setVideoExtractProgress({
+                completed,
+                total,
+                fileName: file.name || 'video',
+              });
+            },
+          });
+          processed.push(...sheets);
+          currentUsedSlots += sheets.length;
+        } else {
+          const attachment = await processReferenceImageFile(file, 'both');
+          processed.push(attachment);
+          currentUsedSlots += 1;
+        }
       }
-      setPendingAttachments((prev) => [...prev, ...processed].slice(0, MAX_ASSISTANT_IMAGES));
-      if (truncatedNotice) {
-        setErrorMessage(truncatedNotice);
+
+      if (processed.length > 0) {
+        setPendingAttachments((prev) =>
+          [...prev, ...processed].slice(0, effectiveAttachmentSlotLimit)
+        );
+      }
+
+      if (skippedNotice) {
+        setErrorMessage(skippedNotice);
+      } else if (aiProvider === 'groq' && !isGroqVisionModel(activeGroqModel)) {
+        setErrorMessage(
+          `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or Qwen 3.8 27B under Model Options before sending visual references.`
+        );
       }
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Could not process the selected image. Please try another file.');
+      if (processed.length > 0) {
+        setPendingAttachments((prev) =>
+          [...prev, ...processed].slice(0, effectiveAttachmentSlotLimit)
+        );
+      }
+      setErrorMessage(
+        err?.message || 'Could not process the selected image or video. Please try another file.'
+      );
     } finally {
       setIsProcessingImage(false);
+      setVideoExtractProgress(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
     }
   };
 
-  const handleRemovePendingAttachment = (attachmentId: string) => {
-    setPendingAttachments((prev) => prev.filter((att) => att.id !== attachmentId));
+  const handleRemovePendingGroup = (attachmentIds: string[]) => {
+    const idSet = new Set(attachmentIds);
+    setPendingAttachments((prev) => prev.filter((att) => !idSet.has(att.id)));
     setErrorMessage(null);
   };
 
@@ -227,7 +339,10 @@ export default function AssistantChatDrawer({
     const pastedFiles: File[] = [];
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      if (item.kind === 'file' && item.type.startsWith('image/')) {
+      if (
+        item.kind === 'file' &&
+        (item.type.startsWith('image/') || item.type.startsWith('video/'))
+      ) {
         const f = item.getAsFile();
         if (f) pastedFiles.push(f);
       }
@@ -632,8 +747,8 @@ export default function AssistantChatDrawer({
                     </h3>
                     <p className="text-xs text-[#9C9C96] leading-relaxed">
                       {currentResult 
-                        ? 'Ask to deduplicate beats, attach reference images for character or visual style matching, or refine your cover thumbnail and CTA outro.' 
-                        : 'Attach a reference image to extract character and visual style traits, request story concepts, or ask questions about StoryFrame.'}
+                        ? 'Ask to deduplicate beats, attach reference images or a short video (up to 1m 30s) for style matching, or refine your cover thumbnail and CTA outro.' 
+                        : 'Attach reference images or a short video (up to 1m 30s) to extract visual style, request story concepts, or ask questions about StoryFrame.'}
                     </p>
                   </div>
 
@@ -678,22 +793,37 @@ export default function AssistantChatDrawer({
                         <div className="max-w-[92%] p-3.5 rounded-[2px] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words bg-[#1E1E1C] border border-white/20 text-white space-y-2.5">
                           {msg.attachments && msg.attachments.length > 0 && (
                             <div className="flex flex-wrap gap-2">
-                              {msg.attachments.map((att) => (
+                              {groupAttachmentsForDisplay(msg.attachments).map((item) => (
                                 <div
-                                  key={att.id}
-                                  className="relative group rounded-[2px] border border-white/15 bg-[#121211] overflow-hidden"
-                                  title={att.name}
+                                  key={item.key}
+                                  className="relative group rounded-[4px] border border-white/20 bg-[#121211] overflow-hidden"
+                                  title={
+                                    item.isVideo
+                                      ? `${item.name} (${item.durationLabel}, ${item.totalFrames} frames)`
+                                      : item.name
+                                  }
                                 >
-                                  {att.dataUrl ? (
+                                  {item.dataUrl ? (
                                     <img
-                                      src={att.dataUrl}
-                                      alt={att.name}
-                                      className="w-14 h-14 object-cover block shrink-0"
+                                      src={item.dataUrl}
+                                      alt={item.name}
+                                      className={`${item.isVideo ? 'w-20 h-14' : 'w-14 h-14'} object-cover block shrink-0`}
                                     />
                                   ) : (
-                                    <div className="w-14 h-14 flex items-center justify-center bg-[#181816] shrink-0">
-                                      <ImageIcon className="w-4 h-4 text-[#8C8C86]" />
+                                    <div
+                                      className={`${item.isVideo ? 'w-20 h-14' : 'w-14 h-14'} flex items-center justify-center bg-[#181816] shrink-0`}
+                                    >
+                                      {item.isVideo ? (
+                                        <Film className="w-4 h-4 text-[#8C8C86]" />
+                                      ) : (
+                                        <ImageIcon className="w-4 h-4 text-[#8C8C86]" />
+                                      )}
                                     </div>
+                                  )}
+                                  {item.isVideo && item.durationLabel && (
+                                    <span className="absolute bottom-1 left-1 px-1 py-0.5 bg-black/85 text-[#F5F5F0] text-[9px] font-mono rounded-[2px] border border-white/15 leading-none">
+                                      {item.durationLabel}
+                                    </span>
                                   )}
                                 </div>
                               ))}
@@ -1124,33 +1254,55 @@ export default function AssistantChatDrawer({
                 </div>
               )}
 
-              {/* Attached Reference Images Preview Bar */}
-              {pendingAttachments.length > 0 && (
+              {/* Attached Reference Images / Video Extraction Preview Bar */}
+              {(pendingDisplayGroups.length > 0 || isProcessingImage) && (
                 <div className="flex flex-wrap items-center gap-2">
-                  {pendingAttachments.map((att) => (
+                  {pendingDisplayGroups.map((item) => (
                     <div
-                      key={att.id}
-                      className="relative group bg-[#181816] border border-white/20 rounded-[2px] p-1 flex items-center gap-1.5"
-                      title={att.name}
+                      key={item.key}
+                      className={`relative group ${
+                        item.isVideo ? 'w-20 h-14' : 'w-14 h-14'
+                      } bg-[#181816] border border-white/25 rounded-[4px] overflow-hidden shrink-0`}
+                      title={
+                        item.isVideo
+                          ? `${item.name} (${item.durationLabel}, ${item.totalFrames} frames sampled)`
+                          : item.name
+                      }
                     >
                       <img
-                        src={att.dataUrl}
-                        alt={att.name}
-                        className="w-12 h-12 object-cover rounded-[2px] border border-white/10 shrink-0"
+                        src={item.dataUrl}
+                        alt={item.name}
+                        className="w-full h-full object-cover block"
                       />
+                      {item.isVideo && item.durationLabel && (
+                        <span className="absolute bottom-1 left-1 z-10 inline-flex items-center gap-1 px-1 py-0.5 bg-black/85 text-[#F5F5F0] text-[9px] font-mono rounded-[2px] border border-white/15 leading-none pointer-events-none">
+                          <Film className="w-2.5 h-2.5 text-amber-300" />
+                          <span>{item.durationLabel}</span>
+                        </span>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handleRemovePendingAttachment(att.id)}
-                        aria-label={`Remove ${att.name}`}
-                        title="Remove image"
-                        className="p-1 text-[#9C9C96] hover:text-white hover:bg-white/10 rounded-[2px] transition-colors cursor-pointer"
+                        onClick={() => handleRemovePendingGroup(item.attachmentIds)}
+                        aria-label={`Remove ${item.name}`}
+                        title={item.isVideo ? 'Remove video' : 'Remove image'}
+                        className="absolute top-1 right-1 z-10 w-5 h-5 flex items-center justify-center bg-black/85 hover:bg-red-600 text-white border border-white/25 rounded-[4px] transition-colors cursor-pointer focus:outline-none focus:ring-1 focus:ring-white"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-3 h-3" />
                       </button>
                     </div>
                   ))}
+                  {isProcessingImage && (
+                    <div className="h-14 px-3 bg-[#181816] border border-white/15 rounded-[4px] flex items-center gap-2">
+                      <div className="w-4 h-4 bg-white/15 rounded-[2px] animate-pulse shrink-0" />
+                      <span className="text-[11px] font-mono text-[#B8B8B0] whitespace-nowrap">
+                        {videoExtractProgress
+                          ? `Sampling video frames (${videoExtractProgress.completed}/${videoExtractProgress.total})...`
+                          : 'Preparing media...'}
+                      </span>
+                    </div>
+                  )}
                   <span className="text-[10px] font-mono text-[#8C8C86] ml-auto">
-                    {pendingAttachments.length}/{MAX_ASSISTANT_IMAGES} images
+                    {pendingAttachments.length}/{effectiveAttachmentSlotLimit} slots
                   </span>
                 </div>
               )}
@@ -1165,7 +1317,7 @@ export default function AssistantChatDrawer({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,image/heic,image/heif"
+                  accept="image/png,image/jpeg,image/webp,image/heic,image/heif,video/mp4,video/webm,video/quicktime,video/x-m4v"
                   multiple
                   className="hidden"
                   onChange={(e) => handleAddFiles(e.target.files)}
@@ -1174,14 +1326,19 @@ export default function AssistantChatDrawer({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={isSending || isProcessingImage || !apiKey || pendingAttachments.length >= MAX_ASSISTANT_IMAGES}
-                    aria-label="Attach Reference Image"
-                    title={
-                      pendingAttachments.length >= MAX_ASSISTANT_IMAGES
-                        ? `Maximum ${MAX_ASSISTANT_IMAGES} reference images attached`
-                        : 'Attach reference image for Character or Visual Style'
+                    disabled={
+                      isSending ||
+                      isProcessingImage ||
+                      !apiKey ||
+                      pendingAttachments.length >= effectiveAttachmentSlotLimit
                     }
-                    className="shrink-0 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#121211] hover:bg-[#222220] text-[#D4D4CE] hover:text-white rounded-[2px] border border-white/15 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus:ring-1 focus:ring-white"
+                    aria-label="Attach Reference Image or Video"
+                    title={
+                      pendingAttachments.length >= effectiveAttachmentSlotLimit
+                        ? `Maximum ${effectiveAttachmentSlotLimit} reference slots attached`
+                        : 'Attach reference image or video (max 1m 30s, 50MB)'
+                    }
+                    className="shrink-0 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#121211] hover:bg-[#222220] text-[#D4D4CE] hover:text-white rounded-[4px] border border-white/15 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus:ring-1 focus:ring-white"
                   >
                     <ImagePlus className="w-4 h-4" />
                   </button>
@@ -1204,8 +1361,8 @@ export default function AssistantChatDrawer({
                         : pendingAttachments.length > 0
                           ? 'Describe how to use this reference, or press Send to analyze...'
                           : currentResult 
-                            ? 'e.g. In S1 B2 change prompt, or attach a style reference...'
-                            : 'Ask a question, request a story, or attach a style image...'
+                            ? 'e.g. In S1 B2 change prompt, or attach a style image/video...'
+                            : 'Ask a question, request a story, or attach a style image or video...'
                     }
                     className="flex-1 min-w-0 bg-transparent border-0 text-white placeholder-[#6E6E68] text-sm sm:text-xs px-1 py-1 focus:outline-none resize-none leading-relaxed font-narrative disabled:opacity-50 disabled:cursor-not-allowed max-h-28 overflow-y-auto"
                   />

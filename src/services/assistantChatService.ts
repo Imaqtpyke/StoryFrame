@@ -193,19 +193,21 @@ When the user asks to modify, rewrite, or replace a visual prompt for a specific
 
 - Precede the action tag with a brief 1-sentence explanation of what changed to eliminate duplication while maintaining continuous style.
 
-9. REFERENCE IMAGE ANALYSIS (CHARACTER AND VISUAL STYLE EXTRACTION):
-When the user attaches one or more reference images:
-- Treat every reference image as guidance for both Character and Visual Style unless the user asks specifically about one aspect in their message.
-- Study only what is clearly visible in the image(s). Never invent unseen details, hidden props, or random guesses.
+9. REFERENCE IMAGE AND VIDEO STYLE ANALYSIS (CHARACTER AND VISUAL STYLE EXTRACTION):
+When the user attaches one or more reference images OR sampled reference video frame sheets:
+- For reference images: treat each image as guidance for both Character and Visual Style unless the user asks specifically about one aspect in their message.
+- For reference video frame sheets (chronological sampled frames arranged left-to-right, top-to-bottom across a video): analyze the frames sequentially in timestamp order to extract the consistent cross-scene VISUAL STYLE of the video (rendering medium or camera format, surface/film grain texture, color palette and grading, lighting temperature/contrast, shadow depth, lens feel, and shot pacing).
+- Study only what is clearly visible in the frames or images. Never invent unseen details, hidden props, or random guesses.
+- NEVER mention grid borders, collage dividers, or small corner timestamp labels (like 0:04 or 0:18) as part of the extracted visual style.
 - Identify the art medium or rendering style (for example: 3D claymation, 90s anime cel animation, impasto oil painting, 35mm film photography, stop-motion felt, graphic comic ink), surface textures, primary and accent colors, lighting setup and warmth/coolness, shadow contrast, and camera/lens look.
-- Identify any visible character traits: subject type, approximate age or build, facial features, expression, hair color and hairstyle, and exact clothing, materials, and accessories with colors so StoryFrame can lock them across scenes.
+- For images (or for a video only when one clear recurring main character anchors the clip or the user asks for character details too), describe visible character traits cleanly (subject type, approximate age or build, hair, and exact clothing/materials with colors) so StoryFrame can lock them across scenes. For multi-subject style videos, keep [APPLY_CHARACTER_STYLE] focused on the shared Visual Style unless the user asks otherwise.
 - Keep your explanation clear, simple, and free of asterisks, em dashes, or emojis.
-- Whenever the user asks to analyze, extract, match, or use the reference image(s) (or sends images with no specific text request), always include a clean, ready-to-apply block formatted exactly like this:
+- Whenever the user asks to analyze, extract, match, or use the reference image(s) or video (or sends media with no specific text request), always include a clean, ready-to-apply block formatted exactly like this:
   [APPLY_CHARACTER_STYLE]
-  Single cohesive paragraph combining the locked visual style and character traits ready to paste directly into StoryFrame's Character & Visual Style field.
+  Single cohesive paragraph combining the locked visual style (and recurring character traits when applicable) ready to paste directly into StoryFrame's Character & Visual Style field.
   [/APPLY_CHARACTER_STYLE]
 - Inside [APPLY_CHARACTER_STYLE]...[/APPLY_CHARACTER_STYLE], write only descriptive style and character traits as a single plain-text paragraph (no headings, no bullet lists, no asterisks, no em dashes).
-- If the user asks follow-up questions about story concepts or asks to revise a beat, thumbnail, or CTA prompt while an image reference is in the conversation, carry that exact visual style and character look into those prompts and action tags.`;
+- If the user asks follow-up questions about story concepts or asks to revise a beat, thumbnail, or CTA prompt while an image or video reference is in the conversation, carry that exact visual style (and character look if applicable) into those prompts and action tags.`;
 
 export interface AssistantTextSegment {
   type: 'text';
@@ -314,6 +316,14 @@ export function parseMessageSegments(content: string, messageId: string): Assist
 
 export function buildDefaultImagePrompt(attachments: AssistantImageAttachment[]): string {
   if (attachments.length === 0) return '';
+  const hasVideo = attachments.some((att) => att.kind === 'video_sheet');
+  const hasImage = attachments.some((att) => att.kind !== 'video_sheet');
+  if (hasVideo && hasImage) {
+    return 'Analyze the attached reference image(s) and sampled video frames frame by frame to extract a cohesive visual style and character description for StoryFrame.';
+  }
+  if (hasVideo) {
+    return 'Analyze the attached reference video frames chronologically frame by frame and extract the consistent visual style (art medium, color palette, lighting, texture, and camera feel) for StoryFrame.';
+  }
   return 'Analyze the attached reference image(s) thoroughly and extract a consistent character and visual style description for StoryFrame.';
 }
 
@@ -344,8 +354,13 @@ export function buildAttachmentContextPrefix(
   omittedFromBinary: boolean = false
 ): string {
   if (!attachments || attachments.length === 0) return '';
-  const labels = attachments.map((_att, idx) => {
+  const labels = attachments.map((att, idx) => {
     const stateNote = omittedFromBinary ? ' (image binary omitted to fit model window)' : '';
+    if (att.kind === 'video_sheet' && att.videoMeta) {
+      const { sheetIndex, totalSheets, sampledFrameCount, durationSeconds, aspectRatioLabel, timestampsLabel } =
+        att.videoMeta;
+      return `[Reference Video Frame Sheet ${sheetIndex}/${totalSheets}: ${sampledFrameCount} chronological frames (${timestampsLabel}) from ${Math.round(durationSeconds)}s ${aspectRatioLabel} video${stateNote}]`;
+    }
     return `[Reference Image ${idx + 1}: Character & Visual Style${stateNote}]`;
   });
   return `${labels.join(' ')}\n`;
@@ -436,7 +451,7 @@ export async function sendChatMessage(
 
   const effectiveMessage = newMessage.trim() || buildDefaultImagePrompt(newAttachments);
   if (!effectiveMessage) {
-    throw new Error('Please enter a message or attach a reference image.');
+    throw new Error('Please enter a message or attach a reference image or video.');
   }
 
   // Build effective system instruction with active story context if present
@@ -456,13 +471,13 @@ export async function sendChatMessage(
 
     if (newAttachments.length > 0 && !supportsVision) {
       throw new Error(
-        `The active Groq model (${targetModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B under Model Options to analyze reference images.`
+        `The active Groq model (${targetModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B under Model Options to analyze reference images and videos.`
       );
     }
 
     if (newAttachments.length > maxProviderImages) {
       throw new Error(
-        `The active Groq model (${targetModel}) accepts up to ${maxProviderImages} reference images per message. Remove extra images or switch to Gemini for up to ${MAX_ACTIVE_IMAGES_GEMINI} images.`
+        `The active Groq model (${targetModel}) accepts up to ${maxProviderImages} reference images or frame sheets per message. Remove extra attachments or switch to Gemini for up to ${MAX_ACTIVE_IMAGES_GEMINI} slots.`
       );
     }
 

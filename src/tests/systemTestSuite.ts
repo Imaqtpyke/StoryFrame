@@ -115,8 +115,18 @@ import {
   extractBase64FromDataUrl,
 } from '../utils/imageAttachment';
 import {
+  MAX_ASSISTANT_VIDEO_SECONDS,
+  MAX_RAW_VIDEO_BYTES,
+  isVideoReferenceFile,
+  validateReferenceVideoMetadata,
+  computeVideoSamplingPlan,
+  calculateVideoFrameCellSize,
+  formatVideoDurationShort,
+} from '../utils/videoAttachment';
+import {
   parseMessageSegments,
   buildDefaultImagePrompt,
+  buildAttachmentContextPrefix,
   isGroqVisionModel,
   getMaxImagesForProvider,
   selectSendableAttachmentIds,
@@ -5431,6 +5441,108 @@ async function runTestSuite45() {
     'Suite 45: AI Assistant Reference Image (Character & Visual Style)',
     '45.3 Supports 5-Image Gemini Context & Enforces Groq Text-Only and 3-Image Qwen Guardrails',
     `selected=${Array.from(selectedIdsGemini).join(',')} | rejectedText=${rejectedTextOnlyGroq} | rejectedExcess=${rejectedExcessGroq}`
+  );
+
+  // 45.4 Video reference validation (~1m30s / 50MB caps), chronological frame sampling plans & aspect-locked cells
+  const validMp4Err = validateReferenceVideoMetadata(
+    { name: 'noir-ref.mp4', type: 'video/mp4', size: 12 * 1024 * 1024 },
+    88
+  );
+  const grace92sErr = validateReferenceVideoMetadata(
+    { name: 'noir-ref.mp4', type: 'video/mp4', size: 12 * 1024 * 1024 },
+    92
+  );
+  const overDurationErr = validateReferenceVideoMetadata(
+    { name: 'long.mp4', type: 'video/mp4', size: 10 * 1024 * 1024 },
+    115
+  );
+  const overSizeErr = validateReferenceVideoMetadata(
+    { name: 'huge.mov', type: 'video/quicktime', size: MAX_RAW_VIDEO_BYTES + 1024 },
+    30
+  );
+  const badExtErr = validateReferenceVideoMetadata(
+    { name: 'notes.txt', type: 'text/plain', size: 1024 },
+    10
+  );
+  const shortPlan = computeVideoSamplingPlan(25, 2);
+  const longPlan2Sheets = computeVideoSamplingPlan(90, 2);
+  const longPlan1SheetCap = computeVideoSamplingPlan(90, 1);
+  const verticalCell = calculateVideoFrameCellSize(1080, 1920, 3, 3, 1280);
+  const wideCell = calculateVideoFrameCellSize(1920, 1080, 3, 3, 1280);
+
+  assert(
+    MAX_ASSISTANT_VIDEO_SECONDS === 95 &&
+      isVideoReferenceFile({ name: 'clip.webm', type: '' }) === true &&
+      isVideoReferenceFile({ name: 'photo.png', type: 'image/png' }) === false &&
+      validMp4Err === null &&
+      grace92sErr === null &&
+      typeof overDurationErr === 'string' &&
+      overDurationErr.includes('1:55') &&
+      typeof overSizeErr === 'string' &&
+      overSizeErr.includes('50 MB') &&
+      typeof badExtErr === 'string' &&
+      shortPlan.sheetCount === 1 &&
+      shortPlan.totalFrames === 9 &&
+      longPlan2Sheets.sheetCount === 2 &&
+      longPlan2Sheets.totalFrames === 18 &&
+      longPlan1SheetCap.sheetCount === 1 &&
+      longPlan1SheetCap.totalFrames === 12 &&
+      verticalCell.aspectRatioLabel === '9:16 Vertical' &&
+      verticalCell.cellHeight > verticalCell.cellWidth &&
+      wideCell.aspectRatioLabel === '16:9 Widescreen' &&
+      wideCell.cellWidth > wideCell.cellHeight &&
+      formatVideoDurationShort(68) === '1:08',
+    'Suite 45: AI Assistant Reference Image (Character & Visual Style)',
+    '45.4 Validates Video Duration/Size Limits, Adapts Sampling Sheets to Model Slots, & Locks Aspect Ratios',
+    `valid=${String(validMp4Err)} | overDur=${String(overDurationErr)} | long2=${longPlan2Sheets.sheetCount}/${longPlan2Sheets.totalFrames} | long1=${longPlan1SheetCap.sheetCount}/${longPlan1SheetCap.totalFrames}`
+  );
+
+  // 45.5 Video frame-sheet prompt context, Qwen 3-slot compatibility, and Assistant video style instructions
+  const vidSheet1: AssistantImageAttachment = {
+    id: 'vid-1-sheet-1',
+    name: 'noir-ref.mp4',
+    mimeType: 'image/webp',
+    dataUrl: 'data:image/webp;base64,VVV=',
+    base64Data: 'VVV=',
+    role: 'style',
+    kind: 'video_sheet',
+    videoMeta: {
+      sourceVideoId: 'vid-1',
+      durationSeconds: 75,
+      sampledFrameCount: 9,
+      sheetIndex: 1,
+      totalSheets: 2,
+      aspectRatioLabel: '9:16 Vertical',
+      timestampsLabel: '0:00-0:36',
+    },
+  };
+  const vidSheet2: AssistantImageAttachment = {
+    ...vidSheet1,
+    id: 'vid-1-sheet-2',
+    videoMeta: {
+      ...vidSheet1.videoMeta!,
+      sheetIndex: 2,
+      timestampsLabel: '0:40-1:14',
+    },
+  };
+  const vidDefaultPrompt = buildDefaultImagePrompt([vidSheet1, vidSheet2]);
+  const mixedDefaultPrompt = buildDefaultImagePrompt([refImgA, vidSheet1]);
+  const vidContextPrefix = buildAttachmentContextPrefix([vidSheet1, vidSheet2], false);
+  const qwenSelected = selectSendableAttachmentIds([], [vidSheet1, vidSheet2], getMaxImagesForProvider('groq', 'qwen/qwen3.8-27b'));
+  const sysInst = getAssistantSystemInstruction();
+
+  assert(
+    vidDefaultPrompt.includes('chronologically frame by frame') &&
+      mixedDefaultPrompt.includes('image(s) and sampled video frames') &&
+      vidContextPrefix.includes('Reference Video Frame Sheet 1/2: 9 chronological frames (0:00-0:36) from 75s 9:16 Vertical video') &&
+      vidContextPrefix.includes('Reference Video Frame Sheet 2/2: 9 chronological frames (0:40-1:14)') &&
+      qwenSelected.size === 2 &&
+      qwenSelected.has('vid-1-sheet-1') &&
+      qwenSelected.has('vid-1-sheet-2') &&
+      sysInst.includes('NEVER mention grid borders, collage dividers, or small corner timestamp labels'),
+    'Suite 45: AI Assistant Reference Image (Character & Visual Style)',
+    '45.5 Compiles Video Frame Sheet Context for All Vision Models (Gemini & Qwen 3-Slot Safe)',
+    `qwenCount=${qwenSelected.size} | prefix=${vidContextPrefix}`
   );
 }
 
