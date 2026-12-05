@@ -73,11 +73,11 @@ export default function CustomDropdown({
   };
 
   return (
-    <div className="relative w-full font-narrative" ref={containerRef} id={`dropdown-container-${id}`}>
-      <div className="flex items-center justify-between mb-1.5 sm:mb-2">
+    <div className="relative w-full min-w-0 font-narrative" ref={containerRef} id={`dropdown-container-${id}`}>
+      <div className="flex items-center justify-between mb-1.5 sm:mb-2 gap-1.5 min-w-0">
         <label
           htmlFor={`dropdown-btn-${id}`}
-          className="block font-editorial-meta text-[10px] sm:text-[11px] text-[#9C9C96]"
+          className="block font-editorial-meta text-[10px] sm:text-[11px] text-[#9C9C96] whitespace-nowrap truncate"
         >
           {label.toUpperCase()}
         </label>
@@ -95,7 +95,7 @@ export default function CustomDropdown({
         onClick={() => setIsOpen(!isOpen)}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        className={`w-full flex items-center justify-between px-3.5 sm:px-4 py-2.5 min-h-[46px] bg-[#0E0E0D] hover:bg-[#151513] text-[#F5F5F0] border transition-all text-left focus:outline-none rounded-[3px] disabled:opacity-50 text-xs sm:text-sm font-narrative shadow-sm ${
+        className={`w-full flex items-center justify-between px-3 sm:px-4 py-2.5 min-h-[46px] bg-[#0E0E0D] hover:bg-[#151513] text-[#F5F5F0] border transition-all text-left focus:outline-none rounded-[3px] disabled:opacity-50 text-xs sm:text-sm font-narrative shadow-sm ${
           isOpen ? 'border-white bg-[#161614] ring-1 ring-white/10' : 'border-white/15 hover:border-white/30'
         }`}
       >

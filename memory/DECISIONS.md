@@ -473,9 +473,9 @@
 - **Date:** 2026-12-05
 - **Status:** Active
 
-## Results Workspace & Footer Declutter
-- **Fact/Decision:** Streamlined `Footer.tsx` into a single-row bar (`StoryFrame` wordmark + clean hover-underline links without boxed version chips, extra tagline text, or `/` separators) and decluttered `ResultsView.tsx` (replaced `.stamp-chip` pill clusters in Scene headers, Beat cards, Thumbnail/CTA headers, and Beat Inspector with unboxed `·`-separated metadata; removed decorative line-by-line icons, `border-l-2` accent bars, and double-nested CTA boxes) while keeping every functional button and ID intact.
-- **Context:** Eliminates visual cramping across the Results storyboard and Footer while preserving 100% of user controls and StoryFrame's dark editorial identity.
+## Results Workspace, Footer & Director Controls Declutter
+- **Fact/Decision:** Streamlined `Footer.tsx` into a single-row bar (`StoryFrame` wordmark + clean hover-underline links without boxed version chips, extra tagline text, or `/` separators), decluttered `ResultsView.tsx` (unboxed `·`-separated metadata across Scene headers, Beat cards, Thumbnail/CTA headers, and Beat Inspector; removed decorative line-by-line icons, `border-l-2` accent bars, and double-nested CTA boxes), and converted **Beat Pacing** (`Automatic` / `Manual`) and **Aspect Ratio** (`9:16 Short` / `16:9 Long`) in `GeneratorForm.tsx` into side-by-side `CustomDropdown` selectors matching Distribution Platform and Clip Duration.
+- **Context:** Eliminates visual cramping across Home, Results, and Footer while preserving every control, test hook, and StoryFrame's dark editorial identity.
 - **Date:** 2026-12-05
 - **Status:** Active
 

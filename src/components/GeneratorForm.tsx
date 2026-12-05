@@ -27,6 +27,7 @@ import {
   ChevronUp,
   Bookmark,
   X,
+  Dices,
 } from 'lucide-react';
 import { parseManuscriptMarkdown } from '../services/scriptParser';
 import {
@@ -69,6 +70,16 @@ const SHORT_PLATFORMS: DropdownOption[] = [
 const LONG_PLATFORMS: DropdownOption[] = [
   { value: 'YouTube', label: 'YouTube', sublabel: '16:9 widescreen' },
   { value: 'General/Any (16:9)', label: 'General / Any', sublabel: '16:9 widescreen' },
+];
+
+const BEAT_PACING_OPTIONS: DropdownOption[] = [
+  { value: 'automatic', label: 'Automatic' },
+  { value: 'custom', label: 'Manual' },
+];
+
+const ASPECT_RATIO_OPTIONS: DropdownOption[] = [
+  { value: 'short', label: '9:16 Short' },
+  { value: 'long', label: '16:9 Long' },
 ];
 
 const VIDEO_DURATIONS: DropdownOption[] = [
@@ -207,6 +218,7 @@ export default function GeneratorForm({
   const [videoVoiceoverAudio, setVideoVoiceoverAudio] = useState<boolean>(
     initialValues?.videoVoiceoverAudio !== undefined ? Boolean(initialValues.videoVoiceoverAudio) : true
   );
+  const [showDirectorControls, setShowDirectorControls] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(!hasCustomKey);
 
   useEffect(() => {
@@ -713,6 +725,14 @@ export default function GeneratorForm({
 
   const spokenStoryForCount = stripInlineBeatMarkers(story, beatMode === 'custom');
   const wordCount = spokenStoryForCount.split(/\s+/).filter(Boolean).length;
+  const resolvedClipSeconds =
+    videoDurationValue === 'custom'
+      ? Math.max(1, Number(customVideoSeconds) || 5)
+      : Number(videoDurationValue) || 5;
+  const directorControlsSummary =
+    generationMode === 'video'
+      ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s ${videoWorkflow === 'i2v' ? 'Flow I2V' : 'Standard'}`
+      : `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
   const activeModelSummary =
     aiProvider === 'groq'
       ? `Groq: ${groqModel}`
@@ -836,9 +856,10 @@ export default function GeneratorForm({
                   onClick={handlePickRandomStory}
                   disabled={isLoading}
                   title="Insert a sample story idea"
-                  className="px-2.5 py-1 bg-[#181816] hover:bg-[#242422] text-[#C4C4BE] hover:text-white border border-white/15 rounded-[3px] text-xs font-display transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
+                  aria-label="Insert a sample story idea"
+                  className="p-1.5 bg-[#181816] hover:bg-[#242422] text-[#C4C4BE] hover:text-white border border-white/15 rounded-[3px] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer flex items-center justify-center shrink-0 disabled:opacity-50"
                 >
-                  Sample Idea
+                  <Dices size={14} />
                 </button>
               </div>
             </div>
@@ -1118,94 +1139,57 @@ export default function GeneratorForm({
           )}
         </div>
 
-        {/* RIGHT COLUMN (5/12): Compact Director Controls Card + Model & API Key Settings */}
+        {/* RIGHT COLUMN (5/12): Collapsible Director Controls Card + Model & API Key Settings */}
         <div className="lg:col-span-5 space-y-4">
-          <div className="bg-[#121211] border border-white/15 rounded-[3px] p-4 space-y-4">
-            <div className="pb-2.5 border-b border-white/10">
-              <span className="font-display text-sm font-medium text-white">
-                Director Controls
-              </span>
-            </div>
-
-            {/* Beat Pacing & Aspect Ratio paired cleanly */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="block font-editorial-meta text-[10px] text-[#9C9C96]">
-                  BEAT PACING
-                </label>
-                <div
-                  id="beat-mode-toggle-group"
-                  className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[40px] items-center rounded-[3px]"
-                  role="group"
-                  aria-label="Beat pacing mode selection"
-                >
-                  <button
-                    type="button"
-                    id="beat-mode-auto-btn"
-                    disabled={isLoading}
-                    onClick={() => handleToggleBeatMode('automatic')}
-                    className={`flex-1 h-full px-2 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                      beatMode === 'automatic'
-                        ? 'bg-white text-black font-semibold'
-                        : 'text-[#9C9C96] hover:text-white'
-                    }`}
-                  >
-                    Automatic
-                  </button>
-                  <button
-                    type="button"
-                    id="beat-mode-custom-btn"
-                    disabled={isLoading}
-                    onClick={() => handleToggleBeatMode('custom')}
-                    className={`flex-1 h-full px-2 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                      beatMode === 'custom'
-                        ? 'bg-amber-400 text-black font-semibold'
-                        : 'text-[#9C9C96] hover:text-white'
-                    }`}
-                  >
-                    Manual
-                  </button>
+          <div
+            id="director-controls-section"
+            className="bg-[#121211] border border-white/15 rounded-[3px]"
+          >
+            <button
+              type="button"
+              id="toggle-director-controls-btn"
+              onClick={() => setShowDirectorControls(!showDirectorControls)}
+              className={`w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#171715] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer ${
+                showDirectorControls ? 'rounded-t-[3px]' : 'rounded-[3px]'
+              }`}
+              aria-expanded={showDirectorControls}
+            >
+              <div className="min-w-0 pr-2">
+                <div className="text-sm font-display font-medium text-white">
+                  Director Controls
+                </div>
+                <div className="text-xs font-mono text-[#8C8C86] truncate">
+                  {directorControlsSummary}
                 </div>
               </div>
+              {showDirectorControls ? (
+                <ChevronUp size={16} className="text-[#9C9C96] shrink-0" />
+              ) : (
+                <ChevronDown size={16} className="text-[#9C9C96] shrink-0" />
+              )}
+            </button>
 
-              <div className="space-y-1.5">
-                <label className="block font-editorial-meta text-[10px] text-[#9C9C96]">
-                  ASPECT RATIO
-                </label>
-                <div
-                  id="format-toggle-group"
-                  className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[40px] items-center rounded-[3px]"
-                  role="group"
-                  aria-label="Aspect ratio format selection"
-                >
-                  <button
-                    type="button"
-                    id="format-short-btn"
-                    disabled={isLoading}
-                    onClick={() => handleFormatChange('short')}
-                    className={`flex-1 h-full px-2 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                      format === 'short'
-                        ? 'bg-white text-black font-semibold'
-                        : 'text-[#9C9C96] hover:text-white'
-                    }`}
-                  >
-                    9:16 Short
-                  </button>
-                  <button
-                    type="button"
-                    id="format-long-btn"
-                    disabled={isLoading}
-                    onClick={() => handleFormatChange('long')}
-                    className={`flex-1 h-full px-2 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                      format === 'long'
-                        ? 'bg-white text-black font-semibold'
-                        : 'text-[#9C9C96] hover:text-white'
-                    }`}
-                  >
-                    16:9 Long
-                  </button>
-                </div>
-              </div>
+            {showDirectorControls && (
+              <div className="px-4 pb-4 pt-3.5 border-t border-white/10 space-y-4">
+            {/* Beat Pacing & Aspect Ratio paired cleanly as side-by-side dropdowns */}
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+              <CustomDropdown
+                id="beat-pacing-select"
+                label="Beat Pacing"
+                options={BEAT_PACING_OPTIONS}
+                selectedValue={beatMode}
+                onSelect={(val) => handleToggleBeatMode(val as 'automatic' | 'custom')}
+                disabled={isLoading}
+              />
+
+              <CustomDropdown
+                id="aspect-ratio-select"
+                label="Aspect Ratio"
+                options={ASPECT_RATIO_OPTIONS}
+                selectedValue={format}
+                onSelect={(val) => handleFormatChange(val as StoryFormat)}
+                disabled={isLoading}
+              />
             </div>
 
             {/* Platform & Video Controls */}
@@ -1340,6 +1324,8 @@ export default function GeneratorForm({
                 )}
               </div>
             </div>
+              </div>
+            )}
           </div>
 
           {/* Model & API Settings Collapsible Card */}
