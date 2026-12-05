@@ -15,7 +15,6 @@ import {
   ArrowLeft,
   Film,
   Layers,
-  Sparkles,
   FileCode,
   FileText,
   X,
@@ -24,13 +23,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Camera,
-  Video,
   Clock,
-  ChevronsUpDown,
   Table,
-  Clapperboard,
-  Image as ImageIcon,
   Zap,
   AlertTriangle,
   Square,
@@ -1034,55 +1028,55 @@ export default function ResultsView({
     normalizedScenes.every((s) => expandedScenes[s.index] ?? true);
 
   return (
-    <div className="w-full space-y-5 font-narrative text-[#F5F5F0]">
-      {/* Decluttered Top Bar */}
+    <div className="w-full space-y-6 font-narrative text-[#F5F5F0]">
+      {/* Clean Top Bar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-white/10">
         <div className="flex items-center gap-3 flex-wrap text-sm">
           <button
             type="button"
             id="back-to-edit-button"
             onClick={onBackToEdit}
-            className="inline-flex items-center text-[#A0A09A] hover:text-white transition-colors py-1 font-display cursor-pointer"
+            className="inline-flex items-center text-[#A0A09A] hover:text-white transition-colors py-1 font-display whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft size={14} className="mr-1.5 shrink-0" />
-            Edit Story
+            <span>Edit Story</span>
           </button>
-          <span className="text-white/20">/</span>
+          <span className="text-white/20" aria-hidden="true">/</span>
           <button
             type="button"
             id="start-new-button"
             onClick={onReset}
-            className="inline-flex items-center text-[#A0A09A] hover:text-white transition-colors py-1 font-display cursor-pointer"
+            className="inline-flex items-center text-[#A0A09A] hover:text-white transition-colors py-1 font-display whitespace-nowrap shrink-0 cursor-pointer"
           >
             New Story
           </button>
-          <span className="text-white/20 hidden sm:inline">/</span>
-          <span className="text-xs font-mono text-[#9C9C96] tabular-nums">
-            {normalizedScenes.length} Scenes · {totalBeatsCount} Beats · ~{formatSecondsToMinutes(effectiveTotalDuration)} · {platform}
+          <span className="text-white/20 hidden sm:inline" aria-hidden="true">·</span>
+          <span className="text-xs font-mono text-[#8C8C86] tabular-nums">
+            {normalizedScenes.length} {normalizedScenes.length === 1 ? 'Scene' : 'Scenes'} · {totalBeatsCount} {totalBeatsCount === 1 ? 'Beat' : 'Beats'} · ~{formatSecondsToMinutes(effectiveTotalDuration)} · {platform}
             {isVideoMode
               ? isI2VWorkflow
-                ? ` · ${result.targetVideoDuration || 5}s Flow I2V Clips`
-                : ` · ${result.targetVideoDuration || 5}s Video Clips`
-              : ' · Image Mode'}
+                ? ` · ${result.targetVideoDuration || 5}s Flow I2V`
+                : ` · ${result.targetVideoDuration || 5}s Video`
+              : ' · Image'}
           </span>
         </div>
 
-        {/* Clean Action Controls (Max 1 Primary + Essential Tools) */}
+        {/* Primary & Secondary Action Controls */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             id="batch-copy-prompts-btn"
             onClick={handleCopyAllPrompts}
-            className="inline-flex items-center px-3.5 py-2 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] shadow-sm cursor-pointer"
+            className="inline-flex items-center px-3.5 py-2 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
           >
             {copiedIndex === 'all-prompts' ? (
               <>
-                <Check size={13} className="mr-1.5 text-black" />
+                <Check size={13} className="mr-1.5 text-black shrink-0" />
                 <span>Copied All Prompts</span>
               </>
             ) : (
               <>
-                <Copy size={13} className="mr-1.5 text-black" />
+                <Copy size={13} className="mr-1.5 text-black shrink-0" />
                 <span>Copy All Prompts</span>
               </>
             )}
@@ -1096,10 +1090,9 @@ export default function ResultsView({
                 setRefModalSection(characterEntries.length > 0 ? 'characters' : 'locations');
                 setIsRefModalOpen(true);
               }}
-              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] cursor-pointer"
+              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Sparkles size={13} className="mr-1.5 text-amber-400" />
-              <span>Reference Plates</span>
+              Reference Plates
             </button>
           )}
 
@@ -1112,8 +1105,7 @@ export default function ResultsView({
               onClick={() => setIsStyleModalOpen(true)}
               className="hidden"
             >
-              <Layers size={13} className="mr-1.5 text-[#9C9C96]" />
-              <span>Style &amp; Cast</span>
+              Style &amp; Cast
             </button>
           )}
 
@@ -1122,10 +1114,9 @@ export default function ResultsView({
               type="button"
               id="open-series-roadmap-header-btn"
               onClick={() => setIsRoadmapModalOpen(true)}
-              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] cursor-pointer"
+              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Film size={13} className="mr-1.5 text-amber-400" />
-              <span>Series Roadmap ({result.seriesRoadmap.length})</span>
+              Series Roadmap ({result.seriesRoadmap.length})
             </button>
           )}
 
@@ -1133,10 +1124,9 @@ export default function ResultsView({
             type="button"
             id="toggle-all-scenes-btn"
             onClick={() => setAllScenesExpanded(!allExpanded)}
-            className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#A0A09A] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] cursor-pointer"
+            className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#A0A09A] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <ChevronsUpDown size={13} className="mr-1.5 text-[#9C9C96]" />
-            <span>{allExpanded ? 'Collapse Scenes' : 'Expand Scenes'}</span>
+            {allExpanded ? 'Collapse Scenes' : 'Expand Scenes'}
           </button>
         </div>
       </div>
@@ -1173,7 +1163,7 @@ export default function ResultsView({
               type="button"
               id="stop-live-generation-btn"
               onClick={onCancelGeneration}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#1E1E1B] hover:bg-red-950/50 text-[#E6E6E0] hover:text-red-200 border border-white/15 hover:border-red-500/40 text-xs font-display font-medium transition-colors rounded-[3px] shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#1E1E1B] hover:bg-red-950/50 text-[#E6E6E0] hover:text-red-200 border border-white/15 hover:border-red-500/40 text-xs font-display font-medium transition-colors rounded-[3px] shrink-0 whitespace-nowrap cursor-pointer"
             >
               <Square size={11} className="shrink-0" />
               <span>Stop Generation</span>
@@ -1182,7 +1172,7 @@ export default function ResultsView({
         </div>
       )}
 
-      {/* Readable Scene & Section Jump Strip */}
+      {/* Quiet Scene & Section Jump Strip */}
       {(sceneTimelineRanges.length > 0 || isStoryboardReadyForOutro) && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
           {sceneTimelineRanges.map((range) => {
@@ -1192,7 +1182,7 @@ export default function ResultsView({
                 key={range.sceneIndex}
                 type="button"
                 onClick={() => scrollToScene(range.sceneIndex)}
-                className="px-3 py-1.5 bg-[#121211] hover:bg-[#1E1E1C] border border-white/15 hover:border-white/30 rounded-[3px] transition-colors text-xs font-mono text-[#C4C4BE] hover:text-white whitespace-nowrap shrink-0 tabular-nums cursor-pointer"
+                className="px-2.5 py-1 bg-transparent hover:bg-[#171715] border border-white/10 hover:border-white/25 rounded-[3px] transition-colors text-xs font-mono text-[#A8A8A2] hover:text-white whitespace-nowrap shrink-0 tabular-nums cursor-pointer"
                 title={`Jump to Scene ${roman} (${formatTimecode(range.startSec)} - ${formatTimecode(range.endSec)})`}
               >
                 Scene {roman} (~{range.estimatedSeconds}s)
@@ -1208,10 +1198,9 @@ export default function ResultsView({
                 const el = document.getElementById('thumbnail-cover-panel');
                 if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
-              className="px-3 py-1.5 bg-[#121211] hover:bg-[#1E1E1C] border border-white/15 hover:border-amber-400/50 rounded-[3px] transition-colors text-xs font-display text-[#C4C4BE] hover:text-white whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1 bg-transparent hover:bg-[#171715] border border-white/10 hover:border-amber-400/40 rounded-[3px] transition-colors text-xs font-display text-[#A8A8A2] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ImageIcon size={12} className="text-amber-400" />
-              <span>Thumbnail</span>
+              Thumbnail
             </button>
           )}
           {isStoryboardReadyForOutro && activeCta && (
@@ -1223,10 +1212,9 @@ export default function ResultsView({
                 const el = document.getElementById('cta-outro-panel');
                 if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
-              className="px-3 py-1.5 bg-[#121211] hover:bg-[#1E1E1C] border border-white/15 hover:border-amber-400/50 rounded-[3px] transition-colors text-xs font-display text-[#C4C4BE] hover:text-white whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1 bg-transparent hover:bg-[#171715] border border-white/10 hover:border-amber-400/40 rounded-[3px] transition-colors text-xs font-display text-[#A8A8A2] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Zap size={12} className="text-amber-400" />
-              <span>CTA Outro</span>
+              CTA Outro
             </button>
           )}
         </div>
@@ -1256,31 +1244,28 @@ export default function ResultsView({
           {(isGeneratingMore || normalizedScenes.length === 0) && (result.styleProfile || characterEntries.length > 0) && (
             <div
               id="story-bible-lock-card"
-              className="bg-[#121211] border border-white/15 rounded-[3px] p-4 space-y-3"
+              className="bg-[#121211] border border-white/15 rounded-[3px] p-4 sm:p-5 space-y-3"
             >
               <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                <div className="flex items-center gap-2">
-                  <Layers size={14} className="text-amber-400 shrink-0" />
-                  <span className="font-display text-xs sm:text-sm font-medium text-white">
-                    Story Bible Lock
-                  </span>
-                </div>
-                <span className="stamp-chip bg-emerald-950/60 text-emerald-300 border-emerald-700/60 text-[9px]">
-                  CONTINUITY LOCKED
+                <span className="font-display text-sm font-medium text-white">
+                  Story Bible Lock
+                </span>
+                <span className="text-xs font-mono text-emerald-400">
+                  Continuity locked
                 </span>
               </div>
 
               {result.styleProfile && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <div className="bg-[#0C0C0B] p-2.5 border border-white/10 rounded-[3px]">
-                    <span className="font-editorial-meta text-[9px] text-[#8C8C86] block mb-0.5">
-                      ART STYLE
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="space-y-0.5">
+                    <span className="text-[#8C8C86] font-display block">
+                      Art Style
                     </span>
                     <p className="text-[#E6E6E1] line-clamp-2">{result.styleProfile.artStyle}</p>
                   </div>
-                  <div className="bg-[#0C0C0B] p-2.5 border border-white/10 rounded-[3px]">
-                    <span className="font-editorial-meta text-[9px] text-[#8C8C86] block mb-0.5">
-                      ERA &amp; SETTING
+                  <div className="space-y-0.5">
+                    <span className="text-[#8C8C86] font-display block">
+                      Era &amp; Setting
                     </span>
                     <p className="text-[#E6E6E1] line-clamp-2">{result.styleProfile.eraAndSetting}</p>
                   </div>
@@ -1288,20 +1273,18 @@ export default function ResultsView({
               )}
 
               {characterEntries.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {characterEntries.map(([name]) => {
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 border-t border-white/[0.07] text-xs font-mono text-[#B8B8B2]">
+                  {characterEntries.map(([name], idx) => {
                     const cleanLabel = name.replace(/_/g, ' ').trim();
                     const displayLabel =
                       cleanLabel === cleanLabel.toLowerCase()
                         ? cleanLabel.replace(/\b([a-z])([a-z0-9']*)/g, (_m, f: string, r: string) => f.toUpperCase() + r)
                         : cleanLabel;
                     return (
-                      <span
-                        key={name}
-                        className="px-2 py-1 bg-[#161614] border border-white/10 rounded-[3px] text-[11px] font-mono text-[#D4D4D0]"
-                      >
-                        {displayLabel}
-                      </span>
+                      <React.Fragment key={name}>
+                        {idx > 0 && <span className="text-white/20" aria-hidden="true">·</span>}
+                        <span>{displayLabel}</span>
+                      </React.Fragment>
                     );
                   })}
                 </div>
@@ -1330,7 +1313,7 @@ export default function ResultsView({
             </div>
           )}
 
-          <div className="space-y-5" id="scene-cards-container">
+          <div className="space-y-6" id="scene-cards-container">
             {normalizedScenes.map((scene) => {
               const isCopiedNarration = copiedIndex === `narration-${scene.index}`;
               const beats = scene.beats || [];
@@ -1344,42 +1327,38 @@ export default function ResultsView({
                   id={`scene-card-${scene.index}`}
                   className="bg-[#121211] border border-white/15 rounded-[3px] overflow-hidden"
                 >
-                  {/* Scene Header */}
+                  {/* Clean Scene Header (Zero Pill Clutter) */}
                   <div
                     onClick={() => toggleSceneExpand(scene.index)}
-                    className="w-full flex items-center justify-between px-4 sm:px-5 py-3.5 bg-[#161614] hover:bg-[#1b1b19] cursor-pointer transition-colors border-b border-white/10 select-none gap-2"
+                    className="w-full flex items-center justify-between px-4 sm:px-5 py-3.5 bg-[#161614] hover:bg-[#1b1b19] cursor-pointer transition-colors border-b border-white/10 select-none gap-3"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
-                      <Film size={15} className="text-white shrink-0" />
-                      <span className="font-display text-sm sm:text-base font-medium text-white">
+                    <div className="flex items-baseline gap-2.5 min-w-0 flex-wrap">
+                      <span className="font-display text-sm sm:text-base font-medium text-white whitespace-nowrap">
                         Scene {romanScene}
                       </span>
-                      <span className="stamp-chip text-[10px]">
-                        {beats.length} {beats.length === 1 ? 'Beat' : 'Beats'}
+                      <span className="text-xs font-mono text-[#8C8C86] tabular-nums">
+                        {beats.length} {beats.length === 1 ? 'Beat' : 'Beats'} · ~{scene.estimatedSeconds}s
                       </span>
-                      <span className="font-mono text-xs text-[#9C9C96] tabular-nums">
-                        ~{scene.estimatedSeconds}s
-                      </span>
-                      {scene.index === 1 && result.openingHookPriority && (
-                        <span
-                          className="stamp-chip bg-amber-950/60 text-amber-300 border-amber-700/70 text-[9px]"
-                          title="Opening 3-second visual hook priority active on Scene 1"
-                        >
-                          3S HOOK PRIORITY
-                        </span>
-                      )}
                       <span
-                        className={`stamp-chip text-[9px] hidden sm:inline-flex ${
+                        className={`hidden sm:inline text-xs font-mono tabular-nums ${
                           scenePacing.status === 'rushed'
-                            ? 'bg-amber-950/70 text-amber-300 border-amber-700/80 font-semibold'
-                            : 'text-[#8C8C86]'
+                            ? 'text-amber-300 font-medium'
+                            : 'text-[#7A7A74]'
                         }`}
                         title={`Speaking rate: ~${scenePacing.wordsPerMinute} WPM (ideal is ~140 WPM)`}
                       >
-                        {scenePacing.status === 'rushed'
-                          ? `Pacing: Rushed (~${scenePacing.wordsPerMinute} WPM)`
+                        · {scenePacing.status === 'rushed'
+                          ? `Rushed (~${scenePacing.wordsPerMinute} WPM)`
                           : `~${scenePacing.wordsPerMinute} WPM`}
                       </span>
+                      {scene.index === 1 && result.openingHookPriority && (
+                        <span
+                          className="text-xs font-mono text-amber-300"
+                          title="Opening 3-second visual hook priority active on Scene 1"
+                        >
+                          · 3s Hook
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -1389,17 +1368,17 @@ export default function ResultsView({
                           e.stopPropagation();
                           copyToClipboard(scene.narratorLine, `narration-${scene.index}`);
                         }}
-                        className="inline-flex items-center font-display text-xs px-2.5 py-1 text-[#D4D4D0] hover:text-white bg-[#1f1f1d] hover:bg-[#2a2a27] border border-white/15 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center font-display text-xs px-2.5 py-1 text-[#D4D4D0] hover:text-white bg-[#1f1f1d] hover:bg-[#2a2a27] border border-white/15 rounded-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         title="Copy full scene narrator line"
                       >
                         {isCopiedNarration ? (
                           <>
-                            <Check size={11} className="mr-1 text-emerald-400" />
+                            <Check size={11} className="mr-1 text-emerald-400 shrink-0" />
                             <span>Copied</span>
                           </>
                         ) : (
                           <>
-                            <Copy size={11} className="mr-1" />
+                            <Copy size={11} className="mr-1 shrink-0" />
                             <span>Copy Line</span>
                           </>
                         )}
@@ -1416,10 +1395,10 @@ export default function ResultsView({
                     <div className="p-4 sm:p-5 space-y-5">
                       {/* Scene Narrator Line */}
                       <div className="space-y-1.5">
-                        <span className="font-editorial-meta text-[10px] text-[#8C8C86] block">
-                          SPOKEN NARRATION
+                        <span className="font-display text-xs text-[#8C8C86] block">
+                          Narration
                         </span>
-                        <div className="bg-[#0C0C0B] px-4 py-3.5 border-l-2 border-white/40 border-y border-r border-white/10 rounded-r-[3px]">
+                        <div className="bg-[#0C0C0B] px-4 py-3 border border-white/[0.08] rounded-[3px]">
                           <p className="text-sm sm:text-base leading-relaxed text-[#F5F5F0] font-narrative italic selection:bg-white selection:text-black">
                             &ldquo;{scene.narratorLine}&rdquo;
                           </p>
@@ -1428,37 +1407,19 @@ export default function ResultsView({
 
                       {/* Beats Section */}
                       <div className="space-y-3 pt-1">
-                        <div className="flex items-center justify-between border-t border-white/10 pt-3">
-                          <div className="flex items-center gap-2">
-                            {isVideoMode ? (
-                              <>
-                                <Clapperboard size={13} className="text-amber-400" />
-                                <span className="font-editorial-meta text-[10px] text-amber-300 font-medium">
-                                  CINEMATOGRAPHY &amp; VIDEO BEATS
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <ImageIcon size={13} className="text-[#C4C4BE]" />
-                                <span className="font-editorial-meta text-[10px] text-[#C4C4BE] font-medium">
-                                  CINEMATOGRAPHY &amp; VISUAL BEATS
-                                </span>
-                              </>
-                            )}
-                          </div>
-                          {isVideoMode ? (
-                            <span className="stamp-chip bg-amber-950/70 text-amber-300 border-amber-700/80 text-[9px]">
-                              {beats.length} {beats.length === 1 ? 'SHOT' : 'SHOTS'} (~{result.targetVideoDuration || scene.estimatedSeconds || 5}S CLIP)
-                            </span>
-                          ) : (
-                            <span className="stamp-chip text-[9px]">
-                              {beats.length} VISUAL SETUPS
-                            </span>
-                          )}
+                        <div className="flex items-center justify-between border-t border-white/10 pt-3.5 text-xs">
+                          <span className={`font-display font-medium ${isVideoMode ? 'text-amber-300' : 'text-[#D4D4D0]'}`}>
+                            {isVideoMode ? 'Video Beats' : 'Visual Beats'}
+                          </span>
+                          <span className="font-mono text-[#8C8C86] tabular-nums">
+                            {isVideoMode
+                              ? `${beats.length} ${beats.length === 1 ? 'shot' : 'shots'} (~${result.targetVideoDuration || scene.estimatedSeconds || 5}s clip)`
+                              : `${beats.length} ${beats.length === 1 ? 'setup' : 'setups'}`}
+                          </span>
                         </div>
 
-                        {/* Beat Cards Grid (Touch-friendly filmstrip on xs, grid on sm+) */}
-                        <div className="flex sm:grid sm:grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3 overflow-x-auto sm:overflow-visible pb-2 sm:pb-0 snap-x snap-mandatory sm:snap-none">
+                        {/* Beat Cards Grid (Touch-friendly filmstrip on xs, airy grid on sm+) */}
+                        <div className="flex sm:grid sm:grid-cols-2 md:grid-cols-3 gap-3 overflow-x-auto sm:overflow-visible pb-2 sm:pb-0 snap-x snap-mandatory sm:snap-none">
                           {beats.map((beat) => {
                             const isSelectedDesktop =
                               activeInspectorPair?.scene.index === scene.index &&
@@ -1484,7 +1445,7 @@ export default function ResultsView({
                                 key={beat.beatIndex}
                                 id={`desktop-beat-chip-${scene.index}-${beat.beatIndex}`}
                                 onClick={() => handleBeatClick(scene.index, romanScene, beat, beats)}
-                                className={`flex-none w-[200px] sm:w-auto snap-start border p-3.5 flex flex-col justify-between min-h-[116px] cursor-pointer transition-colors group select-none rounded-[3px] ${
+                                className={`flex-none w-[210px] sm:w-auto snap-start border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 min-h-[112px] cursor-pointer transition-colors group select-none rounded-[3px] ${
                                   isSelectedDesktop
                                     ? isVideoMode
                                       ? 'bg-[#1B1810] border-amber-400 lg:ring-1 lg:ring-amber-400/50'
@@ -1494,12 +1455,10 @@ export default function ResultsView({
                                       : 'bg-[#151513] border-white/10 hover:border-white/30 hover:bg-[#191917]'
                                 }`}
                               >
-                                <div className="flex items-center justify-between gap-1.5 border-b border-white/10 pb-2">
+                                <div className="flex items-center justify-between gap-2">
                                   <span
-                                    className={`stamp-chip font-bold text-[10px] ${
-                                      isVideoMode
-                                        ? 'bg-amber-950/70 text-amber-300 border-amber-700/80'
-                                        : 'bg-white/10 text-white border-white/25'
+                                    className={`font-display text-xs font-semibold tracking-tight ${
+                                      isVideoMode ? 'text-amber-300' : 'text-white'
                                     }`}
                                   >
                                     Beat {String(beat.beatIndex).padStart(2, '0')}
@@ -1507,10 +1466,10 @@ export default function ResultsView({
                                   <div className="flex items-center gap-1.5">
                                     {cardPaceWarning?.isTight && (
                                       <span
-                                        className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-300"
+                                        className="inline-flex items-center font-mono text-[10px] text-amber-300"
                                         title={cardPaceWarning.message}
                                       >
-                                        <AlertTriangle size={10} />
+                                        <AlertTriangle size={11} />
                                       </span>
                                     )}
                                     {isCardCopied && (
@@ -1528,21 +1487,19 @@ export default function ResultsView({
                                   </div>
                                 </div>
 
-                                <div className="my-2 space-y-1">
-                                  <div className="flex items-center gap-1.5 text-xs font-display text-[#E6E6E1]">
-                                    <Camera size={11} className="text-[#9C9C96] shrink-0" />
-                                    <span className="truncate">{beat.shotType || 'Medium Shot'}</span>
+                                <div className="space-y-0.5">
+                                  <div className="text-xs font-display text-[#E6E6E1] truncate">
+                                    {beat.shotType || 'Medium Shot'}
                                   </div>
                                   {beat.cameraAngle && (
-                                    <div className="flex items-center gap-1.5 text-[11px] font-narrative text-[#9C9C96]">
-                                      <Video size={10} className="text-[#7D7D76] shrink-0" />
-                                      <span className="truncate">{beat.cameraAngle}</span>
+                                    <div className="text-[11px] font-narrative text-[#8C8C86] truncate">
+                                      {beat.cameraAngle}
                                     </div>
                                   )}
                                 </div>
 
-                                <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-1.5">
-                                  <p className="text-xs text-[#E6E6E1] italic font-narrative truncate">
+                                <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between gap-1.5">
+                                  <p className="text-xs text-[#D4D4CE] italic font-narrative truncate">
                                     &ldquo;{getPreviewText(beat.textSpan, 7)}&rdquo;
                                   </p>
                                   <ChevronRight size={13} className="text-[#7D7D76] group-hover:text-white transition-colors shrink-0" />
@@ -1569,20 +1526,17 @@ export default function ResultsView({
               onClick={() => setIsThumbnailExpanded(!isThumbnailExpanded)}
               className="w-full flex items-center justify-between p-4 sm:p-5 bg-[#161614] hover:bg-[#1a1a18] cursor-pointer transition-colors border-b border-white/10 select-none flex-wrap gap-3"
             >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <span className="stamp-chip bg-amber-950/70 text-amber-300 border-amber-700/80 text-[9px] font-bold">
-                    COVER &amp; THUMBNAIL BLUEPRINT
-                  </span>
-                  <span className="font-mono text-xs text-[#9C9C96]">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-baseline gap-2.5 flex-wrap">
+                  <h3 className="text-base sm:text-lg font-medium font-display text-white">
+                    Production Cover &amp; Hero Thumbnail
+                  </h3>
+                  <span className="font-mono text-xs text-[#8C8C86]">
                     {activeThumbnail.aspectRatio} · {activeThumbnail.targetPlatform}
                   </span>
                 </div>
-                <h3 className="text-base sm:text-lg font-medium font-display text-white">
-                  Production Cover &amp; Hero Thumbnail
-                </h3>
                 {!isThumbnailExpanded && (
-                  <p className="text-xs font-mono text-amber-300/90 mt-1 truncate">
+                  <p className="text-xs font-mono text-amber-300/90 truncate">
                     Hook: &ldquo;{activeThumbnail.hookText}&rdquo;
                   </p>
                 )}
@@ -1601,16 +1555,16 @@ export default function ResultsView({
                       `thumbnail-${thumbnailPromptMode}`
                     );
                   }}
-                  className="inline-flex items-center justify-center px-3 py-1.5 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] cursor-pointer"
+                  className="inline-flex items-center justify-center px-3 py-1.5 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {copiedIndex === `thumbnail-${thumbnailPromptMode}` ? (
                     <>
-                      <Check size={12} className="mr-1.5 text-black" />
+                      <Check size={12} className="mr-1.5 text-black shrink-0" />
                       <span>Copied</span>
                     </>
                   ) : (
                     <>
-                      <Copy size={12} className="mr-1.5 text-black" />
+                      <Copy size={12} className="mr-1.5 text-black shrink-0" />
                       <span>Copy Prompt</span>
                     </>
                   )}
@@ -1623,17 +1577,17 @@ export default function ResultsView({
                     e.stopPropagation();
                     setIsThumbnailExpanded(!isThumbnailExpanded);
                   }}
-                  className="inline-flex items-center px-2.5 py-1.5 bg-[#1f1f1d] hover:bg-[#2a2a27] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] cursor-pointer"
+                  className="inline-flex items-center px-2.5 py-1.5 bg-[#1f1f1d] hover:bg-[#2a2a27] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
                   aria-expanded={isThumbnailExpanded}
                 >
                   {isThumbnailExpanded ? (
                     <>
-                      <ChevronUp size={13} className="mr-1" />
+                      <ChevronUp size={13} className="mr-1 shrink-0" />
                       <span>Collapse</span>
                     </>
                   ) : (
                     <>
-                      <ChevronDown size={13} className="mr-1" />
+                      <ChevronDown size={13} className="mr-1 shrink-0" />
                       <span>Expand</span>
                     </>
                   )}
@@ -1676,24 +1630,24 @@ export default function ResultsView({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div className="bg-[#0C0C0B] p-3.5 border border-white/10 rounded-[3px] space-y-1.5">
-                    <span className="font-editorial-meta text-[9px] text-amber-300 uppercase tracking-widest block">
-                      Curiosity Hook Text
+                  <div className="bg-[#0C0C0B] p-3.5 border border-white/10 rounded-[3px] space-y-1">
+                    <span className="font-display text-xs text-amber-300 block">
+                      Curiosity Hook
                     </span>
                     <div className="text-sm font-display font-bold text-white">
                       &ldquo;{activeThumbnail.hookText}&rdquo;
                     </div>
                   </div>
-                  <div className="bg-[#0C0C0B] p-3.5 border border-white/10 rounded-[3px] space-y-1.5">
-                    <span className="font-editorial-meta text-[9px] text-[#9C9C96] uppercase tracking-widest block">
+                  <div className="bg-[#0C0C0B] p-3.5 border border-white/10 rounded-[3px] space-y-1">
+                    <span className="font-display text-xs text-[#9C9C96] block">
                       Typography Style
                     </span>
                     <p className="text-xs text-[#E8E8E2] leading-relaxed capitalize">
                       {activeThumbnail.fontStyle}
                     </p>
                   </div>
-                  <div className="bg-[#0C0C0B] p-3.5 border border-white/10 rounded-[3px] space-y-1.5">
-                    <span className="font-editorial-meta text-[9px] text-emerald-400 uppercase tracking-widest block">
+                  <div className="bg-[#0C0C0B] p-3.5 border border-white/10 rounded-[3px] space-y-1">
+                    <span className="font-display text-xs text-emerald-400 block">
                       Safe Zone Clearance
                     </span>
                     <p className="text-xs text-[#A8A8A2] leading-relaxed">
@@ -1734,12 +1688,12 @@ export default function ResultsView({
               onClick={() => setIsCtaExpanded(!isCtaExpanded)}
               className="w-full flex items-center justify-between p-4 sm:p-5 bg-[#161614] hover:bg-[#1a1a18] cursor-pointer transition-colors border-b border-white/10 select-none flex-wrap gap-3"
             >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <span className="stamp-chip bg-amber-950/70 text-amber-300 border-amber-700/80 text-[9px] font-bold">
-                    CALL-TO-ACTION OUTRO
-                  </span>
-                  <span className="font-mono text-xs text-[#9C9C96]">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-baseline gap-2.5 flex-wrap">
+                  <h3 className="text-base sm:text-lg font-medium font-display text-white">
+                    Story-Adaptive Call-to-Action Outro
+                  </h3>
+                  <span className="font-mono text-xs text-[#8C8C86]">
                     {ctaPlatform === 'tiktok'
                       ? format === 'long'
                         ? 'TikTok 16:9'
@@ -1754,11 +1708,8 @@ export default function ResultsView({
                     · {ctaModality === 'video' ? 'Video Loop' : 'Still Frame'}
                   </span>
                 </div>
-                <h3 className="text-base sm:text-lg font-medium font-display text-white">
-                  Story-Adaptive Call-to-Action Outro
-                </h3>
                 {!isCtaExpanded && (
-                  <p className="text-xs font-mono text-emerald-300/90 mt-1 truncate">
+                  <p className="text-xs font-mono text-emerald-300/90 truncate">
                     &ldquo;{activeCta.questionText}&rdquo;
                   </p>
                 )}
@@ -1775,16 +1726,16 @@ export default function ResultsView({
                       `cta-${ctaPromptMode}`
                     );
                   }}
-                  className="inline-flex items-center justify-center px-3 py-1.5 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] cursor-pointer"
+                  className="inline-flex items-center justify-center px-3 py-1.5 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {copiedIndex === `cta-${ctaPromptMode}` ? (
                     <>
-                      <Check size={12} className="mr-1.5 text-black" />
+                      <Check size={12} className="mr-1.5 text-black shrink-0" />
                       <span>Copied</span>
                     </>
                   ) : (
                     <>
-                      <Copy size={12} className="mr-1.5 text-black" />
+                      <Copy size={12} className="mr-1.5 text-black shrink-0" />
                       <span>Copy CTA</span>
                     </>
                   )}
@@ -1797,17 +1748,17 @@ export default function ResultsView({
                     e.stopPropagation();
                     setIsCtaExpanded(!isCtaExpanded);
                   }}
-                  className="inline-flex items-center px-2.5 py-1.5 bg-[#1f1f1d] hover:bg-[#2a2a27] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] cursor-pointer"
+                  className="inline-flex items-center px-2.5 py-1.5 bg-[#1f1f1d] hover:bg-[#2a2a27] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
                   aria-expanded={isCtaExpanded}
                 >
                   {isCtaExpanded ? (
                     <>
-                      <ChevronUp size={13} className="mr-1" />
+                      <ChevronUp size={13} className="mr-1 shrink-0" />
                       <span>Collapse</span>
                     </>
                   ) : (
                     <>
-                      <ChevronDown size={13} className="mr-1" />
+                      <ChevronDown size={13} className="mr-1 shrink-0" />
                       <span>Expand</span>
                     </>
                   )}
@@ -1817,7 +1768,7 @@ export default function ResultsView({
 
             {isCtaExpanded && (
               <div className="p-4 sm:p-5 space-y-4 bg-[#121211]">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-[#0C0C0B] border border-white/10 rounded-[3px]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pb-4 border-b border-white/10">
                   <div className="space-y-1.5">
                     <label className="font-display text-xs text-[#9C9C96] block">
                       Platform Target
@@ -1968,7 +1919,7 @@ export default function ResultsView({
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div className="bg-[#0C0C0B] p-3.5 border border-white/10 rounded-[3px] space-y-2 md:col-span-2">
                     <div className="flex items-center justify-between">
-                      <span className="font-editorial-meta text-[9px] text-amber-300 uppercase tracking-widest">
+                      <span className="font-display text-xs text-amber-300">
                         Story-Adapted Question
                       </span>
                       <button
@@ -2044,7 +1995,7 @@ export default function ResultsView({
                   </div>
 
                   <div className="bg-[#0C0C0B] p-3.5 border border-white/10 rounded-[3px] space-y-1.5">
-                    <span className="font-editorial-meta text-[9px] text-emerald-400 uppercase tracking-widest block">
+                    <span className="font-display text-xs text-emerald-400 block">
                       Platform Safe Zone
                     </span>
                     <p className="text-xs text-[#A8A8A2] leading-relaxed">
@@ -2098,7 +2049,7 @@ export default function ResultsView({
                 type="button"
                 id="copy-clean-script-btn"
                 onClick={handleCopyCleanScript}
-                className="inline-flex items-center px-3 py-1.5 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] shrink-0 cursor-pointer"
+                className="inline-flex items-center px-3 py-1.5 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {copiedIndex === 'clean-script' ? (
                   <>
@@ -2144,7 +2095,7 @@ export default function ResultsView({
                 type="button"
                 id="export-dropdown-btn"
                 onClick={() => setIsExportMenuOpen(!isExportMenuOpen)}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-[#1C1C1A] hover:bg-[#262624] text-white border border-white/20 text-xs font-display font-medium transition-colors rounded-[3px] cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 bg-[#1C1C1A] hover:bg-[#262624] text-white border border-white/20 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
                 aria-expanded={isExportMenuOpen}
                 aria-haspopup="true"
               >
@@ -2272,30 +2223,29 @@ export default function ResultsView({
                   id="desktop-beat-inspector"
                   className="bg-[#121211] border border-white/15 rounded-[3px] overflow-hidden shadow-xl"
                 >
-                  {/* Inspector Header */}
+                  {/* Clean Inspector Header */}
                   <div className="px-5 py-3.5 bg-[#161614] border-b border-white/10 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-baseline gap-2 min-w-0">
                       <span
-                        className={`stamp-chip font-bold text-[10px] ${
-                          isVideoMode
-                            ? 'bg-amber-950/70 text-amber-300 border-amber-700/80'
-                            : 'bg-white/10 text-white border-white/25'
+                        className={`font-display text-sm font-semibold whitespace-nowrap ${
+                          isVideoMode ? 'text-amber-300' : 'text-white'
                         }`}
                       >
-                        BEAT {String(inspBeat.beatIndex).padStart(2, '0')}
+                        Beat {String(inspBeat.beatIndex).padStart(2, '0')}
                       </span>
-                      <span className="font-display text-sm font-medium text-white truncate">
+                      <span className="text-white/25" aria-hidden="true">·</span>
+                      <span className="font-display text-sm font-medium text-[#E6E6E1] truncate">
                         Scene {inspRoman}
                       </span>
                       <span className="font-mono text-xs text-[#8C8C86] tabular-nums">
-                        ({currentFlatIndex + 1} / {flatBeatRefs.length})
+                        ({currentFlatIndex + 1}/{flatBeatRefs.length})
                       </span>
                       {copiedBeatsCount > 0 && (
                         <span
-                          className="font-mono text-[11px] text-emerald-400/90 tabular-nums"
+                          className="font-mono text-xs text-emerald-400/90 tabular-nums whitespace-nowrap"
                           title="Total beats copied in this storyboard"
                         >
-                          {copiedBeatsCount}/{flatBeatRefs.length} copied
+                          · {copiedBeatsCount} copied
                         </span>
                       )}
                     </div>
@@ -2324,27 +2274,20 @@ export default function ResultsView({
                     </div>
                   </div>
 
-                  {/* Camera Metadata Strip */}
-                  <div className="px-5 py-2.5 bg-[#0E0E0D] border-b border-white/10 flex items-center gap-2 flex-wrap">
-                    {inspBeat.shotType && (
-                      <span className="stamp-chip text-[10px]">
-                        <Camera size={10} className="mr-1 text-[#9C9C96]" />
-                        {inspBeat.shotType}
-                      </span>
-                    )}
-                    {inspBeat.cameraAngle && (
-                      <span className="stamp-chip text-[10px]">{inspBeat.cameraAngle}</span>
-                    )}
-                    {inspBeat.cameraMovement && (
-                      <span className="stamp-chip text-[10px]">{inspBeat.cameraMovement}</span>
-                    )}
-                    <span className="font-mono text-xs text-emerald-400/90 ml-auto tabular-nums">
+                  {/* Unboxed Camera Metadata Line */}
+                  <div className="px-5 py-2.5 bg-[#0E0E0D] border-b border-white/10 flex items-center justify-between gap-3 text-xs">
+                    <span className="font-narrative text-[#B8B8B2] truncate">
+                      {[inspBeat.shotType, inspBeat.cameraAngle, inspBeat.cameraMovement]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                    <span className="font-mono text-emerald-400/90 tabular-nums shrink-0">
                       ~{inspBeat.estimatedSeconds}s
                     </span>
                   </div>
 
                   {/* Inspector Body */}
-                  <div className="p-5 space-y-4 max-h-[calc(100vh-14rem)] overflow-y-auto">
+                  <div className="p-5 space-y-5 max-h-[calc(100vh-12rem)] overflow-y-auto">
                     {clipboardError && (
                       <div
                         role="alert"
@@ -2364,16 +2307,16 @@ export default function ResultsView({
                         <button
                           type="button"
                           onClick={() => copyToClipboard(inspBeat.textSpan, `text-${beatKey}`)}
-                          className="font-display text-xs text-[#9C9C96] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                          className="font-display text-xs text-[#9C9C96] hover:text-white inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                         >
                           {isCopiedText ? (
                             <>
-                              <Check size={11} className="text-emerald-400" />
+                              <Check size={11} className="text-emerald-400 shrink-0" />
                               <span className="text-emerald-400">Copied</span>
                             </>
                           ) : (
                             <>
-                              <Copy size={11} />
+                              <Copy size={11} className="shrink-0" />
                               <span>Copy Phrase</span>
                             </>
                           )}
@@ -2405,8 +2348,8 @@ export default function ResultsView({
                         <div className="flex items-center gap-2">
                           <Zap size={14} className="text-amber-400 shrink-0" />
                           <div>
-                            <span className="font-editorial-meta text-[9px] text-amber-300 block">
-                              VISUAL SOUND EFFECT
+                            <span className="font-display text-[11px] text-amber-300 block">
+                              Visual Sound Effect
                             </span>
                             <span className="text-xs font-bold text-amber-100">
                               {inspBeat.visualSoundEffect}
@@ -2419,38 +2362,37 @@ export default function ResultsView({
 
                     {inspBeat.overlayText && (
                       <div className="p-3 bg-[#15140F] border border-amber-700/40 rounded-[3px] flex items-center justify-between gap-2">
-                        <span className="font-editorial-meta text-[9px] text-amber-300">
-                          EDITOR OVERLAY TEXT
+                        <span className="font-display text-xs text-amber-300">
+                          Editor Overlay Text
                         </span>
                         <span className="text-xs font-mono text-white">{inspBeat.overlayText}</span>
                       </div>
                     )}
 
                     {/* Beat Prompt (or Flow I2V Start Frame + Motion Pair) */}
-                    <div className="space-y-3">
+                    <div className="space-y-3.5">
                       {isI2VWorkflow && i2vPair ? (
                         <>
                           {/* 1. Start Frame Prompt */}
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-display text-xs font-medium text-white flex items-center gap-1.5">
-                                <ImageIcon size={13} className="text-[#C4C4BE]" />
-                                <span>1. Start Frame (Generate Still First)</span>
+                              <span className="font-display text-xs font-medium text-white">
+                                1. Start Frame (Generate Still First)
                               </span>
                               <button
                                 type="button"
                                 id="desktop-copy-start-frame-btn"
                                 onClick={() => copyToClipboard(i2vPair.startFramePrompt, `start-frame-${beatKey}`)}
-                                className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                                className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium whitespace-nowrap shrink-0 cursor-pointer"
                               >
                                 {isCopiedStartFrame ? (
                                   <>
-                                    <Check size={12} className="text-emerald-400" />
+                                    <Check size={12} className="text-emerald-400 shrink-0" />
                                     <span className="text-emerald-400">Copied</span>
                                   </>
                                 ) : (
                                   <>
-                                    <Copy size={12} />
+                                    <Copy size={12} className="shrink-0" />
                                     <span>Copy Start Frame</span>
                                   </>
                                 )}
@@ -2475,9 +2417,8 @@ export default function ResultsView({
                           {/* 2. Flow I2V Motion Prompt */}
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-display text-xs font-medium text-amber-300 flex items-center gap-1.5">
-                                <Clapperboard size={13} className="text-amber-400" />
-                                <span>2. Flow Motion (Frames-to-Video)</span>
+                              <span className="font-display text-xs font-medium text-amber-300">
+                                2. Flow Motion (Frames-to-Video)
                               </span>
                               <button
                                 type="button"
@@ -2491,16 +2432,16 @@ export default function ResultsView({
                                     false
                                   )
                                 }
-                                className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-amber-700/50 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                                className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-amber-700/50 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium whitespace-nowrap shrink-0 cursor-pointer"
                               >
                                 {isCopiedPrompt ? (
                                   <>
-                                    <Check size={12} className="text-emerald-400" />
+                                    <Check size={12} className="text-emerald-400 shrink-0" />
                                     <span className="text-emerald-400">Copied</span>
                                   </>
                                 ) : (
                                   <>
-                                    <Copy size={12} />
+                                    <Copy size={12} className="shrink-0" />
                                     <span>Copy Motion</span>
                                   </>
                                 )}
@@ -2525,18 +2466,8 @@ export default function ResultsView({
                       ) : (
                         <>
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-display text-xs font-medium text-white flex items-center gap-1.5">
-                              {isVideoMode ? (
-                                <>
-                                  <Clapperboard size={13} className="text-amber-400" />
-                                  <span className="text-amber-300">Video Beat Prompt</span>
-                                </>
-                              ) : (
-                                <>
-                                  <ImageIcon size={13} className="text-[#C4C4BE]" />
-                                  <span>Structured Image Prompt</span>
-                                </>
-                              )}
+                            <span className={`font-display text-xs font-medium ${isVideoMode ? 'text-amber-300' : 'text-white'}`}>
+                              {isVideoMode ? 'Video Beat Prompt' : 'Structured Image Prompt'}
                             </span>
                             <button
                               type="button"
@@ -2550,16 +2481,16 @@ export default function ResultsView({
                                   false
                                 )
                               }
-                              className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium cursor-pointer"
+                              className="font-display text-xs px-2.5 py-1.5 bg-[#1E1E1C] hover:bg-[#282825] text-white border border-white/15 rounded-[3px] transition-colors flex items-center gap-1.5 font-medium whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               {isCopiedPrompt ? (
                                 <>
-                                  <Check size={12} className="text-emerald-400" />
+                                  <Check size={12} className="text-emerald-400 shrink-0" />
                                   <span className="text-emerald-400">Copied</span>
                                 </>
                               ) : (
                                 <>
-                                  <Copy size={12} />
+                                  <Copy size={12} className="shrink-0" />
                                   <span>{isVideoMode ? 'Copy Video Prompt' : 'Copy Prompt'}</span>
                                 </>
                               )}
@@ -2602,9 +2533,9 @@ export default function ResultsView({
                               setRewriteError(null);
                             }}
                             disabled={Boolean(rewritingBeatKey)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display font-medium bg-[#1B1B19] hover:bg-[#252522] text-[#E5E5DF] border border-white/15 rounded-[3px] transition-colors cursor-pointer disabled:opacity-40"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display font-medium bg-[#1B1B19] hover:bg-[#252522] text-[#E5E5DF] border border-white/15 rounded-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
                           >
-                            <RefreshCw size={12} className={isRewritingThis ? 'animate-spin' : ''} />
+                            <RefreshCw size={12} className={isRewritingThis ? 'animate-spin shrink-0' : 'shrink-0'} />
                             <span>Quick Rewrite</span>
                           </button>
 
@@ -2614,9 +2545,9 @@ export default function ResultsView({
                               id="desktop-undo-rewrite-btn"
                               onClick={() => handleUndoRewrite(inspScene.index, inspBeat.beatIndex)}
                               disabled={Boolean(rewritingBeatKey)}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display font-medium text-[#C4C4BE] hover:text-white hover:bg-white/10 border border-white/10 rounded-[3px] transition-colors cursor-pointer disabled:opacity-40"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display font-medium text-[#C4C4BE] hover:text-white hover:bg-white/10 border border-white/10 rounded-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
                             >
-                              <RotateCcw size={12} />
+                              <RotateCcw size={12} className="shrink-0" />
                               <span>Undo Rewrite</span>
                             </button>
                           )}
@@ -2635,15 +2566,15 @@ export default function ResultsView({
                                 false
                               )
                             }
-                            className={`font-display text-xs px-3 py-1.5 rounded-[3px] transition-colors inline-flex items-center gap-1.5 font-semibold cursor-pointer ${
+                            className={`font-display text-xs px-3 py-1.5 rounded-[3px] transition-colors inline-flex items-center gap-1.5 font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                               isVideoMode
                                 ? 'bg-amber-400 text-black hover:bg-amber-300'
                                 : 'bg-white text-black hover:bg-[#EAEAE5]'
                             }`}
                           >
-                            <Copy size={12} className="text-black" />
+                            <Copy size={12} className="text-black shrink-0" />
                             <span>{isI2VWorkflow ? 'Copy Motion & Next' : 'Copy & Next Beat'}</span>
-                            <ChevronRight size={13} className="text-black" />
+                            <ChevronRight size={13} className="text-black shrink-0" />
                           </button>
                         )}
                       </div>

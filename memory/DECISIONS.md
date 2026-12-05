@@ -473,3 +473,9 @@
 - **Date:** 2026-12-05
 - **Status:** Active
 
+## Results Workspace & Footer Declutter
+- **Fact/Decision:** Streamlined `Footer.tsx` into a single-row bar (`StoryFrame` wordmark + clean hover-underline links without boxed version chips, extra tagline text, or `/` separators) and decluttered `ResultsView.tsx` (replaced `.stamp-chip` pill clusters in Scene headers, Beat cards, Thumbnail/CTA headers, and Beat Inspector with unboxed `·`-separated metadata; removed decorative line-by-line icons, `border-l-2` accent bars, and double-nested CTA boxes) while keeping every functional button and ID intact.
+- **Context:** Eliminates visual cramping across the Results storyboard and Footer while preserving 100% of user controls and StoryFrame's dark editorial identity.
+- **Date:** 2026-12-05
+- **Status:** Active
+
