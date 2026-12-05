@@ -4,38 +4,25 @@
 - **Description:** Story to Image Prompt & Narrator Script Generator / Story to Video Prompt & Production Script Generator.
 - **Framework:** React SPA (Vite)
 - **Language:** TypeScript
-- **Styling:** Tailwind CSS (Dark editorial aesthetic, custom typography, gold/amber accents)
+- **Styling:** Tailwind CSS v4 (Obsidian dark editorial aesthetic with amber/emerald semantic accents)
 - **Backend / API Model:** Client-side Bring Your Own Key (BYOK) dual-provider architecture:
-  - **Google Gemini:** Direct browser execution to Google Generative Language API (Gemini 3.8 Flash, Gemini 3.1 Pro Preview).
-  - **Groq Cloud:** Direct browser execution to Groq Cloud OpenAI-compatible endpoint (`https://api.groq.com/openai/v1/chat/completions`) supporting Llama 3.3 70B Versatile (Recommended) and Llama 3.1 8B Instant (Ultra Fast Low Latency).
-  - Keys remain strictly in client sessionStorage with zero server logging.
+  - **Google Gemini:** Direct browser execution via Google Generative Language API (`gemini-4-hydrogen` Standard, `gemini-3.1-flash-lite` Free Tier Lite, `gemini-3.1-pro-preview` Pro).
+  - **Groq Cloud:** Direct browser execution to Groq Cloud OpenAI-compatible endpoint (`https://api.groq.com/openai/v1/chat/completions`) supporting `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, and custom IDs.
+  - Keys stay strictly in browser sessionStorage/memory with zero server telemetry.
 
 ## System Modes & Capabilities
-1. **Text to Image Mode:**
-   - Generates nested scene cards with per-beat standalone visual prompts, camera framing taxonomy, narrator lines, and visual style profile.
-   - Paced for short-form (9:16) and long-form (16:9).
-   - Sanitizes shot prefixes to ensure clean subject-first image generation.
-2. **Text to Video Mode:**
-   - Generates production-ready 8-part structured video prompts (subject, action, camera, lighting, style, physics, audio, duration) plus initial keyframe `startFramePrompt`.
-   - Calibrated to single-clip targets (1s to 60s, typically 5s to 15s).
-   - Evaluates spoken voiceover density via `videoSuitability.ts`.
-3. **Beat Pacing:**
-   - **Automatic:** Algorithmic and model-driven segmentation based on clauses, punctuation, conjunctions, and hard word ceilings.
-   - **Manual:** User-defined parenthetical markers `(beat 1)`, `(beat 2)` or via `CustomBeatEditor.tsx` / `BeatCutterModal.tsx`.
-4. **Narrative Architects:**
-   - **Original Story Pipeline:** In `geminiClient.ts` (`generateOriginalStory`), preserves pure user narrative rhythm.
-   - **Enhance Story Pipeline:** In `enhanceStoryArchitect.ts` (`generateEnhancedStory`), performs automated concept research, causal mechanics breakdown, and Zack D. Films viral hook engineering.
-5. **Manuscript Ingestion & Series Continuity:**
-   - Direct deterministic import of structured screenplay and episode markdown scripts (`src/services/scriptParser.ts`) via direct paste into the unified story textarea with real-time smart auto-detection (`Script Detected: X clips`).
-   - Maps pre-timed clips into discrete 4-second scenes (e.g. 12 clips = 48s total, 9:16 vertical video) with camera motion, audio sound design cues, and start-frame keyframes without LLM hallucination risks or API key requirements.
-   - Tracks 11-episode mystery series roadmaps, character continuity sheets, and locked continuity directives (including language bans) via `SeriesRoadmapModal.tsx`. Dynamic title resolution supports any episodic series.
-
-6. **Modality Control & Visual Information Budget:**
-   - Prepends explicit generation modality headers (`Generate a single still image of:` vs `Generate a continuous video clip of:`) and targeted negative prompts to eliminate model modality routing confusion (e.g. Gemini triggering video on Beat 3).
-   - Sanitizes kinetic process verbs (`swirl above`, `flickers`, `churns`, `streaming`) into frozen visual states for still images.
-   - Decouples art style from character casting when scenes have no characters.
-   - Enforces Visual Information Budget and Reveal Discipline so setup beats strictly withhold future destinations until the reveal beat occurs.
-7. **Geographic Demonym Entity Isolation & Cartographic Anchors:**
-   - Automatically detects and isolates nationalities and demonyms (e.g. Swedish, British, French, German, Japanese, American), sovereign countries, and geographical landmarks into dedicated 1.0s to 1.5s micro-beats.
-   - Generates tactile cartographic environment prompts (2.5D topographic maps or rotating terrestrial globes with illuminated borders, metallic dropped location pins, and authentic national flags) while withholding human characters until the subsequent beat.
-   - Enforced across `beatSplitting.ts`, `promptCompiler.ts`, `geminiClient.ts`, and `enhanceStoryArchitect.ts`.
+1. **Unified 5-Stage Grounded Pipeline (`groundedPipeline.ts`):**
+   - **Stage 0 (`stage0Prepare.ts`):** Word indexing, inline `(beat N)` stripping, and optional NOTES parsing.
+   - **Stage 1 (`stage1StoryBible.ts`):** Extracts locked `styleProfile`, cast visual/wardrobe/anatomy locks, locations, motifs, referents, withheld secrets, forbidden anachronisms, and lighting arc.
+   - **Stage 2 (`stage2BeatPlan.ts`):** Picture-grounded beat planning with sequential `1..N` repair, 100% narration word coverage, Option B Image Phrase Cuts (`2-6` words), Video clip alignment (`3s-15s`), and optional Opening 3s Visual Hook contrast.
+   - **Stage 3 (`stage3PromptWriter.ts`):** Progressive beat-by-beat visual prompt authoring with tactile style-matched surface textures and physical details, zero quoted speech in visual prose, and zero em dashes.
+   - **Stage 4 (`stage4VerifyRepair.ts`):** Deterministic structural/continuity checks with targeted repair and `groundedCheckpoint.ts` resume support.
+2. **Text to Image Mode:**
+   - Frozen still-frame prompts (`Generate a single still image of:`) with camera framing, `--ar 9:16` or `--ar 16:9`, sanitized motion verbs (`beatProgressionEngine.ts`), and zero audio cues.
+3. **Text to Video Mode (Standard & Flow I2V):**
+   - **Standard Video:** Standalone progressive video beats aligned to `targetVideoDuration` (`1s-60s`) with zero `--ar`.
+   - **Flow I2V (`Start Frame + Motion`):** Compiles frozen caption-safe Start Frame stills (`--ar` at end) paired with concise Flow Motion prompts (`Animate from the Start Frame`) and 3s-15s duration clamping.
+   - **Narrator Voiceover Audio & Pace Guard:** Video-only toggle (default ON) embedding `beat.textSpan` cleanly inside trailing `Audio:` cues (`formatVoiceoverAudioCue`) while keeping Start Frames frozen and silent, paired with automatic tight-pace warnings (`evaluateVideoClipVoiceoverPace`).
+4. **AI Assistant & Continuity Tools:**
+   - Dedicated `AssistantChatDrawer.tsx` + `assistantChatService.ts` for story ideation, beat/thumbnail/CTA revisions (`[REVISE_BEAT]`, `[REVISE_THUMBNAIL]`, `[REVISE_CTA]`), multi-image references (`imageAttachment.ts`), and style-only reference video extraction (`videoAttachment.ts`).
+   - Single-Beat Quick Rewrite (`beatRewriteService.ts`), Saveable Style Presets (`stylePresetStorage.ts`), Reference Plates (`characterContinuity.ts`), Cover Thumbnail & Story-Adaptive CTA blueprints (`promptCompiler.ts`), and EDL/SRT/CSV/MD/JSON exports (`timelineExport.ts`).

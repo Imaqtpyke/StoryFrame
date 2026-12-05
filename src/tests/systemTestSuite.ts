@@ -82,6 +82,7 @@ import {
   resolveStyleAndCastingCompatibility,
   compileBeatPrompt,
   compileBeatI2VPair,
+  formatVoiceoverAudioCue,
   lintStoryboard,
   inferStoryAdaptiveFont,
   compileThumbnailPrompt,
@@ -914,7 +915,7 @@ if (loadedState) {
 }
 
 // 11. Timeline Export Integrity
-import { generateCMX3600EDL, generateSRTSubtitles } from '../services/timelineExport';
+import { generateCMX3600EDL, generateSRTSubtitles, evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
 const edlExport = generateCMX3600EDL(parsedEpisode1.storyResult.scenes, parsedEpisode1.title);
 assert(edlExport.includes('TITLE: THE_ONE_WHO_DOESN_T_BELONG') && edlExport.includes('012  AX       V     C'), 'Audit - Export Integrity', 'Generates valid CMX 3600 EDL with 12 edit events');
 
@@ -7519,6 +7520,123 @@ function runTestSuite53() {
     'Suite 53: Google Flow I2V & Reference Ingredients',
     '53.8 Preserves Complete Flow I2V Micro-Actions, Freezes Start Frame Motion Verbs, Repairs "of" Grammar, & Strips Doorway/Flicker Leaks',
     `start=${noirPair.startFramePrompt} | motion=${noirPair.motionPrompt} | lock=${cleanedNoirLock}`
+  );
+
+  // 53.9 formatVoiceoverAudioCue + compileBeatI2VPair & compileBeatPrompt with includeVoiceoverAudio (Video ON vs OFF, Image untouched)
+  const cleanVoCue = formatVoiceoverAudioCue('Socrates tilts his clay chin.', 'soft courtyard breeze, no dialogue');
+  const i2vVoPair = compileBeatI2VPair(clayScene.beats[0], clayScene, clayStyle, 'short', {
+    includeVoiceoverAudio: true,
+  });
+  const stdVoCompiled = compileBeatPrompt(
+    clayScene.beats[0],
+    clayScene,
+    clayStyle,
+    'universal',
+    'short',
+    'video',
+    { includeVoiceoverAudio: true }
+  );
+  const imgVoIgnored = compileBeatPrompt(
+    clayScene.beats[0],
+    clayScene,
+    clayStyle,
+    'universal',
+    'short',
+    'image',
+    { includeVoiceoverAudio: true }
+  );
+  assert(
+    cleanVoCue === 'Off-screen narrator voiceover calmly speaks: "Socrates tilts his clay chin.", accompanied by soft courtyard breeze' &&
+      i2vVoPair.motionPrompt.includes('Audio: Off-screen narrator voiceover calmly speaks: "Socrates tilts his clay chin", accompanied by soft courtyard breeze, subtle clay footsteps.') &&
+      !/\bAudio\s*:/i.test(i2vVoPair.startFramePrompt) &&
+      !i2vVoPair.startFramePrompt.includes('narrator voiceover') &&
+      stdVoCompiled.promptText.includes('Audio: Off-screen narrator voiceover calmly speaks: "Socrates tilts his clay chin", accompanied by soft courtyard breeze, subtle clay footsteps.') &&
+      !/\bAudio\s*:/i.test(imgVoIgnored.promptText) &&
+      !imgVoIgnored.promptText.includes('narrator voiceover'),
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.9 Embeds Spoken Voiceover Inside Flow I2V Motion & Standard Video Audio Without Contaminating Start Frame or Image Prompts',
+    `voCue=${cleanVoCue} | motion=${i2vVoPair.motionPrompt} | std=${stdVoCompiled.promptText}`
+  );
+
+  // 53.10 evaluateVideoClipVoiceoverPace flags fast 3s TTS scripts cleanly and passes relaxed lines
+  const tight3s = evaluateVideoClipVoiceoverPace(
+    'When I turned around to inspect the dark doorway, the empty cellar flickered twice.',
+    3
+  );
+  const threshold8Word3s = evaluateVideoClipVoiceoverPace('One two three four five six seven eight', 3);
+  const relaxed5s = evaluateVideoClipVoiceoverPace('Socrates pauses beside the olive tree.', 5);
+  assert(
+    tight3s.isTight &&
+      tight3s.message.includes('Flow TTS') &&
+      threshold8Word3s.isTight &&
+      !relaxed5s.isTight &&
+      relaxed5s.message === '',
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.10 Flags Fast Spoken Word Counts on 3s Clips for Flow TTS While Passing Comfortable Pacing',
+    `tight=${tight3s.wordsPerMinute}wpm | eight=${threshold8Word3s.wordCount}w | relaxed=${relaxed5s.wordsPerMinute}wpm`
+  );
+
+  // 53.11 buildCheckpointKey isolates _vo + assembleGroundedStoryResult preserves videoVoiceoverAudio strictly in video mode
+  const voCkptKey = buildCheckpointKey('Socrates pauses.', undefined, 'short', 'video', 'standard', clayStyle.artStyle, 4, false, 'i2v', true);
+  const noVoCkptKey = buildCheckpointKey('Socrates pauses.', undefined, 'short', 'video', 'standard', clayStyle.artStyle, 4, false, 'i2v', false);
+  const imgVoCkptKey = buildCheckpointKey('Socrates pauses.', undefined, 'short', 'image', 'standard', clayStyle.artStyle, undefined, false, 'i2v', true);
+  const voVideoRes = assembleGroundedStoryResult({
+    req: {
+      story: 'Socrates pauses beside the olive tree.',
+      characterStyle: clayStyle.artStyle,
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'preset',
+      durationSeconds: 4,
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      videoVoiceoverAudio: true,
+      targetVideoDuration: 4,
+    },
+    bible: flowBible,
+    scenes: [clayScene],
+    cleanNarration: 'Socrates tilts his clay chin and pauses beside the olive tree.',
+  });
+  const voImageRes = assembleGroundedStoryResult({
+    req: {
+      story: 'Socrates pauses beside the olive tree.',
+      characterStyle: clayStyle.artStyle,
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'preset',
+      durationSeconds: 4,
+      generationMode: 'image',
+      videoVoiceoverAudio: true,
+    },
+    bible: flowBible,
+    scenes: [clayScene],
+    cleanNarration: 'Socrates tilts his clay chin and pauses beside the olive tree.',
+  });
+  assert(
+    voCkptKey !== noVoCkptKey &&
+      voCkptKey.endsWith('_vo') &&
+      !noVoCkptKey.endsWith('_vo') &&
+      !imgVoCkptKey.endsWith('_vo') &&
+      voVideoRes.videoVoiceoverAudio === true &&
+      voImageRes.videoVoiceoverAudio === undefined,
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.11 Isolates Voiceover Checkpoint Keys and Propagates videoVoiceoverAudio Strictly in Video Mode',
+    `voKey=${voCkptKey} | noVoKey=${noVoCkptKey} | videoFlag=${String(voVideoRes.videoVoiceoverAudio)} | imageFlag=${String(voImageRes.videoVoiceoverAudio)}`
+  );
+
+  // 53.12 Dynamic EDL passes includeVoiceoverAudio down to Motion prompt
+  const voEdlOutput = generateCMX3600EDL([clayScene], 'Clay_VO_Test', 24, {
+    enabled: true,
+    styleProfile: clayStyle,
+    format: 'short',
+    includeVoiceoverAudio: true,
+  });
+  assert(
+    voEdlOutput.includes('* START FRAME: Generate a single still Start Frame of:') &&
+      voEdlOutput.includes('Off-screen narrator voiceover calmly speaks: "Socrates tilts his clay'),
+    'Suite 53: Google Flow I2V & Reference Ingredients',
+    '53.12 Forwards includeVoiceoverAudio Into Dynamic CMX 3600 EDL Flow Motion Entries',
+    `edlVoOk=${voEdlOutput.includes('Off-screen narrator voiceover calmly speaks')}`
   );
 }
 

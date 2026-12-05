@@ -166,7 +166,8 @@ export async function stage3WriteScenePrompts(
   onProgress?: (partialBeats: WrittenPromptBeat[]) => void,
   sceneMeta?: SceneStage3Meta,
   targetVideoDuration?: number,
-  openingHookPriority?: boolean
+  openingHookPriority?: boolean,
+  includeVoiceoverAudio?: boolean
 ): Promise<WrittenPromptBeat[]> {
   const isVideoMode = generationMode === 'video';
   const clipSeconds = targetVideoDuration || sceneMeta?.estimatedSeconds || 4;
@@ -194,7 +195,7 @@ export async function stage3WriteScenePrompts(
     ? `
 7. KINETIC STANDALONE VIDEO BEATS (~${clipSeconds}s clip pacing):
    - Every per-beat "imagePrompt" MUST be a standalone, progressive T2V shot using active motion verbs and a single smooth camera vector settling cleanly into a steady hold (NEVER stack 2 conflicting moves).
-   - End every beat prompt with "Audio: [concrete ambient foley], no dialogue."`
+   - ${includeVoiceoverAudio ? 'End every beat prompt with concrete ambient foley in "Audio: [concrete ambient foley]." (spoken voiceover narration is appended separately, so NEVER quote speech or dialogue inside the visual description).' : 'End every beat prompt with "Audio: [concrete ambient foley], no dialogue."'}`
     : `
 7. FROZEN STILL-FRAME DISCIPLINE:
    - Use crisp frozen peak-action moments (never video tracking/panning prose).
@@ -242,9 +243,9 @@ ${beatsSummary}
 CRITICAL RULES FOR WRITING EACH PROMPT (35 to 60 crisp words per beat prompt - no padded filler):
 1. ORDER OF PROSE:
    a. Framing and angle in natural words (${format === 'short' ? '"Vertical 9:16 portrait composition, low angle...", "Eye-level portrait framing..."' : '"Wide 16:9 landscape composition, low angle...", "Medium eye-level shot..."'}). Keep shot size aligned 1-to-1 with Beat Shot Size.
-   b. The subject with permanent anatomy + era wardrobe repeated (NEVER use bare character names or open with detached limbs/pronouns like "he/she/they" or "his hands").
+   b. The subject with permanent anatomy + era wardrobe and tactile physical appearance details matched to ${ctx.styleFamily} (fabric weave, scuffed gear, natural skin grain for photoreal; matte clay seams or cloth fibers for stop_motion; crisp polygon edges or pixel seams for low-poly 3D; clean ink line weight for 2D art). NEVER use bare character names or open with detached limbs/pronouns like "he/she/they" or "his hands".
    c. Action (progressive continuous motion for Video; frozen peak action for Image), facing direction, and gaze vector. Respect Visual Bridge cues for match-cut continuity if specified.
-   d. Setting, 3 to 5 spatial elements matching spatialPlacement and active stateTimeline, and background depth.
+   d. Setting, 3 to 5 spatial elements with tangible surface textures matching spatialPlacement and active stateTimeline, and background depth.
       ${format === 'short' ? 'PORTRAIT SAFE ZONES: Keep the bottom fifth and lateral sides clear of key subjects/heads. Position key heads and action in the upper-middle vertical third.' : 'LANDSCAPE FRAMING: Place primary subjects on a third with visible environmental negative space.'}
    e. Active natural lighting in descriptive words ("cold grey twilight", "warm amber desk lamp").
    f. Style-native craft + worldStyle summary once at the end (honor ${ctx.styleFamily} textures; NEVER force 35mm film grain, bokeh, "out of focus background", or "shallow depth of field" onto ${ctx.styleFamily === 'photoreal' || ctx.styleFamily === 'stop_motion' ? 'unrelated genres' : ctx.styleFamily} art).
@@ -388,7 +389,8 @@ export async function stage3WriteScenePromptsBatch(
   onProgress?: (partialMap: Map<number, WrittenPromptBeat[]>) => void,
   sceneMetaMap?: Map<number, SceneStage3Meta>,
   targetVideoDuration?: number,
-  openingHookPriority?: boolean
+  openingHookPriority?: boolean,
+  includeVoiceoverAudio?: boolean
 ): Promise<Map<number, WrittenPromptBeat[]>> {
   if (sceneBatch.length === 0) return new Map();
   if (sceneBatch.length === 1) {
@@ -413,7 +415,8 @@ export async function stage3WriteScenePromptsBatch(
         : undefined,
       sceneMetaMap?.get(single.sceneIndex),
       targetVideoDuration,
-      openingHookPriority
+      openingHookPriority,
+      includeVoiceoverAudio
     );
     return new Map([[single.sceneIndex, written]]);
   }
@@ -448,7 +451,7 @@ export async function stage3WriteScenePromptsBatch(
     .join('\n\n');
 
   const videoBatchRule = isVideoMode
-    ? `6. STANDALONE VIDEO BEATS: Keep every beat "imagePrompt" standalone and kinetic with progressive motion, a single smooth camera vector settling cleanly, style-native craft, and "Audio: [ambient foley], no dialogue."`
+    ? `6. STANDALONE VIDEO BEATS: Keep every beat "imagePrompt" standalone and kinetic with progressive motion, a single smooth camera vector settling cleanly, style-native craft, and ${includeVoiceoverAudio ? '"Audio: [ambient foley]." (voiceover narration is added separately).' : '"Audio: [ambient foley], no dialogue."'}`
     : `6. STRICT STILL-IMAGE ISOLATION: Crisp frozen peak-action moments only. Strictly FORBID audio, foley, sound, or music words.`;
 
   const sceneOneInBatch = openingHookPriority ? sceneBatch.find((sc) => sc.sceneIndex === 1) : undefined;
@@ -492,9 +495,9 @@ ${scenesSummary}
 CRITICAL RULES FOR WRITING EACH PROMPT (35 to 60 crisp words per beat prompt - no padded filler):
 1. ORDER OF PROSE:
    a. Framing and angle in natural words (${format === 'short' ? '"Vertical 9:16 portrait composition, low angle...", "Eye-level portrait framing..."' : '"Wide 16:9 landscape composition, low angle...", "Medium eye-level shot..."'}).
-   b. The subject with permanent anatomy + era wardrobe repeated (NEVER use bare names or open with detached limbs/pronouns).
+   b. The subject with permanent anatomy + era wardrobe and tactile physical textures matched to ${ctx.styleFamily} (fabric weave, surface wear, natural skin grain for photoreal; matte clay seams or fibers for stop_motion; faceted/pixelated textures for low-poly 3D; crisp ink weight for 2D art). NEVER use bare names or open with detached limbs/pronouns.
    c. Action (progressive for Video; frozen peak action for Image), facing direction, and gaze vector.
-   d. Setting (3-5 spatial props), environment state, and background depth.
+   d. Setting (3-5 spatial props with surface wear/textures), environment state, and background depth.
       ${format === 'short' ? 'PORTRAIT SAFE ZONES: Keep the bottom fifth and lateral sides clear of key subjects/heads.' : 'LANDSCAPE FRAMING: Place primary subjects on a third with visible environmental negative space.'}
    e. Active natural lighting in descriptive words ("cold grey twilight", "warm amber lamp glow") with ZERO audio words (no "hum", "buzz", "hiss").
    f. Style-native craft + worldStyle summary once at the end (NEVER force 35mm film optics, bokeh, "out of focus background", or "shallow depth of field" onto ${ctx.styleFamily === 'photoreal' || ctx.styleFamily === 'stop_motion' ? 'unrelated genres' : ctx.styleFamily} art).

@@ -8,7 +8,7 @@ import SeriesRoadmapModal from './SeriesRoadmapModal';
 import { getPreviewText } from '../services/beatSplitting';
 import { normalizeStoryboardForDisplay, normalizeContinuitySheetKeys, sanitizePromptGrammarAndTypos } from '../services/beatProgressionEngine';
 import { compileBeatPrompt, compileBeatI2VPair, lintStoryboard, compileThumbnailPrompt, compileCtaPrompt } from '../services/promptCompiler';
-import { generateCMX3600EDL, generateSRTSubtitles, calculatePacing } from '../services/timelineExport';
+import { generateCMX3600EDL, generateSRTSubtitles, calculatePacing, evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
 import {
   Copy,
   Check,
@@ -395,6 +395,7 @@ export default function ResultsView({
   const locationEntries = Object.entries<string>(cleanedLocationSheet);
   const isVideoMode = result.generationMode === 'video';
   const isI2VWorkflow = isVideoMode && result.videoWorkflow === 'i2v';
+  const includeVoiceoverAudio = isVideoMode && Boolean(result.videoVoiceoverAudio);
 
   // Thumbnail & CTA states
   const [isThumbnailExpanded, setIsThumbnailExpanded] = useState<boolean>(false);
@@ -540,7 +541,7 @@ export default function ResultsView({
     const map = new Map<string, string>();
     flatBeatRefs.forEach(({ scene, beat }) => {
       if (isI2VWorkflow) {
-        const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format);
+        const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format, { includeVoiceoverAudio });
         map.set(buildBeatCopyKey(scene.index, beat.beatIndex), pair.motionPrompt);
       } else {
         const compiled = compileBeatPrompt(
@@ -549,13 +550,14 @@ export default function ResultsView({
           result.styleProfile,
           'universal',
           format,
-          result.generationMode
+          result.generationMode,
+          { includeVoiceoverAudio }
         );
         map.set(buildBeatCopyKey(scene.index, beat.beatIndex), compiled.promptText);
       }
     });
     return map;
-  }, [flatBeatRefs, result.styleProfile, format, result.generationMode, isI2VWorkflow]);
+  }, [flatBeatRefs, result.styleProfile, format, result.generationMode, isI2VWorkflow, includeVoiceoverAudio]);
 
   const copiedBeatsCount = useMemo(() => {
     return countCopiedBeats(
@@ -771,7 +773,7 @@ export default function ResultsView({
       (scene.beats || []).forEach((b) => {
         const shotTag = b.shotType ? `[${b.shotType}] ` : '';
         if (isI2VWorkflow) {
-          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format);
+          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format, { includeVoiceoverAudio });
           lines.push(
             `SCENE ${toRomanNumeral(scene.index)} - BEAT ${b.beatIndex} ${shotTag}:\n[START FRAME]: ${pair.startFramePrompt}\n[FLOW MOTION]: ${pair.motionPrompt}`
           );
@@ -782,7 +784,8 @@ export default function ResultsView({
             result.styleProfile,
             'universal',
             format,
-            result.generationMode
+            result.generationMode,
+            { includeVoiceoverAudio }
           );
           lines.push(`SCENE ${toRomanNumeral(scene.index)} - BEAT ${b.beatIndex} ${shotTag}:\n${compiled.promptText}`);
         }
@@ -802,6 +805,7 @@ export default function ResultsView({
       enabled: isI2VWorkflow,
       styleProfile: result.styleProfile,
       format,
+      includeVoiceoverAudio,
     });
     const dataStr = 'data:text/plain;charset=utf-8,' + encodeURIComponent(edlContent);
     const downloadAnchor = document.createElement('a');
@@ -873,7 +877,7 @@ export default function ResultsView({
     normalizedScenes.forEach((scene) => {
       (scene.beats || []).forEach((beat) => {
         if (isI2VWorkflow) {
-          const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format);
+          const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format, { includeVoiceoverAudio });
           rows.push([
             `Scene ${scene.index}`,
             `SCENE ${toRomanNumeral(scene.index)}`,
@@ -979,7 +983,7 @@ export default function ResultsView({
         md += `| Beat | Duration | Shot Size | Angle | Movement | Spoken Words | Start Frame Prompt | Flow Motion Prompt |\n`;
         md += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
         (scene.beats || []).forEach((b) => {
-          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format);
+          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format, { includeVoiceoverAudio });
           const cleanStart = pair.startFramePrompt.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
           const cleanMotion = pair.motionPrompt.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
           md += `| Beat ${b.beatIndex} | ~${b.estimatedSeconds}s | ${b.shotType || 'Medium Shot'} | ${b.cameraAngle || 'Eye-level'} | ${b.cameraMovement || 'Static'} | "${b.textSpan.replace(/\|/g, '-')}" | ${cleanStart} | ${cleanMotion} |\n`;
@@ -1468,6 +1472,13 @@ export default function ResultsView({
                               cardPromptText
                             );
 
+                            const cardPaceWarning = includeVoiceoverAudio
+                              ? evaluateVideoClipVoiceoverPace(
+                                  beat.textSpan || '',
+                                  beat.estimatedSeconds || scene.estimatedSeconds || 3
+                                )
+                              : null;
+
                             return (
                               <div
                                 key={beat.beatIndex}
@@ -1494,6 +1505,14 @@ export default function ResultsView({
                                     Beat {String(beat.beatIndex).padStart(2, '0')}
                                   </span>
                                   <div className="flex items-center gap-1.5">
+                                    {cardPaceWarning?.isTight && (
+                                      <span
+                                        className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-300"
+                                        title={cardPaceWarning.message}
+                                      >
+                                        <AlertTriangle size={10} />
+                                      </span>
+                                    )}
                                     {isCardCopied && (
                                       <span
                                         className="inline-flex items-center gap-0.5 font-mono text-[10px] text-emerald-400"
@@ -2221,12 +2240,19 @@ export default function ResultsView({
                 result.styleProfile,
                 'universal',
                 format,
-                result.generationMode
+                result.generationMode,
+                { includeVoiceoverAudio }
               );
               const i2vPair = isI2VWorkflow
-                ? compileBeatI2VPair(inspBeat, inspScene, result.styleProfile, format)
+                ? compileBeatI2VPair(inspBeat, inspScene, result.styleProfile, format, { includeVoiceoverAudio })
                 : null;
               const activePromptText = i2vPair ? i2vPair.motionPrompt : compiled.promptText;
+              const inspPaceWarning = includeVoiceoverAudio
+                ? evaluateVideoClipVoiceoverPace(
+                    inspBeat.textSpan || '',
+                    inspBeat.estimatedSeconds || inspScene.estimatedSeconds || 3
+                  )
+                : null;
               const isPersistedInspCopied = isBeatCopiedMatch(
                 copiedBeatHashes,
                 inspScene.index,
@@ -2362,6 +2388,16 @@ export default function ResultsView({
                           </span>
                         )}
                       </div>
+                      {inspPaceWarning?.isTight && (
+                        <div
+                          id="desktop-voiceover-pace-warning"
+                          role="status"
+                          className="p-2.5 bg-amber-950/35 border border-amber-700/50 rounded-[3px] text-xs text-amber-200 flex items-start gap-2"
+                        >
+                          <AlertTriangle size={14} className="text-amber-400 shrink-0 mt-0.5" />
+                          <span>{inspPaceWarning.message}</span>
+                        </div>
+                      )}
                     </div>
 
                     {inspBeat.visualSoundEffect && (
@@ -2754,6 +2790,7 @@ export default function ResultsView({
             }
             generationMode={result.generationMode || 'image'}
             videoWorkflow={result.videoWorkflow || 'standard'}
+            videoVoiceoverAudio={includeVoiceoverAudio}
             styleProfile={result.styleProfile}
             format={format}
             onRewriteBeat={handleRewriteBeat}

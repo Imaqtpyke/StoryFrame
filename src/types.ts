@@ -167,6 +167,7 @@ export interface StoryGenerationResult {
   scenes: Scene[];
   generationMode?: GenerationMode;
   videoWorkflow?: VideoWorkflowMode;
+  videoVoiceoverAudio?: boolean;
   targetVideoDuration?: number;
   openingHookPriority?: boolean;
   thumbnail?: ThumbnailData;
@@ -214,6 +215,7 @@ export interface GenerateStoryRequest {
   groqModel?: string;
   generationMode: GenerationMode;
   videoWorkflow?: VideoWorkflowMode;
+  videoVoiceoverAudio?: boolean;
   targetVideoDuration?: number;
   beatMode?: 'automatic' | 'custom';
   customScenes?: CustomSceneDefinition[];

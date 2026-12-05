@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Beat, GenerationMode, VideoWorkflowMode, Scene, StyleProfile, StoryFormat } from '../types';
 import { compileBeatPrompt, compileBeatI2VPair } from '../services/promptCompiler';
+import { evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
 import {
   X,
   Copy,
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   RotateCcw,
   AlertCircle,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface BeatBottomSheetProps {
@@ -41,6 +43,7 @@ interface BeatBottomSheetProps {
   onCopyBeatPrompt?: (compiledPrompt: string, sceneIdx: number, beatIdx: number, advanceNext: boolean) => Promise<boolean> | void;
   generationMode?: GenerationMode;
   videoWorkflow?: VideoWorkflowMode;
+  videoVoiceoverAudio?: boolean;
   styleProfile?: StyleProfile;
   format?: StoryFormat;
   // Extra #5: Single-beat Quick Rewrite
@@ -78,6 +81,7 @@ export default function BeatBottomSheet({
   onCopyBeatPrompt,
   generationMode = 'image',
   videoWorkflow = 'standard',
+  videoVoiceoverAudio = false,
   styleProfile,
   format = 'short',
   onRewriteBeat,
@@ -158,20 +162,25 @@ export default function BeatBottomSheet({
     estimatedSeconds: beat.estimatedSeconds || 5,
     beats: allBeatsInScene,
   };
+  const includeVoiceoverAudio = isVideoMode && Boolean(videoVoiceoverAudio);
   const compiled = compileBeatPrompt(
     beat,
     activeScene,
     styleProfile,
     'universal',
     format,
-    generationMode
+    generationMode,
+    { includeVoiceoverAudio }
   );
   const isI2VWorkflow = isVideoMode && videoWorkflow === 'i2v';
   const i2vPair = isI2VWorkflow
-    ? compileBeatI2VPair(beat, activeScene, styleProfile, format)
+    ? compileBeatI2VPair(beat, activeScene, styleProfile, format, { includeVoiceoverAudio })
     : null;
   const promptToUse = i2vPair ? i2vPair.motionPrompt : compiled.promptText;
   const isCopiedStartFrame = copiedIndex === `start-frame-${beatKey}`;
+  const voiceoverPaceWarning = includeVoiceoverAudio
+    ? evaluateVideoClipVoiceoverPace(beat.textSpan || '', beat.estimatedSeconds || activeScene.estimatedSeconds || 3)
+    : null;
 
   const handleSubmitRewrite = async () => {
     if (!onRewriteBeat) return;
@@ -327,6 +336,15 @@ export default function BeatBottomSheet({
                 </span>
               )}
             </div>
+            {voiceoverPaceWarning?.isTight && (
+              <div
+                role="status"
+                className="p-2.5 bg-amber-950/35 border border-amber-700/50 rounded-[3px] text-xs text-amber-200 flex items-start gap-2"
+              >
+                <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                <span>{voiceoverPaceWarning.message}</span>
+              </div>
+            )}
           </div>
 
           {beat.visualSoundEffect && (

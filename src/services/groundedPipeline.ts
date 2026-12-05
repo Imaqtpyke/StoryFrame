@@ -106,7 +106,8 @@ export function getGroundedProgressForRequest(req: GenerateStoryRequest | null |
     req.characterStyle,
     isVideo ? req.targetVideoDuration : undefined,
     req.openingHookPriority,
-    isVideo ? req.videoWorkflow : undefined
+    isVideo ? req.videoWorkflow : undefined,
+    isVideo ? req.videoVoiceoverAudio : undefined
   );
   return summarizeGroundedCheckpoint(key);
 }
@@ -128,7 +129,8 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
     req.characterStyle,
     isVideo ? req.targetVideoDuration : undefined,
     req.openingHookPriority,
-    isVideo ? req.videoWorkflow : undefined
+    isVideo ? req.videoWorkflow : undefined,
+    isVideo ? req.videoVoiceoverAudio : undefined
   );
   clearGroundedCheckpoint(key);
 }
@@ -293,6 +295,7 @@ export function assembleGroundedStoryResult(params: {
     scenes: [...scenes],
     generationMode,
     videoWorkflow: isVideo ? (req.videoWorkflow || 'standard') : undefined,
+    videoVoiceoverAudio: isVideo ? Boolean(req.videoVoiceoverAudio) : undefined,
     targetVideoDuration: req.targetVideoDuration || (isVideo ? 5 : undefined),
     openingHookPriority: req.openingHookPriority ? true : undefined,
     thumbnail,
@@ -350,7 +353,8 @@ export async function executeGroundedPipeline(
     req.characterStyle,
     targetVideoDuration,
     req.openingHookPriority,
-    isVideo ? req.videoWorkflow : undefined
+    isVideo ? req.videoWorkflow : undefined,
+    isVideo ? req.videoVoiceoverAudio : undefined
   );
 
   let checkpoint = getGroundedCheckpoint(checkpointKey);
@@ -603,7 +607,8 @@ export async function executeGroundedPipeline(
             beats: [formattedBeat],
           },
           pipelineStyleProfile,
-          format
+          format,
+          { includeVoiceoverAudio: Boolean(req.videoVoiceoverAudio) }
         );
         return {
           ...formattedBeat,
@@ -719,7 +724,8 @@ export async function executeGroundedPipeline(
         : undefined,
       sceneMetaMap,
       targetVideoDuration,
-      Boolean(req.openingHookPriority)
+      Boolean(req.openingHookPriority),
+      isVideo ? Boolean(req.videoVoiceoverAudio) : false
     );
 
     // Run deterministic Stage 4 verification sequentially for each scene in this batch

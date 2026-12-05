@@ -256,6 +256,27 @@ export function resolveStyleAndCastingCompatibility(prompt: string, artStyle: st
   return { prompt: sanitizedPrompt, artStyle: sanitizedArtStyle };
 }
 
+export function formatVoiceoverAudioCue(spokenText?: string, ambientFoley?: string): string {
+  const cleanAmbient = (ambientFoley || '')
+    .replace(/\b(?:no|zero)\s+spoken\s+dialogue\b/gi, '')
+    .replace(/\bno\s+dialogue\b/gi, '')
+    .replace(/[,\s;]+$/g, '')
+    .replace(/^[,\s;]+/g, '')
+    .trim();
+
+  const cleanSpoken = (spokenText || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/"/g, "'")
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  const foleyPart = cleanAmbient || 'subtle natural environmental ambiance';
+  if (!cleanSpoken) {
+    return foleyPart;
+  }
+  return `Off-screen narrator voiceover calmly speaks: "${cleanSpoken}", accompanied by ${foleyPart}`;
+}
+
 /**
  * Compiles a visual beat into a unified production-grade prompt.
  * Synthesizes orientation, framing, subject action, environment, lighting, style-native optics, and clean aspect ratio.
@@ -266,7 +287,8 @@ export function compileBeatPrompt(
   styleProfile: StyleProfile | undefined,
   targetModel?: TargetModel,
   format: StoryFormat = 'short',
-  generationMode: GenerationMode = 'video'
+  generationMode: GenerationMode = 'video',
+  options?: { includeVoiceoverAudio?: boolean }
 ): CompiledPrompt {
   const rawBasePrompt = (beat.imagePrompt || '').trim();
   const isImageMode = generationMode === 'image';
@@ -282,10 +304,19 @@ export function compileBeatPrompt(
   const { prompt: promptWithoutStyleConflict, artStyle } = resolveStyleAndCastingCompatibility(rawBasePrompt, rawArtStyle);
   const styleFamily = styleProfile?.styleFamily || classifyVisualStyleFamily(artStyle);
 
+  const includeVoiceoverAudio = !isImageMode && Boolean(options?.includeVoiceoverAudio) && Boolean((beat.textSpan || '').trim());
+  const extractedAudioMatch = includeVoiceoverAudio
+    ? promptWithoutStyleConflict.match(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*([^.;\n]+)[.;]?/i)
+    : null;
+  const promptWithoutAudio =
+    isImageMode || includeVoiceoverAudio
+      ? promptWithoutStyleConflict.replace(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*[^.;\n]+[.;]?/gi, '').trim()
+      : promptWithoutStyleConflict;
+
   // 2. Sanitize kinetic process verbs for image mode, strip duplicate orientation prefix, and strip inline --ar flags so --ar is always placed strictly at the end in Image Mode only
   const sanitizedKinetic = isImageMode
-    ? sanitizeKineticMotionForImage(promptWithoutStyleConflict)
-    : promptWithoutStyleConflict;
+    ? sanitizeKineticMotionForImage(promptWithoutAudio)
+    : promptWithoutAudio;
   const baseImagePrompt = normalizeUnicodeAndDashes(
     stripLeadingOrientationPrefixes(sanitizedKinetic)
       .replace(/\s*--ar\s+[0-9:]+/gi, '')
@@ -375,6 +406,9 @@ export function compileBeatPrompt(
   // G. Aspect ratio parameter flag (Image mode places --ar strictly as the very final token; Video mode omits --ar)
   if (isImageMode) {
     components.push(`${arFlag}`);
+  } else if (includeVoiceoverAudio) {
+    const foleySource = (beat.soundCue || extractedAudioMatch?.[1] || '').trim();
+    components.push(`Audio: ${formatVoiceoverAudioCue(beat.textSpan, foleySource)}.`);
   }
 
   compiledText = normalizeUnicodeAndDashes(components.join(' '));
@@ -1821,7 +1855,8 @@ export function compileBeatI2VPair(
   beat: Beat,
   scene: Scene,
   styleProfile: StyleProfile | undefined,
-  format: StoryFormat = 'short'
+  format: StoryFormat = 'short',
+  options?: { includeVoiceoverAudio?: boolean }
 ): CompiledI2VPair {
   const isWidescreen = format === 'long';
   const aspectRatio: '16:9' | '9:16' = isWidescreen ? '16:9' : '9:16';
@@ -2019,10 +2054,18 @@ export function compileBeatI2VPair(
         ? 'Preserve consistent 2D hand-crafted linework and surface tone throughout motion.'
         : 'Preserve identical character anatomy, wardrobe, lighting, and environment landmarks from the Start Frame.';
 
-  const soundCue =
+  const extractedMotionAudio = rawBasePrompt.match(
+    /\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*([^.;\n]+)[.;]?/i
+  );
+  const rawFoley =
     beat.soundCue && beat.soundCue.trim()
       ? beat.soundCue.trim().replace(/[.;]+$/, '')
-      : 'subtle natural environmental ambiance, zero spoken dialogue';
+      : extractedMotionAudio?.[1]?.trim().replace(/[.;]+$/, '') || '';
+
+  const soundCue =
+    options?.includeVoiceoverAudio && (beat.textSpan || '').trim()
+      ? formatVoiceoverAudioCue(beat.textSpan, rawFoley)
+      : rawFoley || 'subtle natural environmental ambiance, zero spoken dialogue';
 
   const motionParts = [
     `Animate from the Start Frame (${clipSec}s clip): ${motionDirective}`,

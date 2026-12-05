@@ -39,6 +39,39 @@ export function calculatePacing(narration: string, allocatedSeconds: number): Pa
   };
 }
 
+export interface ClipVoiceoverPaceWarning {
+  isTight: boolean;
+  wordCount: number;
+  wordsPerMinute: number;
+  suggestedSeconds: number;
+  message: string;
+}
+
+/**
+ * Evaluates whether a beat's spoken text fits comfortably inside a video clip's duration for native TTS.
+ */
+export function evaluateVideoClipVoiceoverPace(
+  textSpan: string,
+  clipSeconds: number
+): ClipVoiceoverPaceWarning {
+  const safeSeconds = Math.max(1, Math.round(clipSeconds || 3));
+  const pacing = calculatePacing(textSpan || '', safeSeconds);
+  const isTight =
+    pacing.wordCount > 0 &&
+    (pacing.wordsPerMinute > 165 || (safeSeconds <= 3 && pacing.wordCount >= 8));
+  const suggestedSeconds = Math.max(safeSeconds + 1, Math.min(15, Math.ceil(pacing.idealSeconds)));
+
+  return {
+    isTight,
+    wordCount: pacing.wordCount,
+    wordsPerMinute: pacing.wordsPerMinute,
+    suggestedSeconds,
+    message: isTight
+      ? `Tight pace for ${safeSeconds}s (${pacing.wordCount} words, ~${pacing.wordsPerMinute} WPM) - Flow TTS may rush or clip; try ${suggestedSeconds}s or split beat.`
+      : '',
+  };
+}
+
 /**
  * Converts seconds to timecode format: HH:MM:SS:FF (at 24 or 30 fps)
  */
@@ -83,6 +116,7 @@ export function generateCMX3600EDL(
     enabled?: boolean;
     styleProfile?: StyleProfile;
     format?: StoryFormat;
+    includeVoiceoverAudio?: boolean;
   }
 ): string {
   const lines: string[] = [];
@@ -133,18 +167,19 @@ export function generateCMX3600EDL(
             beat,
             scene,
             i2vOptions.styleProfile,
-            i2vOptions.format || 'short'
+            i2vOptions.format || 'short',
+            { includeVoiceoverAudio: Boolean(i2vOptions.includeVoiceoverAudio) }
           );
           startFrameText = pair.startFramePrompt;
           motionText = pair.motionPrompt;
         }
         if (startFrameText) {
-          lines.push(`* START FRAME: ${startFrameText.replace(/[\r\n]+/g, ' ').slice(0, 120)}`);
+          lines.push(`* START FRAME: ${startFrameText.replace(/[\r\n]+/g, ' ').slice(0, 1000)}`);
         }
         if (motionText) {
-          lines.push(`* MOTION PROMPT: ${motionText.replace(/[\r\n]+/g, ' ').slice(0, 120)}`);
+          lines.push(`* MOTION PROMPT: ${motionText.replace(/[\r\n]+/g, ' ').slice(0, 1000)}`);
         } else {
-          lines.push(`* PROMPT: ${beat.imagePrompt.replace(/[\r\n]+/g, ' ').slice(0, 120)}`);
+          lines.push(`* PROMPT: ${beat.imagePrompt.replace(/[\r\n]+/g, ' ').slice(0, 1000)}`);
         }
         lines.push('');
         eventNumber++;

@@ -14,27 +14,18 @@ import {
 } from '../types';
 import { stripInlineBeatMarkers } from '../services/stage0Prepare';
 import {
-  Sliders,
   RefreshCw,
   AlertCircle,
-  Dices,
   Eye,
   EyeOff,
-  KeyRound,
   Trash2,
   CheckCircle2,
-  Shield,
-  Camera,
-  Video,
   Sparkles,
-  Scissors,
-  ShieldCheck,
   Zap,
   Film,
   ChevronDown,
   ChevronUp,
   Bookmark,
-  BookmarkPlus,
   X,
 } from 'lucide-react';
 import { parseManuscriptMarkdown } from '../services/scriptParser';
@@ -213,6 +204,9 @@ export default function GeneratorForm({
   );
   const [customVideoSeconds, setCustomVideoSeconds] = useState('');
   const [openingHookPriority, setOpeningHookPriority] = useState<boolean>(Boolean(initialValues?.openingHookPriority));
+  const [videoVoiceoverAudio, setVideoVoiceoverAudio] = useState<boolean>(
+    initialValues?.videoVoiceoverAudio !== undefined ? Boolean(initialValues.videoVoiceoverAudio) : true
+  );
   const [showAdvanced, setShowAdvanced] = useState(!hasCustomKey);
 
   useEffect(() => {
@@ -247,6 +241,7 @@ export default function GeneratorForm({
       if (initialValues.targetVideoDuration !== undefined) setVideoDurationValue(String(initialValues.targetVideoDuration));
       if (initialValues.modelQuality !== undefined) setModelQuality(initialValues.modelQuality);
       if (initialValues.openingHookPriority !== undefined) setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
+      if (initialValues.videoVoiceoverAudio !== undefined) setVideoVoiceoverAudio(Boolean(initialValues.videoVoiceoverAudio));
     }
   }, [initialValues]);
 
@@ -577,6 +572,7 @@ export default function GeneratorForm({
         if (onDirectResult) {
           const resolvedWorkflow: VideoWorkflowMode | undefined =
             parsed.generationMode === 'video' ? videoWorkflow : undefined;
+          const resolvedVoiceover = parsed.generationMode === 'video' ? videoVoiceoverAudio : undefined;
           const directRequest: GenerateStoryRequest = {
             story: story.trim(),
             characterStyle: characterStyle.trim() || parsed.storyResult.styleProfile.artStyle,
@@ -586,12 +582,14 @@ export default function GeneratorForm({
             durationSeconds: parsed.totalDurationSeconds,
             generationMode: parsed.generationMode,
             videoWorkflow: resolvedWorkflow,
+            videoVoiceoverAudio: resolvedVoiceover,
             targetVideoDuration: parsed.clips[0]?.durationSeconds || 4,
             beatMode: 'automatic',
           };
           const resultWithWorkflow: StoryGenerationResult = {
             ...parsed.storyResult,
             videoWorkflow: resolvedWorkflow,
+            videoVoiceoverAudio: resolvedVoiceover,
           };
           onDirectResult(resultWithWorkflow, directRequest);
           return;
@@ -705,6 +703,7 @@ export default function GeneratorForm({
       groqModel,
       generationMode,
       videoWorkflow: generationMode === 'video' ? videoWorkflow : undefined,
+      videoVoiceoverAudio: generationMode === 'video' ? videoVoiceoverAudio : undefined,
       targetVideoDuration,
       beatMode: effectiveBeatMode,
       customScenes: parsedCustomScenes,
@@ -724,28 +723,19 @@ export default function GeneratorForm({
           : 'Gemini 4 Hydrogen';
 
   return (
-    <div className="w-full space-y-6 lg:space-y-8">
+    <div className="w-full space-y-5 lg:space-y-6">
       {/* Compact Editorial Page Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-white/10">
-        <div className="space-y-2 max-w-3xl">
-          <h1
-            className="text-2xl sm:text-3xl lg:text-4xl font-normal font-display tracking-tight text-white leading-tight"
-          >
-            {generationMode === 'video'
-              ? 'Story to Video Prompt & Production Script Generator'
-              : 'Story to Image Prompt and Narrator Script Generator'}
-          </h1>
-          <p className="text-sm sm:text-base text-[#9C9C96] leading-relaxed font-narrative">
-            {generationMode === 'video'
-              ? 'Convert any story into clip-timed video prompts with motion cues, locked characters, and narrator scripts.'
-              : 'Convert any story into a scene-by-scene visual storyboard with camera framing and voiceover narration.'}
-          </p>
-        </div>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/10">
+        <h1 className="text-xl sm:text-2xl lg:text-3xl font-normal font-display tracking-tight text-white leading-tight">
+          {generationMode === 'video'
+            ? 'Story to Video Generator'
+            : 'Story to Image Generator'}
+        </h1>
 
         {/* Generation Mode Segmented Switcher */}
         <div
           id="mode-toggle-group"
-          className="inline-flex p-1 bg-[#121211] border border-white/15 rounded-[4px] w-full sm:w-auto lg:min-w-[300px] shrink-0"
+          className="inline-flex p-1 bg-[#121211] border border-white/15 rounded-[4px] w-full sm:w-auto sm:min-w-[260px] shrink-0"
           role="tablist"
           aria-label="Story Generation Mode"
         >
@@ -756,14 +746,13 @@ export default function GeneratorForm({
             aria-selected={generationMode === 'image'}
             onClick={() => setGenerationMode('image')}
             disabled={isLoading}
-            className={`flex-1 px-4 py-2 text-xs sm:text-sm transition-colors font-display flex items-center justify-center gap-2 whitespace-nowrap rounded-[3px] cursor-pointer ${
+            className={`flex-1 px-4 py-1.5 text-xs sm:text-sm transition-colors font-display flex items-center justify-center whitespace-nowrap rounded-[3px] cursor-pointer ${
               generationMode === 'image'
                 ? 'bg-white text-black font-semibold'
                 : 'text-[#9C9C96] hover:text-white'
             }`}
           >
-            <Camera size={14} className="shrink-0" />
-            <span>Text to Image</span>
+            Text to Image
           </button>
           <button
             type="button"
@@ -772,14 +761,13 @@ export default function GeneratorForm({
             aria-selected={generationMode === 'video'}
             onClick={() => setGenerationMode('video')}
             disabled={isLoading}
-            className={`flex-1 px-4 py-2 text-xs sm:text-sm transition-colors font-display flex items-center justify-center gap-2 whitespace-nowrap rounded-[3px] cursor-pointer ${
+            className={`flex-1 px-4 py-1.5 text-xs sm:text-sm transition-colors font-display flex items-center justify-center whitespace-nowrap rounded-[3px] cursor-pointer ${
               generationMode === 'video'
                 ? 'bg-white text-black font-semibold'
                 : 'text-[#9C9C96] hover:text-white'
             }`}
           >
-            <Video size={14} className="shrink-0" />
-            <span>Text to Video</span>
+            Text to Video
           </button>
         </div>
       </div>
@@ -848,10 +836,9 @@ export default function GeneratorForm({
                   onClick={handlePickRandomStory}
                   disabled={isLoading}
                   title="Insert a sample story idea"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#181816] hover:bg-[#242422] text-[#C4C4BE] hover:text-white border border-white/15 rounded-[3px] text-xs font-display transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
+                  className="px-2.5 py-1 bg-[#181816] hover:bg-[#242422] text-[#C4C4BE] hover:text-white border border-white/15 rounded-[3px] text-xs font-display transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
                 >
-                  <Dices size={13} />
-                  <span className="hidden sm:inline">Sample Idea</span>
+                  Sample Idea
                 </button>
               </div>
             </div>
@@ -912,10 +899,9 @@ export default function GeneratorForm({
                 id="open-save-style-preset-btn"
                 onClick={handleOpenSavePreset}
                 disabled={isLoading}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#181816] hover:bg-[#242422] text-[#C4C4BE] hover:text-white border border-white/15 rounded-[3px] text-xs font-display transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer disabled:opacity-40"
+                className="px-2.5 py-1 bg-[#181816] hover:bg-[#242422] text-[#C4C4BE] hover:text-white border border-white/15 rounded-[3px] text-xs font-display transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer disabled:opacity-40"
               >
-                <BookmarkPlus size={13} />
-                <span>Save Style</span>
+                Save Style
               </button>
             </div>
 
@@ -1060,8 +1046,8 @@ export default function GeneratorForm({
             )}
           </div>
 
-          {/* Action Row: API Key Status + Generate CTA */}
-          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-white/10">
+          {/* Action Row: Compact API Status + Generate CTA */}
+          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-white/10">
             <button
               type="button"
               onClick={() => {
@@ -1071,7 +1057,7 @@ export default function GeneratorForm({
                   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }, 60);
               }}
-              className="inline-flex items-center gap-2.5 px-3 py-2 bg-[#141412] hover:bg-[#1B1B19] border border-white/10 rounded-[3px] text-left transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
+              className="inline-flex items-center gap-2 text-xs font-mono text-[#9C9C96] hover:text-white transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer py-1"
               title="Review or update your AI provider and API key"
             >
               <span
@@ -1079,14 +1065,9 @@ export default function GeneratorForm({
                   hasCustomKey ? 'bg-emerald-400' : 'bg-amber-400'
                 }`}
               />
-              <div className="min-w-0">
-                <div className="text-xs font-display text-white font-medium truncate">
-                  {hasCustomKey ? activeModelSummary : 'API Key Required'}
-                </div>
-                <div className="text-[11px] font-mono text-[#8C8C86] truncate">
-                  {hasCustomKey ? 'Ready for direct generation' : 'Click to add Gemini or Groq key'}
-                </div>
-              </div>
+              <span className="truncate">
+                {hasCustomKey ? activeModelSummary : 'API key needed'}
+              </span>
             </button>
 
             <button
@@ -1137,101 +1118,98 @@ export default function GeneratorForm({
           )}
         </div>
 
-        {/* RIGHT COLUMN (5/12): Flat Director Controls Card + Model & API Key Settings */}
+        {/* RIGHT COLUMN (5/12): Compact Director Controls Card + Model & API Key Settings */}
         <div className="lg:col-span-5 space-y-4">
-          <div className="bg-[#121211] border border-white/15 rounded-[3px] p-4 sm:p-5 space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
+          <div className="bg-[#121211] border border-white/15 rounded-[3px] p-4 space-y-4">
+            <div className="pb-2.5 border-b border-white/10">
               <span className="font-display text-sm font-medium text-white">
                 Director Controls
               </span>
-              <span className="font-mono text-[11px] text-[#8C8C86]">
-                {generationMode === 'video' ? 'Video Mode' : 'Image Mode'}
-              </span>
             </div>
 
-            {/* Beat Pacing */}
-            <div className="space-y-2">
-              <label className="block font-editorial-meta text-[10px] sm:text-[11px] text-[#9C9C96]">
-                BEAT PACING
-              </label>
-              <div
-                id="beat-mode-toggle-group"
-                className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[42px] items-center rounded-[3px]"
-                role="group"
-                aria-label="Beat pacing mode selection"
-              >
-                <button
-                  type="button"
-                  id="beat-mode-auto-btn"
-                  disabled={isLoading}
-                  onClick={() => handleToggleBeatMode('automatic')}
-                  className={`flex-1 h-full px-3 text-xs sm:text-sm transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                    beatMode === 'automatic'
-                      ? 'bg-white text-black font-semibold'
-                      : 'text-[#9C9C96] hover:text-white'
-                  }`}
+            {/* Beat Pacing & Aspect Ratio paired cleanly */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="block font-editorial-meta text-[10px] text-[#9C9C96]">
+                  BEAT PACING
+                </label>
+                <div
+                  id="beat-mode-toggle-group"
+                  className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[40px] items-center rounded-[3px]"
+                  role="group"
+                  aria-label="Beat pacing mode selection"
                 >
-                  Automatic
-                </button>
-                <button
-                  type="button"
-                  id="beat-mode-custom-btn"
-                  disabled={isLoading}
-                  onClick={() => handleToggleBeatMode('custom')}
-                  className={`flex-1 h-full px-3 text-xs sm:text-sm transition-colors font-display text-center whitespace-nowrap flex items-center justify-center gap-1.5 rounded-[2px] cursor-pointer ${
-                    beatMode === 'custom'
-                      ? 'bg-amber-400 text-black font-semibold'
-                      : 'text-[#9C9C96] hover:text-white'
-                  }`}
+                  <button
+                    type="button"
+                    id="beat-mode-auto-btn"
+                    disabled={isLoading}
+                    onClick={() => handleToggleBeatMode('automatic')}
+                    className={`flex-1 h-full px-2 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                      beatMode === 'automatic'
+                        ? 'bg-white text-black font-semibold'
+                        : 'text-[#9C9C96] hover:text-white'
+                    }`}
+                  >
+                    Automatic
+                  </button>
+                  <button
+                    type="button"
+                    id="beat-mode-custom-btn"
+                    disabled={isLoading}
+                    onClick={() => handleToggleBeatMode('custom')}
+                    className={`flex-1 h-full px-2 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                      beatMode === 'custom'
+                        ? 'bg-amber-400 text-black font-semibold'
+                        : 'text-[#9C9C96] hover:text-white'
+                    }`}
+                  >
+                    Manual
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block font-editorial-meta text-[10px] text-[#9C9C96]">
+                  ASPECT RATIO
+                </label>
+                <div
+                  id="format-toggle-group"
+                  className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[40px] items-center rounded-[3px]"
+                  role="group"
+                  aria-label="Aspect ratio format selection"
                 >
-                  <Scissors size={12} className={beatMode === 'custom' ? 'text-black' : 'text-amber-400'} />
-                  <span>Manual Beats</span>
-                </button>
+                  <button
+                    type="button"
+                    id="format-short-btn"
+                    disabled={isLoading}
+                    onClick={() => handleFormatChange('short')}
+                    className={`flex-1 h-full px-2 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                      format === 'short'
+                        ? 'bg-white text-black font-semibold'
+                        : 'text-[#9C9C96] hover:text-white'
+                    }`}
+                  >
+                    9:16 Short
+                  </button>
+                  <button
+                    type="button"
+                    id="format-long-btn"
+                    disabled={isLoading}
+                    onClick={() => handleFormatChange('long')}
+                    className={`flex-1 h-full px-2 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                      format === 'long'
+                        ? 'bg-white text-black font-semibold'
+                        : 'text-[#9C9C96] hover:text-white'
+                    }`}
+                  >
+                    16:9 Long
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Aspect Ratio Format */}
-            <div className="space-y-2">
-              <label className="block font-editorial-meta text-[10px] sm:text-[11px] text-[#9C9C96]">
-                ASPECT RATIO FORMAT
-              </label>
-              <div
-                id="format-toggle-group"
-                className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[42px] items-center rounded-[3px]"
-                role="group"
-                aria-label="Aspect ratio format selection"
-              >
-                <button
-                  type="button"
-                  id="format-short-btn"
-                  disabled={isLoading}
-                  onClick={() => handleFormatChange('short')}
-                  className={`flex-1 h-full px-3 text-xs sm:text-sm transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                    format === 'short'
-                      ? 'bg-white text-black font-semibold'
-                      : 'text-[#9C9C96] hover:text-white'
-                  }`}
-                >
-                  Short Form (9:16)
-                </button>
-                <button
-                  type="button"
-                  id="format-long-btn"
-                  disabled={isLoading}
-                  onClick={() => handleFormatChange('long')}
-                  className={`flex-1 h-full px-3 text-xs sm:text-sm transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                    format === 'long'
-                      ? 'bg-white text-black font-semibold'
-                      : 'text-[#9C9C96] hover:text-white'
-                  }`}
-                >
-                  Long Form (16:9)
-                </button>
-              </div>
-            </div>
-
-            {/* Platform & Duration */}
-            <div className="space-y-4">
+            {/* Platform & Video Controls */}
+            <div className="space-y-3.5">
               <CustomDropdown
                 id="platform-select"
                 label="Distribution Platform"
@@ -1242,7 +1220,7 @@ export default function GeneratorForm({
               />
 
               {generationMode === 'video' ? (
-                <div className="space-y-4">
+                <div className="space-y-3.5">
                   <div className="space-y-2">
                     <CustomDropdown
                       id="video-duration-select"
@@ -1251,7 +1229,6 @@ export default function GeneratorForm({
                       selectedValue={videoDurationValue}
                       onSelect={setVideoDurationValue}
                       disabled={isLoading}
-                      helperText="Calibrated for Google Flow (3s minimum to 15s maximum per clip) and Veo / Kling pacing."
                     />
                     {videoDurationValue === 'custom' && (
                       <div className="pt-1 space-y-1.5">
@@ -1272,20 +1249,20 @@ export default function GeneratorForm({
                           onChange={(e) => setCustomVideoSeconds(e.target.value)}
                           disabled={isLoading}
                           placeholder={videoWorkflow === 'i2v' ? 'e.g. 3' : 'e.g. 4'}
-                          className="w-full px-3.5 h-[42px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
+                          className="w-full px-3.5 h-[40px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
                           required
                         />
                       </div>
                     )}
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block font-editorial-meta text-[10px] sm:text-[11px] text-[#9C9C96]">
+                  <div className="space-y-1.5">
+                    <label className="block font-editorial-meta text-[10px] text-[#9C9C96]">
                       VIDEO WORKFLOW
                     </label>
                     <div
                       id="video-workflow-toggle-group"
-                      className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[42px] items-center rounded-[3px]"
+                      className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[40px] items-center rounded-[3px]"
                       role="group"
                       aria-label="Video prompt workflow selection"
                     >
@@ -1294,7 +1271,8 @@ export default function GeneratorForm({
                         id="video-workflow-standard-btn"
                         disabled={isLoading}
                         onClick={() => setVideoWorkflow('standard')}
-                        className={`flex-1 h-full px-3 text-xs sm:text-sm transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                        title="Standalone single-prompt video beats"
+                        className={`flex-1 h-full px-3 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
                           videoWorkflow === 'standard'
                             ? 'bg-white text-black font-semibold'
                             : 'text-[#9C9C96] hover:text-white'
@@ -1307,7 +1285,8 @@ export default function GeneratorForm({
                         id="video-workflow-i2v-btn"
                         disabled={isLoading}
                         onClick={() => setVideoWorkflow('i2v')}
-                        className={`flex-1 h-full px-3 text-xs sm:text-sm transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                        title="Pairs a frozen Start Frame prompt with a Flow Motion prompt"
+                        className={`flex-1 h-full px-3 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
                           videoWorkflow === 'i2v'
                             ? 'bg-amber-400 text-black font-semibold'
                             : 'text-[#9C9C96] hover:text-white'
@@ -1316,36 +1295,49 @@ export default function GeneratorForm({
                         Flow I2V (Start + Motion)
                       </button>
                     </div>
-                    <p className="text-[11px] text-[#8C8C86] leading-relaxed font-narrative">
-                      Flow I2V pairs a frozen Start Frame prompt (for image Ingredients) with a clean Motion prompt for Frames-to-Video.
-                    </p>
                   </div>
                 </div>
               ) : null}
 
-              {/* Opening 3s Visual Hook Priority (Extra #6) */}
-              <div className="pt-2 border-t border-white/10">
+              {/* Slim Toggle Strip */}
+              <div className="pt-2.5 border-t border-white/10 space-y-2">
                 <label
                   htmlFor="opening-hook-priority-checkbox"
-                  className="flex items-start gap-2.5 p-3 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
+                  title="Sharpens Scene 1 Beat 1 to Beat 3 framing contrast and focal intrigue for stronger cold opens."
+                  className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
                 >
+                  <span className="text-xs font-display font-medium text-white">
+                    Opening 3s Visual Hook Priority
+                  </span>
                   <input
                     type="checkbox"
                     id="opening-hook-priority-checkbox"
                     checked={openingHookPriority}
                     onChange={(e) => setOpeningHookPriority(e.target.checked)}
                     disabled={isLoading}
-                    className="mt-0.5 rounded-[2px] border-white/25 bg-[#0C0C0B] text-white focus:ring-0 focus:ring-offset-0 shrink-0"
+                    className="rounded-[2px] border-white/25 bg-[#0C0C0B] text-white focus:ring-0 focus:ring-offset-0 shrink-0"
                   />
-                  <div className="space-y-1 min-w-0">
-                    <span className="block text-xs sm:text-sm font-display font-medium text-white">
-                      Opening 3s Visual Hook Priority
-                    </span>
-                    <p className="text-[11px] text-[#8C8C86] leading-relaxed font-narrative">
-                      Sharpens Scene 1 Beat 1 to Beat 3 framing contrast and focal intrigue for stronger cold opens without spoiling later reveals.
-                    </p>
-                  </div>
                 </label>
+
+                {generationMode === 'video' && (
+                  <label
+                    htmlFor="video-voiceover-audio-checkbox"
+                    title="Includes each beat's spoken narration inside Motion Audio cues while keeping Start Frames frozen and silent."
+                    className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
+                  >
+                    <span className="text-xs font-display font-medium text-white">
+                      Narrator Voiceover in Audio
+                    </span>
+                    <input
+                      type="checkbox"
+                      id="video-voiceover-audio-checkbox"
+                      checked={videoVoiceoverAudio}
+                      onChange={(e) => setVideoVoiceoverAudio(e.target.checked)}
+                      disabled={isLoading}
+                      className="rounded-[2px] border-white/25 bg-[#0C0C0B] text-white focus:ring-0 focus:ring-offset-0 shrink-0"
+                    />
+                  </label>
+                )}
               </div>
             </div>
           </div>
@@ -1359,18 +1351,15 @@ export default function GeneratorForm({
               type="button"
               id="toggle-advanced-btn"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between text-left hover:bg-[#171715] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
+              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#171715] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
               aria-expanded={showAdvanced}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Sliders size={14} className="text-[#9C9C96] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-sm font-display font-medium text-white">
-                    Model &amp; API Settings
-                  </div>
-                  <div className="text-xs font-mono text-[#8C8C86] truncate">
-                    {activeModelSummary} {hasCustomKey ? '(Key Connected)' : '(No Key Set)'}
-                  </div>
+              <div className="min-w-0">
+                <div className="text-sm font-display font-medium text-white">
+                  Model &amp; API Settings
+                </div>
+                <div className="text-xs font-mono text-[#8C8C86] truncate">
+                  {activeModelSummary} {hasCustomKey ? '(Connected)' : '(No Key)'}
                 </div>
               </div>
               {showAdvanced ? (
@@ -1446,10 +1435,9 @@ export default function GeneratorForm({
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor={aiProvider === 'groq' ? 'groq-api-key-input' : 'gemini-api-key-input'}
-                      className="inline-flex items-center gap-1.5 font-display text-xs font-medium text-white"
+                      className="font-display text-xs font-medium text-white"
                     >
-                      <KeyRound size={13} className="text-[#9C9C96]" />
-                      <span>{aiProvider === 'groq' ? 'Groq API Key' : 'Gemini API Key'}</span>
+                      {aiProvider === 'groq' ? 'Groq API Key' : 'Gemini API Key'}
                     </label>
                     {hasCustomKey && (
                       <span className="inline-flex items-center text-[11px] text-emerald-400 font-mono">
@@ -1521,41 +1509,29 @@ export default function GeneratorForm({
                     </p>
                   )}
 
-                  <div className="p-3 bg-[#0C0C0B] border border-white/10 rounded-[3px] text-xs text-[#9C9C96] space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-white font-display font-medium">
-                        <Shield size={13} className="text-emerald-400 shrink-0" />
-                        <span>Direct Browser-Only Key Storage</span>
-                      </div>
-                      {onNavigate && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onNavigate('byok-security');
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          }}
-                          className="text-xs text-amber-400 hover:text-amber-300 font-display inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <ShieldCheck size={12} />
-                          <span>Security Guide</span>
-                        </button>
-                      )}
-                    </div>
-                    <p className="leading-relaxed">
-                      {aiProvider === 'groq'
-                        ? 'Your key calls api.groq.com directly from your browser and never passes through our servers.'
-                        : 'Your key calls Google Generative Language API directly from your browser and never passes through our servers.'}
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#8C8C86]">
                     <a
                       href={aiProvider === 'groq' ? 'https://console.groq.com/keys' : 'https://aistudio.google.com/app/apikey'}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center text-white hover:underline underline-offset-2 font-display font-medium"
+                      className="text-white hover:underline underline-offset-2 font-display"
                     >
                       {aiProvider === 'groq'
-                        ? 'Get a free Groq API key at console.groq.com ->'
-                        : 'Get a free Gemini key at Google AI Studio ->'}
+                        ? 'Get a free Groq key ->'
+                        : 'Get a free Gemini key ->'}
                     </a>
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigate('byok-security');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="text-amber-400 hover:text-amber-300 font-display cursor-pointer"
+                      >
+                        Browser-only key security
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

@@ -1,91 +1,68 @@
-# StoryFrame 🎬
-> **Cinematic Story, Shot Taxonomy, and Narrator Script Breakdown Generator**
+# StoryFrame
 
-StoryFrame is a creative suite for storytellers, filmmakers, video creators, and animators. It transforms raw story ideas, concepts, and scripts into scene-by-scene production blueprints — generating production-ready image prompts for generative models (Midjourney, Flux, DALL-E), camera shot taxonomies, and synchronized narrator voiceover scripts.
+**Cinematic Story, Shot Taxonomy, and Narrator Script Breakdown Generator**
 
----
-
-## ✨ Features
-
-- **Scene-by-Scene Prompt Generation**: Detailed, prompt-engineered image prompts formatted with shot composition, camera lens settings, lighting style, and environmental details.
-- **Cinematic Shot Taxonomy**: Structured breakdowns including framing (Wide, Medium, Close-Up, Extreme Close-Up), camera angle (Eye Level, Low Angle, Aerial, Dutch), and camera movement cues.
-- **Narrator Voiceover Scripts**: Synchronized, paced narrative scripts paired with each scene for easy recording or text-to-speech integration.
-- **Character & Style Continuity**: Maintain visual consistency across scenes with dedicated character appearance prompts and thematic visual styles.
-- **Aspect Ratio & Platform Adaptations**: Tailor output for standard 16:9 widescreen or 9:16 vertical video formats (Reels, TikTok, Shorts).
-- **Responsive Dark Theme**: Modern editorial typography with responsive views tailored for both mobile and desktop screens.
+StoryFrame transforms raw story ideas, narrator scripts, and structured manuscripts into scene-by-scene production blueprints for generative image and AI video workflows, complete with camera shot taxonomies, continuity sheets, Flow I2V pairs, and timed narrator scripts.
 
 ---
 
-## 🛠️ Tech Stack
+## Key Features
+
+- **Unified Grounded 5-Stage Pipeline**: Locks character anatomy, wardrobe, locations, lighting arcs, and visual style before generating beats, repairing continuity drift automatically.
+- **Text to Image & Text to Video Modes**: Produces frozen single-still Image prompts (with `--ar 9:16` / `--ar 16:9`) or Standard Video and **Flow I2V** pairs (caption-safe frozen Start Frame + progressive Flow Motion prompt).
+- **Narrator Voiceover Audio & Pace Guard**: Video mode toggle (default ON) embeds each beat's spoken narration cleanly inside trailing `Audio:` cues while keeping Start Frames silent, and warns automatically when spoken word counts run tight for 3s+ clips.
+- **Tactile Visual Craft & Continuity**: Matches optical lenses and physical surface textures (wear, grain, fabric, patina) strictly to the chosen style family without leaking camera jargon onto 2D, pixel, or clay styles.
+- **AI Assistant & Style Extraction**: Co-pilot drawer for story drafting, beat/thumbnail/CTA revisions, reference image analysis, and style-only reference video extraction.
+- **Production Exports**: One-click batch prompt copy, Reference Plates, CMX 3600 `.edl` timelines, `.srt` subtitles, `.csv` shot lists, `.md` storyboards, and `.json` payloads.
+
+---
+
+## Tech Stack
 
 - **Framework**: [React 19](https://react.dev/) + [TypeScript](https://www.typescriptlang.org/)
 - **Bundler & Dev Server**: [Vite](https://vitejs.dev/)
 - **Styling**: [Tailwind CSS v4](https://tailwindcss.com/)
-- **Animations**: [Motion](https://motion.dev/)
 - **Icons**: [Lucide React](https://lucide.dev/)
-- **AI Integration**: [@google/genai](https://www.npmjs.com/package/@google/genai) (Google Gemini)
+- **AI Providers (Client-Side BYOK)**: Google Gemini (`gemini-4-hydrogen`, `gemini-3.1-flash-lite`, `gemini-3.1-pro-preview`) and Groq Cloud (`openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`)
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) (version 18 or higher recommended)
-- `npm`, `pnpm`, or `bun` package manager
-- A [Google Gemini API Key](https://aistudio.google.com/)
+- `npm`, `pnpm`, or `bun`
+- A [Google Gemini API Key](https://aistudio.google.com/) or [Groq API Key](https://console.groq.com/keys)
 
 ### Installation
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/your-username/storyframe.git
-   cd storyframe
-   ```
-
-2. **Install dependencies**:
+1. **Install dependencies**:
    ```bash
    npm install
    ```
 
-3. **Configure environment variables**:
-   Create a `.env` file in the root directory and add your Gemini API key:
-   ```env
-   GEMINI_API_KEY="your_actual_gemini_api_key"
-   ```
-   *(See `.env.example` for reference)*
+2. **Configure optional environment variables**:
+   See `.env.example` for optional `VITE_GEMINI_API_KEY` defaults, or enter your API key directly in the browser under **Model & API Settings** (session-scoped BYOK).
 
-4. **Start the development server**:
+3. **Start the development server**:
    ```bash
    npm run dev
    ```
-   The application will be accessible at `http://localhost:3000` (or the port specified by Vite).
+   Open `http://localhost:3000`.
 
 ---
 
-## 🌐 Deploying to Vercel
+## Available Scripts
 
-1. Push your repository to GitHub.
-2. In the [Vercel Dashboard](https://vercel.com/), click **Add New** > **Project** and select your repository.
-3. In **Project Settings** > **Environment Variables**, optionally add:
-   - `VITE_GEMINI_API_KEY`: Your Google Gemini API key.
-   *(If not set as an environment variable, users can also securely enter their API key directly in the web app under Model Options).*
-4. Click **Deploy**.
-
-> **Note on 503 (Model Overloaded) Errors**:
-> Google's free-tier Gemini endpoints can occasionally experience high-traffic spikes, resulting in temporary `503 Service Unavailable` or `429 Quota` responses. StoryFrame includes built-in exponential backoff retries on `gemini-4-hydrogen` and `gemini-3.1-pro-preview`. If a 503 occurs during peak hours, waiting 10-20 seconds before retrying usually resolves it immediately as Google's cluster clears.
+- `npm run dev` - Starts the Vite development server on port 3000.
+- `npm run build` - Compiles TypeScript and builds static assets into `dist/`.
+- `npm run preview` - Previews the production build locally.
+- `npm run lint` - Runs TypeScript type-checking (`tsc --noEmit`).
+- `npx tsx src/tests/systemTestSuite.ts` - Executes the automated system verification suite.
 
 ---
 
-## 📦 Available Scripts
-
-- `npm run dev` — Starts the Vite development server.
-- `npm run build` — Compiles TypeScript and builds the production-ready static assets in `dist/`.
-- `npm run preview` — Locally previews the production build.
-- `npm run lint` — Runs TypeScript type-checking (`tsc --noEmit`).
-
----
-
-## 📄 License
+## License
 
 This project is open-source under the [MIT License](LICENSE).

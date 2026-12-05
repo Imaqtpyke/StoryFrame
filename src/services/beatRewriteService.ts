@@ -189,7 +189,7 @@ export function buildSingleBeatRewritePrompt(params: {
     : 'NEXT BEAT: None (Final beat of scene).';
 
   const modeRules = isVideoMode
-    ? `- TEXT-TO-VIDEO RULES: Use progressive continuous action and ONE smooth camera vector that settles cleanly (never combine push-in and pull-out). End with "Audio: [brief concrete ambient foley], no dialogue." Never include --ar tags or external video tool names.`
+    ? `- TEXT-TO-VIDEO RULES: Use progressive continuous action and ONE smooth camera vector that settles cleanly (never combine push-in and pull-out). ${result.videoVoiceoverAudio ? 'End with "Audio: [brief concrete ambient foley]." (voiceover narration is added automatically).' : 'End with "Audio: [brief concrete ambient foley], no dialogue."'} Never include --ar tags or external video tool names.`
     : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment with ZERO camera motion verbs (no dolly, pan, zoom, tracking, swaying) and ZERO audio/sound cues.`;
 
   return `You are an expert Director of Photography revising ONE single storyboard beat prompt while strictly preserving Story Bible continuity.

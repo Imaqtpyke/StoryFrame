@@ -463,3 +463,13 @@
 - **Context:** Prevents extracted video styles from injecting video-specific characters (like a green genie) or backgrounds (like rocky caves and torches) into unrelated stories via StoryFrame's `Character & Visual Style` input.
 - **Date:** 2026-12-02
 - **Status:** Active
+
+## Text-to-Video Narrator Voiceover Audio, Speaking-Pace Guard & Clean Home Layout (Suite 53.9-53.12)
+- **Fact/Decision:**
+  1. **Video-Only Voiceover Audio Toggle (`GeneratorForm.tsx`, `types.ts`, `groundedCheckpoint.ts`, `groundedPipeline.ts`, `promptCompiler.ts`, `beatRewriteService.ts`):** Added `Narrator Voiceover in Audio` (`#video-voiceover-audio-checkbox`, defaulting ON) visible strictly in `Text to Video` mode (hidden in `Text to Image`). When enabled, `compileBeatI2VPair` (`motionPrompt`) and `compileBeatPrompt` (Standard Video) embed the beat's `textSpan` cleanly inside the trailing `Audio:` cue (`Off-screen narrator voiceover calmly speaks: "...", accompanied by [ambient foley]`) without adding audio or dialogue to Start Frames or Text to Image prompts; `_vo` isolates grounded checkpoints.
+  2. **Automatic Clip Speaking-Pace Warning (`timelineExport.ts`, `ResultsView.tsx`, `BeatBottomSheet.tsx`):** Added `evaluateVideoClipVoiceoverPace` flagging tight word counts (`> 165 WPM` or `>= 8 words` on `<= 3s` clips) on beat cards, the desktop Beat Inspector, and the mobile bottom sheet whenever Voiceover Audio is enabled.
+  3. **Tactile Stage 3 Surface Polish & Decluttered Home Form (`stage3PromptWriter.ts`, `GeneratorForm.tsx`):** Embedded style-matched tactile texture and surface-wear direction directly into Stage 3 beat prose (respecting existing `styleFamily` lens isolation) and decluttered `GeneratorForm.tsx` without removing any functional buttons (paired Beat Pacing & Aspect Ratio side-by-side, shortened hero H1, stripped decorative button icons, replaced verbose helper blurbs with `title` tooltips).
+- **Context:** Lets Google Flow users generate synchronized narrator voiceover and ambient foley directly inside Video/Motion prompts, warns early before 3s TTS clips rush words, enriches visual surface texture without adding UI clutter, and reduces Home form crowding.
+- **Date:** 2026-12-05
+- **Status:** Active
+

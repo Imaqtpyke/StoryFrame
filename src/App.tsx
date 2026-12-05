@@ -210,6 +210,10 @@ function StoryFrameMain() {
       durationSeconds: 48,
       generationMode: draftPayload.generationMode,
       videoWorkflow: draftPayload.generationMode === 'video' ? (result?.videoWorkflow || 'standard') : undefined,
+      videoVoiceoverAudio:
+        draftPayload.generationMode === 'video'
+          ? (result?.videoVoiceoverAudio ?? true)
+          : undefined,
       targetVideoDuration: draftPayload.targetVideoDuration,
       beatMode: 'automatic',
     });
