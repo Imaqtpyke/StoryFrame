@@ -1,0 +1,230 @@
+import { z } from 'zod';
+import {
+  StoryBible,
+  StoryBibleCastMember,
+  StoryBibleLocation,
+} from '../types';
+
+const CastMemberSchema = z.object({
+  id: z.string().trim().min(1).default('character'),
+  role: z.string().trim().default('Lead figure'),
+  visualLock: z.string().trim().default(''),
+  permanentAnatomy: z.string().trim().optional(),
+  eraWardrobe: z.string().trim().optional(),
+  surfacePatterns: z.string().trim().optional(),
+  blockingDefault: z.string().trim().optional(),
+});
+
+const LocationStateSchema = z.object({
+  phase: z.string().trim().default('Opening'),
+  stateDescription: z.string().trim().default(''),
+});
+
+const LocationSchema = z.object({
+  id: z.string().trim().min(1).default('setting'),
+  visualLock: z.string().trim().default(''),
+  spatialPlacement: z.string().trim().optional(),
+  surfacePatterns: z.string().trim().optional(),
+  stateTimeline: z.array(LocationStateSchema).optional(),
+});
+
+const LightingPhaseSchema = z.object({
+  phase: z.string().trim().default('Main'),
+  timeOfDay: z.string().trim().default('Daylight'),
+  lightingDescription: z.string().trim().default('Natural atmospheric directional light'),
+});
+
+export const StoryBibleZodSchema = z.object({
+  cast: z.array(CastMemberSchema).default([]),
+  threat: z
+    .object({
+      canonicalLook: z.string().trim().default('none'),
+      allowedVariants: z.array(z.string().trim()).default([]),
+    })
+    .default({ canonicalLook: 'none', allowedVariants: [] }),
+  locations: z.array(LocationSchema).default([]),
+  motifs: z
+    .array(
+      z.object({
+        id: z.string().trim().default('motif'),
+        description: z.string().trim().default(''),
+      })
+    )
+    .default([]),
+  events: z.array(z.string().trim()).default([]),
+  referents: z
+    .array(
+      z.object({
+        phrase: z.string().trim().default(''),
+        concreteEntity: z.string().trim().default(''),
+        visualDepiction: z.string().trim().default(''),
+      })
+    )
+    .default([]),
+  withheld: z.array(z.string().trim()).default([]),
+  forbidden: z.array(z.string().trim()).default([]),
+  worldStyle: z.string().trim().default('Cohesive cinematic visual style'),
+  styleFamily: z
+    .enum(['photoreal', 'stylized_3d', 'stop_motion', 'illustration_2d', 'minimalist_flat'])
+    .optional(),
+  spatialMap: z.string().trim().optional(),
+  lightingArc: z.array(LightingPhaseSchema).optional(),
+  parallelCast: z
+    .array(
+      z.object({
+        sourceId: z.string().trim().default(''),
+        parallelId: z.string().trim().default(''),
+        continuityBridge: z.string().trim().default(''),
+      })
+    )
+    .optional(),
+  assumptions: z.array(z.string().trim()).default([]),
+  thumbnailHook: z
+    .object({
+      heroMoment: z.string().trim().optional(),
+      expression: z.string().trim().optional(),
+      hookText: z.string().trim().optional(),
+      alternateHooks: z.array(z.string().trim()).optional(),
+    })
+    .optional(),
+});
+
+export const Stage2BeatZodSchema = z.object({
+  startWordIndex: z.coerce.number().int().min(0).default(0),
+  endWordIndex: z.coerce.number().int().min(0).default(0),
+  depicts: z.string().trim().default(''),
+  kind: z.enum(['literal', 'figurative', 'withheld-effect']).default('literal'),
+  referentId: z.string().trim().optional(),
+  intensity: z.enum(['low', 'medium', 'high']).default('medium'),
+  subjectIds: z.array(z.string().trim()).default([]),
+  shotSize: z
+    .enum(['wide', 'medium', 'close-up', 'extreme close-up', 'over-the-shoulder'])
+    .default('medium'),
+  angle: z.enum(['eye level', 'high', 'low', 'overhead', 'dutch tilt']).default('eye level'),
+  shotRole: z
+    .enum(['story_action', 'dialogue_acting', 'explainer_cutaway', 'visual_simile', 'match_cut_pair'])
+    .optional(),
+  transitionHint: z.string().trim().optional(),
+  blockingCue: z.string().trim().optional(),
+  newInfo: z.string().trim().default(''),
+  overlayText: z.string().trim().optional(),
+});
+
+export const Stage2PlanZodSchema = z.object({
+  scenes: z
+    .array(
+      z.object({
+        index: z.coerce.number().int().min(1).default(1),
+        narratorLine: z.string().trim().default(''),
+        timeOfDay: z.string().trim().optional(),
+        lightingState: z.string().trim().optional(),
+        beats: z.array(Stage2BeatZodSchema).default([]),
+      })
+    )
+    .default([]),
+});
+
+export const Stage3PromptItemZodSchema = z.object({
+  beatIndex: z.coerce.number().int().min(1),
+  imagePrompt: z.string().trim().default(''),
+});
+
+export const Stage3SceneZodSchema = z.object({
+  sceneIndex: z.coerce.number().int().min(1).default(1),
+  prompts: z.array(Stage3PromptItemZodSchema).default([]),
+});
+
+function clampWordsAtBoundary(text: string, maxWords: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const words = clean.split(' ').filter(Boolean);
+  if (words.length <= maxWords) return clean;
+  const sliced = words.slice(0, maxWords).join(' ');
+  const lastBreak = Math.max(sliced.lastIndexOf(','), sliced.lastIndexOf(';'), sliced.lastIndexOf('.'));
+  if (lastBreak > Math.floor(sliced.length * 0.65)) {
+    return sliced.slice(0, lastBreak).replace(/[,;\s]+$/, '').trim();
+  }
+  return sliced.replace(/[,;\s]+$/, '').trim();
+}
+
+function mergeNonDuplicateClauses(segments: Array<string | undefined>, maxWords: number): string {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+
+  for (const seg of segments) {
+    if (!seg || !seg.trim()) continue;
+    const parts = seg
+      .split(/(?<=[.;])\s+|\s*,\s*(?=[A-Z])/)
+      .map((p) => p.replace(/[.;]+$/, '').trim())
+      .filter(Boolean);
+
+    for (const part of parts) {
+      const tokens = part
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 3);
+      if (tokens.length === 0) continue;
+      const overlapCount = tokens.filter((t) => seen.has(t)).length;
+      if (kept.length > 0 && overlapCount / tokens.length >= 0.72) {
+        continue;
+      }
+      tokens.forEach((t) => seen.add(t));
+      kept.push(part);
+    }
+  }
+
+  return clampWordsAtBoundary(kept.join(', '), maxWords);
+}
+
+/**
+ * Merges visualLock, permanentAnatomy, eraWardrobe, and surfacePatterns into one
+ * cohesive 60-to-80 word canonical Character Blueprint (capped cleanly at 80 words).
+ */
+export function composeDenseCharacterLock(member: StoryBibleCastMember, maxWords = 80): string {
+  const merged = mergeNonDuplicateClauses(
+    [member.visualLock, member.permanentAnatomy, member.eraWardrobe, member.surfacePatterns],
+    maxWords
+  );
+  return merged || clampWordsAtBoundary(member.visualLock || member.role || '', maxWords);
+}
+
+/**
+ * Merges visualLock, spatialPlacement, and surfacePatterns into one cohesive
+ * 60-to-80 word canonical Environment & Pattern Blueprint (capped cleanly at 80 words).
+ */
+export function composeDenseLocationLock(loc: StoryBibleLocation, maxWords = 80): string {
+  const merged = mergeNonDuplicateClauses(
+    [loc.visualLock, loc.surfacePatterns, loc.spatialPlacement],
+    maxWords
+  );
+  return merged || clampWordsAtBoundary(loc.visualLock || '', maxWords);
+}
+
+export function validateStoryBibleWithZod(raw: unknown): StoryBible {
+  const parsed = StoryBibleZodSchema.safeParse(raw);
+  if (parsed.success) {
+    return parsed.data as StoryBible;
+  }
+  const fallback = StoryBibleZodSchema.parse({});
+  return {
+    ...fallback,
+    ...(typeof raw === 'object' && raw !== null ? (raw as Partial<StoryBible>) : {}),
+  };
+}
+
+export function validateStage2PlanWithZod(raw: unknown) {
+  const parsed = Stage2PlanZodSchema.safeParse(raw);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  return Stage2PlanZodSchema.parse({});
+}
+
+export function validateStage3SceneWithZod(raw: unknown) {
+  const parsed = Stage3SceneZodSchema.safeParse(raw);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  return Stage3SceneZodSchema.parse({});
+}

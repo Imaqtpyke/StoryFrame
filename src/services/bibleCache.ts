@@ -24,7 +24,7 @@ export function hashStoryInput(storyText: string, notesText?: string, styleHint?
     hash = (hash << 5) - hash + char;
     hash |= 0; // Convert to 32bit integer
   }
-  return `bible_${hash}_len${combined.length}`;
+  return `bible_v4_${hash}_len${combined.length}`;
 }
 
 /**

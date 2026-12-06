@@ -33,7 +33,14 @@ import {
   buildStoryDerivedHookFallback,
   classifyVisualStyleFamily,
 } from './promptCompiler';
-import { formatFinalBeatPrompt, sanitizeAudioFromLighting } from './beatProgressionEngine';
+import {
+  formatFinalBeatPrompt,
+  sanitizeAudioFromLighting,
+  injectCompactCharacterLocks,
+  synchronizeCharacterSheetWithFirstAppearances,
+  buildCompactCharacterAnchor,
+} from './beatProgressionEngine';
+import { composeDenseCharacterLock, composeDenseLocationLock } from './pipelineSchemas';
 import { paceGeminiStep } from './unifiedAiService';
 import {
   buildCheckpointKey,
@@ -164,7 +171,7 @@ export function assembleGroundedStoryResult(params: {
 
   const characterSheet: Record<string, string> = {};
   for (const c of bible.cast) {
-    characterSheet[c.id] = `${c.role}: ${c.visualLock}`;
+    characterSheet[c.id] = composeDenseCharacterLock(c, 80) || `${c.role}: ${c.visualLock}`;
   }
   if (
     bible.threat &&
@@ -178,7 +185,7 @@ export function assembleGroundedStoryResult(params: {
 
   const locationSheet: Record<string, string> = {};
   for (const l of bible.locations) {
-    locationSheet[l.id] = l.visualLock;
+    locationSheet[l.id] = composeDenseLocationLock(l, 80) || l.visualLock;
   }
 
   const styleFamily = bible.styleFamily || classifyVisualStyleFamily(req.characterStyle || bible.worldStyle);
@@ -538,7 +545,7 @@ export async function executeGroundedPipeline(
   };
   const pipelineCharacterSheet: Record<string, string> = {};
   for (const c of bible.cast) {
-    pipelineCharacterSheet[c.id] = `${c.role}: ${c.visualLock}`;
+    pipelineCharacterSheet[c.id] = composeDenseCharacterLock(c, 80) || `${c.role}: ${c.visualLock}`;
   }
   if (
     bible.threat &&
@@ -551,13 +558,63 @@ export async function executeGroundedPipeline(
   }
   const pipelineLocationSheet: Record<string, string> = {};
   for (const l of bible.locations) {
-    pipelineLocationSheet[l.id] = l.visualLock;
+    pipelineLocationSheet[l.id] = composeDenseLocationLock(l, 80) || l.visualLock;
   }
+  let activeCharacterSheet: Record<string, string> = { ...pipelineCharacterSheet };
+
+  const injectLocationTextureAnchor = (
+    promptText: string,
+    subjectIds: string[] | undefined,
+    locSheet: Record<string, string>,
+    shotType: string
+  ): string => {
+    if (!promptText || !locSheet || Object.keys(locSheet).length === 0) return promptText;
+    const shotLower = (shotType || '').toLowerCase();
+    if (shotLower.includes('extreme close')) return promptText;
+
+    const matchingLocEntries = Object.entries(locSheet).filter(([locId]) =>
+      (subjectIds || []).some((sid) => sid.toLowerCase() === locId.toLowerCase())
+    );
+    const targetEntries =
+      matchingLocEntries.length > 0
+        ? matchingLocEntries
+        : shotLower.includes('wide')
+          ? Object.entries(locSheet).slice(0, 1)
+          : [];
+    if (targetEntries.length === 0) return promptText;
+
+    const lowerBody = promptText.replace(/\bVisual Style:[^.]*\.?/gi, '').toLowerCase();
+    let updatedPrompt = promptText;
+    for (const [locId, fullLocDesc] of targetEntries) {
+      const compactLoc = buildCompactCharacterAnchor(fullLocDesc, 55);
+      if (!compactLoc) continue;
+      const locTokens = compactLoc
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 4);
+      const matched = locTokens.filter((t) => lowerBody.includes(t)).length;
+      const ratio = locTokens.length > 0 ? matched / locTokens.length : 1;
+      if (ratio >= 0.45) continue;
+
+      const label = locId.replace(/_/g, ' ');
+      const clause = `Setting details across ${label}: ${compactLoc}`;
+      const styleIdx = updatedPrompt.search(/\bVisual Style:/i);
+      if (styleIdx > 0) {
+        const before = updatedPrompt.slice(0, styleIdx).replace(/[\s.,]+$/, '');
+        const after = updatedPrompt.slice(styleIdx);
+        updatedPrompt = `${before}. ${clause}. ${after}`;
+      } else {
+        updatedPrompt = `${updatedPrompt.replace(/[\s.,]+$/, '')}. ${clause}.`;
+      }
+    }
+    return updatedPrompt;
+  };
 
   const mapWrittenBeatsToSceneBeats = (
     writtenList: WrittenPromptBeat[],
     finalizeFormat = false,
-    sceneContext?: { sceneIndex?: number; lightingState?: string; estimatedSeconds?: number }
+    sceneContext?: { sceneIndex?: number; narratorLine?: string; lightingState?: string; estimatedSeconds?: number }
   ): Beat[] =>
     writtenList.map((vb) => {
       const lowerShot = (vb.shotSize || '').toLowerCase();
@@ -590,11 +647,33 @@ export async function executeGroundedPipeline(
 
       if (!finalizeFormat) return rawBeat;
 
-      const formattedBeat = formatFinalBeatPrompt(rawBeat, format === 'long', isVideo, {
-        styleProfile: pipelineStyleProfile,
-        characterSheet: pipelineCharacterSheet,
-        locationSheet: pipelineLocationSheet,
-      });
+      const withCharLocks = injectCompactCharacterLocks(
+        rawBeat.imagePrompt,
+        rawBeat.textSpan || '',
+        sceneContext?.narratorLine || '',
+        activeCharacterSheet,
+        { subjectIds: rawBeat.subjectIds, shotType: rawBeat.shotType }
+      );
+      const withLocLocks = injectLocationTextureAnchor(
+        withCharLocks,
+        rawBeat.subjectIds,
+        pipelineLocationSheet,
+        rawBeat.shotType || ''
+      );
+
+      const formattedBeat = formatFinalBeatPrompt(
+        {
+          ...rawBeat,
+          imagePrompt: withLocLocks,
+        },
+        format === 'long',
+        isVideo,
+        {
+          styleProfile: pipelineStyleProfile,
+          characterSheet: activeCharacterSheet,
+          locationSheet: pipelineLocationSheet,
+        }
+      );
 
       if (isVideo && req.videoWorkflow === 'i2v') {
         const pair = compileBeatI2VPair(
@@ -760,19 +839,34 @@ export async function executeGroundedPipeline(
 
       previousDepicts = verifiedBeats.slice(-2).map((b) => b.depicts);
 
+      if (finalScenes.length > 0) {
+        activeCharacterSheet = synchronizeCharacterSheetWithFirstAppearances(
+          finalScenes,
+          pipelineCharacterSheet
+        );
+      }
+
+      const finalizedBeats = mapWrittenBeatsToSceneBeats(verifiedBeats, true, {
+        sceneIndex: sceneNum,
+        narratorLine: plannedScene.narratorLine,
+        lightingState: plannedScene.lightingState,
+        estimatedSeconds: plannedScene.estimatedSeconds,
+      });
+
       finalScenes.push({
         index: sceneNum,
         narratorLine: plannedScene.narratorLine,
         estimatedSeconds: plannedScene.estimatedSeconds,
-        beats: mapWrittenBeatsToSceneBeats(verifiedBeats, true, {
-          sceneIndex: sceneNum,
-          lightingState: plannedScene.lightingState,
-          estimatedSeconds: plannedScene.estimatedSeconds,
-        }),
+        beats: finalizedBeats,
         timeOfDay: plannedScene.timeOfDay,
         lightingState: plannedScene.lightingState,
         beatToClipMap: plannedScene.beatToClipMap,
       });
+
+      activeCharacterSheet = synchronizeCharacterSheetWithFirstAppearances(
+        finalScenes,
+        pipelineCharacterSheet
+      );
 
       // Checkpoint and surface each finished scene progressively right after Stage 4
       saveGroundedCheckpoint({

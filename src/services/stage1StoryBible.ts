@@ -11,6 +11,7 @@ import { getCachedStoryBible, setCachedStoryBible } from './bibleCache';
 import { sanitizeAudioFromLighting, stripTransientExpressionsAndPoses } from './beatProgressionEngine';
 import { classifyVisualStyleFamily } from './promptCompiler';
 import { executeGeminiSchemaCall, executeJsonLlmCall } from './unifiedAiService';
+import { validateStoryBibleWithZod } from './pipelineSchemas';
 
 export const STORY_BIBLE_SCHEMA = {
   type: 'OBJECT',
@@ -23,14 +24,25 @@ export const STORY_BIBLE_SCHEMA = {
         properties: {
           id: { type: 'STRING', description: 'Unique identifier, e.g. traveler, father_thomas, boy, young_milo' },
           role: { type: 'STRING', description: 'Narrative role, e.g. Priest, lone messenger' },
-          visualLock: { type: 'STRING', description: 'Concrete clothing, posture, and biometric features' },
+          visualLock: {
+            type: 'STRING',
+            description: 'Dense 60 to 80 word complete physical anchor: silhouette/build, face/headgear, layered outerwear, repeating surface patterns/trim, secondary straps/gear, footwear, and material finish',
+          },
           permanentAnatomy: {
             type: 'STRING',
-            description: 'Immutable age, build, facial structure, hair texture/color, skin or surface material',
+            description: 'Immutable age, build, facial geometry, eyes/visor, hair texture/color, skin or surface material',
           },
           eraWardrobe: {
             type: 'STRING',
-            description: 'Period-accurate clothing layers, accessories, and footwear locked for this character variant',
+            description: 'Period-accurate outerwear layers, fasteners, carried gear, belts, and footwear',
+          },
+          surfacePatterns: {
+            type: 'STRING',
+            description: 'Specific repeating weaves, geometric motifs, wear marks, rivets, trim borders, and material finishes',
+          },
+          blockingDefault: {
+            type: 'STRING',
+            description: 'Default spatial role in group shots (e.g. walks ahead at front leading the caravan)',
           },
         },
         required: ['id', 'role', 'visualLock'],
@@ -55,10 +67,17 @@ export const STORY_BIBLE_SCHEMA = {
         type: 'OBJECT',
         properties: {
           id: { type: 'STRING', description: 'Identifier, e.g. church_nave, churchyard_trench' },
-          visualLock: { type: 'STRING', description: 'Distinct physical architecture, weather, and props' },
+          visualLock: {
+            type: 'STRING',
+            description: 'Dense 60 to 80 word environment anchor covering terrain/architecture geometry, repeating surface textures/patterns, foreground props, and horizon landmarks',
+          },
           spatialPlacement: {
             type: 'STRING',
             description: '3D layout of doorways, furniture, or horizon landmarks relative to camera and characters',
+          },
+          surfacePatterns: {
+            type: 'STRING',
+            description: 'Repeating ground, wall, foliage, or material textures/patterns (e.g. ridged mesh sand ripples, mosaic mirror bevels)',
           },
           stateTimeline: {
             type: 'ARRAY',
@@ -190,7 +209,8 @@ export const STORY_BIBLE_SCHEMA = {
   ],
 };
 
-function normalizeStoryBibleResult(bible: StoryBible, characterStyle?: string): StoryBible {
+function normalizeStoryBibleResult(rawBible: StoryBible, characterStyle?: string): StoryBible {
+  const bible = validateStoryBibleWithZod(rawBible);
   const inferredFamily: VisualStyleFamily = characterStyle?.trim()
     ? classifyVisualStyleFamily(characterStyle)
     : bible.styleFamily || classifyVisualStyleFamily(bible.worldStyle);
@@ -207,6 +227,7 @@ function normalizeStoryBibleResult(bible: StoryBible, characterStyle?: string): 
           role: source ? `${source.role} (alternate phase)` : 'Alternate character variant',
           visualLock: pair.continuityBridge || source?.visualLock || 'Consistent facial features across timeline',
           permanentAnatomy: pair.continuityBridge || source?.permanentAnatomy,
+          surfacePatterns: source?.surfacePatterns,
         });
         existingIds.add(pair.parallelId.toLowerCase());
       }
@@ -299,17 +320,17 @@ ${narration}
 """
 
 RULES FOR THE STORY BIBLE:
-1. CAST: Extract EVERY named person, creature/spirit, parent/relative, AND distinct child/adult age variant mentioned in the text as separate entries. Fill "visualLock", "permanentAnatomy" (immutable age, build, facial geometry, hair, skin/surface material), and "eraWardrobe" (locked outfit layers and footwear). Keep "visualLock" strictly physical and scene-neutral - NEVER embed temporary posture, terrified stances, or scene-specific gaze targets like "fixed on the doorway". Never invent unstated wings or extra limbs. Where silent, choose the simplest story-consistent option and record it in "assumptions".
+1. CAST (60-80 WORD BLUEPRINT PER SUBJECT): Extract EVERY named person, creature/spirit, parent/relative, caravan/beast group, AND distinct child/adult age variant mentioned in the text as separate entries. Make "visualLock" a concrete 60 to 80 word blueprint covering: silhouette/build, head/face/hood/eyes, outerwear fabric weaves and repeating surface patterns/trim borders, belts/straps/props/solar hardware, lower garments/footwear, and material finish. Also populate "permanentAnatomy", "eraWardrobe", "surfacePatterns", and "blockingDefault" (e.g. "walks ahead at the head of the column leading the beasts"). Keep locks strictly physical and scene-neutral (NEVER embed temporary poses or scene-specific gaze targets). Never invent unstated wings or extra limbs.
 2. PARALLEL CAST: If a character appears across different ages, flashbacks, or parallel states, link them in "parallelCast" (sourceId, parallelId, continuityBridge) AND include BOTH IDs inside "cast".
 3. THREAT: Define one canonical strictly VISUAL/PHYSICAL description ONLY if an explicit antagonist, monster, or active hazard exists in the narration (otherwise set canonicalLook to "none" and allowedVariants to []; NEVER invent creeping darkness, corruption, or monsters when none exist). ZERO audio, sound, groaning, or noise words. Kept strictly separate from global art style.
-4. LOCATIONS & SPATIAL MAP: Extract real environments with physical architecture, "spatialPlacement" (doorways, tables, left/right sightlines), and "stateTimeline" showing how each location physically changes over the story. Summarize overall geography in "spatialMap".
+4. LOCATIONS & PATTERNS (60-80 WORD BLUEPRINT PER SETTING): Extract real environments with a dense 60 to 80 word "visualLock" covering macro terrain/architecture geometry, repeating surface textures/patterns ("surfacePatterns", e.g. ridged triangular sand ripples, hexagonal crystalline bevels), foreground props, and horizon landmarks ("spatialPlacement"), plus "stateTimeline" showing how each location physically evolves. Summarize overall geography in "spatialMap".
 5. MOTIFS & REFERENTS: List recurring physical props in "motifs". For every figurative, hyperbolic, or abstract statement, map it in "referents" to the concrete story-world entity/object it depicts.
 6. WITHHELD & FORBIDDEN: Identify mysteries the narration deliberately conceals in "withheld" (prompts must show only physical effects/reactions, never the hidden cause). List forbidden anachronisms or unstated invented tropes in "forbidden".
-7. LIGHTING ARC: Define 2 to 4 sequential phases in "lightingArc" using strictly natural descriptive lighting words ("cold grey twilight", "flickering tallow candlelight", "soft overhead desk lamp"). ZERO Kelvin numbers (never 3200K/5600K) and ZERO em dashes.
-8. WORLD STYLE & FAMILY: Set "worldStyle" to a single coherent medium matching the requested style, palette, rendering texture, and mood (under 40 words), and set "styleFamily" accurately. NEVER embed single-scene room clauses like "throughout the cabin interior" or "inside the bedroom" inside "worldStyle" because worldStyle applies globally to all scenes including exteriors.
+7. LIGHTING ARC (CONTINUITY LOCK): Define 1 cohesive phase if the story is a single continuous moment/sentence in one time of day, or 2 to 4 sequential phases ONLY when time genuinely passes or location shifts indoors/outdoors. Use strictly natural descriptive lighting words ("harsh top-down white light", "cold grey twilight"). ZERO Kelvin numbers and ZERO em dashes.
+8. WORLD STYLE & FAMILY: Set "worldStyle" to a single coherent medium matching the requested style, palette, rendering texture, and mood (under 40 words), and set "styleFamily" accurately. NEVER embed single-scene room clauses like "throughout the cabin interior" inside "worldStyle".
 9. ASSUMPTIONS & THUMBNAIL HOOK: Record every gap-filling assumption. Populate "thumbnailHook" with a crisp, story-specific peak heroMoment, intense expression, 2-to-4 word ALL CAPS hookText (never generic like "THE UNTOLD STORY"), and 2 alternateHooks.
 
-Output valid JSON matching the schema.`;
+Output valid JSON matching the schema without em dashes.`;
 
   let bible: StoryBible;
 

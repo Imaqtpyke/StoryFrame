@@ -772,14 +772,15 @@ export function sanitizeStillImageMotionAndOptics(
   return cleaned.replace(/\s{2,}/g, ' ').trim();
 }
 
-export const CHARACTER_ANCHOR_MAX_WORDS = 40;
+export const CHARACTER_ANCHOR_MAX_WORDS = 80;
+export const LOCATION_ANCHOR_MAX_WORDS = 80;
 export const STYLE_ANCHOR_MAX_WORDS = 28;
 
 /**
- * Option A: Builds a compact, high-signal visual identity + eyewear + outfit/gear anchor
+ * Option A: Builds a compact, high-signal visual identity + eyewear + outfit/gear + surface pattern anchor
  * breaking strictly at complete comma/clause boundaries so descriptions never truncate glasses or outfits.
  */
-export function buildCompactCharacterAnchor(fullDesc: string, maxWords: number = 40): string {
+export function buildCompactCharacterAnchor(fullDesc: string, maxWords: number = CHARACTER_ANCHOR_MAX_WORDS): string {
   if (!fullDesc || typeof fullDesc !== 'string') return '';
   let clean = stripTransientExpressionsAndPoses(fullDesc)
     .replace(/^(?:[A-Z][a-zA-Z0-9_-]*)\s+(?:has|is|wears|wearing)\s+/i, '')
@@ -1068,12 +1069,14 @@ export function injectCompactCharacterLocks(
   prompt: string,
   textSpan: string,
   sceneNarration: string,
-  characterSheet: Record<string, string>
+  characterSheet: Record<string, string>,
+  options?: { subjectIds?: string[]; shotType?: string }
 ): string {
   if (!prompt || !characterSheet || Object.keys(characterSheet).length === 0) {
     return prompt;
   }
-  if (isCharacterFreeBeat(prompt, textSpan)) {
+  const hasExplicitSubjectIds = Array.isArray(options?.subjectIds) && options!.subjectIds.length > 0;
+  if (!hasExplicitSubjectIds && isCharacterFreeBeat(prompt, textSpan)) {
     return prompt;
   }
 
@@ -1135,8 +1138,13 @@ export function injectCompactCharacterLocks(
       bodyLower
     );
 
-  const isCloseUpOrEcu = /\b(?:Close-Up|Extreme Close-Up)\b/i.test(updated);
-  const isTightMacroScale = isCloseUpOrEcu && !/\bMedium\s+Close-Up\b/i.test(updated);
+  const isCloseUpOrEcu =
+    /\b(?:Close-Up|Extreme Close-Up)\b/i.test(updated) ||
+    /\b(?:close-up|extreme close-up)\b/i.test(options?.shotType || '');
+  const isTightMacroScale =
+    isCloseUpOrEcu &&
+    !/\bMedium\s+Close-Up\b/i.test(updated) &&
+    !/\bmedium\s+close-up\b/i.test(options?.shotType || '');
   // Pure food/prop macro close-ups (e.g. a bowl of ramen, teacup, stamp) with zero body parts, pronouns, or cast present
   const isPropOrFoodOnlyMacro =
     isTightMacroScale &&
@@ -1373,7 +1381,14 @@ export function injectCompactCharacterLocks(
       !ageMismatch &&
       !pronounMismatch;
 
+    const normalizedSubjectIds = (options?.subjectIds || []).map((s) => s.toLowerCase().replace(/_/g, ' ').trim());
+    const charIdSpaced = charName.toLowerCase().replace(/_/g, ' ').trim();
+    const matchesViaSubjectId = normalizedSubjectIds.some(
+      (sid) => sid === charName.toLowerCase().trim() || sid === charIdSpaced
+    );
+
     const shouldInject =
+      matchesViaSubjectId ||
       promptMentionsName ||
       beatMentionsName ||
       matchesViaUniqueRole ||
@@ -1385,7 +1400,7 @@ export function injectCompactCharacterLocks(
       continue;
     }
 
-    // Detect tight extremity close-ups (hands/fingers/cuffs or feet/shoes) so unrelated hair/trousers/shoes do not break tight framing
+    // Detect tight extremity or portrait close-ups so unrelated footwear/legs do not bloat tight head/hand framing
     const isHandDetailCloseUp =
       isCloseUpOrEcu &&
       /\b(?:hand|hands|finger|fingers|palm|knuckles|wrist|cuff|cuffs|sleeve|sleeves|thumb)\b/i.test(bodyLower) &&
@@ -1394,6 +1409,12 @@ export function injectCompactCharacterLocks(
       isCloseUpOrEcu &&
       /\b(?:foot|feet|shoe|shoes|boot|boots|heel|sole|ankle|ankles)\b/i.test(bodyLower) &&
       !/\b(?:face|head|hair|eyes|shoulders|torso|chest|hand|hands|fingers|standing|stands|sits|sitting|looms)\b/i.test(bodyLower);
+    const isPortraitHeadCloseUp =
+      isTightMacroScale &&
+      !isHandDetailCloseUp &&
+      !isFootDetailCloseUp &&
+      /\b(?:face|facial|eyes|eyelids?|head|hood|helmet|visor|mask|profile|jaw|cheek|expression|gaze)\b/i.test(bodyLower) &&
+      !/\b(?:full[- ]body|head[- ]to[- ]toe|boots?|sandals?|shoes?|ankles?|legs?|walking\s+across)\b/i.test(bodyLower);
 
     const bodyHasUpperGarmentOrCuff =
       /\b(?:suit|sweater|cardigan|jacket|coat|trench|blazer|shirt|blouse|hoodie|cloak|robe|sleeve|sleeves|cuff|cuffs|collar)\b/i.test(
@@ -1416,7 +1437,7 @@ export function injectCompactCharacterLocks(
         (txt || '')
           .toLowerCase()
           .match(
-            /\b(?:glasses|spectacles|eyeglasses|goggles|monocle|sunglasses|suit|sweater|cardigan|jacket|coat|trench|blazer|shirt|blouse|tie|bowtie|dress|gown|hoodie|cloak|robe|apron|vest|uniform)\b/g
+            /\b(?:glasses|spectacles|eyeglasses|goggles|monocle|sunglasses|suit|sweater|cardigan|jacket|coat|trench|blazer|shirt|blouse|tie|bowtie|dress|gown|hoodie|cloak|robe|apron|vest|uniform|hood|scarf|wrap|shawl|tunic|satchel|harness|visor|mask|helmet)\b/g
           ) || [];
       return Array.from(
         new Set(matches.map((m) => (m === 'glasses' || m === 'eyeglasses' ? 'spectacles' : m)))
@@ -1424,7 +1445,7 @@ export function injectCompactCharacterLocks(
     };
     const bodySigSet = new Set(extractSignatureNouns(bodyLower));
     const missingSigItems = extractSignatureNouns(compactAnchor).filter((item) => {
-      if (isHandDetailCloseUp && /\b(?:boots|shoes|sneakers|trousers|pants|jeans|skirt)\b/i.test(item)) {
+      if ((isHandDetailCloseUp || isPortraitHeadCloseUp) && /\b(?:boots?|shoes?|sneakers?|trousers|pants|jeans|skirt)\b/i.test(item)) {
         return false;
       }
       return !bodySigSet.has(item);
@@ -1498,13 +1519,13 @@ export function injectCompactCharacterLocks(
     // Skip duplicate lock only when inline prompt already preserves the character AND all signature eyewear/garments
     if (
       missingSigItems.length === 0 &&
-      ((promptMentionsName && coverageRatio >= 0.5) || coverageRatio >= 0.72)
+      ((promptMentionsName && coverageRatio >= 0.65) || coverageRatio >= 0.75)
     ) {
       updated = pruneAppositiveTraitsAfterLock(updated);
       continue;
     }
 
-    // For tight hand-only close-ups (e.g. "Ramen Chef's hands", "Homeowner's hand"), scope lock to upper-body/skin/garment cues without face/headwear/stature/carrying bleed
+    // For tight hand-only, foot-only, or portrait head close-ups, scope lock cleanly to visible body parts
     let scopedAnchor = compactAnchor;
     if (isHandDetailCloseUp) {
       const handClauses = compactAnchor
@@ -1548,6 +1569,13 @@ export function injectCompactCharacterLocks(
         .filter((c) => !/\b(?:hair|eyes|cheeks?|freckles?|glasses|spectacles|eyewear|hat|cap|helmet|headband|collar)\b/i.test(c));
       if (footClauses.length > 0) {
         scopedAnchor = footClauses.join(', ').trim();
+      }
+    } else if (isPortraitHeadCloseUp) {
+      const portraitClauses = compactAnchor
+        .split(/,\s*/)
+        .filter((c) => !/\b(?:boots?|shoes?|sandals?|sneakers?|heels?|loafers?|trousers|pants|jeans|skirt|ankles?|knees?|greaves|spurs|leggings|footwear|soles?)\b/i.test(c));
+      if (portraitClauses.length > 0) {
+        scopedAnchor = portraitClauses.join(', ').trim();
       }
     }
 

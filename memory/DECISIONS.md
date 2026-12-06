@@ -479,3 +479,13 @@
 - **Date:** 2026-12-05
 - **Status:** Active
 
+## Story-Flow, 60-80 Word Character/Pattern Blueprints, Zod Schemas & Stage 4 Continuity Upgrade (Suite 54)
+- **Fact/Decision:**
+  1. **Zod Validation & Dead Code Cleanup (`pipelineSchemas.ts`, `bibleCache.ts`, `groundedCheckpoint.ts`):** Added `zod` runtime schemas (`StoryBibleZodSchema`, `Stage2PlanZodSchema`, `Stage3SceneZodSchema`) plus `composeDenseCharacterLock` and `composeDenseLocationLock`, deleted unused `BeatCutterModal.tsx`, and bumped cache/checkpoint keys (`bible_v4_`, `storyframe_grounded_ckpt_v4_`).
+  2. **60-80 Word Canonical Blueprints (`stage1StoryBible.ts`, `groundedPipeline.ts`, `beatProgressionEngine.ts`):** Expanded `StoryBibleCastMember` and `StoryBibleLocation` with `surfacePatterns` and `blockingDefault`, raised `CHARACTER_ANCHOR_MAX_WORDS` and `LOCATION_ANCHOR_MAX_WORDS` to `80`, and wired `synchronizeCharacterSheetWithFirstAppearances`, shot-scale-scoped `injectCompactCharacterLocks`, and location surface-pattern anchoring directly into `groundedPipeline.ts` (portrait close-ups exclude lower footwear/trousers while keeping face/hood/collar/upper patterns intact; I2V motion prompts stay lean).
+  3. **Strict `> 6` Word Phrase Splits, Actor Carryover & Verb-Target Sightlines (`stage2BeatPlan.ts`, `beatSplitting.ts`):** Lowered `splitOversizedImageBeats` threshold from `< 8` to `<= 6` and prevented 1-word orphan tails in `splitPhraseIntoSubBeats`. Added `blockingCue`, active actor carryover across predicate/verb cuts (`guides a caravan...` keeps `nomad` visibly leading in front), verb-target sightline framing (`seeking an oasis` forbids target-less face close-ups), and cohesive lighting across unbroken sentences.
+  4. **Stage 3 & Stage 4 Repairs (`stage3PromptWriter.ts`, `stage4VerifyRepair.ts`):** Relaxed Stage 3 prose cap to `40-65` words focused on framing/blocking/sightline/lighting before deterministic lock injection, exempted concrete Bible entity noun phrases from `verifyTextLeaks` false positives, stripped shared 60-80 word locks before `verifyNearDuplicates` shingle scoring, added `verifyBeatStoryFlow`, and supplied full Bible locks + `subjectIds` + `blockingCue` to `repairFailingBeat`.
+- **Context:** Directly fixes dropped actors (`guides` / `a nomad`), isolated face crops hiding search targets (`seeking an oasis`), unsplit 7-word beats, false Stage 4 rewrites (`solar-powered mechanical beasts` -> `lead machine`), and sparse character/environment detail in grounded exports.
+- **Date:** 2026-12-05
+- **Status:** Active
+

@@ -15,6 +15,7 @@ import {
 } from '../types';
 import { NumberedWord } from './stage0Prepare';
 import { splitPhraseIntoSubBeats } from './beatSplitting';
+import { validateStage2PlanWithZod } from './pipelineSchemas';
 import { executeGeminiSchemaCall, executeJsonLlmCall } from './unifiedAiService';
 
 export interface PacingConfig {
@@ -66,6 +67,7 @@ export interface PlannedBeat {
   clipIndex?: number;
   shotRole?: ShotRole;
   transitionHint?: string;
+  blockingCue?: string;
 }
 
 export interface PlannedScene {
@@ -128,6 +130,10 @@ export const BEAT_PLAN_SCHEMA = {
                 transitionHint: {
                   type: 'STRING',
                   description: 'Optional internal visual bridge or match-cut continuity cue from previous beat',
+                },
+                blockingCue: {
+                  type: 'STRING',
+                  description: 'Spatial blocking in frame (e.g. "Nomad walks at the front leading the caravan", or "Seeker in foreground facing distant oasis on horizon")',
                 },
                 newInfo: {
                   type: 'STRING',
@@ -430,8 +436,22 @@ export function splitOversizedImageBeats(
     return scenes;
   }
 
-  const shotVariants = ['close-up', 'medium', 'extreme close-up', 'wide'];
-  const angleVariants = ['eye level', 'low', 'high', 'dutch tilt'];
+  const pickSplitFraming = (phrase: string, baseShot: string, baseAngle: string, offset: number): { shotSize: string; angle: string } => {
+    const lower = phrase.toLowerCase();
+    if (/\b(?:caravan|herd|fleet|beasts?|crowd|valley|desert|horizon|skyline|oasis|city|forest)\b/i.test(lower)) {
+      return {
+        shotSize: offset % 2 === 0 ? 'wide' : 'medium',
+        angle: baseAngle === 'high' ? 'eye level' : 'high',
+      };
+    }
+    const shotVariants = ['medium', 'close-up', 'wide', 'extreme close-up'];
+    const angleVariants = ['eye level', 'low', 'high', 'dutch tilt'];
+    const pickedShot = shotVariants[offset % shotVariants.length];
+    return {
+      shotSize: pickedShot === baseShot ? shotVariants[(offset + 1) % shotVariants.length] : pickedShot,
+      angle: angleVariants[offset % angleVariants.length],
+    };
+  };
 
   return scenes.map((scene) => {
     const nextBeats: PlannedBeat[] = [];
@@ -439,7 +459,7 @@ export function splitOversizedImageBeats(
       const b = scene.beats[bIdx];
       const wordSpanLen = Math.max(1, b.wordRange[1] - b.wordRange[0] + 1);
       const textWc = (b.textSpan || '').trim().split(/\s+/).filter(Boolean).length;
-      if (Math.max(wordSpanLen, textWc) < 8) {
+      if (Math.max(wordSpanLen, textWc) <= 6) {
         nextBeats.push(b);
         continue;
       }
@@ -465,6 +485,7 @@ export function splitOversizedImageBeats(
         const endSec = sliceWords[sliceWords.length - 1]?.endSec ?? startSec + 1.2;
         const subDuration = Math.max(0.6, Math.min(2.6, Math.round((endSec - startSec) * 10) / 10));
         const cleanPhrase = phrase.replace(/^[.,;:!?'"-]+|[.,;:!?'"-]+$/g, '').trim();
+        const framing = pickSplitFraming(cleanPhrase, b.shotSize, b.angle, bIdx + sIdx);
 
         nextBeats.push({
           ...b,
@@ -474,10 +495,12 @@ export function splitOversizedImageBeats(
           depicts:
             sIdx === 0
               ? b.depicts
-              : `Distinct visual follow-up focusing tightly on: ${cleanPhrase}`,
-          shotSize: sIdx === 0 ? b.shotSize : shotVariants[(bIdx + sIdx) % shotVariants.length],
-          angle: sIdx === 0 ? b.angle : angleVariants[(bIdx + sIdx) % angleVariants.length],
-          newInfo: sIdx === 0 ? b.newInfo : `Fresh visual cut for "${cleanPhrase}"`,
+              : b.blockingCue
+                ? `${b.blockingCue}, highlighting ${cleanPhrase}`
+                : `Distinct visual follow-up showing ${cleanPhrase}`,
+          shotSize: sIdx === 0 ? b.shotSize : framing.shotSize,
+          angle: sIdx === 0 ? b.angle : framing.angle,
+          newInfo: sIdx === 0 ? b.newInfo : `Fresh visual cut emphasizing ${cleanPhrase}`,
           estimatedSeconds: subDuration,
         });
       });
@@ -630,6 +653,10 @@ export async function stage2GenerateBeatPlan(
     : '1. MULTI-SCENE';
   void rawScenesGuidance;
 
+  const castContract = bible.cast
+    .map((c) => `${c.id} (${c.role}${c.blockingDefault ? `, Default Blocking: ${c.blockingDefault}` : ''})`)
+    .join('; ');
+
   const prompt = `You are a cinematic storyboard director.
 Divide the following narration words into PICTURE BEATS.
 Format: ${format === 'short' ? '9:16 Vertical Portrait' : '16:9 Widescreen Landscape'}.
@@ -637,7 +664,7 @@ Mode: ${generationMode === 'video' ? `Text to Video (${clipSeconds}s clips)` : '
 ${pacingDesc}.
 
 STORY BIBLE CONTRACT:
-Cast: ${bible.cast.map((c) => `${c.id} (${c.role})`).join(', ')}
+Cast: ${castContract}
 ${parallelContract ? `Parallel Cast Links: ${parallelContract}` : ''}
 Threat: ${bible.threat.canonicalLook}
 Locations: ${locationsContract}
@@ -659,8 +686,10 @@ ${segmentationRule1}
 4. WITHHELD MYSTERIES: For moments that the story hides, mark kind="withheld-effect", and depict only physical effects or reactions, NEVER the hidden source.
 ${dynamicRule5}
 6. NO REPEATED BEAT ACTIONS: Each beat in a scene must advance to a visibly different moment matching its own spoken clause (e.g., if Beat 1 pulls an object, a later reaction beat like "hears a whisper" must show the character freezing/glancing toward the shadows, NEVER pulling the object again).
-7. LIGHTING & TIME OF DAY: Assign scene "timeOfDay" and "lightingState" matching the Lighting Arc using purely visual descriptive words (ZERO Kelvin numbers, ZERO sound/audio words like hum/buzz).
-8. OVERLAY TEXT & SHOT VOCABULARY: If narration mentions an explicit year/date, put it in "overlayText", never in image prose. shotSize in ['wide', 'medium', 'close-up', 'extreme close-up', 'over-the-shoulder']. Angle in ['eye level', 'high', 'low', 'overhead', 'dutch tilt']. OTS strictly requires two distinct people visible in the shot (never use OTS for a solo character).${openingHookPriority ? `\n${buildOpeningHookStage2Guidance(isVideoMode)}` : ''}
+7. LIGHTING & TIME OF DAY (CONTINUOUS-SENTENCE COHESION): Assign scene "timeOfDay" and "lightingState" matching the Lighting Arc using purely visual descriptive words (ZERO Kelvin numbers, ZERO sound/audio words like hum/buzz). If two adjacent Scenes split ONE unbroken sentence or continuous stretch with NO explicit time-of-day shift or indoor/outdoor threshold crossing, keep their "timeOfDay" and "lightingState" cohesive instead of snapping between harsh white sun and dark sunset.
+8. OVERLAY TEXT & SHOT VOCABULARY: If narration mentions an explicit year/date, put it in "overlayText", never in image prose. shotSize in ['wide', 'medium', 'close-up', 'extreme close-up', 'over-the-shoulder']. Angle in ['eye level', 'high', 'low', 'overhead', 'dutch tilt']. OTS strictly requires two distinct people visible in the shot (never use OTS for a solo character).
+9. ACTIVE ACTOR CARRYOVER & SPATIAL BLOCKING: Always carry active animate characters forward into "subjectIds", "depicts", and "blockingCue" across verb/predicate cuts that omit the noun subject (e.g. Beat 1 "A hooded nomad" -> Beat 2 "guides a caravan..." MUST keep the nomad in "subjectIds" visibly positioned AT THE FRONT guiding the beasts in "blockingCue" and "depicts", never vanishing!). Never swap a named lead character for a generic pronoun or unnamed machine across consecutive beats of the same sentence.
+10. VERB-TARGET SIGHTLINE RULE: Whenever a beat's spoken phrase uses a search, approach, or gaze verb with a visible target/landmark (e.g. "seeking an oasis", "spotting the tower", "approaching the ruin"), NEVER frame an isolated close-up of a face alone that hides the destination! Frame "wide" or "medium" showing the seeker positioned in foreground/midground with clear sightline toward the visible target landmark on the horizon.${openingHookPriority ? `\n${buildOpeningHookStage2Guidance(isVideoMode)}` : ''}
 
 Output valid JSON matching the schema without em dashes.`;
 
@@ -696,7 +725,10 @@ Output valid JSON matching the schema without em dashes.`;
     });
   }
 
-  const rawScenes: PlannedScene[] = (parsed.scenes || []).map((sc: any, scIdx: number) => {
+  const validatedPlan = validateStage2PlanWithZod(parsed);
+  const rawScenesList = validatedPlan.scenes.length > 0 ? validatedPlan.scenes : Array.isArray(parsed?.scenes) ? parsed.scenes : [];
+
+  const rawScenes: PlannedScene[] = rawScenesList.map((sc: any, scIdx: number) => {
     const beats: PlannedBeat[] = (sc.beats || []).map((b: any, bIdx: number) => {
       const start = Math.max(0, Math.min(words.length - 1, b.startWordIndex || 0));
       const end = Math.max(start, Math.min(words.length - 1, b.endWordIndex || start));
@@ -718,6 +750,7 @@ Output valid JSON matching the schema without em dashes.`;
         angle: b.angle || 'eye level',
         shotRole: b.shotRole || 'story_action',
         transitionHint: typeof b.transitionHint === 'string' ? b.transitionHint.trim() : undefined,
+        blockingCue: typeof b.blockingCue === 'string' && b.blockingCue.trim() ? b.blockingCue.trim() : undefined,
         newInfo: b.newInfo || '',
         overlayText: b.overlayText,
         estimatedSeconds: duration,
@@ -741,7 +774,8 @@ Output valid JSON matching the schema without em dashes.`;
   const repairedScenes = normalizeAndRepairStage2Scenes(rawScenes, words, bible);
   const pacedScenes = enforceStage2Pacing(repairedScenes, words, format, generationMode, targetVideoDuration);
   const splitScenes = splitOversizedImageBeats(pacedScenes, words, generationMode);
-  return openingHookPriority ? applyOpeningHookContrast(splitScenes) : splitScenes;
+  const finalPlanned = normalizeAndRepairStage2Scenes(splitScenes, words, bible);
+  return openingHookPriority ? applyOpeningHookContrast(finalPlanned) : finalPlanned;
 }
 
 /**
@@ -940,6 +974,112 @@ export function normalizeAndRepairStage2Scenes(
     const totalSec = lastScene.beats.reduce((acc, b) => acc + b.estimatedSeconds, 0);
     lastScene.estimatedSeconds = Math.round(totalSec * 10) / 10;
     lastScene.averageBeatSeconds = Math.round((totalSec / lastScene.beats.length) * 10) / 10;
+  }
+
+  // Third pass: Deterministic Actor Carryover, Verb-Target Sightline & Continuous-Sentence Lighting Cohesion
+  const animateCastIds = (bible?.cast || [])
+    .filter((c) => !/\b(?:caravan|beasts?|flock|crowd|machinery|machine|ship|vessel|train)\b/i.test(`${c.id} ${c.role}`))
+    .map((c) => c.id);
+  const primaryAnimateActor = animateCastIds[0] || bible?.cast?.[0]?.id;
+  const locationLookup = new Map<string, string>(
+    (bible?.locations || []).map((l) => [l.id.toLowerCase().replace(/_/g, ' '), l.id])
+  );
+  const leadingVerbRegex =
+    /^(?:guides|leads|steers|herds|escorts|drives|pulls|carries|crosses|traverses|walks|marches|runs|rides|enters|opens|pulls|reaches|seeks|seeking|searches|searching|approaches|approaching|spots|spotting|gazes|gazing|looks|looking|stares|staring)\b/i;
+  const guideVerbRegex = /\b(?:guides|leads|steers|herds|escorts|leading|guiding)\b/i;
+  const sightlineVerbTargetRegex =
+    /\b(?:seeking|searching\s+for|looking\s+for|spotting|approaching|heading\s+toward|gazing\s+toward|scanning\s+for)\s+(?:an?\s+|the\s+)?([a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)/i;
+  const timeShiftCueRegex = /\b(?:sunset|sunrise|dawn|dusk|nightfall|midnight|hours?\s+later|next\s+morning|meanwhile|enters?\s+(?:the|a)|steps?\s+into|inside\s+the)\b/i;
+
+  let activeActorId: string | undefined = primaryAnimateActor;
+
+  for (let sIdx = 0; sIdx < repaired.length; sIdx++) {
+    const sc = repaired[sIdx];
+
+    // Cohesive lighting across scenes splitting a single unbroken sentence without an explicit temporal/threshold jump
+    if (sIdx > 0) {
+      const prevSc = repaired[sIdx - 1];
+      const prevEndsSentence = /[.!?]["']?$/.test((prevSc.narratorLine || '').trim());
+      const curStartsLowerOrParticiple = /^[a-z]/.test((sc.narratorLine || '').trim()) || /^(?:seeking|searching|carrying|following|and|while|as)\b/i.test((sc.narratorLine || '').trim());
+      if ((!prevEndsSentence || curStartsLowerOrParticiple) && !timeShiftCueRegex.test(sc.narratorLine || '')) {
+        if (prevSc.timeOfDay) sc.timeOfDay = prevSc.timeOfDay;
+        if (prevSc.lightingState) sc.lightingState = prevSc.lightingState;
+      }
+    }
+
+    for (let bIdx = 0; bIdx < sc.beats.length; bIdx++) {
+      const b = sc.beats[bIdx];
+      const span = (b.textSpan || '').trim();
+      const spanLower = span.toLowerCase();
+      const currentSubjects = Array.isArray(b.subjectIds) ? [...b.subjectIds] : [];
+
+      // Track last active animate cast member
+      const explicitAnimate = currentSubjects.find((id) =>
+        animateCastIds.some((aid) => aid.toLowerCase() === id.toLowerCase())
+      );
+      if (explicitAnimate) {
+        activeActorId = explicitAnimate;
+      } else if (primaryAnimateActor) {
+        const mentionsPrimaryInText =
+          new RegExp(`\\b${primaryAnimateActor.replace(/_/g, '[\\s_]?')}\\b`, 'i').test(spanLower) ||
+          /\b(?:he|him|his|she|her|hers|nomad|traveler|wanderer|protagonist)\b/i.test(spanLower);
+        if (mentionsPrimaryInText) {
+          activeActorId = primaryAnimateActor;
+        }
+      }
+
+      // Carry active actor forward on verb/predicate continuation or re-entry beats that omit them
+      const needsActorCarryover =
+        activeActorId &&
+        !currentSubjects.some((id) => id.toLowerCase() === activeActorId!.toLowerCase()) &&
+        (leadingVerbRegex.test(span) ||
+          /\b(?:he|him|his|she|her|hers|nomad|protagonist)\b/i.test(spanLower) ||
+          currentSubjects.length === 0 ||
+          guideVerbRegex.test(span));
+
+      if (needsActorCarryover && activeActorId) {
+        b.subjectIds = [activeActorId, ...currentSubjects];
+        const actorRole = bible?.cast?.find((c) => c.id === activeActorId)?.role || activeActorId.replace(/_/g, ' ');
+        if (guideVerbRegex.test(span)) {
+          b.blockingCue =
+            b.blockingCue ||
+            `${actorRole} positioned visibly at the front of the column, walking ahead to guide ${currentSubjects[0]?.replace(/_/g, ' ') || 'the caravan'} across the terrain`;
+          if (!b.depicts.toLowerCase().includes(actorRole.toLowerCase().split(' ')[0])) {
+            b.depicts = `${actorRole} leading from the front while ${b.depicts.charAt(0).toLowerCase()}${b.depicts.slice(1)}`;
+          }
+        }
+      }
+
+      // Verb-Target Sightline enforcement: seeking/approaching targets cannot become isolated empty face close-ups
+      const sightMatch = span.match(sightlineVerbTargetRegex);
+      if (sightMatch && sightMatch[1]) {
+        const targetRaw = sightMatch[1].replace(/[.,;!?]+$/, '').trim();
+        const targetLower = targetRaw.toLowerCase();
+        const isTightFaceCrop = b.shotSize === 'close-up' || b.shotSize === 'extreme close-up';
+        if (isTightFaceCrop || !b.depicts.toLowerCase().includes(targetLower.split(' ').pop() || targetLower)) {
+          if (isTightFaceCrop) {
+            b.shotSize = 'wide';
+          }
+          for (const [locTokens, locId] of locationLookup.entries()) {
+            if (locTokens.includes(targetLower) || targetLower.includes(locTokens.split(' ').pop() || locTokens)) {
+              if (!b.subjectIds.some((id) => id.toLowerCase() === locId.toLowerCase())) {
+                b.subjectIds.push(locId);
+              }
+            }
+          }
+          const actorLabel =
+            (activeActorId && bible?.cast?.find((c) => c.id === activeActorId)?.role) ||
+            activeActorId?.replace(/_/g, ' ') ||
+            'the traveler';
+          if (!b.depicts.toLowerCase().includes(targetLower.split(' ').pop() || targetLower)) {
+            b.depicts = `${actorLabel} framed in foreground sightline looking out across the horizon toward the visible ${targetRaw}`;
+          }
+          b.blockingCue =
+            b.blockingCue ||
+            `${actorLabel} in foreground looking toward the clearly visible ${targetRaw} in the distant background`;
+        }
+      }
+    }
   }
 
   return repaired;

@@ -7,6 +7,7 @@
 import { StoryBible, StoryFormat, GenerationMode, AiProvider, GeminiModelQuality, VisualStyleFamily } from '../types';
 import { PlannedBeat } from './stage2BeatPlan';
 import { classifyVisualStyleFamily, getStyleNativeRenderCue } from './promptCompiler';
+import { composeDenseCharacterLock, composeDenseLocationLock, validateStage3SceneWithZod } from './pipelineSchemas';
 import { executeGeminiSchemaCall, executeJsonLlmCall, streamJsonLlmWithSceneProgress } from './unifiedAiService';
 
 export interface WrittenPromptBeat extends PlannedBeat {
@@ -38,11 +39,11 @@ export const SCENE_PROMPTS_SCHEMA = {
         type: 'OBJECT',
         properties: {
           beatIndex: { type: 'INTEGER' },
-          imagePrompt: {
-            type: 'STRING',
-            description:
-              'Crisp self-contained prompt of 35 to 60 words in exact order: framing/angle, subject visual lock, action/gaze, setting, light, style-native craft, world style',
-          },
+            imagePrompt: {
+              type: 'STRING',
+              description:
+                'Crisp self-contained prompt of 40 to 65 words in exact order: framing/angle, subject visual lock + spatial blocking, action/gaze/sightline, setting micro-details, light, style-native craft, world style',
+            },
         },
         required: ['beatIndex', 'imagePrompt'],
       },
@@ -77,9 +78,12 @@ function formatBibleContextForStage3(bible: StoryBible, format: StoryFormat, isV
 
   const castDescriptions = (bible.cast || [])
     .map((c) => {
-      const parts = [c.visualLock];
+      const dense = composeDenseCharacterLock(c, 80);
+      const parts = [dense || c.visualLock];
       if (c.permanentAnatomy) parts.push(`Anatomy: ${c.permanentAnatomy}`);
       if (c.eraWardrobe) parts.push(`Wardrobe: ${c.eraWardrobe}`);
+      if (c.surfacePatterns) parts.push(`Patterns: ${c.surfacePatterns}`);
+      if (c.blockingDefault) parts.push(`Default Blocking: ${c.blockingDefault}`);
       return `ID "${c.id}": ${parts.join(' | ')}`;
     })
     .join('\n');
@@ -90,12 +94,14 @@ function formatBibleContextForStage3(bible: StoryBible, format: StoryFormat, isV
 
   const locationDescriptions = (bible.locations || [])
     .map((l) => {
+      const denseLoc = composeDenseLocationLock(l, 80);
       const extras: string[] = [];
+      if (l.surfacePatterns) extras.push(`Patterns: ${l.surfacePatterns}`);
       if (l.spatialPlacement) extras.push(`Layout: ${l.spatialPlacement}`);
       if (Array.isArray(l.stateTimeline) && l.stateTimeline.length > 0) {
         extras.push(`States: ${l.stateTimeline.map((st) => `${st.phase}=${st.stateDescription}`).join('; ')}`);
       }
-      return `Location "${l.id}": ${l.visualLock}${extras.length > 0 ? ` | ${extras.join(' | ')}` : ''}`;
+      return `Location "${l.id}": ${denseLoc || l.visualLock}${extras.length > 0 ? ` | ${extras.join(' | ')}` : ''}`;
     })
     .join('\n');
 
@@ -179,7 +185,7 @@ export async function stage3WriteScenePrompts(
 - Spoken Clause: "${b.textSpan}"
 - What We See: ${b.depicts}
 - Kind: ${b.kind} ${b.referentId ? `(Referent: ${b.referentId})` : ''}
-- Shot Role: ${b.shotRole || 'story_action'}${b.transitionHint ? ` | Visual Bridge: ${b.transitionHint}` : ''}
+- Shot Role: ${b.shotRole || 'story_action'}${b.transitionHint ? ` | Visual Bridge: ${b.transitionHint}` : ''}${b.blockingCue ? `\n- Spatial Blocking: ${b.blockingCue}` : ''}
 - Subjects: ${b.subjectIds.join(', ')}
 - Shot Size: ${b.shotSize}
 - Camera Angle: ${b.angle}
@@ -240,12 +246,12 @@ ${prevDepicts.length > 0 ? prevDepicts.map((d) => `- ${d}`).join('\n') : 'Openin
 BEATS TO WRITE FOR SCENE ${sceneIndex}:
 ${beatsSummary}
 
-CRITICAL RULES FOR WRITING EACH PROMPT (35 to 60 crisp words per beat prompt - no padded filler):
+CRITICAL RULES FOR WRITING EACH PROMPT (40 to 65 crisp words per beat prompt before automatic lock expansion - focus on framing, blocking, action, sightline, textures, and lighting):
 1. ORDER OF PROSE:
    a. Framing and angle in natural words (${format === 'short' ? '"Vertical 9:16 portrait composition, low angle...", "Eye-level portrait framing..."' : '"Wide 16:9 landscape composition, low angle...", "Medium eye-level shot..."'}). Keep shot size aligned 1-to-1 with Beat Shot Size.
-   b. The subject with permanent anatomy + era wardrobe and tactile physical appearance details matched to ${ctx.styleFamily} (fabric weave, scuffed gear, natural skin grain for photoreal; matte clay seams or cloth fibers for stop_motion; crisp polygon edges or pixel seams for low-poly 3D; clean ink line weight for 2D art). NEVER use bare character names or open with detached limbs/pronouns like "he/she/they" or "his hands".
-   c. Action (progressive continuous motion for Video; frozen peak action for Image), facing direction, and gaze vector. Respect Visual Bridge cues for match-cut continuity if specified.
-   d. Setting, 3 to 5 spatial elements with tangible surface textures matching spatialPlacement and active stateTimeline, and background depth.
+   b. Every required Subject ID in this beat with permanent anatomy, era wardrobe, and surface patterns matched to ${ctx.styleFamily} (fabric weave, surface wear, natural skin grain for photoreal; matte clay seams or cloth fibers for stop_motion; crisp polygon edges, low-resolution painted textures, or pixel seams for low-poly 3D; clean ink line weight for 2D art). NEVER drop an active subject from "Subjects" (if Subject ID is present, draw that character visibly in the frame instead of substituting an unnamed figure/machine). Respect "Spatial Blocking" strictly (e.g., guide leading at the front ahead of the caravan, or seeker in foreground looking toward distant oasis on the horizon).
+   c. Action (progressive continuous motion for Video; frozen peak action for Image), facing direction, and gaze/sightline vector. Respect Visual Bridge cues for match-cut continuity if specified.
+   d. Setting, 3 to 5 spatial elements with tangible surface textures matching Patterns, spatialPlacement and active stateTimeline, and background depth.
       ${format === 'short' ? 'PORTRAIT SAFE ZONES: Keep the bottom fifth and lateral sides clear of key subjects/heads. Position key heads and action in the upper-middle vertical third.' : 'LANDSCAPE FRAMING: Place primary subjects on a third with visible environmental negative space.'}
    e. Active natural lighting in descriptive words ("cold grey twilight", "warm amber desk lamp").
    f. Style-native craft + worldStyle summary once at the end (honor ${ctx.styleFamily} textures; NEVER force 35mm film grain, bokeh, "out of focus background", or "shallow depth of field" onto ${ctx.styleFamily === 'photoreal' || ctx.styleFamily === 'stop_motion' ? 'unrelated genres' : ctx.styleFamily} art).
@@ -349,8 +355,12 @@ Output ONLY raw JSON matching this exact structure:
     });
   }
 
+  const validatedScene = validateStage3SceneWithZod(parsed);
+  const rawPromptsList =
+    validatedScene.prompts.length > 0 ? validatedScene.prompts : Array.isArray(parsed?.prompts) ? parsed.prompts : [];
+
   const promptMap = new Map<number, string>();
-  for (const item of parsed.prompts || []) {
+  for (const item of rawPromptsList) {
     if (typeof item.beatIndex === 'number' && typeof item.imagePrompt === 'string') {
       promptMap.set(item.beatIndex, item.imagePrompt.trim());
     }
@@ -439,7 +449,7 @@ export async function stage3WriteScenePromptsBatch(
   - Spoken Clause: "${b.textSpan}"
   - What We See: ${b.depicts}
   - Kind: ${b.kind} ${b.referentId ? `(Referent: ${b.referentId})` : ''}
-  - Shot Role: ${b.shotRole || 'story_action'}${b.transitionHint ? ` | Visual Bridge: ${b.transitionHint}` : ''}
+  - Shot Role: ${b.shotRole || 'story_action'}${b.transitionHint ? ` | Visual Bridge: ${b.transitionHint}` : ''}${b.blockingCue ? `\n  - Spatial Blocking: ${b.blockingCue}` : ''}
   - Subjects: ${b.subjectIds.join(', ')}
   - Shot Size: ${b.shotSize}
   - Camera Angle: ${b.angle}
@@ -492,12 +502,12 @@ ${prevDepicts.length > 0 ? prevDepicts.map((d) => `- ${d}`).join('\n') : 'Openin
 SCENES AND BEATS TO WRITE:
 ${scenesSummary}
 
-CRITICAL RULES FOR WRITING EACH PROMPT (35 to 60 crisp words per beat prompt - no padded filler):
+CRITICAL RULES FOR WRITING EACH PROMPT (40 to 65 crisp words per beat prompt before automatic lock expansion - focus on framing, blocking, action, sightline, textures, and lighting):
 1. ORDER OF PROSE:
    a. Framing and angle in natural words (${format === 'short' ? '"Vertical 9:16 portrait composition, low angle...", "Eye-level portrait framing..."' : '"Wide 16:9 landscape composition, low angle...", "Medium eye-level shot..."'}).
-   b. The subject with permanent anatomy + era wardrobe and tactile physical textures matched to ${ctx.styleFamily} (fabric weave, surface wear, natural skin grain for photoreal; matte clay seams or fibers for stop_motion; faceted/pixelated textures for low-poly 3D; crisp ink weight for 2D art). NEVER use bare names or open with detached limbs/pronouns.
-   c. Action (progressive for Video; frozen peak action for Image), facing direction, and gaze vector.
-   d. Setting (3-5 spatial props with surface wear/textures), environment state, and background depth.
+   b. Every required Subject ID in this beat with permanent anatomy, era wardrobe, and surface patterns matched to ${ctx.styleFamily} (fabric weave, surface wear, natural skin grain for photoreal; matte clay seams or fibers for stop_motion; faceted/pixelated textures for low-poly 3D; crisp ink weight for 2D art). NEVER drop a beat's active character or swap them for an unnamed machine; honor Spatial Blocking strictly (e.g. guide leading at front ahead of caravan; seeker gazing toward distant horizon oasis).
+   c. Action (progressive for Video; frozen peak action for Image), facing direction, and gaze/sightline vector.
+   d. Setting (3-5 spatial props with surface wear/textures/patterns), environment state, and background depth.
       ${format === 'short' ? 'PORTRAIT SAFE ZONES: Keep the bottom fifth and lateral sides clear of key subjects/heads.' : 'LANDSCAPE FRAMING: Place primary subjects on a third with visible environmental negative space.'}
    e. Active natural lighting in descriptive words ("cold grey twilight", "warm amber lamp glow") with ZERO audio words (no "hum", "buzz", "hiss").
    f. Style-native craft + worldStyle summary once at the end (NEVER force 35mm film optics, bokeh, "out of focus background", or "shallow depth of field" onto ${ctx.styleFamily === 'photoreal' || ctx.styleFamily === 'stop_motion' ? 'unrelated genres' : ctx.styleFamily} art).
@@ -615,14 +625,17 @@ Output ONLY valid raw JSON matching this exact structure without em dashes (writ
   const scenePromptLookup = new Map<number, Map<number, string>>();
 
   for (const sc of rawScenes) {
-    if (typeof sc?.sceneIndex !== 'number') continue;
+    const validated = validateStage3SceneWithZod(sc);
+    const sceneIdx = validated.sceneIndex || sc?.sceneIndex;
+    if (typeof sceneIdx !== 'number') continue;
     const bMap = new Map<number, string>();
-    for (const item of sc.prompts || []) {
+    const items = validated.prompts.length > 0 ? validated.prompts : Array.isArray(sc?.prompts) ? sc.prompts : [];
+    for (const item of items) {
       if (typeof item?.beatIndex === 'number' && typeof item?.imagePrompt === 'string') {
         bMap.set(item.beatIndex, item.imagePrompt.trim());
       }
     }
-    scenePromptLookup.set(sc.sceneIndex, bMap);
+    scenePromptLookup.set(sceneIdx, bMap);
   }
 
   for (const sc of sceneBatch) {

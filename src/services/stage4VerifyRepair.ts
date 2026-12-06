@@ -7,6 +7,7 @@
 
 import { StoryBible, AiProvider, GenerationMode, GeminiModelQuality } from '../types';
 import { WrittenPromptBeat } from './stage3PromptWriter';
+import { composeDenseCharacterLock, composeDenseLocationLock } from './pipelineSchemas';
 import { callGroqChatCompletion } from './groqClient';
 import { executeGeminiSchemaCall } from './unifiedAiService';
 
@@ -103,10 +104,42 @@ export function verifyWordCoverage(beats: WrittenPromptBeat[], totalWordCount: n
   return { passed: issues.length === 0, issues };
 }
 
+const ABSTRACT_NARRATION_LEAK_CUE =
+  /\b(?:realized|remembered|decided|discovered|described|explained|whispered|wondered|thought|believed|promised|expected|built|subscribe|continued|revealed|never\s+knew|since\s+birth|years\s+ago|was\s+the|every\s+single)\b/i;
+
+function isConcreteWorldEntityNgram(ngram: string, bible?: StoryBible): boolean {
+  if (!bible) return false;
+  const worldCorpus = [
+    ...(bible.cast || []).flatMap((c) => [
+      c.id.replace(/_/g, ' '),
+      c.role,
+      c.visualLock,
+      c.permanentAnatomy || '',
+      c.eraWardrobe || '',
+      c.surfacePatterns || '',
+    ]),
+    ...(bible.locations || []).flatMap((l) => [
+      l.id.replace(/_/g, ' '),
+      l.visualLock,
+      l.surfacePatterns || '',
+      l.spatialPlacement || '',
+    ]),
+    bible.threat?.canonicalLook || '',
+    bible.spatialMap || '',
+    ...(bible.referents || []).flatMap((r) => [r.concreteEntity, r.visualDepiction]),
+  ]
+    .join(' ')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ');
+
+  return worldCorpus.includes(ngram);
+}
+
 /**
- * Check 2: Quotation marks, 3-word n-gram narration overlap, and banned text keywords
+ * Check 2: Quotation marks, verbatim narration-clause leaks (exempting concrete Bible entity noun phrases),
+ * banned text keywords, and stray overlay digits.
  */
-export function verifyTextLeaks(beat: WrittenPromptBeat): BeatCheckResult {
+export function verifyTextLeaks(beat: WrittenPromptBeat, bible?: StoryBible): BeatCheckResult {
   const issues: string[] = [];
   const prompt = beat.imagePrompt || '';
 
@@ -123,20 +156,37 @@ export function verifyTextLeaks(beat: WrittenPromptBeat): BeatCheckResult {
     }
   }
 
-  // 3-word run from spoken clause check
+  // Spoken narration leak check: flag 5+ consecutive copied words OR 3+ word abstract/meta narrator clauses,
+  // while exempting concrete cast/prop/location noun phrases like "solar-powered mechanical beasts".
   const spokenWords = beat.textSpan
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
+  const normalizedLowerPrompt = lowerPrompt.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ');
 
-  for (let i = 0; i <= spokenWords.length - 3; i++) {
-    const trigram = spokenWords.slice(i, i + 3).join(' ');
-    // Filter out common connective trigrams like "in the middle"
+  if (spokenWords.length >= 5) {
+    for (let i = 0; i <= spokenWords.length - 5; i++) {
+      const fiveGram = spokenWords.slice(i, i + 5).join(' ');
+      if (!isConcreteWorldEntityNgram(fiveGram, bible) && normalizedLowerPrompt.includes(fiveGram)) {
+        issues.push(`Contains verbatim spoken narration clause leak: "${fiveGram}"`);
+        break;
+      }
+    }
+  }
+  if (!issues.some((iss) => iss.includes('spoken narration')) && spokenWords.length >= 3) {
     const commonConnectives = new Set(['in the middle', 'at the edge', 'of the church', 'on the ground']);
-    if (!commonConnectives.has(trigram) && lowerPrompt.includes(trigram)) {
-      issues.push(`Contains 3-consecutive-word spoken narration leak: "${trigram}"`);
-      break;
+    for (let i = 0; i <= spokenWords.length - 3; i++) {
+      const trigram = spokenWords.slice(i, i + 3).join(' ');
+      if (
+        !commonConnectives.has(trigram) &&
+        ABSTRACT_NARRATION_LEAK_CUE.test(trigram) &&
+        !isConcreteWorldEntityNgram(trigram, bible) &&
+        normalizedLowerPrompt.includes(trigram)
+      ) {
+        issues.push(`Contains 3-consecutive-word spoken narration leak: "${trigram}"`);
+        break;
+      }
     }
   }
 
@@ -187,15 +237,56 @@ export function verifySubjectAndGrammar(beat: WrittenPromptBeat, bible: StoryBib
   return { passed: issues.length === 0, issues };
 }
 
+function stripLockedBibleContextForShingles(prompt: string, bible?: StoryBible): string {
+  let clean = (prompt || '')
+    .replace(/^(?:Cinematic 16:9 widescreen composition|Vertical 9:16 portrait composition)(?:\s*[,.:;-]\s*|\s+)*/gi, '')
+    .replace(/\s*--ar\s+[0-9:]+.*$/i, '')
+    .replace(/\bVisual Style:[^.]*\.?/gi, '')
+    .replace(/\bFeaturing\s+[^.(]+\([^)]*\)\.?/gi, '');
+
+  if (bible) {
+    const lockedSegments: string[] = [];
+    for (const c of bible.cast || []) {
+      lockedSegments.push(
+        composeDenseCharacterLock(c, 80),
+        c.visualLock,
+        c.permanentAnatomy || '',
+        c.eraWardrobe || '',
+        c.surfacePatterns || ''
+      );
+      const escName = c.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/_/g, '[\\s_]?');
+      clean = clean.replace(new RegExp(`\\b${escName}\\s*\\([^)]+\\)`, 'gi'), c.id);
+    }
+    for (const l of bible.locations || []) {
+      lockedSegments.push(
+        composeDenseLocationLock(l, 80),
+        l.visualLock,
+        l.surfacePatterns || '',
+        l.spatialPlacement || ''
+      );
+    }
+    for (const seg of lockedSegments) {
+      const trimmed = (seg || '').trim();
+      if (trimmed.length >= 16) {
+        const esc = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        clean = clean.replace(new RegExp(esc, 'gi'), ' ');
+      }
+    }
+  }
+
+  return clean.replace(/\s{2,}/g, ' ').trim();
+}
+
 /**
- * Check 4: Near-duplicate check with scene beats
+ * Check 4: Near-duplicate check with scene beats (masking shared 60-80 word character/location locks)
  */
 export function verifyNearDuplicates(
   beat: WrittenPromptBeat,
-  allSceneBeats: WrittenPromptBeat[]
+  allSceneBeats: WrittenPromptBeat[],
+  bible?: StoryBible
 ): BeatCheckResult {
   const issues: string[] = [];
-  const thisShingles = getFourWordShingles(beat.imagePrompt);
+  const thisShingles = getFourWordShingles(stripLockedBibleContextForShingles(beat.imagePrompt, bible));
   const lowerThisPrompt = (beat.imagePrompt || '').toLowerCase();
   const lowerThisSpan = (beat.textSpan || '').toLowerCase();
 
@@ -215,7 +306,7 @@ export function verifyNearDuplicates(
 
   for (const other of allSceneBeats) {
     if (other.beatIndex === beat.beatIndex) continue;
-    const otherShingles = getFourWordShingles(other.imagePrompt);
+    const otherShingles = getFourWordShingles(stripLockedBibleContextForShingles(other.imagePrompt, bible));
     const overlap = calculateShingleOverlap(thisShingles, otherShingles);
     if (overlap >= 0.5) {
       issues.push(
@@ -443,7 +534,56 @@ export function verifyEntityWhitelist(beat: WrittenPromptBeat, bible: StoryBible
 }
 
 /**
- * Runs all 7 deterministic code checks for a single beat
+ * Check 8: Story-flow actor presence, blocking alignment, and verb-target sightlines
+ */
+export function verifyBeatStoryFlow(beat: WrittenPromptBeat, bible: StoryBible): BeatCheckResult {
+  const issues: string[] = [];
+  const lowerPrompt = (beat.imagePrompt || '').toLowerCase();
+  const span = (beat.textSpan || '').trim();
+
+  // Check active cast presence (do not silently vanish required cast IDs)
+  for (const subId of beat.subjectIds || []) {
+    const castMember = (bible.cast || []).find(
+      (c) => c.id.toLowerCase() === subId.toLowerCase()
+    );
+    if (!castMember) continue;
+    const idTokens = castMember.id.toLowerCase().replace(/_/g, ' ').split(/\s+/).filter((w) => w.length > 2);
+    const roleTokens = (castMember.role || '').toLowerCase().split(/\s+/).filter((w) => w.length > 3);
+    const lockTokens = `${castMember.visualLock} ${castMember.eraWardrobe || ''}`
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 4)
+      .slice(0, 6);
+
+    const hasNameOrRole = [...idTokens, ...roleTokens].some((tok) => new RegExp(`\\b${tok}\\b`, 'i').test(lowerPrompt));
+    const matchedLockCount = lockTokens.filter((tok) => lowerPrompt.includes(tok)).length;
+
+    if (!hasNameOrRole && matchedLockCount < 2) {
+      issues.push(
+        `Missing required subject "${castMember.id}" (${castMember.role}) from beat prompt despite being active in subjectIds`
+      );
+    }
+  }
+
+  // Check verb-target sightline visibility ("seeking an oasis" -> target must appear, not empty face crop)
+  const sightMatch = span.match(
+    /\b(?:seeking|searching\s+for|looking\s+for|spotting|approaching|heading\s+toward|gazing\s+toward|scanning\s+for)\s+(?:an?\s+|the\s+)?([a-z0-9_-]+)/i
+  );
+  if (sightMatch && sightMatch[1]) {
+    const targetWord = sightMatch[1].toLowerCase().replace(/[^a-z0-9-]/g, '');
+    if (targetWord.length >= 3 && !lowerPrompt.includes(targetWord)) {
+      issues.push(
+        `Spoken phrase seeks/approaches "${targetWord}", but "${targetWord}" is missing from visual prompt sightline`
+      );
+    }
+  }
+
+  return { passed: issues.length === 0, issues };
+}
+
+/**
+ * Runs all deterministic code checks for a single beat
  */
 export function verifyBeatCodeChecks(
   beat: WrittenPromptBeat,
@@ -456,7 +596,7 @@ export function verifyBeatCodeChecks(
   const issues: string[] = [];
 
   // Check 1: Text & subtitle leaks
-  const textCheck = verifyTextLeaks(beat);
+  const textCheck = verifyTextLeaks(beat, bible);
   if (!textCheck.passed) issues.push(...textCheck.issues);
 
   // Check 2: Grounded subject & valid grammar
@@ -464,7 +604,7 @@ export function verifyBeatCodeChecks(
   if (!subjectCheck.passed) issues.push(...subjectCheck.issues);
 
   // Check 3: Near-duplicates
-  const duplicateCheck = verifyNearDuplicates(beat, sceneBeats);
+  const duplicateCheck = verifyNearDuplicates(beat, sceneBeats, bible);
   if (!duplicateCheck.passed) issues.push(...duplicateCheck.issues);
 
   // Check 4: Forbidden tropes & anachronisms
@@ -482,6 +622,10 @@ export function verifyBeatCodeChecks(
   // Check 7: Entity whitelist
   const entityCheck = verifyEntityWhitelist(beat, bible);
   if (!entityCheck.passed) issues.push(...entityCheck.issues);
+
+  // Check 8: Story-flow actor presence & verb-target sightlines
+  const flowCheck = verifyBeatStoryFlow(beat, bible);
+  if (!flowCheck.passed) issues.push(...flowCheck.issues);
 
   // Pacing boundaries (Image Phrase Cuts allow 2-6 word phrases up to ~2.8s at 140 WPM without triggering repairs)
   const minDwell = generationMode === 'video' ? 0.8 : 0.45;
@@ -517,6 +661,18 @@ export async function repairFailingBeat(
     ? '7. Keep ONE smooth camera vector that settles cleanly (never stack push-in with pull-out) and end with brief ambient foley (no dialogue).'
     : '7. Keep this as a frozen still-frame moment with ZERO camera motion verbs and ZERO audio/sound cues.';
 
+  const castLocksText = (bible.cast || [])
+    .filter(
+      (c) =>
+        (beat.subjectIds || []).length === 0 ||
+        (beat.subjectIds || []).some((id) => id.toLowerCase() === c.id.toLowerCase())
+    )
+    .map((c) => `- ${c.id} (${c.role}): ${composeDenseCharacterLock(c, 80)}`)
+    .join('\n');
+  const locationLocksText = (bible.locations || [])
+    .map((l) => `- ${l.id}: ${composeDenseLocationLock(l, 80)}`)
+    .join('\n');
+
   const prompt = `You are a prompt doctor. Fix this single AI ${isVideoMode ? 'video' : 'image'} prompt which failed quality checks.
 
 FAILING PROMPT:
@@ -529,13 +685,18 @@ BEAT REQUIREMENTS:
 - What We See: ${beat.depicts}
 - Shot Size: ${beat.shotSize}
 - Camera Angle: ${beat.angle}
-- Spoken Words: "${beat.textSpan}"
+- Required Subjects: ${(beat.subjectIds || []).join(', ') || 'See Bible Cast'}${beat.blockingCue ? `\n- Spatial Blocking: ${beat.blockingCue}` : ''}
+- Spoken Words (DO NOT QUOTE VERBATIM AS TEXT): "${beat.textSpan}"
 - Style: ${bible.worldStyle}
 
+LOCKED BIBLE BLUEPRINTS (Preserve exact identity, anatomy, clothing & patterns):
+${castLocksText || 'None specified'}
+${locationLocksText ? `\nLocations:\n${locationLocksText}` : ''}
+
 REPAIR RULES:
-1. Write 45 to 80 words.
-2. DO NOT quote or mention words, text, numbers, quotation marks, or captions.
-3. Start cleanly with framing and a concrete subject from the story.
+1. Write 60 to 110 words preserving the locked character and location descriptions accurately while fixing ONLY the detected issues.
+2. DO NOT quote spoken words or mention text, numbers, quotation marks, or captions.
+3. Start cleanly with framing and EVERY required subject present in frame (honoring Spatial Blocking and sightlines).
 4. No bare pronouns or detached limbs at start.
 5. No fake precision (no Kelvin, %, degrees).
 6. Resolve any figurative metaphors to concrete story entities.

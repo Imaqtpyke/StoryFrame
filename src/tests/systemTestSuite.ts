@@ -165,7 +165,8 @@ import {
   buildOpeningHookStage3Guidance,
   getOpeningHookBeatIndices,
 } from '../services/stage3PromptWriter';
-import { verifyTextLeaks, verifyNearDuplicates, verifyStyleBleed, verifyShotLabelMatch } from '../services/stage4VerifyRepair';
+import { verifyTextLeaks, verifyNearDuplicates, verifyStyleBleed, verifyShotLabelMatch, verifyBeatStoryFlow } from '../services/stage4VerifyRepair';
+import { composeDenseCharacterLock, composeDenseLocationLock, validateStoryBibleWithZod } from '../services/pipelineSchemas';
 import { NumberedWord, stripInlineBeatMarkers } from '../services/stage0Prepare';
 import { Scene, Beat, StyleProfile, StoryGenerationResult, GenerateStoryRequest, AssistantImageAttachment, AssistantChatMessage, StoryBible } from '../types';
 
@@ -7640,6 +7641,311 @@ function runTestSuite53() {
   );
 }
 
+function runTestSuite54() {
+  console.log('\n--- Running Test Suite 54: 60-80 Word Blueprints, Story-Flow & Stage 4 Fixes ---');
+
+  // 54.1 Zod validation + 60-80 word Character & Location/Pattern composition without duplicates
+  const rawNomadBible = {
+    cast: [
+      {
+        id: 'nomad',
+        role: 'hooded desert nomad',
+        visualLock:
+          'Weathered silver-slate synthetic humanoid figure inside a low-polygon hooded nomad cloak crafted from frayed sand-colored coarse linen fabric',
+        permanentAnatomy:
+          'Faceted silver-gray synthetic cheekbones, recessed dark matte optics beneath deep brow shadow, jointed dark metallic wrist actuators, weathered scuffed boot soles',
+        eraWardrobe:
+          'Sun-bleached layered tattered desert poncho over crisscrossed leather satchel straps, tarnished brass buckle belt, sand-wrapped forearm bracers',
+        surfacePatterns:
+          'Stitched geometric border weave along cloak hem, diagonal sun-faded sand streaks, chipped vertex paint along chest seam, subtle salt dust',
+        blockingDefault: 'Walks at the front leading any caravan column forward',
+      },
+      {
+        id: 'caravan',
+        role: 'caravan of solar-powered mechanical beasts',
+        visualLock:
+          'File of four angular rusted copper quadruped pack beasts fitted with dorsal crystalline solar arrays and cargo panniers',
+      },
+    ],
+    threat: { canonicalLook: 'none', allowedVariants: [] },
+    locations: [
+      {
+        id: 'sunlit_salt_desert',
+        visualLock:
+          'Expansive wind-carved desert basin of pale cracked salt flats and jagged sandstone ridges beneath harsh overhead noon glare',
+        spatialPlacement:
+          'Open flat foreground trail winding between faceted red boulders toward distant shimmering salt dunes and palm mirage horizon',
+        surfacePatterns:
+          'Hexagonal cracked salt crust plates, wind-rippled ochre dune striations, low-resolution dithered rock strata lines, pixelated heat haze bands',
+      },
+      {
+        id: 'crystal_oasis',
+        visualLock:
+          'Vibrant turquoise spring pool ringed by geometric emerald palm fronds and jagged quartz mineral spires in a sunken stone crater',
+      },
+    ],
+    motifs: [],
+    events: ['Nomad guides caravan across salt desert seeking oasis'],
+    referents: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Low polygon pixelated graphics mimicking original 1990s console aesthetics.',
+    styleFamily: 'stylized_3d' as const,
+    assumptions: [],
+  };
+
+  const validatedBible = validateStoryBibleWithZod(rawNomadBible);
+  const denseNomad = composeDenseCharacterLock(validatedBible.cast[0], 80);
+  const denseDesert = composeDenseLocationLock(validatedBible.locations[0], 80);
+  const nomadWc = denseNomad.split(/\s+/).filter(Boolean).length;
+  const desertWc = denseDesert.split(/\s+/).filter(Boolean).length;
+
+  assert(
+    nomadWc >= 55 &&
+      nomadWc <= 80 &&
+      desertWc >= 45 &&
+      desertWc <= 80 &&
+      denseNomad.includes('Stitched geometric border weave') &&
+      denseDesert.includes('Hexagonal cracked salt crust'),
+    'Suite 54: 60-80 Word Blueprints, Story-Flow & Stage 4 Fixes',
+    '54.1 Validates StoryBible With Zod and Merges 60-80 Word Character/Location Surface-Pattern Locks',
+    `nomadWc=${nomadWc} | desertWc=${desertWc}`
+  );
+
+  // 54.2 Splits 7-word beats (> 6 words) cleanly into >= 2-word chunks + preserves actor carryover & sightline & continuous lighting
+  const nomadNarration =
+    'A hooded nomad guides a caravan of solar-powered mechanical beasts across sunlit salt plains, a nomad seeking an oasis.';
+  const nomadTokens = nomadNarration.split(/\s+/);
+  const nomadWords: NumberedWord[] = nomadTokens.map((w, idx) => ({
+    index: idx,
+    word: w,
+    cleanWord: w.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+    startSec: Math.round(idx * 0.45 * 10) / 10,
+    endSec: Math.round((idx + 1) * 0.45 * 10) / 10,
+    isEstimated: true,
+  }));
+
+  const mockNomadScenes = [
+    {
+      index: 1,
+      narratorLine: 'A hooded nomad guides a caravan of solar-powered mechanical beasts',
+      timeOfDay: 'Noon',
+      lightingState: 'Harsh overhead white desert glare with crisp hard shadows',
+      estimatedSeconds: 4.5,
+      averageBeatSeconds: 2.2,
+      fastCutRatio: 0,
+      beats: [
+        {
+          beatIndex: 1,
+          wordRange: [0, 2] as [number, number],
+          textSpan: 'A hooded nomad',
+          depicts: 'The hooded nomad walking across flat salt ground',
+          kind: 'literal' as const,
+          intensity: 'medium' as const,
+          subjectIds: ['nomad'],
+          shotSize: 'medium',
+          angle: 'eye level',
+          newInfo: 'Nomad introduced',
+          estimatedSeconds: 1.4,
+        },
+        {
+          beatIndex: 2,
+          wordRange: [3, 9] as [number, number],
+          textSpan: 'guides a caravan of solar-powered mechanical beasts',
+          depicts: 'Four quadruped beasts marching across dunes',
+          kind: 'literal' as const,
+          intensity: 'medium' as const,
+          subjectIds: ['caravan'],
+          shotSize: 'wide',
+          angle: 'high',
+          newInfo: 'Caravan introduced',
+          estimatedSeconds: 3.1,
+        },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'across sunlit salt plains, a nomad seeking an oasis.',
+      timeOfDay: 'Sunset',
+      lightingState: 'Deep orange dusk twilight shadow',
+      estimatedSeconds: 4.2,
+      averageBeatSeconds: 1.4,
+      fastCutRatio: 0,
+      beats: [
+        {
+          beatIndex: 1,
+          wordRange: [10, 13] as [number, number],
+          textSpan: 'across sunlit salt plains,',
+          depicts: 'Salt plains shimmering',
+          kind: 'literal' as const,
+          intensity: 'low' as const,
+          subjectIds: ['sunlit_salt_desert'],
+          shotSize: 'wide',
+          angle: 'eye level',
+          newInfo: 'Salt desert',
+          estimatedSeconds: 1.8,
+        },
+        {
+          beatIndex: 2,
+          wordRange: [14, 15] as [number, number],
+          textSpan: 'a nomad',
+          depicts: 'Silhouetted figure walking alone',
+          kind: 'literal' as const,
+          intensity: 'medium' as const,
+          subjectIds: [],
+          shotSize: 'medium',
+          angle: 'eye level',
+          newInfo: 'Nomad walks on',
+          estimatedSeconds: 1.0,
+        },
+        {
+          beatIndex: 3,
+          wordRange: [16, 18] as [number, number],
+          textSpan: 'seeking an oasis.',
+          depicts: 'Tight face close-up squinting forward',
+          kind: 'literal' as const,
+          intensity: 'high' as const,
+          subjectIds: ['nomad'],
+          shotSize: 'close-up',
+          angle: 'eye level',
+          newInfo: 'Determined gaze',
+          estimatedSeconds: 1.4,
+        },
+      ],
+    },
+  ];
+
+  const repairedNomadPlan = normalizeAndRepairStage2Scenes(
+    splitOversizedImageBeats(mockNomadScenes, nomadWords, 'image'),
+    nomadWords,
+    validatedBible
+  );
+
+  const guideBeat1 = repairedNomadPlan[0].beats[1];
+  const splitBeastsBeats = repairedNomadPlan[0].beats.slice(1);
+  const nomadReentryBeat = repairedNomadPlan[1].beats[1];
+  const seekingOasisBeat = repairedNomadPlan[1].beats[2];
+
+  assert(
+    splitBeastsBeats.length >= 2 &&
+      splitBeastsBeats.every((b) => {
+        const wc = b.textSpan.trim().split(/\s+/).length;
+        return wc >= 2 && wc <= 6;
+      }) &&
+      guideBeat1.subjectIds.includes('nomad') &&
+      Boolean(guideBeat1.blockingCue && guideBeat1.blockingCue.toLowerCase().includes('front')) &&
+      nomadReentryBeat.subjectIds.includes('nomad') &&
+      seekingOasisBeat.shotSize !== 'close-up' &&
+      seekingOasisBeat.shotSize !== 'extreme close-up' &&
+      seekingOasisBeat.depicts.toLowerCase().includes('oasis') &&
+      seekingOasisBeat.subjectIds.includes('crystal_oasis') &&
+      repairedNomadPlan[1].timeOfDay === 'Noon',
+    'Suite 54: 60-80 Word Blueprints, Story-Flow & Stage 4 Fixes',
+    '54.2 Enforces >6-Word Splits, Active Actor Carryover, Front-of-Caravan Blocking, Sightline Framing & Unbroken-Sentence Lighting',
+    `splitLens=${splitBeastsBeats.map((b) => b.textSpan).join(' | ')} | guideSubs=${guideBeat1.subjectIds.join(',')} | seekShot=${seekingOasisBeat.shotSize} | seekDepicts=${seekingOasisBeat.depicts} | s2Time=${repairedNomadPlan[1].timeOfDay}`
+  );
+
+  // 54.3 Stage 4 exempts concrete noun phrases from text leaks, masks 60-80 word locks in duplicate checks, catches missing subjects, and scopes Close-Ups
+  const caravanLeakCheck = verifyTextLeaks(
+    {
+      beatIndex: 2,
+      wordRange: [3, 9],
+      textSpan: 'guides a caravan of solar-powered mechanical beasts',
+      depicts: 'Nomad at front leading beasts',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: ['nomad', 'caravan'],
+      shotSize: 'wide',
+      angle: 'high',
+      newInfo: 'Caravan crossing',
+      estimatedSeconds: 2.0,
+      imagePrompt: `Wide Establishing Shot, high-angle of hooded desert nomad (${denseNomad}) walking at the front guiding four angular solar-powered mechanical beasts across pale salt flats.`,
+    },
+    validatedBible
+  );
+
+  const dupMaskedCheck = verifyNearDuplicates(
+    {
+      beatIndex: 1,
+      wordRange: [0, 2],
+      textSpan: 'A hooded nomad',
+      depicts: 'Nomad stepping onto cracked salt ridge',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: ['nomad'],
+      shotSize: 'medium',
+      angle: 'low',
+      newInfo: 'Steps forward',
+      estimatedSeconds: 1.5,
+      imagePrompt: `Medium Shot, low-angle of nomad (${denseNomad}) stepping forward onto wind-swept stone overlooking vast salt plains.`,
+    },
+    [
+      {
+        beatIndex: 2,
+        wordRange: [14, 15],
+        textSpan: 'a nomad',
+        depicts: 'Nomad raising a brass compass toward dusk hills',
+        kind: 'literal',
+        intensity: 'medium',
+        subjectIds: ['nomad'],
+        shotSize: 'wide',
+        angle: 'high',
+        newInfo: 'Raises compass',
+        estimatedSeconds: 1.5,
+        imagePrompt: `Wide Establishing Shot, high-angle of nomad (${denseNomad}) climbing an ochre boulder spire with desert dust swirling low.`,
+      },
+    ],
+    validatedBible
+  );
+
+  const missingNomadFlow = verifyBeatStoryFlow(
+    {
+      beatIndex: 2,
+      wordRange: [3, 9],
+      textSpan: 'guides a caravan of mechanical beasts',
+      depicts: 'Nomad leading caravan',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: ['nomad', 'caravan'],
+      shotSize: 'wide',
+      angle: 'high',
+      newInfo: 'Caravan',
+      estimatedSeconds: 2.0,
+      imagePrompt: 'Wide high-angle view of a lead machine marching beside three angular cargo automata across empty salt ground.',
+    },
+    validatedBible
+  );
+
+  const lockedNomadBeat3 = injectCompactCharacterLocks(
+    'Medium shot, low-angle of a solitary silhouette walking forward along the salt trail.',
+    'a nomad',
+    nomadNarration,
+    { nomad: denseNomad },
+    { subjectIds: ['nomad'], shotType: 'Medium Shot' }
+  );
+
+  const lockedPortraitCloseUp = injectCompactCharacterLocks(
+    'Close-Up, eye-level of the nomad head and hood shadow gazing toward the distant dune ridge.',
+    'gazing out',
+    nomadNarration,
+    { nomad: denseNomad },
+    { subjectIds: ['nomad'], shotType: 'Close-Up' }
+  );
+
+  assert(
+    caravanLeakCheck.passed &&
+      dupMaskedCheck.passed &&
+      !missingNomadFlow.passed &&
+      missingNomadFlow.issues.some((i) => i.includes('Missing required subject "nomad"')) &&
+      lockedNomadBeat3.includes('frayed sand-colored coarse linen fabric') &&
+      lockedPortraitCloseUp.includes('Faceted silver-gray synthetic cheekbones') &&
+      !lockedPortraitCloseUp.includes('weathered scuffed boot soles'),
+    'Suite 54: 60-80 Word Blueprints, Story-Flow & Stage 4 Fixes',
+    '54.3 Exempts Concrete Entity Phrases, Masks Shared Locks in Duplicate Checks, Flags Dropped Actors & Scopes Portrait Close-Ups',
+    `leakPass=${caravanLeakCheck.passed} | dupPass=${dupMaskedCheck.passed} | flowIssues=${missingNomadFlow.issues.join(';')} | beat3HasCloak=${lockedNomadBeat3.includes('coarse linen')} | cuNoBoots=${!lockedPortraitCloseUp.includes('boot soles')}`
+  );
+}
+
 runTestSuite21().then(async () => {
   runTestSuite23();
   runTestSuite24();
@@ -7672,6 +7978,7 @@ runTestSuite21().then(async () => {
   runTestSuite51();
   runTestSuite52();
   runTestSuite53();
+  runTestSuite54();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

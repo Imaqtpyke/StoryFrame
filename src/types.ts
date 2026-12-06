@@ -19,6 +19,8 @@ export interface StoryBibleCastMember {
   visualLock: string;
   permanentAnatomy?: string;
   eraWardrobe?: string;
+  surfacePatterns?: string;
+  blockingDefault?: string;
 }
 
 export interface StoryBibleThreat {
@@ -35,6 +37,7 @@ export interface StoryBibleLocation {
   id: string;
   visualLock: string;
   spatialPlacement?: string;
+  surfacePatterns?: string;
   stateTimeline?: StoryBibleLocationState[];
 }
 

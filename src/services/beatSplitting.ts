@@ -592,9 +592,13 @@ export function splitPhraseIntoSubBeats(phrase: string, maxWordsPerBeat: number 
     if (currentChunk.length > 0) {
       if (currentChunk.length === 1 && clauseChunks.length > 0) {
         const lastPrev = clauseChunks[clauseChunks.length - 1];
-        const combinedCount = getWordCount(lastPrev) + 1;
-        if (combinedCount <= maxWordsPerBeat + 1) {
+        const prevWords = lastPrev.split(/\s+/).filter(Boolean);
+        if (prevWords.length + 1 <= maxWordsPerBeat) {
           clauseChunks[clauseChunks.length - 1] = `${lastPrev} ${currentChunk[0]}`;
+        } else if (prevWords.length >= 3) {
+          const borrowed = prevWords.pop()!;
+          clauseChunks[clauseChunks.length - 1] = prevWords.join(' ');
+          clauseChunks.push(`${borrowed} ${currentChunk[0]}`);
         } else {
           clauseChunks.push(currentChunk.join(' '));
         }
@@ -615,7 +619,16 @@ export function splitPhraseIntoSubBeats(phrase: string, maxWordsPerBeat: number 
       for (let i = 0; i < words.length; i += fallbackChunkSize) {
         const slice = words.slice(i, i + fallbackChunkSize);
         if (slice.length === 1 && resultChunks.length > 0) {
-          resultChunks[resultChunks.length - 1] = `${resultChunks[resultChunks.length - 1]} ${slice[0]}`;
+          const prevWords = resultChunks[resultChunks.length - 1].split(/\s+/).filter(Boolean);
+          if (prevWords.length + 1 <= maxWordsPerBeat) {
+            resultChunks[resultChunks.length - 1] = `${resultChunks[resultChunks.length - 1]} ${slice[0]}`;
+          } else if (prevWords.length >= 3) {
+            const borrowed = prevWords.pop()!;
+            resultChunks[resultChunks.length - 1] = prevWords.join(' ');
+            resultChunks.push(`${borrowed} ${slice[0]}`);
+          } else {
+            resultChunks.push(slice.join(' '));
+          }
         } else {
           resultChunks.push(slice.join(' '));
         }
