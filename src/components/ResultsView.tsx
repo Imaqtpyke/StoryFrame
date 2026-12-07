@@ -7,7 +7,7 @@ import StyleAndCharactersSection from './StyleAndCharactersSection';
 import SeriesRoadmapModal from './SeriesRoadmapModal';
 import { getPreviewText } from '../services/beatSplitting';
 import { normalizeStoryboardForDisplay, normalizeContinuitySheetKeys, sanitizePromptGrammarAndTypos } from '../services/beatProgressionEngine';
-import { compileBeatPrompt, compileBeatI2VPair, lintStoryboard, compileThumbnailPrompt, compileCtaPrompt } from '../services/promptCompiler';
+import { compileBeatPrompt, compileBeatI2VPair, lintStoryboard, compileThumbnailPrompt, compileCtaPrompt, resolveI2VClipSeconds } from '../services/promptCompiler';
 import { generateCMX3600EDL, generateSRTSubtitles, calculatePacing, evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
 import {
   Copy,
@@ -1436,7 +1436,9 @@ export default function ResultsView({
                             const cardPaceWarning = includeVoiceoverAudio
                               ? evaluateVideoClipVoiceoverPace(
                                   beat.textSpan || '',
-                                  beat.estimatedSeconds || scene.estimatedSeconds || 3
+                                  isI2VWorkflow
+                                    ? resolveI2VClipSeconds(beat, scene)
+                                    : beat.estimatedSeconds || scene.estimatedSeconds || 3
                                 )
                               : null;
 
@@ -2201,7 +2203,9 @@ export default function ResultsView({
               const inspPaceWarning = includeVoiceoverAudio
                 ? evaluateVideoClipVoiceoverPace(
                     inspBeat.textSpan || '',
-                    inspBeat.estimatedSeconds || inspScene.estimatedSeconds || 3
+                    isI2VWorkflow
+                      ? resolveI2VClipSeconds(inspBeat, inspScene)
+                      : inspBeat.estimatedSeconds || inspScene.estimatedSeconds || 3
                   )
                 : null;
               const isPersistedInspCopied = isBeatCopiedMatch(

@@ -75,6 +75,8 @@ import {
   formatGemini429Error,
   sanitizeGenericErrorMessage,
   streamJsonLlmWithSceneProgress,
+  executeJsonLlmCall,
+  getGeminiExecutionChain,
 } from '../services/unifiedAiService';
 import { isNonRetryableQuotaExhaustion, parseRetryAfterMs } from '../utils/retryFetch';
 import {
@@ -82,6 +84,7 @@ import {
   resolveStyleAndCastingCompatibility,
   compileBeatPrompt,
   compileBeatI2VPair,
+  resolveI2VClipSeconds,
   formatVoiceoverAudioCue,
   lintStoryboard,
   inferStoryAdaptiveFont,
@@ -102,7 +105,7 @@ import {
   saveGroundedCheckpoint,
   summarizeGroundedCheckpoint,
 } from '../services/groundedCheckpoint';
-import { getGroundedProgressForRequest, clearGroundedProgressForRequest, assembleGroundedStoryResult } from '../services/groundedPipeline';
+import { getGroundedProgressForRequest, clearGroundedProgressForRequest, assembleGroundedStoryResult, deriveDynamicColorPalette } from '../services/groundedPipeline';
 import {
   extractAndRecordGeminiUsage,
   extractAndRecordGroqUsage,
@@ -135,6 +138,7 @@ import {
   buildStoryContextSummary,
   getAssistantSystemInstruction,
   cleanAssistantText,
+  detectRequestedExtractionScope,
 } from '../services/assistantChatService';
 import {
   buildStoryFingerprint,
@@ -7946,6 +7950,642 @@ function runTestSuite54() {
   );
 }
 
+function runTestSuite55() {
+  console.log('\n--- Running Test Suite 55: Mariana Trench Audit Regression Fixes ---');
+
+  const biologistOneLock =
+    'Stout middle-aged man wearing a bulky orange nylon pressurized suit with black rubber piping, charcoal harness straps, square-jawed pixelated face with jagged stubble, heavy molded-plastic boots with square toe-caps';
+  const biologistTwoLock =
+    'Lean young person wearing a slate-blue tunic over dark utility trousers, pixelated brown hair with geometric goggles pushed up on forehead, simple flat-soled compression boots';
+  const trenchSheet = {
+    biologist_one: biologistOneLock,
+    biologist_two: biologistTwoLock,
+  };
+
+  // 55.1 Snake-case ID humanization, enum stripping, role appositive pruning, solo-beat cast filtering, Close-Up footwear exclusion, and framing preposition repair
+  const rawSoloBeat =
+    'Biologist_one, a stout middle-aged man in a bulky orange pressurized suit with charcoal harness straps, peers intently through the circular stylized_3d viewport.';
+  const lockedSolo = injectCompactCharacterLocks(
+    rawSoloBeat,
+    'that responds to sonar pulses',
+    'Two deep-sea marine biologists in a research submersible encounter an illuminated underwater metropolis buried inside the Mariana Trench that responds to sonar pulses with musical harmonics.',
+    trenchSheet,
+    { subjectIds: ['biologist_one', 'biologist_two'], shotType: 'Medium Shot' }
+  );
+  const formattedSolo = formatFinalBeatPrompt(
+    {
+      beatIndex: 1,
+      textSpan: 'that responds to sonar pulses',
+      shotType: 'Medium Shot',
+      cameraAngle: 'Eye-level',
+      cameraMovement: 'Static Frame',
+      imagePrompt: lockedSolo,
+      estimatedSeconds: 2.2,
+    },
+    false,
+    false,
+    { characterSheet: trenchSheet, locationSheet: { submersible_interior: 'Cylindrical hull interior', mariana_trench_metropolis: 'Ziggurat city' } }
+  );
+
+  const lockedCuNoFace = injectCompactCharacterLocks(
+    'Close-Up, eye-level a cramped research submersible interior beside brass pressure gauges.',
+    'pressure gauges',
+    'Two deep-sea marine biologists in a research submersible.',
+    trenchSheet,
+    { subjectIds: ['biologist_one'], shotType: 'Close-Up' }
+  );
+  const formattedCuPrep = formatFinalBeatPrompt(
+    {
+      beatIndex: 2,
+      textSpan: 'in a research submersible',
+      shotType: 'Close-Up',
+      cameraAngle: 'Eye-level',
+      cameraMovement: 'Static Frame',
+      imagePrompt: lockedCuNoFace,
+      estimatedSeconds: 1.7,
+    },
+    false,
+    false,
+    { characterSheet: trenchSheet }
+  );
+
+  assert(
+    formattedSolo.imagePrompt.includes('Biologist One (') &&
+      !formattedSolo.imagePrompt.includes('biologist_one') &&
+      !formattedSolo.imagePrompt.includes('biologist_two') &&
+      !formattedSolo.imagePrompt.includes('Biologist Two') &&
+      !formattedSolo.imagePrompt.includes('stylized_3d') &&
+      !/stout middle-aged man in a bulky orange/i.test(formattedSolo.imagePrompt.replace(/\([^)]+\)/g, '')) &&
+      !formattedCuPrep.imagePrompt.toLowerCase().includes('boot') &&
+      formattedCuPrep.imagePrompt.includes('Close-Up, eye-level inside a cramped research submersible interior'),
+    'Suite 55: Mariana Trench Audit Regression Fixes',
+    '55.1 Humanizes Snake-Case IDs, Strips stylized_3d & Duplicate Appositives, Blocks Absent Solo-Beat Cast & Scopes Non-Face Close-Ups',
+    `solo=${formattedSolo.imagePrompt.slice(0, 220)} | cu=${formattedCuPrep.imagePrompt.slice(0, 180)}`
+  );
+
+  // 55.2 Stage 2 multi-person Close-Up guard, exterior location attribution, shot/angle alternation, & static motion/audio scrubbing
+  const trenchNarration =
+    'Two deep-sea marine biologists in a research submersible encounter an illuminated underwater metropolis buried inside the Mariana Trench.';
+  const trenchWords: NumberedWord[] = trenchNarration.split(/\s+/).map((w, idx) => ({
+    index: idx,
+    word: w,
+    cleanWord: w.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+    startSec: Math.round(idx * 0.45 * 10) / 10,
+    endSec: Math.round((idx + 1) * 0.45 * 10) / 10,
+    isEstimated: true,
+  }));
+  const trenchBible: StoryBible = {
+    cast: [
+      { id: 'biologist_one', role: 'Lead Biologist', visualLock: biologistOneLock },
+      { id: 'biologist_two', role: 'Sonar Specialist', visualLock: biologistTwoLock },
+    ],
+    threat: { canonicalLook: 'none', allowedVariants: [] },
+    locations: [
+      { id: 'submersible_interior', visualLock: 'Cylindrical hull interior with square monitor displays and floor grating' },
+      { id: 'mariana_trench_metropolis', visualLock: 'Massive ziggurat metropolis buried in Mariana Trench chasm lit by glowing violet grid beacons' },
+    ],
+    motifs: [],
+    events: ['Biologists find underwater metropolis'],
+    referents: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: '1990s retro low-poly aesthetic with jittery, untextured movement and glowing neon cyan lights.',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+  };
+
+  const repairedTrenchScenes = normalizeAndRepairStage2Scenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'Two deep-sea marine biologists in a research submersible',
+        estimatedSeconds: 3.4,
+        averageBeatSeconds: 1.7,
+        fastCutRatio: 0,
+        beats: [
+          {
+            beatIndex: 1,
+            wordRange: [0, 3],
+            textSpan: 'Two deep-sea marine biologists',
+            depicts: 'Two biologists standing by console',
+            kind: 'literal',
+            intensity: 'medium',
+            subjectIds: ['biologist_one', 'biologist_two'],
+            shotSize: 'medium',
+            angle: 'eye level',
+            newInfo: 'Cast introduced',
+            estimatedSeconds: 1.7,
+          },
+          {
+            beatIndex: 2,
+            wordRange: [4, 7],
+            textSpan: 'in a research submersible',
+            depicts: 'Central navigation console between biologist_one and biologist_two with cross-hatched metal floor grating',
+            kind: 'literal',
+            intensity: 'medium',
+            subjectIds: ['biologist_one', 'biologist_two', 'submersible_interior'],
+            shotSize: 'close-up',
+            angle: 'eye level',
+            newInfo: 'Interior shown',
+            estimatedSeconds: 1.7,
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'encounter an illuminated underwater metropolis buried inside the Mariana Trench.',
+        estimatedSeconds: 4.4,
+        averageBeatSeconds: 2.2,
+        fastCutRatio: 0,
+        beats: [
+          {
+            beatIndex: 1,
+            wordRange: [8, 12],
+            textSpan: 'encounter an illuminated underwater metropolis',
+            depicts: 'Biologist looking out viewport at glowing city towers',
+            kind: 'literal',
+            intensity: 'high',
+            subjectIds: ['biologist_one', 'submersible_interior'],
+            shotSize: 'wide',
+            angle: 'eye level',
+            newInfo: 'Metropolis sightline',
+            estimatedSeconds: 2.2,
+          },
+          {
+            beatIndex: 2,
+            wordRange: [13, 17],
+            textSpan: 'buried inside the Mariana Trench.',
+            depicts: 'Sprawling underwater ziggurat metropolis buried in trench',
+            kind: 'literal',
+            intensity: 'high',
+            subjectIds: ['biologist_one'],
+            shotSize: 'wide',
+            angle: 'eye level',
+            newInfo: 'Trench scale',
+            estimatedSeconds: 2.2,
+          },
+        ],
+      },
+    ],
+    trenchWords,
+    trenchBible
+  );
+
+  const beat1_2 = repairedTrenchScenes[0].beats[1];
+  const beat2_1 = repairedTrenchScenes[1].beats[0];
+  const beat2_2 = repairedTrenchScenes[1].beats[1];
+  const staticCleanedPrompt = sanitizeStillImageMotionAndOptics(
+    'Wide Establishing Shot, high-angle of submerged city pulsing in time with sonar, flickering neon grids. Visual Style: Sharp geometric edges with jittery, untextured movement.',
+    'Wide Establishing Shot',
+    false,
+    { artStyle: 'Low polygon aesthetic', colorPalette: '', lighting: '', eraAndSetting: '', styleFamily: 'stylized_3d' }
+  );
+  const cuRoomFail = verifyShotLabelMatch(
+    {
+      beatIndex: 2,
+      wordRange: [4, 7],
+      textSpan: 'in a research submersible',
+      depicts: 'Console room',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: ['biologist_one', 'biologist_two'],
+      shotSize: 'close-up',
+      angle: 'eye level',
+      newInfo: 'Console',
+      estimatedSeconds: 1.7,
+      imagePrompt: 'Close-Up, eye-level inside a cramped interior with floor grating occupying the frame between Biologist One and Biologist Two.',
+    },
+    'image',
+    trenchBible
+  );
+
+  assert(
+    beat1_2.shotSize !== 'close-up' &&
+      beat2_2.subjectIds.includes('mariana_trench_metropolis') &&
+      beat2_1.shotSize !== beat2_2.shotSize &&
+      !cuRoomFail.passed &&
+      !staticCleanedPrompt.includes('jittery, untextured movement') &&
+      !staticCleanedPrompt.includes('flickering'),
+    'Suite 55: Mariana Trench Audit Regression Fixes',
+    '55.2 Upgrades Multi-Person Room Close-Ups, Assigns Exterior Trench Location, Alternates Wide Shots & Scrubs Still Motion Leaks',
+    `b1_2=${beat1_2.shotSize} | b2_1=${beat2_1.shotSize} | b2_2=${beat2_2.shotSize}/${beat2_2.subjectIds.join(',')} | cuRoomFail=${!cuRoomFail.passed}`
+  );
+
+  // 55.3 Underwater neon palette (no street amber/asphalt), neon Thumbnail accent (no crimson), and bare-face CTA (no phantom helmet/visor from chest armor)
+  const underwaterNeonPalette = deriveDynamicColorPalette(
+    'PS1 1990s low polygon graphics with vibrant neon purples and crisp cyan glow',
+    trenchBible.worldStyle,
+    'Glowing neon violet and cyan underwater light',
+    'stylized_3d'
+  );
+  const assembledTrench = assembleGroundedStoryResult({
+    req: {
+      story: trenchNarration,
+      characterStyle: 'PS1 1990s low polygon graphics with vibrant neon purples',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+    },
+    bible: {
+      ...trenchBible,
+      cast: [
+        {
+          id: 'biologist_one',
+          role: 'Lead Biologist',
+          visualLock: 'Square-jawed face with jagged pixelated stubble, bulky orange suit with dithered gradient shadows on the chest armor',
+        },
+      ],
+    },
+    scenes: [],
+    cleanNarration: trenchNarration,
+  });
+
+  assert(
+    !underwaterNeonPalette.includes('sodium street amber') &&
+      !underwaterNeonPalette.includes('asphalt') &&
+      underwaterNeonPalette.includes('abyssal indigo') &&
+      !assembledTrench.thumbnail?.compiledPrompt.includes('crimson-and-cyan') &&
+      !assembledTrench.ctaPrompt?.compiledPrompt.includes('helmeted silhouette') &&
+      !assembledTrench.ctaPrompt?.compiledPrompt.includes('across the visor'),
+    'Suite 55: Mariana Trench Audit Regression Fixes',
+    '55.3 Uses Abyssal Neon Palette Over Street Asphalt, Matches Underwater Neon Thumbnail & Guards Bare-Face Chest Armor From Phantom Visor CTA',
+    `palette=${underwaterNeonPalette} | thumb=${assembledTrench.thumbnail?.compiledPrompt.slice(0, 260)} | cta=${assembledTrench.ctaPrompt?.compiledPrompt.slice(0, 260)}`
+  );
+}
+
+async function runTestSuite56() {
+  console.log('\n--- Running Test Suite 56: Live Audit Fixes (503 Fallback, Palette, Flow Timing/Openers, Close-Up & Naming) ---');
+
+  // 56.1 gemini-4-hydrogen 503 busy automatically switches to gemini-3.1-flash-lite without double-retrying 4-hydrogen
+  const origFetch = globalThis.fetch;
+  const attemptedUrls: string[] = [];
+  const statusUpdates: string[] = [];
+  try {
+    globalThis.fetch = (async (input: any) => {
+      const url = typeof input === 'string' ? input : String(input?.url || '');
+      attemptedUrls.push(url);
+      if (url.includes('gemini-4-hydrogen')) {
+        return new Response(
+          JSON.stringify({ error: { code: 503, message: 'Service temporarily overloaded' } }),
+          { status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes(':streamGenerateContent')) {
+        const sseBody =
+          'data: {"candidates":[{"content":{"parts":[{"text":"{\\"ok\\":true,\\"scenes\\":[{\\"index\\":1,\\"beats\\":[{\\"beatIndex\\":1}]}]}"}]}}]}\n\n';
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(sseBody));
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as any;
+
+    const streamed = await streamJsonLlmWithSceneProgress<{ ok: boolean }>({
+      provider: 'gemini',
+      apiKey: 'AIzaSyFakeKeyForBusyFallbackTest123456',
+      modelQuality: 'standard',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      onStatusMessage: (m) => statusUpdates.push(m),
+      onPartialStoryboard: () => {},
+    });
+
+    const jsonRes = await executeJsonLlmCall<{ ok: boolean }>({
+      provider: 'gemini',
+      apiKey: 'AIzaSyFakeKeyForBusyFallbackTest123456',
+      modelQuality: 'standard',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      onStatusMessage: (m) => statusUpdates.push(m),
+    });
+
+    const hydrogenCalls = attemptedUrls.filter((u) => u.includes('gemini-4-hydrogen')).length;
+    const liteCalls = attemptedUrls.filter((u) => u.includes('gemini-3.1-flash-lite')).length;
+    assert(
+      streamed?.ok === true &&
+        jsonRes?.ok === true &&
+        hydrogenCalls === 4 &&
+        liteCalls === 2 &&
+        statusUpdates.some((s) => /Gemini 3\.1 Flash Lite/i.test(s)) &&
+        getGeminiExecutionChain('standard').join('->') === 'gemini-4-hydrogen->gemini-3.1-flash-lite',
+      'Suite 56: Live Audit Regression Fixes',
+      '56.1 Busy 503 on gemini-4-hydrogen Automatically Fails Over to gemini-3.1-flash-lite Across Streaming & JSON Calls',
+      `hydrogenCalls=${hydrogenCalls} | liteCalls=${liteCalls} | statuses=${statusUpdates.join(' | ')}`
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 56.2 Sunlit desert clay lighting with "dark clay dune shadows" and "studio key sun" gets terracotta palette, not horror
+  const desertClayPalette = deriveDynamicColorPalette(
+    'Handcrafted polymer claymation miniature diorama, matte sculpted clay surfaces, warm terracotta and turquoise palette',
+    'Sun-baked clay desert dune sea with faceted glass oasis mirage',
+    'crisp overhead studio key sun casting sharp dark clay dune shadows',
+    'stop_motion'
+  );
+  assert(
+    /terracotta|ochre|turquoise/i.test(desertClayPalette) &&
+      !/obsidian|crimson/i.test(desertClayPalette),
+    'Suite 56: Live Audit Regression Fixes',
+    '56.2 Protects Sunlit Desert Claymation From Horror Obsidian/Crimson Palette False Trigger',
+    `palette=${desertClayPalette}`
+  );
+
+  // 56.3 Flow I2V resolves per-beat duration (3s min) across multi-beat scenes & strips bare preposition motion openers
+  const flowDesertScene: Scene = {
+    index: 1,
+    narratorLine: 'A silent desert nomad guides a caravan of solar beasts across golden dunes, seeking a mirror oasis.',
+    estimatedSeconds: 4,
+    lightingState: 'Crisp sunlit desert shadows',
+    beats: [
+      {
+        beatIndex: 1,
+        textSpan: 'A silent desert nomad guides a caravan of solar beasts',
+        imagePrompt:
+          'Vertical 9:16 portrait composition, Wide Shot, low-angle across dune sea as Desert Nomad strides firmly at the front pulling a taut hemp lead rope while Solar Caravan treads steadily behind.',
+        estimatedSeconds: 2,
+        shotType: 'Wide Establishing Shot',
+        cameraAngle: 'low-angle',
+        cameraMovement: 'Slow Push-In',
+      },
+      {
+        beatIndex: 2,
+        textSpan: 'across golden dunes, seeking a mirror oasis.',
+        imagePrompt:
+          'Vertical 9:16 portrait composition, Over-the-Shoulder (OTS), eye-level past Desert Nomad squinting forward beneath a raised hand across rolling ochre ridges toward a gleaming mirror oasis.',
+        estimatedSeconds: 2,
+        shotType: 'Over-the-Shoulder (OTS)',
+        cameraAngle: 'eye-level',
+        cameraMovement: 'Slow Push-In',
+      },
+    ],
+  };
+  const clayFlowStyle: StyleProfile = {
+    artStyle: 'Handcrafted polymer claymation miniature diorama, warm terracotta and turquoise palette',
+    colorPalette: desertClayPalette,
+    lighting: 'Crisp sunlit studio shadows',
+    eraAndSetting: 'Desert dune sea',
+    styleFamily: 'stop_motion',
+  };
+  const desertB1Pair = compileBeatI2VPair(flowDesertScene.beats[0], flowDesertScene, clayFlowStyle, 'short');
+  const desertB2Pair = compileBeatI2VPair(flowDesertScene.beats[1], flowDesertScene, clayFlowStyle, 'short');
+  const desertEdl = generateCMX3600EDL([flowDesertScene], 'Desert_Flow', 24, {
+    enabled: true,
+    styleProfile: clayFlowStyle,
+    format: 'short',
+  });
+  assert(
+    resolveI2VClipSeconds(flowDesertScene.beats[0], flowDesertScene) === 3 &&
+      desertB1Pair.motionPrompt.includes('(3s clip)') &&
+      desertB2Pair.motionPrompt.includes('(3s clip)') &&
+      desertB1Pair.motionPrompt.includes('Single continuous micro-action: Desert Nomad strides firmly') &&
+      desertB2Pair.motionPrompt.includes('Single continuous micro-action: Desert Nomad squinting forward') &&
+      !desertB1Pair.motionPrompt.includes('micro-action: across dune sea') &&
+      !desertB2Pair.motionPrompt.includes('micro-action: past Desert Nomad') &&
+      desertEdl.includes('00:00:03:00'),
+    'Suite 56: Live Audit Regression Fixes',
+    '56.3 Aligns Flow I2V Clip Seconds (3s Multi-Beat + EDL) and Strips Bare Preposition Openers From Motion Prompts',
+    `b1Motion=${desertB1Pair.motionPrompt} | b2Motion=${desertB2Pair.motionPrompt}`
+  );
+
+  // 56.4 Close-Up safety, Title-Case entity names, Quick Rewrite single-angle & Monochrome stark lamp cleanup
+  const underwaterSheets = normalizeContinuitySheetKeys({
+    biologist_one: 'Short dark bob haircut, round wire glasses, navy utility jumpsuit.',
+    biologist_two: 'Graying beard, thick olive parka, slate utility trousers.',
+  });
+  const biologistPacket = generateCharacterReferencePacket('biologist_one', underwaterSheets['Biologist One'], undefined, 'short');
+  const dunePlate = generateLocationMasterPlate('dune_sea', 'Rolling sculpted ochre sand ridges', undefined, 'short');
+
+  const interiorTwoShotPromoted = formatFinalBeatPrompt(
+    {
+      beatIndex: 1,
+      textSpan: 'Two deep-sea marine biologists descend in a',
+      imagePrompt:
+        'Close-Up, eye-level inside a submersible interior. Biologist One leans toward the curved acrylic dome while Biologist Two monitors glowing gauges behind her.',
+      estimatedSeconds: 2.2,
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      cameraMovement: 'Static Frame',
+    },
+    false,
+    false,
+    { characterSheet: underwaterSheets }
+  );
+
+  const footwearStrippedCu = formatFinalBeatPrompt(
+    {
+      beatIndex: 3,
+      textSpan: 'staring at the spires.',
+      imagePrompt:
+        'Close-Up, eye-level of biologist_one, a lead biologist, her matte black rubber deck boots braced on steel plating as she stares wide-eyed toward towering spires outside the dome.',
+      estimatedSeconds: 2.5,
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      cameraMovement: 'Static Frame',
+    },
+    false,
+    false,
+    { characterSheet: underwaterSheets }
+  );
+
+  const stage4CuFails = verifyShotLabelMatch(
+    {
+      beatIndex: 1,
+      wordRange: [0, 6],
+      textSpan: 'staring out the dome',
+      depicts: 'Both biologists inside submersible interior',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: ['biologist_one', 'biologist_two'],
+      shotSize: 'close-up',
+      angle: 'eye-level',
+      newInfo: 'Interior view',
+      estimatedSeconds: 2.2,
+      imagePrompt:
+        'Close-Up, eye-level inside a submersible interior where Biologist One wears rubber boots and stares wide-eyed.',
+    },
+    'image'
+  );
+
+  const rewrittenHero = normalizeRewrittenBeat({
+    rawPrompt: 'dramatic perspective peering forward as lightning illuminates the stone arch.',
+    rawShotType: 'Low-Angle Hero Shot',
+    rawCameraAngle: 'low-angle',
+    originalBeat: {
+      beatIndex: 1,
+      textSpan: 'He peers forward.',
+      imagePrompt: 'Medium Shot, eye-level of explorer.',
+      estimatedSeconds: 2,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      cameraMovement: 'Static Frame',
+    },
+    result: {
+      styleProfile: {
+        artStyle: 'Minimalist flat monochrome black and white ink noir',
+        colorPalette: 'Monochrome charcoal black and ivory',
+        lighting: 'stark pure white cone light with 3200K warm lamp accent',
+        eraAndSetting: 'Bank vault',
+        styleFamily: 'minimalist_flat',
+      },
+      characterSheet: { accountant: 'Angular ink figure with round spectacles' },
+      locationSheet: { bank_vault: 'Monochrome archive vault' },
+      scenes: [],
+      totalDurationSeconds: 10,
+      generationMode: 'image',
+    },
+    format: 'short',
+  });
+
+  const monoLampCleaned = sanitizeMonochromeLighting(
+    'stark pure white cone light with 3200K warm lamp accent',
+    {
+      artStyle: 'Minimalist flat monochrome black and white ink noir',
+      colorPalette: 'Monochrome charcoal black and ivory',
+      lighting: '3200K warm lamp accent',
+      eraAndSetting: 'Vault',
+      styleFamily: 'minimalist_flat',
+    }
+  );
+
+  assert(
+    Boolean(underwaterSheets['Biologist One']) &&
+      Boolean(underwaterSheets['Biologist Two']) &&
+      biologistPacket.characterName === 'Biologist One' &&
+      dunePlate.locationName === 'Dune Sea' &&
+      dunePlate.emptySetPrompt.includes('Wide establishing shot of Dune Sea') &&
+      interiorTwoShotPromoted.shotType === 'Medium Shot' &&
+      interiorTwoShotPromoted.imagePrompt.includes('Medium Shot, eye-level inside a submersible interior') &&
+      footwearStrippedCu.imagePrompt.includes('Biologist One') &&
+      footwearStrippedCu.imagePrompt.includes('stares wide-eyed toward towering spires') &&
+      !footwearStrippedCu.imagePrompt.includes('rubber deck boots') &&
+      !footwearStrippedCu.imagePrompt.includes('a lead biologist') &&
+      !stage4CuFails.passed &&
+      !rewrittenHero.imagePrompt.toLowerCase().includes('low-angle hero shot, low-angle') &&
+      monoLampCleaned.includes('with stark lamp accent') &&
+      !monoLampCleaned.includes('3200K'),
+    'Suite 56: Live Audit Regression Fixes',
+    '56.4 Enforces Title-Case Sheets, Multi-Person Interior Close-Up Promotion, Boot/Appositive Cleanup, Single-Angle Rewrite & Monochrome Stark Lamp',
+    `keys=${Object.keys(underwaterSheets).join(',')} | promoted=${interiorTwoShotPromoted.shotType} | bootPrompt=${footwearStrippedCu.imagePrompt} | rewritten=${rewrittenHero.imagePrompt} | mono=${monoLampCleaned}`
+  );
+
+  // 56.5 AI Assistant texture-only extraction scope, intent-aware attachment prefixes, <think> stripping & Groq payload alignment
+  const sampleImgAtt: AssistantImageAttachment = {
+    id: 'tex-img-1',
+    name: 'clay-texture.png',
+    mimeType: 'image/png',
+    dataUrl: 'data:image/png;base64,AAAA',
+    base64Data: 'AAAA',
+    role: 'style',
+    kind: 'image',
+  };
+  const sampleVidAtt: AssistantImageAttachment = {
+    id: 'tex-vid-1',
+    name: 'clip.mp4',
+    mimeType: 'image/webp',
+    dataUrl: 'data:image/webp;base64,BBBB',
+    base64Data: 'BBBB',
+    role: 'style',
+    kind: 'video_sheet',
+    videoMeta: {
+      sourceVideoId: 'vid-tex',
+      durationSeconds: 18,
+      sampledFrameCount: 9,
+      sheetIndex: 1,
+      totalSheets: 1,
+      aspectRatioLabel: '9:16 Vertical',
+      timestampsLabel: '0:00-0:18',
+    },
+  };
+
+  const scopeNegated = detectRequestedExtractionScope('extract the texture not character style, environment, visual style');
+  const scopeOnly = detectRequestedExtractionScope('extract texture only');
+  const scopeStyleOnly = detectRequestedExtractionScope('extract visual style only');
+  const scopeBoth = detectRequestedExtractionScope('extract visual style and surface texture');
+  const texImgPrefix = buildAttachmentContextPrefix(
+    [sampleImgAtt],
+    false,
+    'extract the texture not character style, environment, visual style'
+  );
+  const texVidPrefix = buildAttachmentContextPrefix([sampleVidAtt], false, 'only the texture please');
+  const thinkCleaned = cleanAssistantText(
+    '<think>hidden chain of thought</think>\nExtracted surface texture only.\n[APPLY_CHARACTER_STYLE]\nmatte sculpted clay with fine thumbprint ridges\n[/APPLY_CHARACTER_STYLE]'
+  );
+
+  const originalFetch56 = globalThis.fetch;
+  let capturedGroqPayload: any = null;
+  let groqTexReply = '';
+  try {
+    globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+      capturedGroqPayload = JSON.parse(String(init?.body || '{}'));
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '<think>internal</think>Pure texture extracted.\n[APPLY_CHARACTER_STYLE]\ncoarse matte clay grain with subtle fingerprint ridges\n[/APPLY_CHARACTER_STYLE]',
+              },
+            },
+          ],
+          usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    groqTexReply = await sendChatMessage(
+      [],
+      'extract the texture not character style, environment, visual style',
+      'gsk_test_fake_key_123456',
+      'standard',
+      'groq',
+      'qwen/qwen3.8-27b',
+      '',
+      [sampleImgAtt]
+    );
+  } finally {
+    globalThis.fetch = originalFetch56;
+  }
+
+  const groqUserParts = capturedGroqPayload?.messages?.[1]?.content;
+  const groqUserText = Array.isArray(groqUserParts) ? groqUserParts[0]?.text || '' : '';
+
+  assert(
+    scopeNegated === 'texture_only' &&
+      scopeOnly === 'texture_only' &&
+      scopeStyleOnly === 'style_only' &&
+      scopeBoth === 'default' &&
+      getAssistantSystemInstruction().includes('TEXTURE-ONLY EXTRACTION MODE') &&
+      texImgPrefix.includes('TEXTURE-ONLY EXTRACTION') &&
+      !texImgPrefix.includes('Character & Visual Style') &&
+      texVidPrefix.includes('extract ONLY tactile surface/material texture') &&
+      !thinkCleaned.includes('<think>') &&
+      !thinkCleaned.includes('hidden chain of thought') &&
+      thinkCleaned.includes('[APPLY_CHARACTER_STYLE]') &&
+      capturedGroqPayload?.reasoning_effort === 'none' &&
+      capturedGroqPayload?.reasoning_format === 'hidden' &&
+      capturedGroqPayload?.max_tokens === 2048 &&
+      groqUserText.includes('TEXTURE-ONLY EXTRACTION') &&
+      !groqTexReply.includes('<think>') &&
+      groqTexReply.includes('coarse matte clay grain'),
+    'Suite 56: Live Audit Regression Fixes',
+    '56.5 Supports Texture-Only Extraction Mode, Intent-Aware Prefixes, <think> Stripping & Groq Assistant Alignment',
+    `scopes=${scopeNegated}/${scopeOnly}/${scopeStyleOnly}/${scopeBoth} | effort=${String(capturedGroqPayload?.reasoning_effort)} | maxTok=${String(capturedGroqPayload?.max_tokens)} | reply=${groqTexReply}`
+  );
+}
+
 runTestSuite21().then(async () => {
   runTestSuite23();
   runTestSuite24();
@@ -7979,6 +8619,8 @@ runTestSuite21().then(async () => {
   runTestSuite52();
   runTestSuite53();
   runTestSuite54();
+  runTestSuite55();
+  await runTestSuite56();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

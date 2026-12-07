@@ -234,11 +234,29 @@ function normalizeStoryBibleResult(rawBible: StoryBible, characterStyle?: string
     }
   }
 
+  const sanitizeStaticBlueprintText = (txt?: string): string | undefined => {
+    if (!txt || !txt.trim()) return txt;
+    return stripTransientExpressionsAndPoses(txt)
+      .replace(/\b(?:and\s+)?stiff,?\s*robotic\s+movement\s+posture\b/gi, 'and rigid geometric proportions')
+      .replace(/\bmovement\s+posture\b/gi, 'geometric proportions')
+      .replace(/\bThe\s+entire\s+character\s+model\s+features\s+/gi, '')
+      .replace(/\bFootwear\s+consists\s+of\s+/gi, '')
+      .replace(/\bflickering,?\s+/gi, 'still-lit ')
+      .replace(/\bthat\s+pulse\s+in\s+time\s+with\s+(?:the\s+)?[a-z0-9-]+\b/gi, 'glowing in rhythmic stepped bands')
+      .replace(/\bpuls(?:ing|e)\s+in\s+time\b/gi, 'glowing steadily')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/,\s*,+/g, ',')
+      .trim();
+  };
+
   const sanitizedWorldStyle = (bible.worldStyle || '')
     .replace(
       /(?:,\s*|\s+)?\b(?:throughout|inside|within|across)\s+(?:the\s+)?(?:cramped\s+|dark\s+|rusted\s+|flooded\s+|industrial\s+|metal\s+)?(?:cabin|room|bedroom|corridor|basement|attic|chamber|hallway|house|submersible|submarine|vessel|cockpit|bridge|cave|tunnel|alley|shop|kitchen|office)(?:\s+interior)?\b/gi,
       ''
     )
+    .replace(/\bwith\s+jittery,?\s*(?:untextured\s+)?movement\b/gi, 'with jagged untextured polygon facets')
+    .replace(/\bjittery,?\s*(?:untextured\s+)?movement\b/gi, 'jagged untextured polygon facets')
+    .replace(/\bpuls(?:ing|es?)\s+in\s+time\b/gi, 'glowing steadily')
     .replace(/,\s*,+/g, ',')
     .replace(/,\s*\./g, '.')
     .replace(/\s{2,}/g, ' ')
@@ -257,12 +275,22 @@ function normalizeStoryBibleResult(rawBible: StoryBible, characterStyle?: string
     : bible.threat;
 
   const cleanedCast = normalizedCast.map((c) => {
-    const stripped = stripTransientExpressionsAndPoses(c.visualLock || '');
+    const stripped = sanitizeStaticBlueprintText(c.visualLock || '');
     return {
       ...c,
       visualLock: stripped || c.visualLock,
+      permanentAnatomy: sanitizeStaticBlueprintText(c.permanentAnatomy),
+      eraWardrobe: sanitizeStaticBlueprintText(c.eraWardrobe),
+      surfacePatterns: sanitizeStaticBlueprintText(c.surfacePatterns),
     };
   });
+
+  const cleanedLocations = (bible.locations || []).map((loc) => ({
+    ...loc,
+    visualLock: sanitizeStaticBlueprintText(loc.visualLock) || loc.visualLock,
+    surfacePatterns: sanitizeStaticBlueprintText(loc.surfacePatterns),
+    spatialPlacement: sanitizeStaticBlueprintText(loc.spatialPlacement),
+  }));
 
   const cleanedLightingArc = Array.isArray(bible.lightingArc)
     ? bible.lightingArc.map((lp) => ({
@@ -276,6 +304,7 @@ function normalizeStoryBibleResult(rawBible: StoryBible, characterStyle?: string
     threat: sanitizedThreat,
     worldStyle: sanitizedWorldStyle || bible.worldStyle,
     cast: cleanedCast,
+    locations: cleanedLocations,
     lightingArc: cleanedLightingArc,
     styleFamily: inferredFamily,
   };
@@ -320,14 +349,14 @@ ${narration}
 """
 
 RULES FOR THE STORY BIBLE:
-1. CAST (60-80 WORD BLUEPRINT PER SUBJECT): Extract EVERY named person, creature/spirit, parent/relative, caravan/beast group, AND distinct child/adult age variant mentioned in the text as separate entries. Make "visualLock" a concrete 60 to 80 word blueprint covering: silhouette/build, head/face/hood/eyes, outerwear fabric weaves and repeating surface patterns/trim borders, belts/straps/props/solar hardware, lower garments/footwear, and material finish. Also populate "permanentAnatomy", "eraWardrobe", "surfacePatterns", and "blockingDefault" (e.g. "walks ahead at the head of the column leading the beasts"). Keep locks strictly physical and scene-neutral (NEVER embed temporary poses or scene-specific gaze targets). Never invent unstated wings or extra limbs.
+1. CAST (60-80 WORD BLUEPRINT PER SUBJECT): Extract EVERY named person, creature/spirit, parent/relative, caravan/beast group, AND distinct child/adult age variant mentioned in the text as separate entries. Make "visualLock" a concrete 60 to 80 word blueprint covering: silhouette/build, head/face/hood/eyes, outerwear fabric weaves and repeating surface patterns/trim borders, belts/straps/props/solar hardware, lower garments/footwear, and material finish. Also populate "permanentAnatomy", "eraWardrobe", "surfacePatterns", and "blockingDefault" (e.g. "walks ahead at the head of the column leading the beasts"). Keep locks strictly physical, static, and scene-neutral (NEVER embed movement words like "movement posture", temporary poses, or scene-specific gaze targets). Never invent unstated wings or extra limbs.
 2. PARALLEL CAST: If a character appears across different ages, flashbacks, or parallel states, link them in "parallelCast" (sourceId, parallelId, continuityBridge) AND include BOTH IDs inside "cast".
 3. THREAT: Define one canonical strictly VISUAL/PHYSICAL description ONLY if an explicit antagonist, monster, or active hazard exists in the narration (otherwise set canonicalLook to "none" and allowedVariants to []; NEVER invent creeping darkness, corruption, or monsters when none exist). ZERO audio, sound, groaning, or noise words. Kept strictly separate from global art style.
-4. LOCATIONS & PATTERNS (60-80 WORD BLUEPRINT PER SETTING): Extract real environments with a dense 60 to 80 word "visualLock" covering macro terrain/architecture geometry, repeating surface textures/patterns ("surfacePatterns", e.g. ridged triangular sand ripples, hexagonal crystalline bevels), foreground props, and horizon landmarks ("spatialPlacement"), plus "stateTimeline" showing how each location physically evolves. Summarize overall geography in "spatialMap".
+4. LOCATIONS & PATTERNS (60-80 WORD BLUEPRINT PER SETTING): Extract real environments with a dense 60 to 80 word "visualLock" covering macro terrain/architecture geometry, repeating surface textures/patterns ("surfacePatterns", e.g. ridged triangular sand ripples, hexagonal crystalline bevels), foreground props, and horizon landmarks ("spatialPlacement"), plus "stateTimeline" showing how each location physically evolves. Use strictly static light descriptions (never "flickering" or "pulse in time with sonar"). Summarize overall geography in "spatialMap".
 5. MOTIFS & REFERENTS: List recurring physical props in "motifs". For every figurative, hyperbolic, or abstract statement, map it in "referents" to the concrete story-world entity/object it depicts.
 6. WITHHELD & FORBIDDEN: Identify mysteries the narration deliberately conceals in "withheld" (prompts must show only physical effects/reactions, never the hidden cause). List forbidden anachronisms or unstated invented tropes in "forbidden".
 7. LIGHTING ARC (CONTINUITY LOCK): Define 1 cohesive phase if the story is a single continuous moment/sentence in one time of day, or 2 to 4 sequential phases ONLY when time genuinely passes or location shifts indoors/outdoors. Use strictly natural descriptive lighting words ("harsh top-down white light", "cold grey twilight"). ZERO Kelvin numbers and ZERO em dashes.
-8. WORLD STYLE & FAMILY: Set "worldStyle" to a single coherent medium matching the requested style, palette, rendering texture, and mood (under 40 words), and set "styleFamily" accurately. NEVER embed single-scene room clauses like "throughout the cabin interior" inside "worldStyle".
+8. WORLD STYLE & FAMILY: Set "worldStyle" to a single coherent still-render medium matching the requested style, palette, surface texture, and mood (under 40 words), and set "styleFamily" accurately. NEVER use motion/animation phrases like "jittery movement" in "worldStyle", and NEVER embed single-scene room clauses like "throughout the cabin interior" inside "worldStyle".
 9. ASSUMPTIONS & THUMBNAIL HOOK: Record every gap-filling assumption. Populate "thumbnailHook" with a crisp, story-specific peak heroMoment, intense expression, 2-to-4 word ALL CAPS hookText (never generic like "THE UNTOLD STORY"), and 2 alternateHooks.
 
 Output valid JSON matching the schema without em dashes.`;

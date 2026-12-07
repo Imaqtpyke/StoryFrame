@@ -1,6 +1,6 @@
 import { StyleProfile, VisualStyleFamily } from '../types';
 import { classifyVisualStyleFamily, getStyleNativeRenderCue } from './promptCompiler';
-import { normalizeUnicodeAndDashes } from './beatProgressionEngine';
+import { formatEntityDisplayName, normalizeUnicodeAndDashes } from './beatProgressionEngine';
 
 export interface CharacterIdentity {
   name: string;
@@ -104,18 +104,19 @@ export function generateCharacterReferencePacket(
   const artStyle = (styleProfile?.artStyle || 'Cinematic photorealism').trim();
   const styleFamily = styleProfile?.styleFamily || classifyVisualStyleFamily(artStyle);
   const { lightingCue, craftCue, neutralBackdrop } = getReferenceFramingAndLighting(styleFamily, styleProfile);
+  const displayCharacterName = formatEntityDisplayName(characterName) || characterName;
   const cleanDesc = normalizeUnicodeAndDashes(rawDescription.replace(/\s+/g, ' ').trim());
 
   const frontPortraitPrompt = normalizeUnicodeAndDashes(
-    `Generate a single still character reference portrait of: ${characterName} (${cleanDesc}). Front-facing headshot centered against a ${neutralBackdrop}. Neutral resting expression, looking straight forward, unobstructed facial geometry, hair texture, eyes, and collar details clearly visible. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
+    `Generate a single still character reference portrait of: ${displayCharacterName} (${cleanDesc}). Front-facing headshot centered against a ${neutralBackdrop}. Neutral resting expression, looking straight forward, unobstructed facial geometry, hair texture, eyes, and collar details clearly visible. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
   );
 
   const threeQuarterPrompt = normalizeUnicodeAndDashes(
-    `Generate a single still character reference sheet of: ${characterName} (${cleanDesc}). Three-quarter angle medium close-up against a ${neutralBackdrop}. Relaxed standing posture turning 35 degrees to show nose bridge, jawline, hair volume, and shoulder wardrobe details cleanly. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
+    `Generate a single still character reference sheet of: ${displayCharacterName} (${cleanDesc}). Three-quarter angle medium close-up against a ${neutralBackdrop}. Relaxed standing posture turning 35 degrees to show nose bridge, jawline, hair volume, and shoulder wardrobe details cleanly. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
   );
 
   const fullBodyActionPrompt = normalizeUnicodeAndDashes(
-    `Generate a single still full-body character reference of: ${characterName} (${cleanDesc}). Full-body standing view from head to toe against a ${neutralBackdrop}. Clear silhouette showing outfit layers, belt/accessories, hands, and footwear proportions cleanly. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
+    `Generate a single still full-body character reference of: ${displayCharacterName} (${cleanDesc}). Full-body standing view from head to toe against a ${neutralBackdrop}. Clear silhouette showing outfit layers, belt/accessories, hands, and footwear proportions cleanly. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
   );
 
   const midjourneyCrefAdvice =
@@ -125,7 +126,7 @@ export function generateCharacterReferencePacket(
   const videoModelAnchorTags = Array.from(new Set(words)).slice(0, 8);
 
   return {
-    characterName,
+    characterName: displayCharacterName,
     identitySummary: cleanDesc,
     frontPortraitPrompt,
     threeQuarterPrompt,
@@ -155,11 +156,12 @@ export function generateLocationMasterPlate(
     .trim();
   const craftCue = getStyleNativeRenderCue(styleFamily, false, undefined, artStyle);
   const cleanDesc = normalizeUnicodeAndDashes(rawDescription.replace(/\s+/g, ' ').trim());
+  const displayLocationName = formatEntityDisplayName(locationName) || locationName.replace(/_/g, ' ');
   const orientationText =
     format === 'long' ? 'Cinematic 16:9 widescreen composition' : 'Vertical 9:16 portrait composition';
 
   const emptySetPrompt = normalizeUnicodeAndDashes(
-    `Generate a single still empty environment master plate of: ${orientationText}. Wide establishing shot of ${locationName.replace(/_/g, ' ')} (${cleanDesc}). No characters, no people, no figures, empty set anchor preserving exact spatial layout, background horizon landmarks, foreground textures, and architectural geometry. Atmospheric Lighting: ${lightingBase}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
+    `Generate a single still empty environment master plate of: ${orientationText}. Wide establishing shot of ${displayLocationName} (${cleanDesc}). No characters, no people, no figures, empty set anchor preserving exact spatial layout, background horizon landmarks, foreground textures, and architectural geometry. Atmospheric Lighting: ${lightingBase}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
   );
 
   const lightingAndAnchorTags = Array.from(
@@ -170,7 +172,7 @@ export function generateLocationMasterPlate(
     `Generate this empty Environment Master Plate once and upload it alongside your Character Ingredients in Google Flow or Nano Banana when building beat Start Frames. Because characters are absent here, the background landmarks and lighting stay locked across all camera cuts.`;
 
   return {
-    locationName,
+    locationName: displayLocationName,
     locationSummary: cleanDesc,
     emptySetPrompt,
     lightingAndAnchorTags,

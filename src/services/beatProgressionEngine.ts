@@ -491,6 +491,7 @@ export function sanitizeMonochromeLighting(text: string, styleProfile?: StylePro
       /\b(?:dim\s+candlelit\s+key\s+light\s+at\s+\d{4}K\s+(?:warm\s+|cool\s+|cold\s+)?(?:tungsten|daylight)?)/gi,
       'stark chiaroscuro candlelit key light'
     )
+    .replace(/\b\d{4}K\s+(?:warm|cool|cold)\b(?=\s+(?:lamp|desk|bulb|light|glow|accent))/gi, 'stark')
     .replace(/\b(?:at\s+)?\d{4}K\s+(?:warm\s+|cool\s+|cold\s+)?(?:tungsten|daylight|balanced\s+daylight)?/gi, '')
     .replace(/\b(?:intense\s+)?(?:cold\s+|cool\s+|electric\s+)?cyan\s+(?:rim\s+)?light(?:ing)?/gi, 'stark white-edge rim highlight')
     .replace(/\b(?:cold\s+|cool\s+|electric\s+)?cyan\s+(accents?|tints?|glow|highlights?)\b/gi, 'stark white $1')
@@ -532,20 +533,33 @@ export function sanitizePromptGrammarAndTypos(text: string): string {
   return cleaned.replace(/\s{2,}/g, ' ').trim();
 }
 
+export function formatEntityDisplayName(rawKey: string): string {
+  const spaced = (rawKey || '')
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!spaced) return '';
+  return spaced
+    .split(' ')
+    .map((word) => {
+      if (!word) return word;
+      if (/^[A-Z0-9]{2,}$/.test(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
 /**
- * Replaces raw CamelCase sheet variable keys ("DarkRoom", "Protagonist", "CastleCourtyard")
- * with natural descriptive prose so image generators never receive unexpanded variable tokens.
+ * Replaces raw CamelCase and snake_case sheet variable keys ("DarkRoom", "biologist_one")
+ * with Title-Cased descriptive names so continuity sheets and prompts never leak raw keys.
  */
 export function normalizeContinuitySheetKeys(sheet: Record<string, string>): Record<string, string> {
   const normalized: Record<string, string> = {};
   for (const [rawKey, val] of Object.entries(sheet || {})) {
-    const cleanKey = rawKey
-      .trim()
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-      .replace(/_/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const cleanKey = formatEntityDisplayName(rawKey);
     if (cleanKey && val) {
       normalized[cleanKey] = sanitizePromptGrammarAndTypos(val);
     }
@@ -592,6 +606,45 @@ export function expandEntityKeysInPrompt(
       );
     }
   }
+
+  // Humanize snake_case location & cast IDs (e.g. "biologist_one" -> "Biologist One", "submersible_interior" -> "submersible interior")
+  if (locationSheet) {
+    for (const locKey of Object.keys(locationSheet)) {
+      if (locKey.includes('_')) {
+        const escaped = locKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const readableLoc = locKey.replace(/_/g, ' ').toLowerCase();
+        cleaned = cleaned.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), readableLoc);
+      } else {
+        const displayLoc = formatEntityDisplayName(locKey);
+        if (displayLoc.includes(' ')) {
+          const snakeForm = displayLoc.toLowerCase().replace(/\s+/g, '_');
+          const escapedSnake = snakeForm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          cleaned = cleaned.replace(new RegExp(`\\b${escapedSnake}\\b`, 'gi'), displayLoc.toLowerCase());
+        }
+      }
+    }
+  }
+  if (characterSheet) {
+    for (const charKey of Object.keys(characterSheet)) {
+      const displayChar = formatEntityDisplayName(charKey);
+      if (!displayChar) continue;
+      if (charKey.includes('_')) {
+        const escaped = charKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        cleaned = cleaned.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), displayChar);
+      } else if (displayChar.includes(' ')) {
+        const snakeForm = displayChar.toLowerCase().replace(/\s+/g, '_');
+        const escapedSnake = snakeForm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        cleaned = cleaned.replace(new RegExp(`\\b${escapedSnake}\\b`, 'gi'), displayChar);
+      }
+    }
+  }
+
+  // Scrub any stray internal VisualStyleFamily enum names leaked into prompt prose
+  cleaned = cleaned
+    .replace(/\bstylized_3d\b/gi, 'stylized 3D')
+    .replace(/\bstop_motion\b/gi, 'stop-motion')
+    .replace(/\billustration_2d\b/gi, '2D illustration')
+    .replace(/\bminimalist_flat\b/gi, 'minimalist flat');
 
   // Replace generic role placeholder key "Protagonist" with natural prose
   cleaned = cleaned.replace(/\bProtagonist\s*\(([^)]+)\)/g, 'the protagonist ($1)');
@@ -697,7 +750,13 @@ export function sanitizeStillImageMotionAndOptics(
       .replace(/,?\s*\bfading\s+into\s+(?:white|black|glowing|bold|minimalist)?\s*(?:text|words|credits?|letters?)\b[^.,;]*/gi, ', fading cleanly into deep empty shadow')
       .replace(/\b(?:with\s+)?(?:white|black|glowing|bold)\s+(?:text|words|credits?|letters?)\b(?:\s+(?:on|over|against)\s+(?:a\s+)?(?:black|dark|empty)\s+(?:background|void|screen))?/gi, 'an empty silent shadow void')
       .replace(/\b(?:a\s+)?(?:single\s+)?(?:line|lines)\s+of\s+text\b/gi, 'a faint dark ink mark')
-      .replace(/\bpixel[-\s]?font\s+text\b/gi, 'faint glowing ink marks');
+      .replace(/\bpixel[-\s]?font\s+text\b/gi, 'faint glowing ink marks')
+      .replace(/\bwith\s+jittery,?\s*(?:untextured\s+)?movement\b/gi, 'with jagged untextured polygon facets')
+      .replace(/\bjittery,?\s*(?:untextured\s+)?movement\b/gi, 'jagged untextured polygon facets')
+      .replace(/\b(?:and\s+)?stiff,?\s*robotic\s+movement\s+posture\b/gi, 'and rigid geometric proportions')
+      .replace(/\bmovement\s+posture\b/gi, 'geometric proportions')
+      .replace(/\bthat\s+pulse\s+in\s+time\s+with\s+(?:the\s+)?[a-z0-9-]+\b/gi, 'glowing in rhythmic stepped bands')
+      .replace(/\bpuls(?:ing|e)\s+in\s+time\b/gi, 'glowing steadily');
 
     const effectiveFamily = styleProfile?.styleFamily || classifyVisualStyleFamily(styleProfile?.artStyle);
     if (effectiveFamily === 'stylized_3d' || effectiveFamily === 'illustration_2d' || effectiveFamily === 'minimalist_flat') {
@@ -1383,13 +1442,41 @@ export function injectCompactCharacterLocks(
 
     const normalizedSubjectIds = (options?.subjectIds || []).map((s) => s.toLowerCase().replace(/_/g, ' ').trim());
     const charIdSpaced = charName.toLowerCase().replace(/_/g, ' ').trim();
-    const matchesViaSubjectId = normalizedSubjectIds.some(
-      (sid) => sid === charName.toLowerCase().trim() || sid === charIdSpaced
-    );
+    const displayCharName = charName.includes('_')
+      ? charName
+          .split('_')
+          .filter(Boolean)
+          .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+          .join(' ')
+      : charName;
+    const spacedRegex = charName.includes('_')
+      ? new RegExp(`\\b${charIdSpaced.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+      : null;
+    const bodyMentionsThisChar =
+      promptMentionsName ||
+      promptMentionsUniqueRole ||
+      (spacedRegex ? spacedRegex.test(bodyWithoutStyleOrAr) : false) ||
+      distinctiveTokens >= 2;
+    const otherCastAlreadyActiveInPrompt =
+      charEntries.length > 1 &&
+      charEntries.some(([otherName]) => {
+        if (otherName === charName) return false;
+        const escOther = otherName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escOtherSpaced = otherName.replace(/_/g, '[\\s_]+').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`\\b(?:${escOther}|${escOtherSpaced})\\b`, 'i').test(bodyWithoutStyleOrAr);
+      });
+    const hasPluralOrSharedCue =
+      /\b(?:they|them|their|both|two|pair|together|between|beside|across|partner|fellow|companion|crew|team|biologists|explorers|scientists)\b/i.test(
+        `${textSpan} ${bodyWithoutStyleOrAr}`
+      );
+    const matchesViaSubjectId =
+      normalizedSubjectIds.some((sid) => sid === charName.toLowerCase().trim() || sid === charIdSpaced) &&
+      !(otherCastAlreadyActiveInPrompt && !bodyMentionsThisChar && !beatMentionsName && !hasPluralOrSharedCue);
 
     const shouldInject =
       matchesViaSubjectId ||
       promptMentionsName ||
+      (spacedRegex ? spacedRegex.test(bodyWithoutStyleOrAr) : false) ||
       beatMentionsName ||
       matchesViaUniqueRole ||
       matchesViaSingleLead ||
@@ -1445,7 +1532,10 @@ export function injectCompactCharacterLocks(
     };
     const bodySigSet = new Set(extractSignatureNouns(bodyLower));
     const missingSigItems = extractSignatureNouns(compactAnchor).filter((item) => {
-      if ((isHandDetailCloseUp || isPortraitHeadCloseUp) && /\b(?:boots?|shoes?|sneakers?|trousers|pants|jeans|skirt)\b/i.test(item)) {
+      if (
+        (isHandDetailCloseUp || isPortraitHeadCloseUp || (isTightMacroScale && !isFootDetailCloseUp)) &&
+        /\b(?:boots?|shoes?|sneakers?|trousers|pants|jeans|skirt)\b/i.test(item)
+      ) {
         return false;
       }
       return !bodySigSet.has(item);
@@ -1454,10 +1544,13 @@ export function injectCompactCharacterLocks(
     const anchorTokenSet = new Set(anchorTokens);
     const traitStopWords = new Set(['a', 'an', 'the', 'her', 'his', 'their', 'on', 'with', 'in', 'over', 'and', 'of', 'tiny', 'small']);
     const actionVerbCheck =
-      /\b(?:[a-z]+ing|peeking|leaning|hunched|standing|sitting|seated|gripping|holding|looking|staring|reaching|walking|running|turning|swinging|pulling|pushing|adjusting|pointing|tightening|attaching|steady|steadying|resting|planted|looming|crouching|kneeling|smiling|frowning|listening|watching|peering|glancing)\b/i;
+      /\b(?:peeking|leaning|hunched|standing|sitting|seated|gripping|holding|looking|staring|reaching|walking|running|turning|swinging|pulling|pushing|adjusting|pointing|tightening|attaching|steadying|resting|planted|looming|crouching|kneeling|smiling|frowning|listening|watching|peering|glancing|peers|stands|sits|walks|leans|guides|leads)\b/i;
+    const activeNamePattern = charName.includes('_')
+      ? `(?:${escapedName}|${charIdSpaced.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`
+      : escapedName;
     const pruneAppositiveTraitsAfterLock = (text: string): string => {
       const existingLockRegex = new RegExp(
-        `(${escapedName}\\s*\\([^)]+\\))(?:\\s*,\\s*|\\s+(?=(?:carrying|wearing|with|in|stickman|figure|creature)\\b))([^.]+)`,
+        `(${activeNamePattern}\\s*\\([^)]+\\))(?:\\s*,\\s*|\\s+(?=(?:carrying|wearing|with|in|stickman|figure|creature)\\b))([^.]+)`,
         'i'
       );
       let pruned = text.replace(existingLockRegex, (fullSeg, headAnchor, tailStr) => {
@@ -1480,7 +1573,7 @@ export function injectCompactCharacterLocks(
               .split(/[\s-]+/)
               .filter((w) => w.length > 2 && !traitStopWords.has(w));
             const cOverlap = cWords.filter((w) => anchorTokenSet.has(w) || GENERIC_VISUAL_TRAIT_WORDS.has(w)).length;
-            if (cWords.length > 0 && cOverlap / cWords.length >= 0.55) {
+            if (cWords.length > 0 && cOverlap / cWords.length >= 0.45) {
               if (restAction) {
                 parts[dropCount] = restAction;
                 return `${headAnchor} ${parts.slice(dropCount).join(', ')}`.trim();
@@ -1495,11 +1588,15 @@ export function injectCompactCharacterLocks(
             .replace(/[^a-z0-9\s-]/g, ' ')
             .split(/[\s-]+/)
             .filter(Boolean);
-          if (pWords.length === 0 || pWords.length > 9) break;
+          const isDescriptiveRoleAppositive =
+            /^(?:a|an|the|stout|lean|tall|short|young|older|middle-aged|elderly|wearing|in|with|carrying|clad)\b/i.test(pTrim) &&
+            pWords.length <= 24;
+          if (pWords.length === 0 || (!isDescriptiveRoleAppositive && pWords.length > 9)) break;
           const contentWords = pWords.filter((w) => !traitStopWords.has(w));
           if (contentWords.length === 0) break;
           const overlap = contentWords.filter((w) => anchorTokenSet.has(w) || GENERIC_VISUAL_TRAIT_WORDS.has(w)).length;
-          if (overlap / contentWords.length >= 0.7) {
+          const threshold = isDescriptiveRoleAppositive ? 0.42 : 0.7;
+          if (overlap / contentWords.length >= threshold || (isDescriptiveRoleAppositive && overlap >= 3)) {
             dropCount++;
           } else {
             break;
@@ -1570,7 +1667,7 @@ export function injectCompactCharacterLocks(
       if (footClauses.length > 0) {
         scopedAnchor = footClauses.join(', ').trim();
       }
-    } else if (isPortraitHeadCloseUp) {
+    } else if (isPortraitHeadCloseUp || (isTightMacroScale && !isHandDetailCloseUp && !isFootDetailCloseUp)) {
       const portraitClauses = compactAnchor
         .split(/,\s*/)
         .filter((c) => !/\b(?:boots?|shoes?|sandals?|sneakers?|heels?|loafers?|trousers|pants|jeans|skirt|ankles?|knees?|greaves|spurs|leggings|footwear|soles?)\b/i.test(c));
@@ -1579,11 +1676,23 @@ export function injectCompactCharacterLocks(
       }
     }
 
-    if (promptMentionsName) {
+    // Keep multi-character shots balanced (~55 words per locked actor) while preserving full 80w locks on solo shots
+    if (charEntries.length > 1 && /\b(?:and|between|both|two)\b/i.test(bodyWithoutStyleOrAr) && normalizedSubjectIds.length >= 2) {
+      const multiCap = buildCompactCharacterAnchor(scopedAnchor, 55);
+      if (multiCap) {
+        scopedAnchor = multiCap;
+      }
+    }
+
+    const nameMatchPattern = charName.includes('_')
+      ? `(?:${escapedName}|${charIdSpaced.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`
+      : escapedName;
+
+    if (promptMentionsName || (spacedRegex && spacedRegex.test(bodyWithoutStyleOrAr))) {
       // Attach compact visual anchor right after the first non-possessive mention, skipping lowercase noun modifiers like "submersible searchlights"
       const modifierNextWords =
         'searchlights?|headlights?|floodlights?|lights?|beams?|doors?|hatch|hull|viewport|viewports|window|windows|panels?|propellers?|engines?|sonar|crew';
-      const nonPossessiveRegex = new RegExp(`\\b(${escapedName})\\b(?!'s|\\s*\\()`, nameFlags);
+      const nonPossessiveRegex = new RegExp(`\\b(${nameMatchPattern})\\b(?!'s|\\s*\\()`, nameFlags);
       const modifierLookahead = new RegExp(`^\\s+(?:${modifierNextWords})\\b`, 'i');
       const matchedCandidate = updated.match(nonPossessiveRegex);
       const isLowercaseCompoundModifier =
@@ -1593,19 +1702,20 @@ export function injectCompactCharacterLocks(
         modifierLookahead.test(updated.slice(matchedCandidate.index + matchedCandidate[0].length));
 
       if (nonPossessiveRegex.test(updated) && !isLowercaseCompoundModifier) {
-        updated = updated.replace(nonPossessiveRegex, (_fullMatch, matchedName) => {
-          return `${matchedName} (${scopedAnchor})`;
+        updated = updated.replace(nonPossessiveRegex, (_fullMatch, matchedName: string) => {
+          const cleanMatched = matchedName.includes('_') ? displayCharName : matchedName;
+          return `${cleanMatched} (${scopedAnchor})`;
         });
         updated = pruneAppositiveTraitsAfterLock(updated);
       } else if (!isLowercaseCompoundModifier) {
         updated = pruneAppositiveTraitsAfterLock(updated);
-        if (!new RegExp(`\\b${escapedName}\\s*\\(`, nameFlags).test(updated)) {
-          updated = insertClauseBeforeStyleOrAr(updated, `Featuring ${charName} (${scopedAnchor})`);
+        if (!new RegExp(`\\b${nameMatchPattern}\\s*\\(`, nameFlags).test(updated)) {
+          updated = insertClauseBeforeStyleOrAr(updated, `Featuring ${displayCharName} (${scopedAnchor})`);
         }
       }
     } else {
       // Character is active in the beat via alias, pronoun, or visual traits: inject canonical identity anchor cleanly
-      updated = insertClauseBeforeStyleOrAr(updated, `Featuring ${charName} (${scopedAnchor})`);
+      updated = insertClauseBeforeStyleOrAr(updated, `Featuring ${displayCharName} (${scopedAnchor})`);
     }
   }
 
@@ -1940,6 +2050,48 @@ export function formatFinalBeatPrompt(
     body = sanitizeMonochromeLighting(body, options.styleProfile);
   }
 
+  // Close-Up safety: promote multi-person room interiors from Close-Up to Medium Shot,
+  // and strip footwear/redundant role appositives inside non-foot Close-Ups
+  if (/\bclose[-\s]*up\b/i.test(synced.shotType || '') || /^(?:extreme\s+)?close[-\s]*up\b/i.test(body)) {
+    const isInteriorScene =
+      /\b(?:submersible\s+interior|cabin\s+interior|room\s+interior|inside\s+(?:a|an|the)\s+(?:submersible|cabin|room|chamber|hallway|corridor|church|nave|laboratory|office))\b/i.test(
+        body
+      );
+    const castMatchesCount = Object.keys(options?.characterSheet || {}).filter((rawKey) => {
+      const display = formatEntityDisplayName(rawKey);
+      return display.length > 2 && new RegExp(`\\b${display.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(body);
+    }).length;
+    const isTightSingleFocus =
+      /\b(?:pupils?|eyelids?|fingertips?|macro\s+detail|wrist|ring|knocker|dial|trigger|latch)\b/i.test(body.slice(0, 95));
+
+    if (isInteriorScene && castMatchesCount >= 2 && !isTightSingleFocus) {
+      synced.shotType = 'Medium Shot';
+      body = body.replace(/^(?:Extreme\s+)?Close[-\s]*Up\b/i, 'Medium Shot');
+    } else {
+      const isFootDetailOnly =
+        /^(?:Extreme\s+)?Close[-\s]*Up[^.]*\b(?:boots?|shoes?|feet|footsteps|bare\s+feet)\b/i.test(body) &&
+        !/\b(?:face|eyes|stares?|wide-eyed|expression|brow|chin|lips|smiles?|frowns?)\b/i.test(body);
+      if (!isFootDetailOnly) {
+        body = body.replace(
+          /,\s*(?:his|her|their)\s+(?:[a-z-]+\s+){0,5}(?:boots?|shoes?|sandals?|sneakers?|footwear)\s+(?:braced|planted|standing|stepping|resting)\s+(?:on|against)\s+[^,.]+?(?=\s+(?:as|while)\b|[,.])/gi,
+          ''
+        );
+      }
+      for (const rawKey of Object.keys(options?.characterSheet || {})) {
+        const display = formatEntityDisplayName(rawKey);
+        if (!display) continue;
+        const esc = display.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        body = body.replace(
+          new RegExp(
+            `(\\b${esc})\\s*,\\s*(?:a|an|the)\\s+(?:lead|chief|senior|young|old|elderly|silent|exhausted)?\\s*(?:biologist|courier|messenger|nomad|chef|priest|accountant|detective|archivist|scientist|doctor|engineer|pilot|soldier|traveler)\\b(?:,|(?=\\s+(?:with|as|while)\\b))`,
+            'gi'
+          ),
+          '$1'
+        );
+      }
+    }
+  }
+
   // Clean video tracking verbs & duplicated optics in Text-to-Image mode
   body = sanitizeStillImageMotionAndOptics(
     body,
@@ -2069,14 +2221,16 @@ export function formatFinalBeatPrompt(
       /,\s*(?:extreme[-\s]*close[-\s]*up|close[-\s]*up|medium\s+close[-\s]*up|medium\s+shot|wide\s+shot|extreme\s+wide\s+shot)\b(?=\s*,|\s+(?:low|high|eye)[-\s])/gi,
       ''
     );
+    const shotAlreadyIncludesAngle =
+      Boolean(synced.cameraAngle) &&
+      synced.shotType.toLowerCase().includes(synced.cameraAngle.toLowerCase());
+    const angleLabel = synced.cameraAngle && !shotAlreadyIncludesAngle ? `, ${synced.cameraAngle}` : '';
     if (!isVideoMode) {
       const lowerFirst = body.charAt(0).toLowerCase() + body.slice(1);
       const startsWithOf = /^(?:of|showing|depicting|capturing)\b/i.test(lowerFirst);
       const connector = startsWithOf ? ' ' : ' of ';
-      const angleLabel = synced.cameraAngle ? `, ${synced.cameraAngle}` : '';
       body = `${synced.shotType}${angleLabel}${connector}${lowerFirst}`;
     } else {
-      const angleLabel = synced.cameraAngle ? `, ${synced.cameraAngle}` : '';
       body = `${synced.shotType}${angleLabel}: ${body}`;
     }
   }
@@ -2136,17 +2290,37 @@ export function formatFinalBeatPrompt(
     }
   }
 
+  // Fix missing preposition right after ShotLabel + angle ("Close-Up, eye-level a cramped..." -> "Close-Up, eye-level inside a cramped...")
+  body = body.replace(
+    /^((?:Extreme\s+Wide\s+Shot|Wide\s+Establishing\s+Shot|Wide\s+Shot|Medium\s+Close-Up|Medium\s+Shot|Extreme\s+Close-Up|Close-Up),\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt))\s+(?=(?:a|an|the)\s+[a-z0-9-])/i,
+    (fullMatch, head: string) => {
+      const tailSample = body.slice(fullMatch.length, fullMatch.length + 60).toLowerCase();
+      const useInside = /\b(?:cramped\s+)?(?:submersible|cabin|room|chamber|interior|corridor|hallway|cockpit|tunnel|cave)\b/.test(
+        tailSample
+      );
+      return `${head} ${useInside ? 'inside' : 'of'} `;
+    }
+  );
+
   // Protect exact characterSheet & locationSheet proper names if lowerFirst turned a leading or multi-word proper name lowercase ("of pip" -> "of Pip", "The keeper (" -> "The Keeper (")
   const restoreLeadingProperNames = (text: string): string => {
     let fixed = text;
     if (options?.characterSheet) {
       for (const charKey of Object.keys(options.characterSheet)) {
         const trimmedChar = charKey.trim();
-        if (!trimmedChar || !/^[A-Z]/.test(trimmedChar)) continue;
-        const escChar = trimmedChar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        fixed = fixed.replace(new RegExp(`(\\bof\\s+)${escChar}\\b`, 'gi'), `$1${trimmedChar}`);
-        if (/\s+/.test(trimmedChar)) {
-          fixed = fixed.replace(new RegExp(`\\b${escChar}\\b`, 'gi'), trimmedChar);
+        if (!trimmedChar) continue;
+        const readableChar = trimmedChar.includes('_')
+          ? trimmedChar
+              .split('_')
+              .filter(Boolean)
+              .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+              .join(' ')
+          : trimmedChar;
+        if (!/^[A-Z]/.test(readableChar)) continue;
+        const escChar = readableChar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        fixed = fixed.replace(new RegExp(`(\\bof\\s+)${escChar}\\b`, 'gi'), `$1${readableChar}`);
+        if (/\s+/.test(readableChar)) {
+          fixed = fixed.replace(new RegExp(`\\b${escChar}\\b`, 'gi'), readableChar);
         }
       }
     }

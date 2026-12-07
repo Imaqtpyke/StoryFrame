@@ -68,6 +68,12 @@ export function deriveDynamicColorPalette(
   if (/\b(?:monochrome|black\s+and\s+white|noir|ink\s+wash|sumi-e|charcoal)\b/.test(combined)) {
     return 'Monochrome charcoal black, stark ivory paper whites, and slate halftone grays';
   }
+  if (/\b(?:underwater|ocean|submarine|submersible|mariana|trench|arctic|ice|frost|abyss|deep-sea)\b/.test(combined)) {
+    if (/\b(?:neon|violet|purple|cyan|magenta|bioluminescent|luminous|illuminated)\b/.test(combined)) {
+      return 'Deep abyssal indigo, luminous electric cyan, vibrant neon violet, and cold steel highlights';
+    }
+    return 'Deep abyssal teal, glacial slate blue, cold seafoam highlights, and warning coral amber';
+  }
   if (/\b(?:cyberpunk|neon|synthwave|hologram|arcade)\b/.test(combined)) {
     return 'Electric cyan, neon magenta, sodium street amber, and deep asphalt indigo';
   }
@@ -80,16 +86,24 @@ export function deriveDynamicColorPalette(
     }
     return 'Translucent layered cobalt blue, warm ochre gold, soft rose, and luminous paper whites';
   }
-  if (/\b(?:underwater|ocean|submarine|arctic|ice|frost|abyss)\b/.test(combined)) {
-    return 'Deep abyssal teal, glacial slate blue, cold seafoam highlights, and warning coral amber';
-  }
-  if (/\b(?:horror|haunt|ghost|nightmare|terror|blood|dread|dark)\b/.test(combined)) {
+  const hasWarmSunlitCue =
+    /\b(?:sunlit|sunlight|key\s+sun|daylight|sunset|golden\s+hour|warm|candle|fireplace|desert|dune|terracotta|ochre|turquoise|vintage|retro|claymation)\b/.test(
+      combined
+    );
+  const hasExplicitHorrorCue =
+    /\b(?:horror|haunt|haunted|ghost|nightmare|terror|blood|dread|gothic|macabre|creepy|ominous|eerie|darkness)\b/.test(
+      combined
+    );
+  if (hasExplicitHorrorCue || (/\bdark\b/.test(combined) && !hasWarmSunlitCue)) {
     return 'Deep obsidian shadows, pale moonlight slate, desaturated ash gray, and muted crimson';
   }
-  if (styleFamily === 'anime_cel' || /\b(?:anime|cel|ghibli|studio)\b/.test(combined)) {
+  if (styleFamily === 'anime_cel' || /\b(?:anime|cel|ghibli|studio\s+ghibli)\b/.test(combined)) {
     return 'Rich sky blues, warm twilight amber, crisp shadow indigo, and balanced cel tones';
   }
-  if (/\b(?:sunset|golden\s+hour|warm|candle|fireplace|desert|vintage|retro)\b/.test(combined)) {
+  if (/\b(?:sunlit|sunset|golden\s+hour|warm|candle|fireplace|desert|dune|terracotta|ochre|vintage|retro)\b/.test(combined)) {
+    if (/\b(?:terracotta|turquoise|desert|dune|clay)\b/.test(combined)) {
+      return 'Warm terracotta, sunlit ochre gold, turquoise accents, and crisp clay shadows';
+    }
     return 'Warm amber gold, muted terracotta, deep sepia shadows, and soft cream highlights';
   }
   return 'Rich atmospheric slate shadows balanced with warm key highlights and grounded natural tones';
@@ -232,15 +246,22 @@ export function assembleGroundedStoryResult(params: {
       moodContext
     ) && !isSunlitMood;
 
-  const thumbAccentColor = isColdMaritimeOrIceStory
-    ? 'icy cold crimson-and-cyan'
-    : isSciFiCyberNeon
-      ? 'electric cyan and neon magenta'
-      : isDarkMidnightHorror
-        ? 'stark pale moonlight and eerie cold cyan'
-        : isCelestialOrNocturnal
-          ? 'cool silver starlight and soft moonlit cyan'
-          : 'golden hour amber';
+  const isUnderwaterNeonWonder =
+    isColdMaritimeOrIceStory &&
+    /\b(?:neon|violet|purple|bioluminescent|illuminated|metropolis|harmonics)\b/i.test(`${moodContext} ${bible.worldStyle}`) &&
+    !/\b(?:crimson|blood|alarm|disaster|flooding|sink|drown)\b/i.test(cleanNarration);
+
+  const thumbAccentColor = isUnderwaterNeonWonder
+    ? 'electric cyan and luminous neon violet'
+    : isColdMaritimeOrIceStory
+      ? 'icy cold crimson-and-cyan'
+      : isSciFiCyberNeon
+        ? 'electric cyan and neon magenta'
+        : isDarkMidnightHorror
+          ? 'stark pale moonlight and eerie cold cyan'
+          : isCelestialOrNocturnal
+            ? 'cool silver starlight and soft moonlit cyan'
+            : 'golden hour amber';
 
   const thumbnail = isPartial
     ? undefined
@@ -566,27 +587,58 @@ export async function executeGroundedPipeline(
     promptText: string,
     subjectIds: string[] | undefined,
     locSheet: Record<string, string>,
-    shotType: string
+    shotType: string,
+    textSpan = ''
   ): string => {
     if (!promptText || !locSheet || Object.keys(locSheet).length === 0) return promptText;
     const shotLower = (shotType || '').toLowerCase();
     if (shotLower.includes('extreme close')) return promptText;
 
-    const matchingLocEntries = Object.entries(locSheet).filter(([locId]) =>
-      (subjectIds || []).some((sid) => sid.toLowerCase() === locId.toLowerCase())
-    );
-    const targetEntries =
-      matchingLocEntries.length > 0
-        ? matchingLocEntries
-        : shotLower.includes('wide')
-          ? Object.entries(locSheet).slice(0, 1)
+    const lowerBody = promptText.replace(/\bVisual Style:[^.]*\.?/gi, '').toLowerCase();
+    const spanLower = (textSpan || '').toLowerCase();
+    const subjectIdSet = new Set((subjectIds || []).map((sid) => sid.toLowerCase()));
+
+    const scoredEntries = Object.entries(locSheet).map(([locId, fullLocDesc]) => {
+      const idWords = locId
+        .toLowerCase()
+        .replace(/_/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 3 && !/^(?:inside|with|from|into)$/.test(w));
+      const descWords = fullLocDesc
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 4)
+        .slice(0, 12);
+
+      let score = 0;
+      for (const w of idWords) {
+        if (spanLower.includes(w)) score += 6;
+        else if (lowerBody.includes(w)) score += 3;
+      }
+      for (const w of descWords) {
+        if (spanLower.includes(w)) score += 3;
+        else if (lowerBody.includes(w)) score += 1;
+      }
+      if (subjectIdSet.has(locId.toLowerCase())) {
+        score += 2;
+      }
+      return { locId, fullLocDesc, score };
+    });
+
+    scoredEntries.sort((a, b) => b.score - a.score);
+    const topMatch = scoredEntries[0];
+    const targetEntries: Array<[string, string]> =
+      topMatch && topMatch.score >= 3
+        ? [[topMatch.locId, topMatch.fullLocDesc]]
+        : shotLower.includes('wide') && topMatch
+          ? [[topMatch.locId, topMatch.fullLocDesc]]
           : [];
     if (targetEntries.length === 0) return promptText;
 
-    const lowerBody = promptText.replace(/\bVisual Style:[^.]*\.?/gi, '').toLowerCase();
     let updatedPrompt = promptText;
     for (const [locId, fullLocDesc] of targetEntries) {
-      const compactLoc = buildCompactCharacterAnchor(fullLocDesc, 55);
+      const compactLoc = buildCompactCharacterAnchor(fullLocDesc, 45);
       if (!compactLoc) continue;
       const locTokens = compactLoc
         .toLowerCase()
@@ -595,7 +647,7 @@ export async function executeGroundedPipeline(
         .filter((w) => w.length > 4);
       const matched = locTokens.filter((t) => lowerBody.includes(t)).length;
       const ratio = locTokens.length > 0 ? matched / locTokens.length : 1;
-      if (ratio >= 0.45) continue;
+      if (ratio >= 0.35) continue;
 
       const label = locId.replace(/_/g, ' ');
       const clause = `Setting details across ${label}: ${compactLoc}`;
@@ -658,7 +710,8 @@ export async function executeGroundedPipeline(
         withCharLocks,
         rawBeat.subjectIds,
         pipelineLocationSheet,
-        rawBeat.shotType || ''
+        rawBeat.shotType || '',
+        rawBeat.textSpan || ''
       );
 
       const formattedBeat = formatFinalBeatPrompt(

@@ -1,5 +1,5 @@
 import { Scene, Beat, StoryFormat, StyleProfile } from '../types';
-import { compileBeatI2VPair } from './promptCompiler';
+import { compileBeatI2VPair, resolveI2VClipSeconds } from './promptCompiler';
 
 export interface PacingMetrics {
   wordCount: number;
@@ -147,7 +147,9 @@ export function generateCMX3600EDL(
       eventNumber++;
     } else {
       beats.forEach((beat) => {
-        const duration = Math.max(1, beat.estimatedSeconds || 2);
+        const duration = i2vOptions?.enabled
+          ? resolveI2VClipSeconds(beat, scene)
+          : Math.max(1, beat.estimatedSeconds || 2);
         const srcIn = 0;
         const srcOut = duration;
         const recIn = recordTime;

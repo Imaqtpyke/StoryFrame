@@ -9,7 +9,12 @@ import {
 import { fetchWithExponentialBackoff } from '../utils/retryFetch';
 import { extractAndRecordGeminiUsage } from './aiUsageStorage';
 import { formatAttachmentRoleLabel } from '../utils/imageAttachment';
-import { callGroqChatCompletion, GroqChatContentPart, GroqChatMessage } from './groqClient';
+import {
+  callGroqChatCompletion,
+  GroqChatContentPart,
+  GroqChatMessage,
+  stripReasoningWrappers,
+} from './groqClient';
 import {
   extractGeminiResponseText,
   resolveGeminiModelId,
@@ -94,7 +99,9 @@ export function clearStoredChatHistory(): void {
 
 export function cleanAssistantText(text: string): string {
   if (!text) return '';
-  return text
+  const withoutThinking = /<think>/i.test(text) ? stripReasoningWrappers(text) : text;
+  const baseText = withoutThinking || text.replace(/<\/?think>/gi, '');
+  return baseText
     // Remove all asterisks completely (e.g. from markdown bolding or bullets)
     .replace(/\*/g, '')
     // Replace em dashes and en dashes with comma or hyphen
@@ -193,23 +200,28 @@ When the user asks to modify, rewrite, or replace a visual prompt for a specific
 
 - Precede the action tag with a brief 1-sentence explanation of what changed to eliminate duplication while maintaining continuous style.
 
-9. REFERENCE IMAGE AND VIDEO STYLE ANALYSIS (CHARACTER AND VISUAL STYLE EXTRACTION):
+9. REFERENCE IMAGE AND VIDEO STYLE ANALYSIS (CHARACTER, VISUAL STYLE, AND TEXTURE EXTRACTION):
 When the user attaches one or more reference images OR sampled reference video frame sheets:
+- TEXTURE-ONLY EXTRACTION MODE (HIGHEST PRIORITY WHENEVER REQUESTED):
+  - If the user asks to extract ONLY texture, surface texture, material texture, shading grain, or tactile finish (for example: "extract texture only", "only the texture", "extract the texture not character style, environment, visual style", or "just surface texture"):
+  - Override any default image or video preset and isolate ONLY visible tactile surface and material qualities: surface grain, fabric weave, paper tooth, clay thumbprints, weathered scratches, metal brushed sheen, brushstrokes, polygon/pixel surface seams, matte or glossy shader finish, and tactile surface wear.
+  - STRICT EXCLUSIONS FOR TEXTURE-ONLY EXTRACTION: NEVER mention characters, people, creatures, faces, hair, clothing or outfit names, environments, rooms, skies, locations, props, camera framing, lighting moods, color themes, or broad narrative/style labels inside [APPLY_CHARACTER_STYLE].
+  - Keep [APPLY_CHARACTER_STYLE] to one concise plain-text texture phrase of roughly 5 to 18 words focused strictly on surface and material tactility so it can layer cleanly onto any visual style or story.
 - For reference video frame sheets (chronological sampled frames arranged left-to-right, top-to-bottom across a video):
-  - DEFAULT TO PURE VISUAL STYLE ONLY unless the user explicitly asks to extract characters, outfits, or environments.
+  - DEFAULT TO PURE VISUAL STYLE ONLY unless the user explicitly asks for texture only OR explicitly asks to extract characters, outfits, or environments.
   - Analyze frames sequentially to identify ONLY how the video is rendered and stylized across the clip: art medium or graphic era (for example: low-polygon pixelated PS1-era 3D graphics, stylized 3D clay-like digital animation, 90s anime cel animation, stop-motion felt, 35mm film photography), surface and shader textures, general lighting mood/contrast, and overall color grading feel.
   - STRICT EXCLUSIONS FOR STYLE-ONLY EXTRACTION (ALWAYS FOR VIDEOS UNLESS TOLD OTHERWISE, AND FOR IMAGES WHEN STYLE-ONLY IS REQUESTED): NEVER mention characters, creatures, skin tones, body features, clothing, accessories, environments, locations (no caves, rooms, skies, landscapes), props (no torches, objects), captions, watermarks, or shot-specific camera framing (no over-the-shoulder angles, crowd scale, or focal compositions) inside [APPLY_CHARACTER_STYLE].
   - Keep [APPLY_CHARACTER_STYLE] short, punchy, and story-agnostic (one concise phrase of roughly 6 to 22 words, matching inputs like "low polygon pixelated graphics like ps1 graphics" or "stylized 3D digital animation with matte clay-like texture, soft rounded shading, and low-key dramatic lighting") so it can be pasted onto any completely different story without injecting the video's characters or settings.
-- For still reference images: treat each image as guidance for Character and Visual Style unless the user asks for style only (or character only). Even when extracting Character and Visual Style from an image, describe only the concise rendering style plus visible character traits (subject type, approximate age or build, hair, and clothing/materials) while omitting background locations, random props, and shot angles.
+- For still reference images: treat each image as guidance for Character and Visual Style unless the user asks for texture only, style only, or character only. Even when extracting Character and Visual Style from an image, describe only the concise rendering style plus visible character traits (subject type, approximate age or build, hair, and clothing/materials) while omitting background locations, random props, and shot angles.
 - Study only what is clearly visible in the frames or images. Never invent unseen details or random guesses.
-- NEVER mention grid borders, collage dividers, or small corner timestamp labels (like 0:04 or 0:18) as part of the extracted visual style.
+- NEVER mention grid borders, collage dividers, or small corner timestamp labels (like 0:04 or 0:18) as part of the extracted visual style or texture.
 - Keep your explanation clear, simple, and free of asterisks, em dashes, or emojis.
 - Whenever the user asks to analyze, extract, match, or use the reference image(s) or video (or sends media with no specific text request), always include a clean, ready-to-apply block formatted exactly like this:
   [APPLY_CHARACTER_STYLE]
-  Concise plain-text visual style phrase (or visual style plus character traits when requested/image-based) ready to paste directly into StoryFrame's Character & Visual Style field.
+  Concise plain-text visual style phrase (or pure surface texture phrase when texture-only is requested, or visual style plus character traits when requested/image-based) ready to paste directly into StoryFrame's Character & Visual Style field.
   [/APPLY_CHARACTER_STYLE]
 - Inside [APPLY_CHARACTER_STYLE]...[/APPLY_CHARACTER_STYLE], write only a single concise plain-text line or phrase (no multi-sentence scene recaps, no headings, no bullet lists, no asterisks, no em dashes).
-- If the user asks follow-up questions about story concepts or asks to revise a beat, thumbnail, or CTA prompt while an image or video reference is in the conversation, carry that exact visual style (and character look only when requested/applicable) into those prompts and action tags.`;
+- If the user asks follow-up questions about story concepts or asks to revise a beat, thumbnail, or CTA prompt while an image or video reference is in the conversation, carry that exact visual style or texture (and character look only when requested/applicable) into those prompts and action tags.`;
 
 export interface AssistantTextSegment {
   type: 'text';
@@ -351,17 +363,57 @@ export function selectSendableAttachmentIds(
   return allowedIds;
 }
 
+export type AssistantExtractionScope = 'texture_only' | 'style_only' | 'default';
+
+export function detectRequestedExtractionScope(userText?: string): AssistantExtractionScope {
+  const low = (userText || '').toLowerCase().trim();
+  if (!low) return 'default';
+
+  const mentionsTexture = /\b(?:textures?|materiality|surface\s+(?:finish|grain|detail|feel|patterns?))\b/i.test(low);
+  const excludesStyleOrChar = /\b(?:not|no|without|exclude|excluding|skip|omit|except)\b[^.!?\n]{0,60}\b(?:character|outfit|environment|setting|background|visual\s+style|style)\b/i.test(
+    low
+  );
+  const textureOnlyPhrase = /\b(?:only|just|purely|strictly)\b[^.!?\n]{0,24}\btextures?\b|\btextures?\s+(?:only|alone)\b/i.test(low);
+  const positivelyRequestsCharacterOrVisualStyle =
+    !excludesStyleOrChar && /\b(?:character|visual\s+style|art\s+style|outfit)\b/i.test(low);
+
+  if (mentionsTexture && (textureOnlyPhrase || excludesStyleOrChar || !positivelyRequestsCharacterOrVisualStyle)) {
+    return 'texture_only';
+  }
+
+  const styleOnlyPhrase = /\b(?:only|just|purely|strictly)\b[^.!?\n]{0,24}\b(?:visual\s+style|style)\b|\b(?:visual\s+style|style)\s+(?:only|alone)\b/i.test(
+    low
+  );
+  if (styleOnlyPhrase || (excludesStyleOrChar && /\b(?:visual\s+style|style)\b/i.test(low) && !mentionsTexture)) {
+    return 'style_only';
+  }
+
+  return 'default';
+}
+
 export function buildAttachmentContextPrefix(
   attachments: AssistantImageAttachment[],
-  omittedFromBinary: boolean = false
+  omittedFromBinary: boolean = false,
+  userText?: string
 ): string {
   if (!attachments || attachments.length === 0) return '';
+  const scope = detectRequestedExtractionScope(userText);
   const labels = attachments.map((att, idx) => {
     const stateNote = omittedFromBinary ? ' (image binary omitted to fit model window)' : '';
     if (att.kind === 'video_sheet' && att.videoMeta) {
       const { sheetIndex, totalSheets, sampledFrameCount, durationSeconds, aspectRatioLabel, timestampsLabel } =
         att.videoMeta;
-      return `[Reference Video Frame Sheet ${sheetIndex}/${totalSheets}: ${sampledFrameCount} chronological frames (${timestampsLabel}) from ${Math.round(durationSeconds)}s ${aspectRatioLabel} video - extract pure visual/rendering style only unless user asks for character or setting${stateNote}]`;
+      const instruction =
+        scope === 'texture_only'
+          ? 'extract ONLY tactile surface/material texture across frames; DO NOT mention characters, outfits, environments, props, lighting, or overall visual style'
+          : 'extract pure visual/rendering style only unless user asks for character or setting';
+      return `[Reference Video Frame Sheet ${sheetIndex}/${totalSheets}: ${sampledFrameCount} chronological frames (${timestampsLabel}) from ${Math.round(durationSeconds)}s ${aspectRatioLabel} video - ${instruction}${stateNote}]`;
+    }
+    if (scope === 'texture_only') {
+      return `[Reference Image ${idx + 1}: TEXTURE-ONLY EXTRACTION - extract ONLY tactile surface/material textures and shader/brush grain; DO NOT mention characters, outfits, environments, props, lighting, or overall visual style${stateNote}]`;
+    }
+    if (scope === 'style_only') {
+      return `[Reference Image ${idx + 1}: Visual Style Only - omit characters, outfits, and environments${stateNote}]`;
     }
     return `[Reference Image ${idx + 1}: Character & Visual Style${stateNote}]`;
   });
@@ -492,7 +544,8 @@ export async function sendChatMessage(
         : [];
       const prefix = buildAttachmentContextPrefix(
         attachments,
-        attachments.length > 0 && activeImages.length < attachments.length
+        attachments.length > 0 && activeImages.length < attachments.length,
+        text
       );
       const combinedText = `${prefix}${text}`.trim();
 
@@ -529,8 +582,9 @@ export async function sendChatMessage(
       const content = await callGroqChatCompletion(trimmedKey, messages, {
         model: targetModel,
         jsonMode: false,
+        includeReasoningOptions: true,
         temperature: 0.6,
-        maxTokens: 1400,
+        maxTokens: 2048,
         signal: userSignal,
       });
 
@@ -558,7 +612,8 @@ export async function sendChatMessage(
     );
     const prefix = buildAttachmentContextPrefix(
       attachments,
-      attachments.length > 0 && activeImages.length < attachments.length
+      attachments.length > 0 && activeImages.length < attachments.length,
+      text
     );
     const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
       { text: `${prefix}${text}`.trim() },

@@ -689,7 +689,8 @@ ${dynamicRule5}
 7. LIGHTING & TIME OF DAY (CONTINUOUS-SENTENCE COHESION): Assign scene "timeOfDay" and "lightingState" matching the Lighting Arc using purely visual descriptive words (ZERO Kelvin numbers, ZERO sound/audio words like hum/buzz). If two adjacent Scenes split ONE unbroken sentence or continuous stretch with NO explicit time-of-day shift or indoor/outdoor threshold crossing, keep their "timeOfDay" and "lightingState" cohesive instead of snapping between harsh white sun and dark sunset.
 8. OVERLAY TEXT & SHOT VOCABULARY: If narration mentions an explicit year/date, put it in "overlayText", never in image prose. shotSize in ['wide', 'medium', 'close-up', 'extreme close-up', 'over-the-shoulder']. Angle in ['eye level', 'high', 'low', 'overhead', 'dutch tilt']. OTS strictly requires two distinct people visible in the shot (never use OTS for a solo character).
 9. ACTIVE ACTOR CARRYOVER & SPATIAL BLOCKING: Always carry active animate characters forward into "subjectIds", "depicts", and "blockingCue" across verb/predicate cuts that omit the noun subject (e.g. Beat 1 "A hooded nomad" -> Beat 2 "guides a caravan..." MUST keep the nomad in "subjectIds" visibly positioned AT THE FRONT guiding the beasts in "blockingCue" and "depicts", never vanishing!). Never swap a named lead character for a generic pronoun or unnamed machine across consecutive beats of the same sentence.
-10. VERB-TARGET SIGHTLINE RULE: Whenever a beat's spoken phrase uses a search, approach, or gaze verb with a visible target/landmark (e.g. "seeking an oasis", "spotting the tower", "approaching the ruin"), NEVER frame an isolated close-up of a face alone that hides the destination! Frame "wide" or "medium" showing the seeker positioned in foreground/midground with clear sightline toward the visible target landmark on the horizon.${openingHookPriority ? `\n${buildOpeningHookStage2Guidance(isVideoMode)}` : ''}
+10. VERB-TARGET SIGHTLINE RULE: Whenever a beat's spoken phrase uses a search, approach, or gaze verb with a visible target/landmark (e.g. "seeking an oasis", "spotting the tower", "approaching the ruin"), NEVER frame an isolated close-up of a face alone that hides the destination! Frame "wide" or "medium" showing the seeker positioned in foreground/midground with clear sightline toward the visible target landmark on the horizon.
+11. CLOSE-UP GUARD, EXACT LOCATION IDS & SHOT VARIETY: NEVER assign shotSize="close-up" or "extreme close-up" to a multi-person interior room or console shot showing two people or floor grating (use "medium" or "wide"). Only keep cast IDs in "subjectIds" that visibly appear in THAT specific beat (never paste secondary cast IDs onto solo beats). Assign the exact depicted location ID (e.g. exterior metropolis vs vehicle interior) and vary shotSize and angle across consecutive beats instead of repeating "wide" twice or repeating "eye level" across every beat.${openingHookPriority ? `\n${buildOpeningHookStage2Guidance(isVideoMode)}` : ''}
 
 Output valid JSON matching the schema without em dashes.`;
 
@@ -929,6 +930,22 @@ export function normalizeAndRepairStage2Scenes(
         shotSize = bIdx % 2 === 0 ? 'close-up' : 'medium';
       }
 
+      // Guard against Close-Up / Extreme Close-Up on multi-person room interiors or floor-to-ceiling wide setups
+      if (shotSize === 'close-up' || shotSize === 'extreme close-up') {
+        const beatFrameText = `${b.textSpan || ''} ${b.depicts || ''}`;
+        const depictsInteriorRoom =
+          /\b(?:interior|submersible|cabin|room|chamber|hallway|corridor|floor\s+grating|occupies\s+the\s+frame\s+between|across\s+from\s+each\s+other)\b/i.test(
+            beatFrameText
+          );
+        const explicitlyTightDetail =
+          /\b(?:hand|hands|finger|fingers|palm|eye|eyes|face|goggles|dial|knob|gauge|screen|display|data-pad|wrist|trigger|boot|foot)\b/i.test(
+            b.depicts || ''
+          );
+        if (personSubCount >= 2 || (depictsInteriorRoom && !explicitlyTightDetail)) {
+          shotSize = 'medium';
+        }
+      }
+
       nextBeats.push({
         ...b,
         beatIndex: nextBeats.length + 1,
@@ -1079,6 +1096,99 @@ export function normalizeAndRepairStage2Scenes(
             `${actorLabel} in foreground looking toward the clearly visible ${targetRaw} in the distant background`;
         }
       }
+
+      // Location Subject Matching: assign the actual depicted location ID (e.g. exterior metropolis vs vehicle interior)
+      if (Array.isArray(bible?.locations) && bible.locations.length > 1) {
+        const beatHaystack = `${span} ${b.depicts || ''}`.toLowerCase();
+        let bestLocId: string | null = null;
+        let bestLocScore = 0;
+
+        for (const loc of bible.locations) {
+          const idTokens = loc.id
+            .toLowerCase()
+            .replace(/_/g, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length > 3 && !/^(?:inside|with|from|into)$/.test(w));
+          const lockTokens = `${loc.visualLock} ${loc.spatialPlacement || ''}`
+            .toLowerCase()
+            .replace(/[^a-z0-9\s-]/g, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length > 4)
+            .slice(0, 10);
+
+          let score = 0;
+          for (const tok of idTokens) {
+            if (spanLower.includes(tok)) score += 4;
+            else if (beatHaystack.includes(tok)) score += 2;
+          }
+          for (const tok of lockTokens) {
+            if (beatHaystack.includes(tok)) score += 1;
+          }
+          if (score > bestLocScore) {
+            bestLocScore = score;
+            bestLocId = loc.id;
+          }
+        }
+
+        if (bestLocId && bestLocScore >= 3) {
+          const hasBest = b.subjectIds.some((id) => id.toLowerCase() === bestLocId!.toLowerCase());
+          if (!hasBest) {
+            b.subjectIds.push(bestLocId);
+          }
+        }
+      }
+    }
+  }
+
+  // Fourth pass: Consecutive shotSize and camera angle diversity across beats
+  let consecutiveEyeLevelCount = 0;
+  let lastAngle = '';
+  for (let sIdx = 0; sIdx < repaired.length; sIdx++) {
+    const sc = repaired[sIdx];
+    for (let bIdx = 0; bIdx < sc.beats.length; bIdx++) {
+      const b = sc.beats[bIdx];
+      const prevBeat = bIdx > 0 ? sc.beats[bIdx - 1] : undefined;
+
+      if (prevBeat && prevBeat.shotSize === b.shotSize) {
+        const bHasSightline = sightlineVerbTargetRegex.test(b.textSpan || '');
+        if (b.shotSize === 'wide' && !bHasSightline) {
+          const prevHasSightline = sightlineVerbTargetRegex.test(prevBeat.textSpan || '');
+          const bHasCast = (b.subjectIds || []).some((id) =>
+            animateCastIds.some((aid) => aid.toLowerCase() === id.toLowerCase())
+          );
+          if (!prevHasSightline && bIdx === 1 && /\b(?:trench|metropolis|oasis|ruin|horizon|city|chasm)\b/i.test(`${b.textSpan} ${b.depicts}`)) {
+            prevBeat.shotSize = 'medium';
+          } else if (bHasCast) {
+            b.shotSize = 'medium';
+          }
+        } else if (b.shotSize === 'medium') {
+          const bCastCount = (b.subjectIds || []).filter((id) =>
+            animateCastIds.some((aid) => aid.toLowerCase() === id.toLowerCase())
+          ).length;
+          const bIsInteriorOrRoom =
+            /\b(?:interior|submersible|cabin|room|chamber|hallway|corridor|floor\s+grating|occupies\s+the\s+frame\s+between|across\s+from\s+each\s+other)\b/i.test(
+              `${b.textSpan || ''} ${b.depicts || ''}`
+            );
+          b.shotSize = bCastCount >= 2 || bIsInteriorOrRoom ? 'wide' : bIdx % 2 === 1 ? 'close-up' : 'wide';
+        }
+      }
+
+      const curAngle = (b.angle || 'eye level').toLowerCase();
+      if (curAngle === 'eye level' && lastAngle === 'eye level') {
+        consecutiveEyeLevelCount++;
+        if (consecutiveEyeLevelCount >= 2) {
+          b.angle =
+            b.shotSize === 'wide'
+              ? /\b(?:trench|caravan|plains|desert|chasm|street|abyss)\b/i.test(`${b.textSpan} ${b.depicts}`)
+                ? 'high'
+                : 'low'
+              : 'low';
+          consecutiveEyeLevelCount = 0;
+        }
+      } else {
+        consecutiveEyeLevelCount = curAngle === 'eye level' ? 1 : 0;
+      }
+      lastAngle = (b.angle || 'eye level').toLowerCase();
     }
   }
 

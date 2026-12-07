@@ -153,7 +153,11 @@ function mergeNonDuplicateClauses(segments: Array<string | undefined>, maxWords:
 
   for (const seg of segments) {
     if (!seg || !seg.trim()) continue;
-    const parts = seg
+    const cleanedSeg = seg
+      .replace(/\bThe\s+entire\s+character\s+model\s+features\s+/gi, '')
+      .replace(/\bFootwear\s+consists\s+of\s+/gi, '')
+      .replace(/\bHeadgear\s+consists\s+of\s+/gi, '');
+    const parts = cleanedSeg
       .split(/(?<=[.;])\s+|\s*,\s*(?=[A-Z])/)
       .map((p) => p.replace(/[.;]+$/, '').trim())
       .filter(Boolean);

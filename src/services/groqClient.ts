@@ -21,6 +21,7 @@ export interface GroqChatOptions {
   temperature?: number;
   maxTokens?: number;
   jsonMode?: boolean;
+  includeReasoningOptions?: boolean;
   signal?: AbortSignal;
   onStatusMessage?: (msg: string) => void;
 }
@@ -207,7 +208,7 @@ export async function callGroqChatCompletion(
     messages: sanitizedMessages,
     temperature,
     max_tokens: maxTokens,
-    ...(options.jsonMode ? getGroqReasoningOptions(model) : {}),
+    ...(options.jsonMode || options.includeReasoningOptions ? getGroqReasoningOptions(model) : {}),
   };
 
   if (options.jsonMode) {
@@ -274,20 +275,23 @@ export async function callGroqChatCompletion(
 
     if (isJsonValidateErr || isUnsupportedParamErr) {
       // 2. Retry once WITHOUT response_format: json_object or optional reasoning params
-      // so client-side extractCleanJson cleanly extracts the structured JSON.
+      // so client-side extractCleanJson cleanly extracts structured JSON, or non-JSON chat proceeds cleanly.
       if (options.jsonMode || isUnsupportedParamErr) {
-        if (options.onStatusMessage) {
+        if (options.onStatusMessage && options.jsonMode) {
           options.onStatusMessage('Re-requesting from Groq with resilient JSON mode...');
         }
         const fallbackPayload: Record<string, any> = {
           model,
-          messages: [
-            ...sanitizedMessages,
-            {
-              role: 'user',
-              content: 'CRITICAL INSTRUCTION: Your output MUST be strictly valid, raw JSON only starting with {. Do not include markdown formatting or commentary.',
-            },
-          ],
+          messages: options.jsonMode
+            ? [
+                ...sanitizedMessages,
+                {
+                  role: 'user',
+                  content:
+                    'CRITICAL INSTRUCTION: Your output MUST be strictly valid, raw JSON only starting with {. Do not include markdown formatting or commentary.',
+                },
+              ]
+            : sanitizedMessages,
           temperature,
           max_tokens: maxTokens,
         };

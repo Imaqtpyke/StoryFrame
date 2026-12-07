@@ -489,6 +489,28 @@ export function verifyShotLabelMatch(
   if ((shotSize.includes('close-up') || shotSize.includes('macro')) && lowerPrompt.includes('wide panoramic establishing')) {
     issues.push('Shot label "close-up" contradicts wide establishing language in prompt');
   }
+  if (
+    (shotSize.includes('close-up') || shotSize.includes('extreme close-up')) &&
+    /\b(?:floor\s+grating|occupies\s+the\s+frame\s+between|cylindrical\s+hull\s+interior)\b/.test(lowerPrompt)
+  ) {
+    issues.push('Shot label "close-up" contradicts wide multi-subject interior room/floor framing');
+  }
+  if (
+    (shotSize.includes('close-up') || shotSize.includes('extreme close-up')) &&
+    /\b(?:submersible\s+interior|cabin\s+interior|room\s+interior|inside\s+(?:a|an|the)\s+(?:submersible|cabin|room|chamber|hallway|corridor|church\s+nave))\b/.test(
+      lowerPrompt
+    ) &&
+    (beat.subjectIds || []).filter((id) => !/\b(?:interior|room|cabin|submersible|chamber|hallway|church|scene)\b/i.test(id)).length >= 2
+  ) {
+    issues.push('Shot label "close-up" contradicts multi-subject interior room framing');
+  }
+  if (
+    shotSize.includes('close-up') &&
+    /\b(?:boots?|shoes?|sandals?|sneakers?|footwear)\b/.test(lowerPrompt) &&
+    /\b(?:face|eyes|stares?|wide-eyed|expression|brow|chin|lips)\b/.test(lowerPrompt)
+  ) {
+    issues.push('Close-Up facial shot leaks full-body footwear (boots/shoes)');
+  }
 
   // Conflicting simultaneous camera vectors in Text-to-Video mode
   if (generationMode === 'video') {

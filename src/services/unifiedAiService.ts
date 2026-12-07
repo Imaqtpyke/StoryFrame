@@ -52,6 +52,36 @@ export function getGeminiModelDisplayName(modelId?: string): string {
 }
 
 /**
+ * Returns the ordered list of Gemini models to try. When Gemini 4 Hydrogen is selected
+ * and hits busy (503/5xx) or quota/rate-limit (429) responses, we fail over to Gemini 3.1 Flash Lite.
+ */
+export function getGeminiExecutionChain(modelQuality?: GeminiModelQuality): string[] {
+  const primary = resolveGeminiModelId(modelQuality);
+  if (primary === 'gemini-4-hydrogen') {
+    return ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  }
+  return [primary];
+}
+
+function isRetryableBusyStatusOrError(status?: number, errMessage?: string): boolean {
+  if (typeof status === 'number') {
+    if (status === 503 || status === 429 || status >= 500) return true;
+  }
+  const msg = String(errMessage || '').toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('429') ||
+    msg.includes('overloaded') ||
+    msg.includes('service unavailable') ||
+    msg.includes('temporarily busy') ||
+    msg.includes('timed out') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('resource_exhausted')
+  );
+}
+
+/**
  * Adds a short cooldown gap between back-to-back Gemini API calls in the same generation
  * to reduce burst RPM/TPM triggers on Free Tier keys. Skipped automatically for Groq or test keys.
  */
@@ -266,120 +296,161 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
     }
   }
 
-  // Provider: GEMINI (Google Generative Language API)
-  const targetModel = resolveGeminiModelId(modelQuality);
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${trimmedKey}`;
+  // Provider: GEMINI (Google Generative Language API with automatic 4-Hydrogen -> 3.1-Flash-Lite busy failover)
+  const modelChain = getGeminiExecutionChain(modelQuality);
+  let lastModelAttempted = modelChain[0];
 
-  const isThinkingModel =
-    targetModel === 'gemini-4-hydrogen' ||
-    targetModel === 'gemini-3.1-pro-preview' ||
-    targetModel === 'gemini-3.1-flash-lite';
-  const defaultThinking: 'minimal' | 'low' = targetModel === 'gemini-3.1-pro-preview' ? 'low' : 'minimal';
+  for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
+    const targetModel = modelChain[mIdx];
+    lastModelAttempted = targetModel;
+    const hasFallbackNext = mIdx < modelChain.length - 1;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${trimmedKey}`;
 
-  const buildGeminiPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
-    const generationConfig: Record<string, any> = {
-      responseMimeType: 'application/json',
+    const isThinkingModel =
+      targetModel === 'gemini-4-hydrogen' ||
+      targetModel === 'gemini-3.1-pro-preview' ||
+      targetModel === 'gemini-3.1-flash-lite';
+    const defaultThinking: 'minimal' | 'low' = targetModel === 'gemini-3.1-pro-preview' ? 'low' : 'minimal';
+
+    const buildGeminiPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
+      const generationConfig: Record<string, any> = {
+        responseMimeType: 'application/json',
+      };
+
+      // Gemini 3 & 4 thinking models configure thinkingConfig instead of legacy temperature/topP
+      if (isThinkingModel) {
+        if (level !== 'none') {
+          generationConfig.thinkingConfig = {
+            thinkingLevel: resolveThinkingLevelForModel(targetModel, level),
+          };
+        }
+      } else {
+        generationConfig.temperature = temperature;
+        generationConfig.topP = topP;
+      }
+
+      if (typeof maxTokens === 'number' && maxTokens > 0) {
+        generationConfig.maxOutputTokens = maxTokens;
+      }
+
+      return {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
+          },
+        ],
+        generationConfig,
+      };
     };
 
-    // Gemini 3 & 4 thinking models configure thinkingConfig instead of legacy temperature/topP
-    if (isThinkingModel) {
-      if (level !== 'none') {
-        generationConfig.thinkingConfig = {
-          thinkingLevel: resolveThinkingLevelForModel(targetModel, level),
-        };
-      }
-    } else {
-      generationConfig.temperature = temperature;
-      generationConfig.topP = topP;
-    }
-
-    if (typeof maxTokens === 'number' && maxTokens > 0) {
-      generationConfig.maxOutputTokens = maxTokens;
-    }
-
-    return {
-      contents: [
+    try {
+      const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel || defaultThinking);
+      let resp = await fetchWithExponentialBackoff(
+        (attemptSignal) =>
+          fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(buildGeminiPayload(requestedLevel)),
+            signal: attemptSignal || userSignal,
+          }),
         {
-          role: 'user',
-          parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
-        },
-      ],
-      generationConfig,
-    };
-  };
+          signal: userSignal,
+          maxAttempts: hasFallbackNext ? 2 : 4,
+          initialDelayMs: hasFallbackNext ? 1500 : 2000,
+          onRetry: (attempt, maxAttempts, delayMs, err) => {
+            if (onStatusMessage) {
+              const sec = Math.ceil(delayMs / 1000);
+              const reasonLabel = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
+              onStatusMessage(`${reasonLabel}. Retrying in ${sec}s (Attempt ${attempt} of ${maxAttempts})...`);
+            }
+          },
+        }
+      );
 
-  try {
-    const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel || defaultThinking);
-    let resp = await fetchWithExponentialBackoff(
-      (attemptSignal) =>
-        fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildGeminiPayload(requestedLevel)),
-          signal: attemptSignal || userSignal,
-        }),
-      {
-        signal: userSignal,
-        onRetry: (attempt, maxAttempts, delayMs, err) => {
-          if (onStatusMessage) {
-            const sec = Math.ceil(delayMs / 1000);
-            const reasonLabel = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
-            onStatusMessage(`${reasonLabel}. Retrying in ${sec}s (Attempt ${attempt} of ${maxAttempts})...`);
-          }
-        },
-      }
-    );
-
-    if (!resp.ok && resp.status === 400 && isThinkingModel) {
-      const firstErrText = await resp.text().catch(() => '');
-      if (/\bthink/i.test(firstErrText)) {
-        const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-        resp = await fetchWithExponentialBackoff(
-          (attemptSignal) =>
-            fetch(endpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(buildGeminiPayload(nextLevel)),
-              signal: attemptSignal || userSignal,
-            }),
-          { signal: userSignal, maxAttempts: 3 }
-        );
-        if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
+      if (!resp.ok && resp.status === 400 && isThinkingModel) {
+        const firstErrText = await resp.text().catch(() => '');
+        if (/\bthink/i.test(firstErrText)) {
+          const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
           resp = await fetchWithExponentialBackoff(
             (attemptSignal) =>
               fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildGeminiPayload('none')),
+                body: JSON.stringify(buildGeminiPayload(nextLevel)),
                 signal: attemptSignal || userSignal,
               }),
             { signal: userSignal, maxAttempts: 3 }
           );
+          if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
+            resp = await fetchWithExponentialBackoff(
+              (attemptSignal) =>
+                fetch(endpoint, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(buildGeminiPayload('none')),
+                  signal: attemptSignal || userSignal,
+                }),
+              { signal: userSignal, maxAttempts: 3 }
+            );
+          }
+        } else {
+          throw new Error(`API error (${resp.status}): ${firstErrText}`);
         }
-      } else {
-        throw new Error(`API error (${resp.status}): ${firstErrText}`);
       }
-    }
 
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`API error (${resp.status}): ${errText}`);
-    }
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        if (hasFallbackNext && isRetryableBusyStatusOrError(resp.status, errText)) {
+          if (onStatusMessage) {
+            onStatusMessage(
+              `Gemini 4 Hydrogen is busy (${resp.status}). Switching to Gemini 3.1 Flash Lite...`
+            );
+          }
+          continue;
+        }
+        throw new Error(`API error (${resp.status}): ${errText}`);
+      }
 
-    const resJson = await resp.json();
-    extractAndRecordGeminiUsage(resJson, targetModel);
-    const contentCandidate = extractGeminiResponseText(resJson);
-    if (!contentCandidate) {
-      throw new Error('Empty response from model');
-    }
+      const resJson = await resp.json();
+      extractAndRecordGeminiUsage(resJson, targetModel);
+      const contentCandidate = extractGeminiResponseText(resJson);
+      if (!contentCandidate) {
+        throw new Error('Empty response from model');
+      }
 
-    return robustJsonParse<T>(contentCandidate);
-  } catch (err: any) {
-    if (userSignal?.aborted || err?.name === 'AbortError') {
-      throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+      return robustJsonParse<T>(contentCandidate);
+    } catch (err: any) {
+      if (userSignal?.aborted || err?.name === 'AbortError') {
+        throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+      }
+      if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
+        if (onStatusMessage) {
+          onStatusMessage(
+            `Gemini 4 Hydrogen is busy or timed out. Switching to Gemini 3.1 Flash Lite...`
+          );
+        }
+        continue;
+      }
+      throw new Error(
+        sanitizeGenericErrorMessage(
+          err?.message || 'Failed to generate content with Gemini.',
+          trimmedKey,
+          'gemini',
+          lastModelAttempted
+        )
+      );
     }
-    throw new Error(sanitizeGenericErrorMessage(err?.message || 'Failed to generate content with Gemini.', trimmedKey, 'gemini', targetModel));
   }
+
+  throw new Error(
+    sanitizeGenericErrorMessage(
+      'Failed to generate content with Gemini.',
+      trimmedKey,
+      'gemini',
+      lastModelAttempted
+    )
+  );
 }
 
 export async function executeGeminiSchemaCall<T = any>(params: {
@@ -393,6 +464,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
   errorContext?: string;
   userSignal?: AbortSignal;
   onRetryMessage?: (attempt: number, maxAttempts: number, delayMs: number) => void;
+  onStatusMessage?: (msg: string) => void;
   maxAttempts?: number;
   timeoutMs?: number;
 }): Promise<T | string> {
@@ -407,106 +479,167 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     errorContext = 'Gemini request',
     userSignal,
     onRetryMessage,
+    onStatusMessage,
     maxAttempts = 4,
     timeoutMs = 45000,
   } = params;
 
-  const modelName = resolveGeminiModelId(modelQuality);
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+  const modelChain = getGeminiExecutionChain(modelQuality);
+  let lastModelName = modelChain[0];
 
-  const isThinkingModel =
-    modelName === 'gemini-4-hydrogen' ||
-    modelName === 'gemini-3.1-pro-preview' ||
-    modelName === 'gemini-3.1-flash-lite';
-  const requestedLevel = resolveThinkingLevelForModel(modelName, thinkingLevel);
+  for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
+    const modelName = modelChain[mIdx];
+    lastModelName = modelName;
+    const hasFallbackNext = mIdx < modelChain.length - 1;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
 
-  const buildPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
-    const generationConfig: Record<string, any> = {};
-    if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
-    if (responseSchema) generationConfig.responseSchema = responseSchema;
+    const isThinkingModel =
+      modelName === 'gemini-4-hydrogen' ||
+      modelName === 'gemini-3.1-pro-preview' ||
+      modelName === 'gemini-3.1-flash-lite';
+    const requestedLevel = resolveThinkingLevelForModel(modelName, thinkingLevel);
 
-    if (isThinkingModel) {
-      if (level !== 'none') {
-        generationConfig.thinkingConfig = {
-          thinkingLevel: resolveThinkingLevelForModel(modelName, level),
-        };
+    const buildPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
+      const generationConfig: Record<string, any> = {};
+      if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
+      if (responseSchema) generationConfig.responseSchema = responseSchema;
+
+      if (isThinkingModel) {
+        if (level !== 'none') {
+          generationConfig.thinkingConfig = {
+            thinkingLevel: resolveThinkingLevelForModel(modelName, level),
+          };
+        }
+      } else {
+        generationConfig.temperature = temperature;
       }
-    } else {
-      generationConfig.temperature = temperature;
-    }
 
-    return {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig,
+      return {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig,
+      };
     };
-  };
 
-  let response = await fetchWithExponentialBackoff(
-    (attemptSignal) =>
-      fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildPayload(requestedLevel)),
-        signal: attemptSignal || userSignal,
-      }),
-    {
-      initialDelayMs: 2000,
-      maxAttempts,
-      timeoutMs,
-      signal: userSignal,
-      onRetry: (attempt, maxAttemptsCount, delayMs) => {
-        if (onRetryMessage) onRetryMessage(attempt, maxAttemptsCount, delayMs);
-      },
-    }
-  );
-
-  if (!response.ok && response.status === 400 && isThinkingModel) {
-    const firstErrText = await response.text().catch(() => '');
-    if (/\bthink/i.test(firstErrText)) {
-      const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-      response = await fetchWithExponentialBackoff(
+    try {
+      let response = await fetchWithExponentialBackoff(
         (attemptSignal) =>
           fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(buildPayload(nextLevel)),
+            body: JSON.stringify(buildPayload(requestedLevel)),
             signal: attemptSignal || userSignal,
           }),
-        { signal: userSignal, maxAttempts: 3 }
+        {
+          initialDelayMs: hasFallbackNext ? 1500 : 2000,
+          maxAttempts: hasFallbackNext ? Math.min(maxAttempts, 2) : maxAttempts,
+          timeoutMs,
+          signal: userSignal,
+          onRetry: (attempt, maxAttemptsCount, delayMs) => {
+            if (onRetryMessage) onRetryMessage(attempt, maxAttemptsCount, delayMs);
+          },
+        }
       );
-      if (!response.ok && response.status === 400 && nextLevel === 'low') {
-        response = await fetchWithExponentialBackoff(
-          (attemptSignal) =>
-            fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(buildPayload('none')),
-              signal: attemptSignal || userSignal,
-            }),
-          { signal: userSignal, maxAttempts: 3 }
+
+      if (!response.ok && response.status === 400 && isThinkingModel) {
+        const firstErrText = await response.text().catch(() => '');
+        if (/\bthink/i.test(firstErrText)) {
+          const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
+          response = await fetchWithExponentialBackoff(
+            (attemptSignal) =>
+              fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(buildPayload(nextLevel)),
+                signal: attemptSignal || userSignal,
+              }),
+            { signal: userSignal, maxAttempts: 3 }
+          );
+          if (!response.ok && response.status === 400 && nextLevel === 'low') {
+            response = await fetchWithExponentialBackoff(
+              (attemptSignal) =>
+                fetch(url, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(buildPayload('none')),
+                  signal: attemptSignal || userSignal,
+                }),
+              { signal: userSignal, maxAttempts: 3 }
+            );
+          }
+        } else {
+          throw new Error(
+            sanitizeGenericErrorMessage(
+              `${errorContext} (${response.status}): ${firstErrText}`,
+              apiKey,
+              'gemini',
+              modelName
+            )
+          );
+        }
+      }
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        if (hasFallbackNext && isRetryableBusyStatusOrError(response.status, errText)) {
+          if (onStatusMessage) {
+            onStatusMessage(
+              `Gemini 4 Hydrogen is busy (${response.status}). Switching to Gemini 3.1 Flash Lite...`
+            );
+          }
+          continue;
+        }
+        throw new Error(
+          sanitizeGenericErrorMessage(
+            `${errorContext} (${response.status}): ${errText}`,
+            apiKey,
+            'gemini',
+            modelName
+          )
         );
       }
-    } else {
-      throw new Error(sanitizeGenericErrorMessage(`${errorContext} (${response.status}): ${firstErrText}`, apiKey, 'gemini', modelName));
+
+      const json = await response.json();
+      extractAndRecordGeminiUsage(json, modelName);
+      const rawText = extractGeminiResponseText(json);
+      if (!rawText) {
+        throw new Error(`Empty response from ${errorContext}`);
+      }
+
+      if (responseMimeType === 'application/json') {
+        return robustJsonParse<T>(rawText);
+      }
+      return rawText;
+    } catch (err: any) {
+      if (userSignal?.aborted || err?.name === 'AbortError') {
+        throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+      }
+      if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
+        if (onStatusMessage) {
+          onStatusMessage(
+            `Gemini 4 Hydrogen is busy or timed out. Switching to Gemini 3.1 Flash Lite...`
+          );
+        }
+        continue;
+      }
+      throw new Error(
+        sanitizeGenericErrorMessage(
+          err?.message || `${errorContext} failed`,
+          apiKey,
+          'gemini',
+          lastModelName
+        )
+      );
     }
   }
 
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(sanitizeGenericErrorMessage(`${errorContext} (${response.status}): ${errText}`, apiKey, 'gemini', modelName));
-  }
-
-  const json = await response.json();
-  extractAndRecordGeminiUsage(json, modelName);
-  const rawText = extractGeminiResponseText(json);
-  if (!rawText) {
-    throw new Error(`Empty response from ${errorContext}`);
-  }
-
-  if (responseMimeType === 'application/json') {
-    return robustJsonParse<T>(rawText);
-  }
-  return rawText;
+  throw new Error(
+    sanitizeGenericErrorMessage(
+      `${errorContext} failed`,
+      apiKey,
+      'gemini',
+      lastModelName
+    )
+  );
 }
 
 export interface PartialStoryboardStreamState {
@@ -1110,154 +1243,201 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
     }
   }
 
-  // Provider: GEMINI SSE STREAMING
-  const targetModel = resolveGeminiModelId(modelQuality);
-  const streamEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:streamGenerateContent?alt=sse&key=${trimmedKey}`;
+  // Provider: GEMINI SSE STREAMING (with automatic 4-Hydrogen -> 3.1-Flash-Lite failover when busy)
+  const modelChain = getGeminiExecutionChain(modelQuality);
+  let lastModelAttempted = modelChain[0];
 
-  const isThinkingModel =
-    targetModel === 'gemini-4-hydrogen' ||
-    targetModel === 'gemini-3.1-pro-preview' ||
-    targetModel === 'gemini-3.1-flash-lite';
-  const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel);
+  for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
+    const targetModel = modelChain[mIdx];
+    lastModelAttempted = targetModel;
+    const hasFallbackNext = mIdx < modelChain.length - 1;
+    const streamEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:streamGenerateContent?alt=sse&key=${trimmedKey}`;
 
-  const buildPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
-    const generationConfig: Record<string, any> = {
-      responseMimeType: 'application/json',
-    };
-    if (isThinkingModel) {
-      if (level !== 'none') {
-        generationConfig.thinkingConfig = {
-          thinkingLevel: resolveThinkingLevelForModel(targetModel, level),
-        };
+    accumulatedText = '';
+    lastEmittedSignature = '';
+    lastUsageChunk = null;
+
+    const isThinkingModel =
+      targetModel === 'gemini-4-hydrogen' ||
+      targetModel === 'gemini-3.1-pro-preview' ||
+      targetModel === 'gemini-3.1-flash-lite';
+    const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel);
+
+    const buildPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
+      const generationConfig: Record<string, any> = {
+        responseMimeType: 'application/json',
+      };
+      if (isThinkingModel) {
+        if (level !== 'none') {
+          generationConfig.thinkingConfig = {
+            thinkingLevel: resolveThinkingLevelForModel(targetModel, level),
+          };
+        }
+      } else {
+        generationConfig.temperature = temperature;
+        generationConfig.topP = topP;
       }
-    } else {
-      generationConfig.temperature = temperature;
-      generationConfig.topP = topP;
-    }
-    if (typeof maxTokens === 'number' && maxTokens > 0) {
-      generationConfig.maxOutputTokens = maxTokens;
-    }
-    return {
-      contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
-      generationConfig,
-    };
-  };
-
-  try {
-    let resp = await fetchWithExponentialBackoff(
-      (attemptSignal) =>
-        fetch(streamEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildPayload(requestedLevel)),
-          signal: attemptSignal || userSignal,
-        }),
-      {
-        signal: userSignal,
-        timeoutMs: 90000,
-        onRetry: (attempt, maxAttempts, delayMs, err) => {
-          if (onStatusMessage) {
-            const sec = Math.ceil(delayMs / 1000);
-            const reasonLabel = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
-            onStatusMessage(`${reasonLabel}. Retrying in ${sec}s (Attempt ${attempt} of ${maxAttempts})...`);
-          }
-        },
+      if (typeof maxTokens === 'number' && maxTokens > 0) {
+        generationConfig.maxOutputTokens = maxTokens;
       }
-    );
+      return {
+        contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
+        generationConfig,
+      };
+    };
 
-    if (!resp.ok && resp.status === 400 && isThinkingModel) {
-      const errText = await resp.text().catch(() => '');
-      if (/\bthink/i.test(errText)) {
-        const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-        resp = await fetchWithExponentialBackoff(
-          (attemptSignal) =>
-            fetch(streamEndpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(buildPayload(nextLevel)),
-              signal: attemptSignal || userSignal,
-            }),
-          { signal: userSignal, timeoutMs: 90000, maxAttempts: 3 }
-        );
-        if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
+    try {
+      let resp = await fetchWithExponentialBackoff(
+        (attemptSignal) =>
+          fetch(streamEndpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(buildPayload(requestedLevel)),
+            signal: attemptSignal || userSignal,
+          }),
+        {
+          signal: userSignal,
+          maxAttempts: hasFallbackNext ? 2 : 4,
+          initialDelayMs: hasFallbackNext ? 1500 : 2000,
+          timeoutMs: 90000,
+          onRetry: (attempt, maxAttempts, delayMs, err) => {
+            if (onStatusMessage) {
+              const sec = Math.ceil(delayMs / 1000);
+              const reasonLabel = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
+              onStatusMessage(`${reasonLabel}. Retrying in ${sec}s (Attempt ${attempt} of ${maxAttempts})...`);
+            }
+          },
+        }
+      );
+
+      if (!resp.ok && resp.status === 400 && isThinkingModel) {
+        const errText = await resp.text().catch(() => '');
+        if (/\bthink/i.test(errText)) {
+          const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
           resp = await fetchWithExponentialBackoff(
             (attemptSignal) =>
               fetch(streamEndpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildPayload('none')),
+                body: JSON.stringify(buildPayload(nextLevel)),
                 signal: attemptSignal || userSignal,
               }),
             { signal: userSignal, timeoutMs: 90000, maxAttempts: 3 }
           );
-        }
-      } else {
-        throw new Error(`API error (${resp.status}): ${errText}`);
-      }
-    }
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      // Critical: NEVER fall back to non-streaming executeJsonLlmCall on 429 or auth/model errors;
-      // doing so triggers a second 4-attempt retry storm against the same exhausted quota bucket.
-      if (resp.status === 429 || resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 404) {
-        throw new Error(`API error (${resp.status}): ${errText}`);
-      }
-      return executeJsonLlmCall<T>(params);
-    }
-
-    if (!resp.body || typeof resp.body.getReader !== 'function') {
-      return executeJsonLlmCall<T>(params);
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let sseBuffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      sseBuffer += decoder.decode(value, { stream: true });
-      const lines = sseBuffer.split(/\r?\n/);
-      sseBuffer = lines.pop() || '';
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith('data:')) continue;
-        const dataStr = line.slice(5).trim();
-        if (!dataStr || dataStr === '[DONE]') continue;
-        try {
-          const chunk = JSON.parse(dataStr);
-          if (chunk?.usageMetadata) {
-            lastUsageChunk = chunk;
+          if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
+            resp = await fetchWithExponentialBackoff(
+              (attemptSignal) =>
+                fetch(streamEndpoint, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(buildPayload('none')),
+                  signal: attemptSignal || userSignal,
+                }),
+              { signal: userSignal, timeoutMs: 90000, maxAttempts: 3 }
+            );
           }
-          const parts = chunk?.candidates?.[0]?.content?.parts;
-          if (Array.isArray(parts)) {
-            for (const p of parts) {
-              if (p && !p.thought && typeof p.text === 'string') {
-                accumulatedText += p.text;
-              }
+        } else {
+          throw new Error(`API error (${resp.status}): ${errText}`);
+        }
+      }
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        // Fail over from Gemini 4 Hydrogen to Gemini 3.1 Flash Lite on 503/429/5xx busy responses
+        if (hasFallbackNext && isRetryableBusyStatusOrError(resp.status, errText)) {
+          if (onStatusMessage) {
+            onStatusMessage(
+              `Gemini 4 Hydrogen is busy (${resp.status}). Switching to Gemini 3.1 Flash Lite...`
+            );
+          }
+          continue;
+        }
+        // Never fall back to non-streaming executeJsonLlmCall on 503/429/5xx/400/401/403/404;
+        // doing so triggers a second retry storm against the same exhausted model/quota bucket.
+        throw new Error(`API error (${resp.status}): ${errText}`);
+      }
+
+      if (!resp.body || typeof resp.body.getReader !== 'function') {
+        const effectiveQuality: GeminiModelQuality =
+          targetModel === 'gemini-3.1-flash-lite' ? 'lite' : modelQuality;
+        return executeJsonLlmCall<T>({ ...params, modelQuality: effectiveQuality });
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split(/\r?\n/);
+        sseBuffer = lines.pop() || '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') continue;
+          try {
+            const chunk = JSON.parse(dataStr);
+            if (chunk?.usageMetadata) {
+              lastUsageChunk = chunk;
             }
-            emitProgressIfReady();
+            const parts = chunk?.candidates?.[0]?.content?.parts;
+            if (Array.isArray(parts)) {
+              for (const p of parts) {
+                if (p && !p.thought && typeof p.text === 'string') {
+                  accumulatedText += p.text;
+                }
+              }
+              emitProgressIfReady();
+            }
+          } catch {
+            // Ignore partial SSE lines
           }
-        } catch {
-          // Ignore partial SSE lines
         }
       }
-    }
 
-    if (lastUsageChunk) {
-      extractAndRecordGeminiUsage(lastUsageChunk, targetModel);
-    }
+      if (lastUsageChunk) {
+        extractAndRecordGeminiUsage(lastUsageChunk, targetModel);
+      }
 
-    if (!accumulatedText.trim()) {
-      return executeJsonLlmCall<T>(params);
-    }
+      if (!accumulatedText.trim()) {
+        const effectiveQuality: GeminiModelQuality =
+          targetModel === 'gemini-3.1-flash-lite' ? 'lite' : modelQuality;
+        return executeJsonLlmCall<T>({ ...params, modelQuality: effectiveQuality });
+      }
 
-    return robustJsonParse<T>(accumulatedText);
-  } catch (err: any) {
-    if (userSignal?.aborted || err?.name === 'AbortError') {
-      throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+      return robustJsonParse<T>(accumulatedText);
+    } catch (err: any) {
+      if (userSignal?.aborted || err?.name === 'AbortError') {
+        throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+      }
+      if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
+        if (onStatusMessage) {
+          onStatusMessage(
+            `Gemini 4 Hydrogen is busy or timed out. Switching to Gemini 3.1 Flash Lite...`
+          );
+        }
+        continue;
+      }
+      throw new Error(
+        sanitizeGenericErrorMessage(
+          err?.message || 'Failed to generate content with Gemini.',
+          trimmedKey,
+          'gemini',
+          lastModelAttempted
+        )
+      );
     }
-    throw new Error(sanitizeGenericErrorMessage(err?.message || 'Failed to generate content with Gemini.', trimmedKey, 'gemini', targetModel));
   }
+
+  throw new Error(
+    sanitizeGenericErrorMessage(
+      'Failed to generate content with Gemini.',
+      trimmedKey,
+      'gemini',
+      lastModelAttempted
+    )
+  );
 }

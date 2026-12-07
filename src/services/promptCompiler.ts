@@ -1713,9 +1713,13 @@ export function compileCtaPrompt(params: {
       `${params.storyPremise || ''}`
     );
 
-  const hasHelmetOrVisor = /\b(?:helmet|visor|space\s+suit|diving\s+suit|mask|armor)\b/i.test(
-    `${primaryCharClause} ${artStyle}`
+  const hasFaceWithoutHeadgear = /\b(?:face|stubble|beard|cheekbones?|chin|eyebrows?|hairline|goggles\s+pushed\s+up\s+on\s+forehead)\b/i.test(
+    primaryCharClause
   );
+  const hasHelmetOrVisor =
+    /\b(?:helmet|helmeted|visor|space\s+suit|diving\s+suit|welding\s+mask|gas\s+mask|face\s+shield)\b/i.test(
+      `${primaryCharClause} ${artStyle}`
+    ) && !hasFaceWithoutHeadgear;
   const isBareStickman =
     !hasHelmetOrVisor && /\b(?:stickman|stick[-\s]*figure|circle\s+head)\b/i.test(`${primaryCharClause} ${artStyle}`);
 
@@ -1842,6 +1846,22 @@ export interface CompiledI2VPair {
   startFramePrompt: string;
   motionPrompt: string;
   aspectRatio: '16:9' | '9:16';
+}
+
+/**
+ * Resolves the canonical per-clip duration (3s-15s) for a Google Flow I2V beat clip.
+ * Shared across prompt compilation, UI voiceover pace warnings, and CMX 3600 EDL exports.
+ */
+export function resolveI2VClipSeconds(
+  beat?: Pick<Beat, 'estimatedSeconds'>,
+  scene?: Pick<Scene, 'estimatedSeconds' | 'beats'>
+): number {
+  const beatCount = scene?.beats?.length || 1;
+  const rawSec =
+    beatCount > 1
+      ? beat?.estimatedSeconds || (scene?.estimatedSeconds ? scene.estimatedSeconds / beatCount : 4)
+      : beat?.estimatedSeconds || scene?.estimatedSeconds || 4;
+  return Math.max(3, Math.min(15, Math.round(rawSec)));
 }
 
 /**
@@ -1984,7 +2004,7 @@ export function compileBeatI2VPair(
   }
 
   const motionDirective = buildVideoMotionDirective(cameraMovement);
-  const clipSec = Math.max(3, Math.min(15, Math.round(scene?.estimatedSeconds || beat.estimatedSeconds || 4)));
+  const clipSec = resolveI2VClipSeconds(beat, scene);
   const strippedActionSource = stripLeadingOrientationPrefixes(rawBasePrompt)
     .replace(/\b(?:Visual\s+Style|Render\s+Craft|Optics|Atmospheric\s+Lighting)\s*:\s*[^.;\n]+[.;]?/gi, '')
     .replace(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*[^.;\n]+[.;]?/gi, '')
@@ -1995,6 +2015,21 @@ export function compileBeatI2VPair(
   // Extract complete action sentence(s) without chopping mid-clause or repeating static framing/wardrobe prose
   const framingOpenerRegex =
     /^(?:Extreme\s+Wide\s+Shot|Wide\s+Establishing\s+Shot|Wide\s+Shot|Medium\s+Close-Up|Medium\s+Shot|Extreme\s+Close-Up|Close-Up|Over-the-Shoulder(?:\s*\(OTS\))?|Point-of-View(?:\s*\(POV\))?|Macro)(?:\s*,\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt))?(?:\s+of\b|\s*[,.:])?\s*/i;
+  const cleanFlowMotionOpener = (clause: string): string => {
+    let cleaned = clause.trim();
+    // Strip leading locative/prepositional fragments ("across dune sea as Desert Nomad strides..." -> "Desert Nomad strides...")
+    cleaned = cleaned
+      .replace(
+        /^(?:across|inside|outside|within|behind|beneath|under|near|above|around|along|beside|past|beyond|through|in|at|on|from)\s+(?:a\s+|an\s+|the\s+)?[^,.;!?]{1,50}?\s+(?:as|while)\s+/i,
+        ''
+      )
+      .replace(/^(?:past|of|over)\s+(?=(?:[A-Z]|the\s+|a\s+|an\s+))/i, '')
+      .trim();
+    if (cleaned.length > 0) {
+      cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    }
+    return cleaned;
+  };
   const rawSentences = strippedActionSource
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
@@ -2032,7 +2067,7 @@ export function compileBeatI2VPair(
   for (const s of candidateSentences) {
     const wc = s.split(/\s+/).filter(Boolean).length;
     if (chosenSentences.length === 0) {
-      chosenSentences.push(s);
+      chosenSentences.push(cleanFlowMotionOpener(s));
       wordBudgetUsed += wc;
     } else if (wordBudgetUsed + wc <= 40) {
       chosenSentences.push(s);
@@ -2043,7 +2078,7 @@ export function compileBeatI2VPair(
   }
   selectedAction = chosenSentences.join(' ').trim();
   if (!selectedAction && beat.depicts && beat.depicts.trim()) {
-    selectedAction = beat.depicts.trim();
+    selectedAction = cleanFlowMotionOpener(beat.depicts.trim());
   }
   const conciseAction = selectedAction.replace(/[.,;:!?]+$/, '').trim();
 
