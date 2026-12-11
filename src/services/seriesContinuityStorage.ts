@@ -4,7 +4,8 @@
  * and episodic states across browser sessions using localStorage.
  */
 
-import { StyleProfile, StoryBible, Scene, StoryGenerationResult } from '../types';
+import { StyleProfile, StoryBible, Scene, StoryGenerationResult, StoryFormat, GenerationMode } from '../types';
+import { getSafeLocalStorage } from './storageUtils';
 
 export interface SeriesEpisodeState {
   episodeNumber: number;
@@ -24,6 +25,10 @@ export interface SeriesContinuityState {
   corePremise: string;
   languageRule: string;
   totalEpisodes: number;
+  format?: StoryFormat;
+  platform?: string;
+  generationMode?: GenerationMode;
+  targetVideoDuration?: number;
   styleProfile: StyleProfile;
   characterSheet: Record<string, string>;
   locationSheet: Record<string, string>;
@@ -46,28 +51,25 @@ export function getSeriesStorageKey(seriesTitle: string): string {
 const memoryStore = new Map<string, string>();
 
 function getStorageItem(key: string): string | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage.getItem(key);
+  const storage = getSafeLocalStorage();
+  if (storage) {
+    try {
+      return storage.getItem(key);
+    } catch {
+      // restricted iframe / environment fallback
     }
-    if (typeof localStorage !== 'undefined' && localStorage.getItem) {
-      return localStorage.getItem(key);
-    }
-  } catch {
-    // restricted iframe / environment fallback
   }
   return memoryStore.get(key) || null;
 }
 
 function setStorageItem(key: string, value: string): void {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(key, value);
-    } else if (typeof localStorage !== 'undefined' && localStorage.setItem) {
-      localStorage.setItem(key, value);
+  const storage = getSafeLocalStorage();
+  if (storage) {
+    try {
+      storage.setItem(key, value);
+    } catch {
+      // restricted iframe / environment fallback
     }
-  } catch {
-    // restricted iframe / environment fallback
   }
   memoryStore.set(key, value);
 }
@@ -147,13 +149,22 @@ export function updateEpisodeStatus(
  */
 export function initializeNextEpisodeDraft(
   current: SeriesContinuityState,
-  targetEpisodeNumber: number
+  targetEpisodeNumber: number,
+  options?: {
+    format?: StoryFormat;
+    platform?: string;
+    durationSeconds?: number;
+    generationMode?: GenerationMode;
+    targetVideoDuration?: number;
+  }
 ): {
   draftStoryText: string;
   characterStyle: string;
   format: 'short' | 'long';
-  generationMode: 'video';
+  platform: string;
+  generationMode: 'video' | 'image';
   targetVideoDuration: number;
+  durationSeconds: number;
   inheritedCharacters: Record<string, string>;
   inheritedLocations: Record<string, string>;
   inheritedStyle: StyleProfile;
@@ -161,36 +172,59 @@ export function initializeNextEpisodeDraft(
   const targetEp = current.episodes.find((e) => e.episodeNumber === targetEpisodeNumber);
   const epTitle = targetEp ? targetEp.title : `Episode ${targetEpisodeNumber}`;
   const epDesc = targetEp ? targetEp.description : 'Follow the fallout and new alliances.';
+  const resolvedFormat: StoryFormat = options?.format || current.format || 'short';
+  const resolvedPlatform =
+    options?.platform || current.platform || (resolvedFormat === 'long' ? 'YouTube' : 'TikTok');
+  const resolvedGenerationMode: GenerationMode =
+    options?.generationMode || current.generationMode || 'video';
+  const resolvedDurationSeconds = Math.max(
+    10,
+    Math.round(targetEp?.targetDurationSeconds || options?.durationSeconds || 48)
+  );
+  const resolvedTargetVideoDuration =
+    options?.targetVideoDuration || current.targetVideoDuration || 4;
 
-  // Build structured story template inheriting locked premise and language rule
+  const isTwelveSuspects =
+    /one\s+who\s+doesn['’]t\s+belong|twelve\s+suspects/i.test(current.seriesTitle) ||
+    Boolean(current.characterSheet?.['Twelve Male Contestants']);
+
+  const formatLabel =
+    resolvedFormat === 'long'
+      ? `Widescreen long-form ${resolvedGenerationMode === 'image' ? 'storyboard' : 'video'} (16:9)`
+      : `Vertical short-form ${resolvedGenerationMode === 'image' ? 'storyboard' : 'video'} (9:16)`;
+
+  const castSummary = Object.keys(current.characterSheet || {});
   const draftStoryText = [
     `# ${current.seriesTitle}`,
     `## ${epTitle}`,
     ``,
-    `**Format:** Vertical short-form video (9:16)`,
-    `**Target duration:** 48 seconds`,
-    `**Clip length:** 4 seconds each`,
-    `**Number of clips:** 12`,
-    `**Generation target:** 360p, text-to-video`,
+    `**Format:** ${formatLabel}`,
+    `**Target duration:** ${resolvedDurationSeconds} seconds`,
+    resolvedGenerationMode === 'video' ? `**Generation target:** 360p, text-to-video` : `**Generation target:** Text-to-image storyboard`,
     `**Genre:** ${current.genre}`,
     ``,
     `### Core premise`,
     current.corePremise,
     ``,
-    `**Language rule:** ${current.languageRule}`,
-    ``,
+    ...(current.languageRule ? [`**Language rule:** ${current.languageRule}`, ``] : []),
     `### Episode ${targetEpisodeNumber} outline`,
     epDesc,
     ``,
-    `**Active Contestants:** 12 contestants in the house (no eliminations finalized until approved vote result).`,
+    ...(isTwelveSuspects
+      ? [`**Active Contestants:** 12 contestants in the house (no eliminations finalized until approved vote result).`]
+      : castSummary.length > 0
+        ? [`**Locked Cast:** ${castSummary.join(', ')}`]
+        : []),
   ].join('\n');
 
   return {
     draftStoryText,
     characterStyle: current.styleProfile.artStyle,
-    format: 'short',
-    generationMode: 'video',
-    targetVideoDuration: 4,
+    format: resolvedFormat,
+    platform: resolvedPlatform,
+    generationMode: resolvedGenerationMode,
+    targetVideoDuration: resolvedTargetVideoDuration,
+    durationSeconds: resolvedDurationSeconds,
     inheritedCharacters: { ...current.characterSheet },
     inheritedLocations: { ...current.locationSheet },
     inheritedStyle: { ...current.styleProfile },
@@ -203,27 +237,40 @@ export function initializeNextEpisodeDraft(
 export function syncStoryResultToContinuity(
   result: StoryGenerationResult,
   episodeNumber: number = 1,
-  seriesTitle?: string
+  seriesTitle?: string,
+  options?: { format?: StoryFormat; platform?: string }
 ): SeriesContinuityState {
   const resolvedTitle = seriesTitle || result.title || "Untitled Series";
   const existing = loadSeriesContinuity(resolvedTitle);
+  const isTwelveSuspects =
+    /one\s+who\s+doesn['’]t\s+belong|twelve\s+suspects/i.test(resolvedTitle) ||
+    Boolean(result.characterSheet?.['Twelve Male Contestants']);
 
-  // Map 11 roadmap episodes
-  const roadmapEpisodes = result.seriesRoadmap && result.seriesRoadmap.length > 0
-    ? result.seriesRoadmap
-    : [
-        { episodeNumber: 1, title: 'Episode 1 — Twelve Suspects', description: 'Introduce the prize, rules, contestants’ paranoia, and first-vote cliffhanger.', status: 'completed' as const },
-        { episodeNumber: 2, title: 'Episode 2 — The First Name', description: 'Reveal the first eliminated contestant and show how the vote creates alliances.', status: 'planned' as const },
-        { episodeNumber: 3, title: 'Episode 3 — The Perfect Act', description: 'A confident contestant becomes the new target after a suspicious conversation.', status: 'planned' as const },
-        { episodeNumber: 4, title: 'Episode 4 — The Private Interviews', description: 'Conflicting confessions make the contestants doubt their own theories.', status: 'planned' as const },
-        { episodeNumber: 5, title: 'Episode 5 — The Alliance', description: 'Several contestants agree to protect one another, but one secretly breaks the deal.', status: 'planned' as const },
-        { episodeNumber: 6, title: 'Episode 6 — The Wrong Suspect', description: 'The group eliminates someone they are certain is the outsider.', status: 'planned' as const },
-        { episodeNumber: 7, title: 'Episode 7 — The Pattern', description: 'A contestant notices that everyone seems to be hiding the same kind of fear.', status: 'planned' as const },
-        { episodeNumber: 8, title: 'Episode 8 — The House Turns', description: 'An argument fractures the remaining alliances, and the vote becomes personal.', status: 'planned' as const },
-        { episodeNumber: 9, title: 'Episode 9 — No One Trusts Anyone', description: 'The contestants are close to the final two, but their theories contradict one another.', status: 'planned' as const },
-        { episodeNumber: 10, title: 'Episode 10 — Two Remain', description: 'The final vote leaves two contestants facing the prize briefcase.', status: 'planned' as const },
-        { episodeNumber: 11, title: 'Episode 11 — The Real Twist', description: 'The host reveals that every contestant believed he was the outsider. The real trick was that there was no actual outsider among them; the contestants had misunderstood the premise and projected their own fears onto one another.', status: 'planned' as const },
-      ];
+  const roadmapEpisodes =
+    result.seriesRoadmap && result.seriesRoadmap.length > 0
+      ? result.seriesRoadmap
+      : isTwelveSuspects
+        ? [
+            { episodeNumber: 1, title: 'Episode 1 — Twelve Suspects', description: 'Introduce the prize, rules, contestants’ paranoia, and first-vote cliffhanger.', status: 'completed' as const },
+            { episodeNumber: 2, title: 'Episode 2 — The First Name', description: 'Reveal the first eliminated contestant and show how the vote creates alliances.', status: 'planned' as const },
+            { episodeNumber: 3, title: 'Episode 3 — The Perfect Act', description: 'A confident contestant becomes the new target after a suspicious conversation.', status: 'planned' as const },
+            { episodeNumber: 4, title: 'Episode 4 — The Private Interviews', description: 'Conflicting confessions make the contestants doubt their own theories.', status: 'planned' as const },
+            { episodeNumber: 5, title: 'Episode 5 — The Alliance', description: 'Several contestants agree to protect one another, but one secretly breaks the deal.', status: 'planned' as const },
+            { episodeNumber: 6, title: 'Episode 6 — The Wrong Suspect', description: 'The group eliminates someone they are certain is the outsider.', status: 'planned' as const },
+            { episodeNumber: 7, title: 'Episode 7 — The Pattern', description: 'A contestant notices that everyone seems to be hiding the same kind of fear.', status: 'planned' as const },
+            { episodeNumber: 8, title: 'Episode 8 — The House Turns', description: 'An argument fractures the remaining alliances, and the vote becomes personal.', status: 'planned' as const },
+            { episodeNumber: 9, title: 'Episode 9 — No One Trusts Anyone', description: 'The contestants are close to the final two, but their theories contradict one another.', status: 'planned' as const },
+            { episodeNumber: 10, title: 'Episode 10 — Two Remain', description: 'The final vote leaves two contestants facing the prize briefcase.', status: 'planned' as const },
+            { episodeNumber: 11, title: 'Episode 11 — The Real Twist', description: 'The host reveals that every contestant believed he was the outsider.', status: 'planned' as const },
+          ]
+        : [
+            {
+              episodeNumber,
+              title: `Episode ${episodeNumber}${result.title ? ` — ${result.title}` : ''}`,
+              description: result.scenes[0]?.narratorLine || 'Active episode storyboard.',
+              status: 'completed' as const,
+            },
+          ];
 
   const episodes: SeriesEpisodeState[] = roadmapEpisodes.map((r) => {
     const existingEp = existing?.episodes.find((e) => e.episodeNumber === r.episodeNumber);
@@ -255,6 +302,10 @@ export function syncStoryResultToContinuity(
     corePremise: result.title || result.scenes[0]?.narratorLine || "Series narrative arc",
     languageRule: "Preserve character and narrative continuity across all episodes.",
     totalEpisodes: episodes.length,
+    format: options?.format || existing?.format,
+    platform: options?.platform || existing?.platform,
+    generationMode: result.generationMode || existing?.generationMode,
+    targetVideoDuration: result.targetVideoDuration || existing?.targetVideoDuration,
     styleProfile: result.styleProfile,
     characterSheet: result.characterSheet || {},
     locationSheet: result.locationSheet || {},

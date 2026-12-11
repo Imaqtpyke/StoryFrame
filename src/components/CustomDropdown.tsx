@@ -34,30 +34,99 @@ export default function CustomDropdown({
   helperText,
 }: CustomDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [focusedIndex, setFocusedIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex((opt) => opt.value === selectedValue)
+  );
   const selectedOption = options.find((opt) => opt.value === selectedValue) || options[0];
+
+  const openMenu = (targetIndex = selectedIndex) => {
+    setIsOpen(true);
+    setFocusedIndex(options.length > 0 ? Math.min(Math.max(targetIndex, 0), options.length - 1) : -1);
+  };
+
+  const closeMenu = (restoreFocus = false) => {
+    setIsOpen(false);
+    setFocusedIndex(-1);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => {
+        buttonRef.current?.focus({ preventScroll: true });
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || focusedIndex < 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      const targetOption = optionRefs.current[focusedIndex];
+      if (targetOption) {
+        targetOption.focus({ preventScroll: true });
+        targetOption.scrollIntoView({ block: 'nearest' });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isOpen, focusedIndex]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        setIsOpen(false);
+        closeMenu(false);
       }
     }
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
+
+  const handleTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (disabled || options.length === 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      openMenu(isOpen ? (focusedIndex + 1) % options.length : selectedIndex);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      openMenu(isOpen ? (focusedIndex <= 0 ? options.length - 1 : focusedIndex - 1) : selectedIndex);
+    } else if (event.key === 'Home' && isOpen) {
+      event.preventDefault();
+      setFocusedIndex(0);
+    } else if (event.key === 'End' && isOpen) {
+      event.preventDefault();
+      setFocusedIndex(options.length - 1);
+    } else if (event.key === 'Escape' && isOpen) {
+      event.preventDefault();
+      closeMenu(true);
+    }
+  };
+
+  const handleListboxKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (options.length === 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setFocusedIndex((prev) => (prev + 1) % options.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setFocusedIndex((prev) => (prev <= 0 ? options.length - 1 : prev - 1));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setFocusedIndex(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setFocusedIndex(options.length - 1);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeMenu(true);
+    } else if (event.key === 'Tab') {
+      closeMenu(false);
+    }
+  };
 
   const getBadgeClass = (color?: string) => {
     switch (color) {
@@ -71,6 +140,11 @@ export default function CustomDropdown({
         return 'bg-white/10 text-[#EDEDE8] border border-white/15';
     }
   };
+
+  const activeDescendantId =
+    isOpen && focusedIndex >= 0 && options[focusedIndex]
+      ? `dropdown-item-${id}-${options[focusedIndex].value}`
+      : undefined;
 
   return (
     <div className="relative w-full min-w-0 font-narrative" ref={containerRef} id={`dropdown-container-${id}`}>
@@ -89,13 +163,16 @@ export default function CustomDropdown({
       </div>
 
       <button
+        ref={buttonRef}
         type="button"
         id={`dropdown-btn-${id}`}
         disabled={disabled}
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={() => (isOpen ? closeMenu(false) : openMenu(selectedIndex))}
+        onKeyDown={handleTriggerKeyDown}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        className={`w-full flex items-center justify-between px-3 sm:px-4 py-2.5 min-h-[46px] bg-[#0E0E0D] hover:bg-[#151513] text-[#F5F5F0] border transition-all text-left focus:outline-none rounded-[3px] disabled:opacity-50 text-xs sm:text-sm font-narrative shadow-sm ${
+        aria-controls={isOpen ? `dropdown-listbox-${id}` : undefined}
+        className={`w-full flex items-center justify-between px-3 sm:px-4 py-2.5 min-h-[46px] bg-[#0E0E0D] hover:bg-[#151513] text-[#F5F5F0] border transition-all text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[3px] disabled:opacity-50 text-xs sm:text-sm font-narrative shadow-sm ${
           isOpen ? 'border-white bg-[#161614] ring-1 ring-white/10' : 'border-white/15 hover:border-white/30'
         }`}
       >
@@ -139,25 +216,34 @@ export default function CustomDropdown({
             className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-[#121211] border border-white/20 shadow-2xl rounded-[3px] overflow-hidden py-1.5 max-h-80 overflow-y-auto font-narrative"
             role="listbox"
             id={`dropdown-listbox-${id}`}
+            aria-activedescendant={activeDescendantId}
+            onKeyDown={handleListboxKeyDown}
           >
-            {options.map((opt) => {
+            {options.map((opt, idx) => {
               const isSelected = opt.value === selectedValue;
+              const isFocused = idx === focusedIndex;
               return (
                 <button
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
                   type="button"
                   key={opt.value}
                   id={`dropdown-item-${id}-${opt.value}`}
                   role="option"
                   aria-selected={isSelected}
+                  onMouseEnter={() => setFocusedIndex(idx)}
                   onClick={() => {
                     onSelect(opt.value);
-                    setIsOpen(false);
+                    closeMenu(true);
                   }}
-                  className={`w-full flex items-start justify-between px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm text-left transition-colors ${
+                  className={`w-full flex items-start justify-between px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm text-left transition-colors focus:outline-none ${
                     isSelected
                       ? 'bg-[#1F1F1C] text-white'
-                      : 'text-[#D4D4D0] hover:bg-[#1A1A18] hover:text-white'
-                  }`}
+                      : isFocused
+                        ? 'bg-[#1A1A18] text-white'
+                        : 'text-[#D4D4D0] hover:bg-[#1A1A18] hover:text-white'
+                  } ${isFocused ? 'ring-1 ring-inset ring-white/35' : ''}`}
                 >
                   <div className="flex items-start space-x-2.5 min-w-0 pr-2">
                     {opt.icon && (

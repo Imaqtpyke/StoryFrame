@@ -240,3 +240,64 @@ export async function fetchWithExponentialBackoff(
     }
   }
 }
+
+/**
+ * Reads the next chunk from a ReadableStreamDefaultReader with an idle timeout and AbortSignal guard.
+ */
+export async function readStreamChunkWithTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number = 45000,
+  signal?: AbortSignal
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (signal?.aborted) {
+    throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+  }
+  if (!idleTimeoutMs || idleTimeoutMs <= 0) {
+    return reader.read();
+  }
+
+  return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reader.cancel().catch(() => {});
+      reject(new Error(`Stream idle timed out after ${Math.ceil(idleTimeoutMs / 1000)}s.`));
+    }, idleTimeoutMs);
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reader.cancel().catch(() => {});
+      reject(new DOMException('Generation request was cancelled by user.', 'AbortError'));
+    };
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    reader.read().then(
+      (result) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    );
+  });
+}

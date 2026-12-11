@@ -59,7 +59,10 @@ export interface ManuscriptValidationResult {
 /**
  * Validates markdown screenplay structure and reports specific missing fields or syntax defects
  */
-export function validateManuscript(rawMarkdown: string): ManuscriptValidationResult {
+export function validateManuscript(
+  rawMarkdown: string,
+  options?: { enforceLanguageRule?: boolean }
+): ManuscriptValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
 
@@ -72,6 +75,13 @@ export function validateManuscript(rawMarkdown: string): ManuscriptValidationRes
     };
   }
 
+  const hasTwelveSuspectsSignals =
+    (/\bthe\s+one\s+who\s+doesn['’]t\s+belong\b|\btwelve\s+(?:men|male\s+contestants|suspects)\b/i.test(rawMarkdown) &&
+      /\boutsider\b/i.test(rawMarkdown)) ||
+    /\*\*Language\s+rule:\*\*/i.test(rawMarkdown);
+  const shouldEnforceLanguageRule =
+    options?.enforceLanguageRule ?? hasTwelveSuspectsSignals;
+
   const lines = rawMarkdown.split('\n');
   const clipNumbersFound = new Set<number>();
   let clipsDetected = 0;
@@ -80,13 +90,20 @@ export function validateManuscript(rawMarkdown: string): ManuscriptValidationRes
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
 
-    // Check language rule violation (gay or straight labels)
-    if (/\b(gay|straight)\b/i.test(line) && !line.toLowerCase().includes('do not use the labels') && !line.toLowerCase().includes('language rule')) {
+    const isIdentityLabelUsage = /\b(?:is|are|am|was|were|definitely|proudly|identifies\s+as|feels?)\s+(?:gay|straight)\b/i.test(line);
+    const hasExplicitLabel = /\b(gay|straight)\b/i.test(line);
+    if (
+      (shouldEnforceLanguageRule || hasTwelveSuspectsSignals || isIdentityLabelUsage) &&
+      hasExplicitLabel &&
+      !line.toLowerCase().includes('do not use the labels') &&
+      !line.toLowerCase().includes('language rule') &&
+      !(/\bstraight\s+(?:line|road|path|ahead|down|edge|wall|shot|angle)\b/i.test(line))
+    ) {
       errors.push(`Language rule violation: The word "${line.match(/\b(gay|straight)\b/i)?.[0]}" was detected in manuscript narration or dialogue. The premise strictly forbids using these labels.`);
     }
 
-    const clipMatch = line.match(/^###\s+Clip\s+(\d+)(?:\s*[:—–-]\s*([^(]+))?(?:\s*\(([^)]+)\))?/i);
-    if (clipMatch) {
+    const clipMatch = line.match(/^(?:###\s+)?Clip\s+(\d+)(?:\s*[:—–-]\s*([^(]+))?(?:\s*\(([^)]+)\))?/i);
+    if (clipMatch && (/^###\s+Clip\s+\d+/i.test(line) || /^Clip\s+\d+\s*[:—–(-]/i.test(line))) {
       if (currentClip) {
         if (!currentClip.hasVO) {
           errors.push(`Clip ${currentClip.num} is missing a "**Voice-over:**" narration line.`);
@@ -130,11 +147,11 @@ export function validateManuscript(rawMarkdown: string): ManuscriptValidationRes
     }
 
     if (currentClip) {
-      if (line.startsWith('**Voice-over:**') || line.startsWith('**Voiceover:**')) {
-        const voText = line.replace(/\*\*Voice-?over:\*\*\s*/i, '').trim();
+      if (/^(?:\*\*)?Voice-?over:(?:\*\*)?/i.test(line)) {
+        const voText = line.replace(/^(?:\*\*)?Voice-?over:(?:\*\*)?\s*/i, '').trim();
         if (voText.length > 0) currentClip.hasVO = true;
-      } else if (line.startsWith('**Visual:**')) {
-        const visText = line.replace(/\*\*Visual:\*\*\s*/i, '').trim();
+      } else if (/^(?:\*\*)?Visual:(?:\*\*)?/i.test(line)) {
+        const visText = line.replace(/^(?:\*\*)?Visual:(?:\*\*)?\s*/i, '').trim();
         if (visText.length > 0) currentClip.hasVisual = true;
       }
     }
@@ -288,35 +305,42 @@ const CLIP_CINEMATOGRAPHY_PRESETS: Record<number, {
 export function buildManuscriptVideoPrompt(
   clipNumber: number,
   visualDescription: string,
-  _voiceOver: string
+  _voiceOver: string,
+  format: 'short' | 'long' = 'short',
+  isTwelveSuspects: boolean = true,
+  cameraCue?: string
 ): { videoPrompt: string; startFramePrompt: string; cinematography: typeof CLIP_CINEMATOGRAPHY_PRESETS[1] } {
-  const cinema = CLIP_CINEMATOGRAPHY_PRESETS[clipNumber] || {
-    movement: 'Slow cinematic push-in',
-    shotType: 'Medium shot',
-    angle: 'Eye-level',
-    soundCue: 'Subtle ambient room tone, low sub-bass drone',
-    focalLength: '50mm prime',
-    charactersPresent: ['Contestants'],
-    characterBiometrics: 'Authentic physical presence, natural weight distribution, tense shoulder posture, subtle involuntary micro-gestures.',
-  };
+  const cinema =
+    (isTwelveSuspects && CLIP_CINEMATOGRAPHY_PRESETS[clipNumber]) || {
+      movement: cameraCue || 'Slow cinematic push-in',
+      shotType: 'Medium shot',
+      angle: 'Eye-level',
+      soundCue: 'Subtle ambient room tone, natural atmospheric foley',
+      focalLength: '50mm prime',
+      charactersPresent: [],
+      characterBiometrics: '',
+    };
+
+  const framingPrefix = format === 'long' ? 'Widescreen 16:9 cinematic video.' : 'Vertical 9:16 cinematic video.';
+  const keyframePrefix = format === 'long' ? 'Widescreen 16:9 keyframe image.' : 'Vertical 9:16 keyframe image.';
 
   const videoPrompt = [
-    `Vertical 9:16 cinematic video. Target resolution 360p.`,
+    `${framingPrefix} Target resolution 360p.`,
     `Camera: ${cinema.movement}, ${cinema.shotType}, ${cinema.angle}, shot on ${cinema.focalLength}.`,
     `Action: ${visualDescription.replace(/\.$/, '')}.`,
-    `Characters & Biometrics: ${cinema.characterBiometrics}`,
-    `Atmosphere & Lighting: High-contrast prestige drama lighting, 3200K warm interior tungsten rim lights paired with cool 5600K architectural glass reflections, deep shadow falloff.`,
+    ...(cinema.characterBiometrics ? [`Characters & Biometrics: ${cinema.characterBiometrics}`] : []),
+    `Atmosphere & Lighting: High-contrast prestige drama lighting, warm interior tungsten rim lights paired with cool midnight architectural glass reflections, deep shadow falloff.`,
     `Pacing: Smooth continuous motion at 24fps with zero frame jitter, realistic human physics.`,
     `Sound Design: ${cinema.soundCue}.`,
     `Strict constraint: Zero on-screen text, subtitles, or digital watermarks.`
   ].join(' ');
 
   const startFramePrompt = [
-    `Vertical 9:16 keyframe image. Target resolution 360p.`,
+    `${keyframePrefix} Target resolution 360p.`,
     `${cinema.shotType}, ${cinema.angle} of ${visualDescription.replace(/\.$/, '')}.`,
-    `Characters: ${cinema.characterBiometrics}`,
+    ...(cinema.characterBiometrics ? [`Characters: ${cinema.characterBiometrics}`] : []),
     `Shot on Arri Alexa LF with ${cinema.focalLength}, f/2.0 aperture.`,
-    `Prestige reality mystery aesthetic, crisp focus, rich tactile textures, natural skin pores, moody atmospheric lighting.`
+    `Prestige cinematic aesthetic, crisp focus, rich tactile textures, natural skin pores, moody atmospheric lighting.`
   ].join(' ');
 
   return { videoPrompt, startFramePrompt, cinematography: cinema };
@@ -326,7 +350,14 @@ export function buildManuscriptVideoPrompt(
  * Parses markdown screenplay or clip plan text into a structured result
  */
 export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult {
-  const validation = validateManuscript(rawMarkdown);
+  const isTwelveSuspects =
+    /\bthe\s+one\s+who\s+doesn['’]t\s+belong\b|\btwelve\s+(?:men|male\s+contestants|suspects)\b/i.test(rawMarkdown) &&
+    /\boutsider\b/i.test(rawMarkdown);
+  const hasExplicitLanguageRule = /\*\*Language\s+rule:\*\*/i.test(rawMarkdown);
+
+  const validation = validateManuscript(rawMarkdown, {
+    enforceLanguageRule: isTwelveSuspects || hasExplicitLanguageRule,
+  });
   if (!validation.isValid) {
     throw new Error(`Manuscript validation failed:\n• ${validation.errors.join('\n• ')}`);
   }
@@ -336,27 +367,47 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
   let title = "Untitled Manuscript";
   let episodeTitle = "Episode 1";
   let format: 'short' | 'long' = 'short';
-  let totalDurationSeconds = 48;
-  let genre = "Drama / Narrative";
-  let corePremise = "Episodic story arc";
+  let hasExplicitFormat = false;
+  let totalDurationSeconds = 0;
+  let hasExplicitDuration = false;
+  let genre = isTwelveSuspects ? "Social experiment, mystery, dark comedy" : "Drama / Narrative";
+  let corePremise = isTwelveSuspects ? "Episodic mystery story arc" : "";
   let languageRule = "Preserve character and narrative continuity.";
   let targetResolution = "360p, text-to-video";
-  
+
   const productionNotes: string[] = [];
   const seriesRoadmap: SeriesEpisode[] = [];
   const clips: ParsedClip[] = [];
 
   let inProductionNotes = false;
   let inRoadmap = false;
+  let inCorePremise = false;
   let currentClipNumber: number | null = null;
   let currentClipTitle = "";
   let currentClipTimecode = "";
   let currentVoiceOver = "";
   let currentVisual = "";
+  let currentCameraCue = "";
+
+  // First pass quickly checks explicit format so clip prompt generation matches aspect orientation
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim().toLowerCase();
+    if (trimmed.includes('**format:**') || trimmed.startsWith('format:')) {
+      hasExplicitFormat = true;
+      if (trimmed.includes('16:9') || trimmed.includes('landscape') || trimmed.includes('long') || trimmed.includes('widescreen')) {
+        format = 'long';
+      } else {
+        format = 'short';
+      }
+      break;
+    }
+  }
+  if (!hasExplicitFormat && /\b(?:16:9|widescreen|landscape)\b/i.test(rawMarkdown)) {
+    format = 'long';
+  }
 
   const commitCurrentClip = () => {
     if (currentClipNumber !== null && currentVoiceOver && currentVisual) {
-      // Calculate start and end seconds
       let startSeconds = (currentClipNumber - 1) * 4;
       let endSeconds = currentClipNumber * 4;
       const tcMatch = currentClipTimecode.match(/(\d+):(\d+)[–-](\d+):(\d+)/);
@@ -369,7 +420,10 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
       const { videoPrompt, startFramePrompt, cinematography } = buildManuscriptVideoPrompt(
         currentClipNumber,
         currentVisual,
-        currentVoiceOver
+        currentVoiceOver,
+        format,
+        isTwelveSuspects,
+        currentCameraCue || undefined
       );
 
       clips.push({
@@ -394,6 +448,7 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
     currentClipTimecode = "";
     currentVoiceOver = "";
     currentVisual = "";
+    currentCameraCue = "";
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -402,30 +457,36 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
     // Title parsing
     if (line.startsWith('# ') && !line.startsWith('## ')) {
       title = line.replace(/^#\s+/, '').trim();
+      inCorePremise = false;
     } else if (line.startsWith('## Episode') || (line.startsWith('## ') && line.includes('Episode'))) {
       episodeTitle = line.replace(/^##\s+/, '').trim();
+      inCorePremise = false;
+    } else if (/^###?\s+Core\s+premise/i.test(line)) {
+      inCorePremise = true;
+      inProductionNotes = false;
+      inRoadmap = false;
+      continue;
+    } else if (line.startsWith('## ') && !line.startsWith('## Production notes') && !line.startsWith('## Series roadmap')) {
+      inCorePremise = false;
     }
 
     // Metadata lines
-    if (line.toLowerCase().includes('**format:**')) {
-      if (line.toLowerCase().includes('16:9') || line.toLowerCase().includes('landscape') || line.toLowerCase().includes('long')) {
-        format = 'long';
-      } else {
-        format = 'short';
-      }
-    }
     if (line.toLowerCase().includes('**target duration:**')) {
       const match = line.match(/(\d+)\s*sec/i);
-      if (match) totalDurationSeconds = parseInt(match[1], 10);
+      if (match) {
+        totalDurationSeconds = parseInt(match[1], 10);
+        hasExplicitDuration = true;
+      }
     }
     if (line.toLowerCase().includes('**genre:**')) {
-      genre = line.split('**genre:**')[1]?.trim() || genre;
+      genre = line.replace(/\*\*genre:\*\*/i, '').trim() || genre;
     }
     if (line.toLowerCase().includes('**generation target:**')) {
       targetResolution = line.replace(/\*\*generation target:\*\*/i, '').trim();
     }
     if (line.toLowerCase().includes('**language rule:**')) {
       languageRule = line.replace(/\*\*language rule:\*\*/i, '').trim();
+      inCorePremise = false;
     }
 
     // Section triggers
@@ -433,32 +494,47 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
       commitCurrentClip();
       inProductionNotes = true;
       inRoadmap = false;
+      inCorePremise = false;
       continue;
     }
     if (line.startsWith('## Series roadmap') || line.startsWith('### Series roadmap')) {
       commitCurrentClip();
       inProductionNotes = false;
       inRoadmap = true;
+      inCorePremise = false;
       continue;
     }
 
-    // Clip parsing: ### Clip 1 — The hook (0:00–0:04)
-    const clipHeaderMatch = line.match(/^###\s+Clip\s+(\d+)(?:\s*[:—–-]\s*([^(]+))?(?:\s*\(([^)]+)\))?/i);
-    if (clipHeaderMatch) {
+    // Clip parsing: ### Clip 1 — The hook (0:00–0:04) OR Clip 1: The hook (0:00-0:04)
+    const clipHeaderMatch = line.match(/^(?:###\s+)?Clip\s+(\d+)(?:\s*[:—–-]\s*([^(]+))?(?:\s*\(([^)]+)\))?/i);
+    if (clipHeaderMatch && (/^###\s+Clip\s+\d+/i.test(line) || /^Clip\s+\d+\s*[:—–(-]/i.test(line))) {
       commitCurrentClip();
       inProductionNotes = false;
       inRoadmap = false;
+      inCorePremise = false;
       currentClipNumber = parseInt(clipHeaderMatch[1], 10);
       currentClipTitle = clipHeaderMatch[2]?.trim() || '';
       currentClipTimecode = clipHeaderMatch[3]?.trim() || '';
       continue;
     }
 
+    if (inCorePremise && line && !line.startsWith('**') && !line.startsWith('#')) {
+      corePremise = corePremise && corePremise !== 'Episodic mystery story arc'
+        ? `${corePremise} ${line}`.trim()
+        : line;
+    }
+
     if (currentClipNumber !== null) {
-      if (line.startsWith('**Voice-over:**') || line.startsWith('**Voiceover:**')) {
-        currentVoiceOver = line.replace(/\*\*Voice-?over:\*\*\s*/i, '').replace(/^["“”]/, '').replace(/["“”]$/, '').trim();
-      } else if (line.startsWith('**Visual:**')) {
-        currentVisual = line.replace(/\*\*Visual:\*\*\s*/i, '').trim();
+      if (/^(?:\*\*)?Voice-?over:(?:\*\*)?/i.test(line)) {
+        currentVoiceOver = line
+          .replace(/^(?:\*\*)?Voice-?over:(?:\*\*)?\s*/i, '')
+          .replace(/^["“”]/, '')
+          .replace(/["“”]$/, '')
+          .trim();
+      } else if (/^(?:\*\*)?Visual:(?:\*\*)?/i.test(line)) {
+        currentVisual = line.replace(/^(?:\*\*)?Visual:(?:\*\*)?\s*/i, '').trim();
+      } else if (/^(?:\*\*)?Camera:(?:\*\*)?/i.test(line)) {
+        currentCameraCue = line.replace(/^(?:\*\*)?Camera:(?:\*\*)?\s*/i, '').trim();
       } else if (currentVisual && line && !line.startsWith('**') && !line.startsWith('###')) {
         currentVisual += ' ' + line;
       }
@@ -485,8 +561,16 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
 
   commitCurrentClip();
 
-  // If roadmap wasn't parsed from markdown, provide default 11 episodes
-  if (seriesRoadmap.length === 0) {
+  if (!hasExplicitDuration) {
+    totalDurationSeconds = clips.reduce((sum, c) => sum + c.durationSeconds, 0);
+  }
+
+  if (!corePremise) {
+    corePremise = clips.map((c) => c.voiceOver).slice(0, 2).join(' ') || `${title} (${episodeTitle})`;
+  }
+
+  // Only provide the Twelve Suspects 11-episode fallback when parsing that series
+  if (seriesRoadmap.length === 0 && isTwelveSuspects) {
     const defaultEpisodes = [
       { ep: 1, title: 'Twelve Suspects', desc: 'Introduce the prize, rules, contestants’ paranoia, and first-vote cliffhanger.' },
       { ep: 2, title: 'The First Name', desc: 'Reveal the first eliminated contestant and show how the vote creates alliances.' },
@@ -510,32 +594,46 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
     });
   }
 
-  // Construct Style Profile
-  const styleProfile: StyleProfile = {
-    artStyle: "Prestige reality mystery cinematography, razor-sharp 4K digital broadcast, natural skin textures, genuine fabric weave and material tactility",
-    colorPalette: "Deep obsidian shadows, 3200K warm interior architectural glow, stark 5600K exterior midnight glass reflections, spotlight punch on silver and metallic props",
-    lighting: "High-contrast directional lighting, subtle key lights carving jawlines and cheekbones, moody perimeter shadow pools with dramatic rim-light separation",
-    eraAndSetting: "Contemporary luxury secluded architectural mansion, minimalist glass portico, soundproofed wood-slat confessional booths, underground voting chamber",
-    lensAndFilmStock: "35mm and 50mm cinema prime lenses, f/2.0 aperture, gentle natural depth of field, Arri Alexa Mini LF broadcast profile",
-  };
+  // Construct Style Profile (story-scoped, zero Kelvin values)
+  const styleProfile: StyleProfile = isTwelveSuspects
+    ? {
+        artStyle: "Prestige reality mystery cinematography, razor-sharp 4K digital broadcast, natural skin textures, genuine fabric weave and material tactility",
+        colorPalette: "Deep obsidian shadows, warm interior architectural amber glow, stark cool midnight exterior glass reflections, spotlight punch on silver and metallic props",
+        lighting: "High-contrast directional lighting, subtle key lights carving jawlines and cheekbones, moody perimeter shadow pools with dramatic rim-light separation",
+        eraAndSetting: "Contemporary luxury secluded architectural mansion, minimalist glass portico, soundproofed wood-slat confessional booths, underground voting chamber",
+        lensAndFilmStock: "35mm and 50mm cinema prime lenses, f/2.0 aperture, gentle natural depth of field, Arri Alexa Mini LF broadcast profile",
+      }
+    : {
+        artStyle: `Cinematic narrative production (${genre}), sharp 4K live-action digital look, tactile architectural surfaces`,
+        colorPalette: "Deep obsidian shadows, warm tungsten highlights paired with cool ambient reflections, balanced dramatic contrast",
+        lighting: "High-contrast directional lighting, sculpted key illumination, soft rim separation",
+        eraAndSetting: `${title} (${episodeTitle}) — grounded narrative world`,
+        lensAndFilmStock: `35mm and 50mm cinema prime lenses, f/2.0 aperture, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'} motion framing`,
+      };
 
   // Construct Character Sheet
-  const characterSheet: Record<string, string> = {
-    "Twelve Male Contestants": "Diverse cast of 12 men in their late 20s to mid-30s. Each possessing fixed biometric facial structure, groomed hair, bespoke luxury casual attire (merino knits, linen shirts, tailored dark denim), guarded eye contact, and subtle involuntary stress micro-gestures.",
-    "The Enigmatic Host": "Charismatic game show host in his early 40s. Immaculate charcoal tailored three-piece suit, crisp white collar, neatly parted dark hair with silver-touched temples. Calculating composure, piercing observant gaze, enigmatic wry half-smile.",
-    "Contestant A (First Confession)": "Late 20s, athletic frame, short dark fade, wearing a fitted olive green henley. Constantly glances nervously toward the closed confessional door while whispering.",
-    "Contestant B (Second Confession)": "Early 30s, lean build, tousled brown curls, tortoise-shell reading spectacles, charcoal turtleneck. Anxiously twists a brushed silver band around his left ring finger.",
-    "Contestant C (Third Confession)": "Mid 30s, broad-shouldered with trimmed stubble beard, structured dark indigo denim overshirt. Intense, wide-eyed stare fixed straight into the interview camera lens.",
-  };
+  const characterSheet: Record<string, string> = isTwelveSuspects
+    ? {
+        "Twelve Male Contestants": "Diverse cast of 12 men in their late 20s to mid-30s. Each possessing fixed biometric facial structure, groomed hair, bespoke luxury casual attire (merino knits, linen shirts, tailored dark denim), guarded eye contact, and subtle involuntary stress micro-gestures.",
+        "The Enigmatic Host": "Charismatic game show host in his early 40s. Immaculate charcoal tailored three-piece suit, crisp white collar, neatly parted dark hair with silver-touched temples. Calculating composure, piercing observant gaze, enigmatic wry half-smile.",
+        "Contestant A (First Confession)": "Late 20s, athletic frame, short dark fade, wearing a fitted olive green henley. Constantly glances nervously toward the closed confessional door while whispering.",
+        "Contestant B (Second Confession)": "Early 30s, lean build, tousled brown curls, tortoise-shell reading spectacles, charcoal turtleneck. Anxiously twists a brushed silver band around his left ring finger.",
+        "Contestant C (Third Confession)": "Mid 30s, broad-shouldered with trimmed stubble beard, structured dark indigo denim overshirt. Intense, wide-eyed stare fixed straight into the interview camera lens.",
+      }
+    : {};
 
   // Construct Location Sheet
-  const locationSheet: Record<string, string> = {
-    "Mansion Entrance & Glass Portico": "Towering dual glass entrance doors surrounded by black basalt stone walls, illuminated by sharp vertical LED channel uplights cutting through the night.",
-    "The Briefcase Stage": "Elevated circular black stage inside an expansive gallery hall, solitary aluminum flight briefcase beneath an intense overhead spotlight.",
-    "The Great Dining Table": "Massive smoked glass and walnut banquet table surrounded by 12 sleek minimalist chairs, reflecting amber wall sconces and moody darkness.",
-    "The Confessional Interview Room": "Intimate soundproofed interrogation booth with vertical acoustic oak slats, warm directional softbox key light, single stool facing a matte-black wall-mounted cinema camera.",
-    "The Elimination Voting Chamber": "Underground circular voting room with moody subterranean slate walls, a central glowing ballot receptacle, and a towering blurred LED display screen.",
-  };
+  const locationSheet: Record<string, string> = isTwelveSuspects
+    ? {
+        "Mansion Entrance & Glass Portico": "Towering dual glass entrance doors surrounded by black basalt stone walls, illuminated by sharp vertical LED channel uplights cutting through the night.",
+        "The Briefcase Stage": "Elevated circular black stage inside an expansive gallery hall, solitary aluminum flight briefcase beneath an intense overhead spotlight.",
+        "The Great Dining Table": "Massive smoked glass and walnut banquet table surrounded by 12 sleek minimalist chairs, reflecting amber wall sconces and moody darkness.",
+        "The Confessional Interview Room": "Intimate soundproofed interrogation booth with vertical acoustic oak slats, warm directional softbox key light, single stool facing a matte-black wall-mounted cinema camera.",
+        "The Elimination Voting Chamber": "Underground circular voting room with moody subterranean slate walls, a central glowing ballot receptacle, and a towering blurred LED display screen.",
+      }
+    : {};
+
+  const orientationOptics = format === 'long' ? '16:9 widescreen orientation' : '9:16 vertical orientation';
 
   // Construct Scenes & Beats
   const scenes: Scene[] = clips.map((clip) => {
@@ -548,9 +646,15 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
       cameraAngle: clip.cameraAngle,
       cameraMovement: clip.cameraMovement,
       soundCue: clip.soundCue,
-      optics: `${clip.shotType}, 9:16 vertical orientation, f/2.0 cinema prime`,
+      optics: `${clip.shotType}, ${orientationOptics}, f/2.0 cinema prime`,
       depicts: clip.visualDescription,
     };
+
+    const establishedCharacters = isTwelveSuspects
+      ? clip.clipNumber === 3 || clip.clipNumber === 11 || clip.clipNumber === 12
+        ? ["The Enigmatic Host", "Twelve Male Contestants"]
+        : ["Twelve Male Contestants"]
+      : [];
 
     return {
       index: clip.clipNumber,
@@ -559,52 +663,76 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
       beats: [beat],
       videoPrompt: clip.videoPrompt,
       startFramePrompt: clip.startFramePrompt,
-      establishedCharacters: clip.clipNumber === 3 || clip.clipNumber === 11 || clip.clipNumber === 12
-        ? ["The Enigmatic Host", "Twelve Male Contestants"]
-        : ["Twelve Male Contestants"],
+      establishedCharacters,
       establishedSettings: [clip.title],
     };
   });
 
   // Construct Story Bible
-  const storyBible: StoryBible = {
-    cast: [
-      { id: "contestants_12", role: "Contestants", visualLock: characterSheet["Twelve Male Contestants"] },
-      { id: "host", role: "Game Host", visualLock: characterSheet["The Enigmatic Host"] },
-    ],
-    threat: {
-      canonicalLook: "Paranoia and psychological vulnerability: every contestant believes he alone is the imposter.",
-      allowedVariants: ["Whispered alliances", "Secret confessional admissions", "Silent judging across the dinner table"],
-    },
-    locations: Object.entries(locationSheet).map(([id, visualLock]) => ({ id, visualLock })),
-    motifs: [
-      { id: "briefcase", description: "Polished aluminum briefcase containing one million dollars in cash beneath spotlight" },
-      { id: "locked_doors", description: "Heavy modern glass and steel doors locking the contestants inside" },
-      { id: "confessional_camera", description: "Solo high-resolution interview camera recording private confessions" },
-      { id: "voting_box", description: "Glowing biometric ballot depository in the subterranean voting chamber" },
-    ],
-    events: clips.map((c) => `Clip ${c.clipNumber}: ${c.title} — ${c.voiceOver}`),
-    referents: [
-      { phrase: "one outsider", concreteEntity: "The hidden contestant", visualDepiction: "Every single contestant secretly convinced he is the sole outsider" },
-      { phrase: "wrong game", concreteEntity: "The host's psychological revelation", visualDepiction: "Host looking into the lens with a knowing grin before blackout" },
-    ],
-    withheld: [
-      "The full revelation that all 12 contestants are identical in orientation and none is actually an outsider",
-      "Which contestant was voted out first",
-    ],
-    forbidden: [
-      "The words 'gay' or 'straight' in any text, dialogue, subtitle, or generated visual label",
-      "Subtitles or story sentences rendered directly inside video imagery",
-      "Cartoony caricatures or non-photorealistic rendering",
-    ],
-    worldStyle: styleProfile.artStyle,
-    assumptions: [
-      "Format is Vertical 9:16 short-form video for mobile platforms (TikTok, Reels, Shorts)",
-      "Each of the 12 scenes corresponds to a discrete 4-second clip for a 48-second total runtime",
-      "Series spans 11 planned episodes tracking the contestants through eliminations",
-      languageRule,
-    ],
-  };
+  const storyBible: StoryBible = isTwelveSuspects
+    ? {
+        cast: [
+          { id: "contestants_12", role: "Contestants", visualLock: characterSheet["Twelve Male Contestants"] },
+          { id: "host", role: "Game Host", visualLock: characterSheet["The Enigmatic Host"] },
+        ],
+        threat: {
+          canonicalLook: "Paranoia and psychological vulnerability: every contestant believes he alone is the imposter.",
+          allowedVariants: ["Whispered alliances", "Secret confessional admissions", "Silent judging across the dinner table"],
+        },
+        locations: Object.entries(locationSheet).map(([id, visualLock]) => ({ id, visualLock })),
+        motifs: [
+          { id: "briefcase", description: "Polished aluminum briefcase containing one million dollars in cash beneath spotlight" },
+          { id: "locked_doors", description: "Heavy modern glass and steel doors locking the contestants inside" },
+          { id: "confessional_camera", description: "Solo high-resolution interview camera recording private confessions" },
+          { id: "voting_box", description: "Glowing biometric ballot depository in the subterranean voting chamber" },
+        ],
+        events: clips.map((c) => `Clip ${c.clipNumber}: ${c.title} — ${c.voiceOver}`),
+        referents: [
+          { phrase: "one outsider", concreteEntity: "The hidden contestant", visualDepiction: "Every single contestant secretly convinced he is the sole outsider" },
+          { phrase: "wrong game", concreteEntity: "The host's psychological revelation", visualDepiction: "Host looking into the lens with a knowing grin before blackout" },
+        ],
+        withheld: [
+          "The full revelation that all 12 contestants are identical in orientation and none is actually an outsider",
+          "Which contestant was voted out first",
+        ],
+        forbidden: [
+          "The words 'gay' or 'straight' in any text, dialogue, subtitle, or generated visual label",
+          "Subtitles or story sentences rendered directly inside video imagery",
+          "Cartoony caricatures or non-photorealistic rendering",
+        ],
+        worldStyle: styleProfile.artStyle,
+        assumptions: [
+          `Format is ${format === 'long' ? 'Widescreen 16:9' : 'Vertical 9:16'} short-form video`,
+          `Each of the ${clips.length} scenes corresponds to a discrete clip totaling ${totalDurationSeconds} seconds`,
+          "Series spans 11 planned episodes tracking the contestants through eliminations",
+          languageRule,
+        ],
+      }
+    : {
+        cast: [],
+        threat: {
+          canonicalLook: genre,
+          allowedVariants: [],
+        },
+        locations: [],
+        motifs: [],
+        events: clips.map((c) => `Clip ${c.clipNumber}: ${c.title} — ${c.voiceOver}`),
+        referents: [],
+        withheld: [],
+        forbidden: [
+          ...(hasExplicitLanguageRule ? [languageRule] : []),
+          "Subtitles or story sentences rendered directly inside video imagery",
+        ],
+        worldStyle: styleProfile.artStyle,
+        assumptions: [
+          `Format is ${format === 'long' ? 'Widescreen 16:9 landscape video' : 'Vertical 9:16 short-form video'}`,
+          `Parsed ${clips.length} clips totaling ${totalDurationSeconds} seconds`,
+          ...(hasExplicitLanguageRule ? [languageRule] : []),
+        ],
+      };
+
+  const targetClipSeconds = clips[0]?.durationSeconds || 4;
+  const thumbnailPlatform = format === 'long' ? 'YouTube' : 'TikTok / Shorts / Reels';
 
   const storyResult: StoryGenerationResult = {
     title,
@@ -614,26 +742,34 @@ export function parseManuscriptMarkdown(rawMarkdown: string): ParsedScriptResult
     locationSheet,
     scenes,
     generationMode: 'video',
-    targetVideoDuration: 4,
-    thumbnail: compileThumbnailPrompt({
-      rawThumbnail: {
-        heroMoment: "Twelve suspicious contestants surrounding the glowing voting chamber, eyes locked in mutual distrust",
-        expression: "guarded, suspicious, and tightly coiled paranoia",
-        bgDescription: "subterranean architectural glass chamber with dark obsidian shadow pools",
-        accentColor: "spotlight amber",
-        hookText: "THE HIDDEN OUTSIDER",
-        fontStyle: "dossier stamp sans-serif with dramatic cast-shadow letterforms",
-        alternateHooks: ["WHO BREAKS FIRST", "MILLION DOLLAR LIE"],
-      },
-      styleProfile,
-      characterSheet,
-      storyPremise: corePremise,
-      format: 'short',
-      platform: 'TikTok / Shorts / Reels',
-    }),
+    targetVideoDuration: targetClipSeconds,
+    thumbnail: isTwelveSuspects
+      ? compileThumbnailPrompt({
+          rawThumbnail: {
+            heroMoment: "Twelve suspicious contestants surrounding the glowing voting chamber, eyes locked in mutual distrust",
+            expression: "guarded, suspicious, and tightly coiled paranoia",
+            bgDescription: "subterranean architectural glass chamber with dark obsidian shadow pools",
+            accentColor: "spotlight amber",
+            hookText: "THE HIDDEN OUTSIDER",
+            fontStyle: "dossier stamp sans-serif with dramatic cast-shadow letterforms",
+            alternateHooks: ["WHO BREAKS FIRST", "MILLION DOLLAR LIE"],
+          },
+          styleProfile,
+          characterSheet,
+          storyPremise: corePremise,
+          format,
+          platform: thumbnailPlatform,
+        })
+      : compileThumbnailPrompt({
+          styleProfile,
+          characterSheet,
+          storyPremise: `${title}. ${episodeTitle}. ${clips[0]?.visualDescription || corePremise}`,
+          format,
+          platform: thumbnailPlatform,
+        }),
     storyBible,
     assumptions: storyBible.assumptions,
-    authorNotes: `Production Script for ${title} (${episodeTitle}). Format: 9:16 Vertical Video. 12 Clips @ 4s each. Total: 48s. Language constraint: Zero use of 'gay' or 'straight'.`,
+    authorNotes: `Production Script for ${title} (${episodeTitle}). Format: ${format === 'long' ? '16:9 Widescreen' : '9:16 Vertical'} Video. ${clips.length} Clips, Total: ${totalDurationSeconds}s.${hasExplicitLanguageRule || isTwelveSuspects ? ` Language constraint: ${languageRule}` : ''}`,
     timingSource: 'actual',
     seriesRoadmap,
   };

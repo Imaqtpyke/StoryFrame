@@ -7,14 +7,18 @@ interface HeaderProps {
   onOpenHistory: () => void;
   onOpenAssistant: () => void;
   historyCount?: number;
+  isAssistantOpen?: boolean;
+  isHistoryOpen?: boolean;
 }
 
 export default function Header({
-  activePage: _activePage,
+  activePage,
   onNavigate,
   onOpenHistory,
   onOpenAssistant,
   historyCount = 0,
+  isAssistantOpen = false,
+  isHistoryOpen = false,
 }: HeaderProps) {
   return (
     <header className="w-full border-b border-white/10 bg-[#0C0C0B]/95 backdrop-blur-sm sticky top-0 z-40">
@@ -23,6 +27,7 @@ export default function Header({
           type="button"
           id="logo-brand-button"
           onClick={() => onNavigate('generator')}
+          aria-current={activePage === 'generator' ? 'page' : undefined}
           className="flex items-center space-x-2.5 text-left group focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[2px] min-h-[40px] py-1 px-1 -ml-1 cursor-pointer"
         >
           <div className="w-7 h-7 border border-white/80 flex items-center justify-center rounded-[2px] transition-colors group-hover:bg-white group-hover:text-black">
@@ -38,7 +43,13 @@ export default function Header({
             type="button"
             id="nav-assistant-btn"
             onClick={onOpenAssistant}
-            className="min-h-[38px] inline-flex items-center px-2.5 sm:px-3 rounded-[3px] text-[#C4C4BE] hover:text-white hover:bg-white/[0.05] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
+            aria-expanded={isAssistantOpen}
+            aria-controls="assistant-drawer-panel"
+            className={`min-h-[38px] inline-flex items-center px-2.5 sm:px-3 rounded-[3px] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer ${
+              isAssistantOpen
+                ? 'text-white bg-white/10'
+                : 'text-[#C4C4BE] hover:text-white hover:bg-white/[0.05]'
+            }`}
             title="Open AI Assistant"
           >
             <span>AI Assistant</span>
@@ -48,7 +59,12 @@ export default function Header({
             type="button"
             id="nav-history-btn"
             onClick={onOpenHistory}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 rounded-[3px] border border-white/10 bg-[#141412] hover:border-white/25 hover:bg-[#1B1B19] text-[#EDEDE8] hover:text-white transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
+            aria-expanded={isHistoryOpen}
+            className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 rounded-[3px] border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer ${
+              isHistoryOpen
+                ? 'border-white/40 bg-[#1B1B19] text-white'
+                : 'border-white/10 bg-[#141412] hover:border-white/25 hover:bg-[#1B1B19] text-[#EDEDE8] hover:text-white'
+            }`}
             title="View Previous Story Breakdowns"
           >
             <HistoryIcon className="w-3.5 h-3.5 text-[#9C9C96]" />

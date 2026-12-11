@@ -697,11 +697,43 @@ Output valid JSON matching the schema without em dashes.`;
   let parsed: any;
 
   if (provider === 'groq') {
+    const groqBeatPlanSchema = `
+
+EXACT REQUIRED JSON STRUCTURE (use these exact camelCase keys and enum values):
+{
+  "scenes": [
+    {
+      "index": 1,
+      "narratorLine": "Full verbatim narration words covered by this scene",
+      "timeOfDay": "Cohesive time of day matching Lighting Arc",
+      "lightingState": "Purely visual natural lighting words without Kelvin numbers or sound words",
+      "beats": [
+        {
+          "startWordIndex": 0,
+          "endWordIndex": 4,
+          "depicts": "One plain sentence of what is visible in story terms",
+          "kind": "literal | figurative | withheld-effect",
+          "referentId": "Optional referent id when figurative",
+          "intensity": "low | medium | high",
+          "subjectIds": ["cast_id_present_in_shot"],
+          "shotSize": "wide | medium | close-up | extreme close-up | over-the-shoulder",
+          "angle": "eye level | high | low | overhead | dutch tilt",
+          "shotRole": "story_action | dialogue_acting | explainer_cutaway | visual_simile | match_cut_pair",
+          "transitionHint": "Optional visual bridge from previous beat",
+          "blockingCue": "Concrete spatial blocking of active subjects in frame",
+          "newInfo": "Specific new visual change not shown in earlier beats",
+          "overlayText": "Optional year/date for editor only"
+        }
+      ]
+    }
+  ]
+}`;
+
     parsed = await executeJsonLlmCall<any>({
       provider: 'groq',
       apiKey,
       systemPrompt: 'You are a cinematic storyboard director. Divide narration words into picture beats. Output valid JSON without em dashes.',
-      userPrompt: prompt,
+      userPrompt: `${prompt}${groqBeatPlanSchema}`,
       modelQuality,
       groqModel,
       userSignal,
@@ -772,7 +804,46 @@ Output valid JSON matching the schema without em dashes.`;
     };
   });
 
-  const repairedScenes = normalizeAndRepairStage2Scenes(rawScenes, words, bible);
+  const fallbackScenes: PlannedScene[] =
+    rawScenes.length > 0
+      ? rawScenes
+      : words.length > 0
+        ? [
+            {
+              index: 1,
+              narratorLine: words.map((w) => w.word).join(' '),
+              beats: [
+                {
+                  beatIndex: 1,
+                  wordRange: [0, words.length - 1],
+                  textSpan: words.map((w) => w.word).join(' '),
+                  depicts: `Visual moment depicting: ${words.slice(0, 12).map((w) => w.word).join(' ')}`,
+                  kind: 'literal',
+                  intensity: 'medium',
+                  subjectIds: bible.cast?.[0]?.id ? [bible.cast[0].id] : [],
+                  shotSize: 'medium',
+                  angle: 'eye level',
+                  shotRole: 'story_action',
+                  newInfo: words.slice(0, 8).map((w) => w.word).join(' '),
+                  estimatedSeconds: Math.max(
+                    1.0,
+                    Math.round(((words[words.length - 1]?.endSec || 2.0) - (words[0]?.startSec || 0)) * 10) / 10
+                  ),
+                },
+              ],
+              estimatedSeconds: Math.max(
+                1.0,
+                Math.round(((words[words.length - 1]?.endSec || 2.0) - (words[0]?.startSec || 0)) * 10) / 10
+              ),
+              averageBeatSeconds: 2.0,
+              fastCutRatio: 0,
+              timeOfDay: bible.lightingArc?.[0]?.timeOfDay,
+              lightingState: bible.lightingArc?.[0]?.lightingDescription,
+            },
+          ]
+        : [];
+
+  const repairedScenes = normalizeAndRepairStage2Scenes(fallbackScenes, words, bible);
   const pacedScenes = enforceStage2Pacing(repairedScenes, words, format, generationMode, targetVideoDuration);
   const splitScenes = splitOversizedImageBeats(pacedScenes, words, generationMode);
   const finalPlanned = normalizeAndRepairStage2Scenes(splitScenes, words, bible);

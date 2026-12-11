@@ -6,24 +6,37 @@ import {
   StoryFormat,
   StoryGenerationResult,
 } from '../types';
-import { fetchWithExponentialBackoff } from '../utils/retryFetch';
 import { extractAndRecordGeminiUsage } from './aiUsageStorage';
-import { formatAttachmentRoleLabel } from '../utils/imageAttachment';
 import {
   callGroqChatCompletion,
   GroqChatContentPart,
   GroqChatMessage,
+  resolveDefaultGroqModel,
   stripReasoningWrappers,
 } from './groqClient';
 import {
   extractGeminiResponseText,
-  resolveGeminiModelId,
+  fetchGeminiWithThinkingFallback,
+  getGeminiExecutionChain,
   sanitizeGenericErrorMessage,
 } from './unifiedAiService';
 
 const CHAT_STORAGE_KEY = 'storyframe_assistant_chat_history_v1';
 const MAX_ACTIVE_IMAGES_GEMINI = 5;
 const MAX_ACTIVE_IMAGES_GROQ_QWEN = 3;
+export const GROQ_MAX_ATTACHMENT_PAYLOAD_BYTES = 3_400_000; // Stay safely under Groq's 4 MB base64 request limit
+
+export function estimateAttachmentsPayloadBytes(attachments: AssistantImageAttachment[]): number {
+  let total = 0;
+  for (const att of attachments || []) {
+    if (att.dataUrl) {
+      total += att.dataUrl.length;
+    } else if (att.base64Data) {
+      total += att.base64Data.length;
+    }
+  }
+  return total;
+}
 
 export function isGroqVisionModel(model: string): boolean {
   const m = (model || '').toLowerCase();
@@ -127,7 +140,7 @@ Your core identity, boundaries, and rules:
 - Key capabilities:
   - Text to Image Mode: Breaks narratives into scenes and granular visual beats, generates consistent style profiles, locked character sheets with permanent wardrobes, location continuity sheets, and temporal date/year anchors.
   - Text to Video Mode: Crafts 8-part cinematic video prompts (subject, action, camera movement, lighting, physics, audio, duration, and aspect ratio) calibrated to 1 to 60 second clips, with keyframe start frame prompts.
-  - Custom Beat Cutter: Allows directors to segment sentences into exact custom beats with custom visual notes.
+  - Manual Beats: Lets directors mark exact beat splits inline with (beat 1), (beat 2) tags to lock scene pacing.
   - BYOK Security: Direct client-side execution; API keys are never stored on any remote backend.
 
 3. STRICT QUESTION-ANSWERING DISCIPLINE:
@@ -515,7 +528,7 @@ export async function sendChatMessage(
 
   // Format message history (keep last 6 messages to minimize token usage)
   const recentHistory = history.slice(-6);
-  const resolvedGroqModel = groqModel || (modelQuality === 'high' ? 'openai/gpt-oss-120b' : 'qwen/qwen3.8-27b');
+  const resolvedGroqModel = resolveDefaultGroqModel(groqModel, modelQuality);
   const maxProviderImages = getMaxImagesForProvider(provider, resolvedGroqModel);
   const sendableAttachmentIds = selectSendableAttachmentIds(recentHistory, newAttachments, maxProviderImages);
 
@@ -525,13 +538,21 @@ export async function sendChatMessage(
 
     if (newAttachments.length > 0 && !supportsVision) {
       throw new Error(
-        `The active Groq model (${targetModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B under Model Options to analyze reference images and videos.`
+        `The active Groq model (${targetModel}) only supports text. Switch to Gemini or select a vision-capable Groq model (such as Qwen 3.8 27B or Llama 4 Scout) under Model Options to analyze reference images and videos.`
       );
     }
 
     if (newAttachments.length > maxProviderImages) {
       throw new Error(
         `The active Groq model (${targetModel}) accepts up to ${maxProviderImages} reference images or frame sheets per message. Remove extra attachments or switch to Gemini for up to ${MAX_ACTIVE_IMAGES_GEMINI} slots.`
+      );
+    }
+
+    const totalPayloadBytes = estimateAttachmentsPayloadBytes(newAttachments);
+    if (totalPayloadBytes > GROQ_MAX_ATTACHMENT_PAYLOAD_BYTES) {
+      const sizeMb = (totalPayloadBytes / (1024 * 1024)).toFixed(1);
+      throw new Error(
+        `Attached media (${sizeMb} MB) exceeds Groq's ~4 MB request payload ceiling. Remove an image or switch to Google Gemini (20 MB limit).`
       );
     }
 
@@ -584,7 +605,7 @@ export async function sendChatMessage(
         jsonMode: false,
         includeReasoningOptions: true,
         temperature: 0.6,
-        maxTokens: 2048,
+        maxTokens: 4096,
         signal: userSignal,
       });
 
@@ -648,56 +669,59 @@ export async function sendChatMessage(
     parts: buildGeminiUserParts(effectiveMessage, newAttachments),
   });
 
-  // Use the exact model chosen by the user in Model Options (no fallback switching)
-  const targetModel = resolveGeminiModelId(modelQuality);
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${trimmedKey}`;
+  const modelChain = getGeminiExecutionChain(modelQuality);
+  let lastModelAttempted = modelChain[0];
 
-  const generationConfig: Record<string, any> = {
-    maxOutputTokens: 2048,
-  };
-  if (targetModel !== 'gemini-4-hydrogen') {
-    generationConfig.temperature = 0.6;
-    generationConfig.topP = 0.9;
+  for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
+    const targetModel = modelChain[mIdx];
+    lastModelAttempted = targetModel;
+    const hasFallbackNext = mIdx < modelChain.length - 1;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${trimmedKey}`;
+
+    try {
+      const resp = await fetchGeminiWithThinkingFallback({
+        endpoint,
+        modelId: targetModel,
+        contents,
+        systemInstruction: effectiveSystemInstruction,
+        requestedLevel: 'low',
+        temperature: 0.6,
+        topP: 0.9,
+        maxTokens: 4096,
+        userSignal,
+        hasFallbackNext,
+        maxAttempts: 4,
+        formatBadRequestError: (status, bodyText) =>
+          sanitizeGenericErrorMessage(`API error (${status}): ${bodyText}`, trimmedKey, 'gemini', targetModel),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        if (hasFallbackNext && (resp.status === 503 || resp.status === 429 || resp.status >= 500)) {
+          continue;
+        }
+        throw new Error(sanitizeGenericErrorMessage(`API error (${resp.status}): ${errText}`, trimmedKey, 'gemini', targetModel));
+      }
+
+      const resJson = await resp.json();
+      extractAndRecordGeminiUsage(resJson, targetModel);
+      const content = extractGeminiResponseText(resJson);
+      if (!content) {
+        throw new Error('An error occurred, please try again.');
+      }
+
+      return cleanAssistantText(content);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || userSignal?.aborted) {
+        throw err;
+      }
+      const msg = String(err?.message || '');
+      if (hasFallbackNext && /503|429|overloaded|service unavailable|timed out|failed to fetch/i.test(msg)) {
+        continue;
+      }
+      throw new Error(sanitizeGenericErrorMessage(msg || 'An error occurred, please try again.', trimmedKey, 'gemini', lastModelAttempted));
+    }
   }
 
-  const payload = {
-    contents,
-    systemInstruction: {
-      parts: [{ text: effectiveSystemInstruction }],
-    },
-    generationConfig,
-  };
-
-  try {
-    const resp = await fetchWithExponentialBackoff(
-      (attemptSignal) =>
-        fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: attemptSignal || userSignal,
-        }),
-      { signal: userSignal }
-    );
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(sanitizeGenericErrorMessage(`API error (${resp.status}): ${errText}`, trimmedKey, 'gemini', targetModel));
-    }
-
-    const resJson = await resp.json();
-    extractAndRecordGeminiUsage(resJson, targetModel);
-    const content = extractGeminiResponseText(resJson);
-    if (!content) {
-      throw new Error('An error occurred, please try again.');
-    }
-
-    return cleanAssistantText(content);
-  } catch (err: any) {
-    if (err?.name === 'AbortError' || userSignal?.aborted) {
-      throw err;
-    }
-    const msg = err?.message || '';
-    throw new Error(sanitizeGenericErrorMessage(msg || 'An error occurred, please try again.', trimmedKey, 'gemini', targetModel));
-  }
+  throw new Error(sanitizeGenericErrorMessage('An error occurred, please try again.', trimmedKey, 'gemini', lastModelAttempted));
 }

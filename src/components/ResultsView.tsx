@@ -7,7 +7,7 @@ import StyleAndCharactersSection from './StyleAndCharactersSection';
 import SeriesRoadmapModal from './SeriesRoadmapModal';
 import { getPreviewText } from '../services/beatSplitting';
 import { normalizeStoryboardForDisplay, normalizeContinuitySheetKeys, sanitizePromptGrammarAndTypos } from '../services/beatProgressionEngine';
-import { compileBeatPrompt, compileBeatI2VPair, lintStoryboard, compileThumbnailPrompt, compileCtaPrompt, resolveI2VClipSeconds } from '../services/promptCompiler';
+import { compileBeatPrompt, compileBeatI2VPair, compileThumbnailPrompt, compileCtaPrompt, resolveI2VClipSeconds } from '../services/promptCompiler';
 import { generateCMX3600EDL, generateSRTSubtitles, calculatePacing, evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
 import {
   Copy,
@@ -42,6 +42,7 @@ import {
   markBeatCopied,
 } from '../services/copiedBeatsStorage';
 import { rewriteSingleBeatPrompt } from '../services/beatRewriteService';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 import {
   syncStoryResultToContinuity,
@@ -49,6 +50,7 @@ import {
   initializeNextEpisodeDraft,
   hasSavedSeriesContinuity,
 } from '../services/seriesContinuityStorage';
+import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 
 interface ResultsViewProps {
   result: StoryGenerationResult;
@@ -62,6 +64,7 @@ interface ResultsViewProps {
     format: 'short' | 'long';
     generationMode: 'video' | 'image';
     targetVideoDuration: number;
+    durationSeconds?: number;
     platform: string;
     characterSheet?: Record<string, string>;
   }) => void;
@@ -121,6 +124,16 @@ export default function ResultsView({
   const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
+  const uiTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const scheduleUiTimer = (fn: () => void, delayMs: number) => {
+    const id = setTimeout(() => {
+      uiTimersRef.current.delete(id);
+      fn();
+    }, delayMs);
+    uiTimersRef.current.add(id);
+    return id;
+  };
 
   // Extra #1: Persisted copied checkmarks keyed by story fingerprint + compiled prompt hash
   const storyFingerprint = useMemo(
@@ -143,17 +156,31 @@ export default function ResultsView({
   const [isDesktopRewriteOpen, setIsDesktopRewriteOpen] = useState<boolean>(false);
   const rewriteAbortRef = useRef<AbortController | null>(null);
 
+  const storyFingerprintRef = useRef(storyFingerprint);
+  storyFingerprintRef.current = storyFingerprint;
+
   useEffect(() => {
+    rewriteAbortRef.current?.abort();
+    rewriteAbortRef.current = null;
+    setRewritingBeatKey(null);
     setRewriteUndoMap({});
     setRewriteInstruction('');
     setRewriteError(null);
     setRewriteSuccess(null);
     setIsDesktopRewriteOpen(false);
+    setMobileActiveBeat(null);
+    setIsRefModalOpen(false);
+    setIsStyleModalOpen(false);
+    setIsRoadmapModalOpen(false);
+    setIsExportMenuOpen(false);
   }, [storyFingerprint]);
 
   useEffect(() => {
+    const timers = uiTimersRef.current;
     return () => {
       rewriteAbortRef.current?.abort();
+      timers.forEach((id) => clearTimeout(id));
+      timers.clear();
     };
   }, []);
 
@@ -161,26 +188,49 @@ export default function ResultsView({
   const [isRefModalOpen, setIsRefModalOpen] = useState<boolean>(false);
   const [refModalSection, setRefModalSection] = useState<'characters' | 'locations'>('characters');
   const [isStyleModalOpen, setIsStyleModalOpen] = useState<boolean>(false);
+  const styleModalRef = useRef<HTMLDivElement | null>(null);
   const [isRoadmapModalOpen, setIsRoadmapModalOpen] = useState<boolean>(false);
-  const [isContinuitySaved, setIsContinuitySaved] = useState<boolean>(() => hasSavedSeriesContinuity());
+  const [isContinuitySaved, setIsContinuitySaved] = useState<boolean>(() =>
+    hasSavedSeriesContinuity(result.title || 'Untitled Series')
+  );
+
+  useDialogAccessibility({
+    isOpen: isStyleModalOpen,
+    containerRef: styleModalRef,
+    onClose: () => setIsStyleModalOpen(false),
+  });
+  const syncedContinuitySignatureRef = useRef<string>('');
 
   useEffect(() => {
+    if (isGeneratingMore) return;
     if (result.seriesRoadmap && result.seriesRoadmap.length > 0) {
-      syncStoryResultToContinuity(result, 1);
-      setIsContinuitySaved(true);
+      const signature = `${storyFingerprint}::${result.scenes.length}`;
+      if (syncedContinuitySignatureRef.current !== signature) {
+        syncedContinuitySignatureRef.current = signature;
+        syncStoryResultToContinuity(result, 1, undefined, { format, platform });
+        setIsContinuitySaved(true);
+      }
     }
-  }, [result]);
+  }, [result, isGeneratingMore, storyFingerprint, format, platform]);
 
   const handleManualSaveContinuity = () => {
     const currentTitle = result.title || 'Untitled Series';
-    syncStoryResultToContinuity(result, 1, currentTitle);
+    syncStoryResultToContinuity(result, 1, currentTitle, { format, platform });
     setIsContinuitySaved(true);
   };
 
   const handleSelectEpisodeForDraft = (ep: { episodeNumber: number; title: string; description: string }) => {
     const currentTitle = result.title || 'Untitled Series';
-    const continuity = loadSeriesContinuity(currentTitle) || syncStoryResultToContinuity(result, 1, currentTitle);
-    const draft = initializeNextEpisodeDraft(continuity, ep.episodeNumber);
+    const continuity =
+      loadSeriesContinuity(currentTitle) ||
+      syncStoryResultToContinuity(result, 1, currentTitle, { format, platform });
+    const draft = initializeNextEpisodeDraft(continuity, ep.episodeNumber, {
+      format,
+      platform,
+      durationSeconds: result.totalDurationSeconds,
+      generationMode: result.generationMode,
+      targetVideoDuration: result.targetVideoDuration,
+    });
     if (onStartEpisodeDraft) {
       onStartEpisodeDraft({
         story: draft.draftStoryText,
@@ -188,7 +238,8 @@ export default function ResultsView({
         format: draft.format,
         generationMode: draft.generationMode,
         targetVideoDuration: draft.targetVideoDuration,
-        platform: 'TikTok',
+        durationSeconds: draft.durationSeconds,
+        platform: draft.platform,
         characterSheet: draft.inheritedCharacters,
       });
     }
@@ -255,10 +306,6 @@ export default function ResultsView({
     }
   }, [result.title, normalizedScenes, desktopSelection.sceneIndex, desktopSelection.beatIndex]);
 
-  useMemo(() => {
-    return lintStoryboard(normalizedScenes, result.characterSheet, result.styleProfile);
-  }, [normalizedScenes, result.characterSheet, result.styleProfile]);
-
   const [expandedScenes, setExpandedScenes] = useState<Record<number, boolean>>(() => {
     const initial: Record<number, boolean> = {};
     result.scenes.forEach((s) => {
@@ -281,14 +328,13 @@ export default function ResultsView({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isExportMenuOpen) setIsExportMenuOpen(false);
-        if (isStyleModalOpen) setIsStyleModalOpen(false);
+      if (e.key === 'Escape' && isExportMenuOpen) {
+        setIsExportMenuOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isExportMenuOpen, isStyleModalOpen]);
+  }, [isExportMenuOpen]);
 
   const formatSecondsToMinutes = (seconds: number) => {
     if (seconds < 60) return `${seconds}s`;
@@ -304,38 +350,12 @@ export default function ResultsView({
   };
 
   const copyToClipboard = async (text: string, identifier: string): Promise<boolean> => {
-    let copied = false;
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      }
-    } catch {
-      copied = false;
-    }
-
-    if (!copied && typeof document !== 'undefined') {
-      try {
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.left = '-9999px';
-        textarea.style.top = '-9999px';
-        document.body.appendChild(textarea);
-        textarea.focus();
-        textarea.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(textarea);
-      } catch {
-        copied = false;
-      }
-    }
+    const copied = await copyTextToClipboard(text);
 
     if (copied) {
       setClipboardError(null);
       setCopiedIndex(identifier);
-      setTimeout(() => {
+      scheduleUiTimer(() => {
         setCopiedIndex((current) => (current === identifier ? null : current));
       }, 2000);
       return true;
@@ -404,16 +424,17 @@ export default function ResultsView({
   const [ctaEngagementType, setCtaEngagementType] = useState<CtaEngagementType>('question');
   const [ctaPromptMode, setCtaPromptMode] = useState<'full' | 'clean'>('full');
   const [customCtaQuestion, setCustomCtaQuestion] = useState<string>('');
+  const [questionDraft, setQuestionDraft] = useState<string>('');
   const [isEditingQuestion, setIsEditingQuestion] = useState<boolean>(false);
   const [useAssistantCtaOverride, setUseAssistantCtaOverride] = useState<boolean>(
     Boolean(result.ctaPrompt?.isAssistantRevised && result.ctaPrompt?.compiledPrompt)
   );
 
-  // Sync CTA and expanded scenes whenever a different story is loaded (e.g. from History)
+  // Sync CTA and expanded scenes only when a genuinely different story/mode/platform is loaded (not on streaming scene additions)
   const loadedStoryKeyRef = useRef<string>('');
   useEffect(() => {
     const firstNarration = result.scenes?.[0]?.narratorLine || '';
-    const nextKey = `${result.title || ''}::${firstNarration.slice(0, 60)}::${result.scenes?.length || 0}::${result.generationMode || 'image'}::${platform}`;
+    const nextKey = `${result.title || ''}::${firstNarration.slice(0, 60)}::${result.generationMode || 'image'}::${platform}`;
     if (loadedStoryKeyRef.current !== nextKey) {
       loadedStoryKeyRef.current = nextKey;
       const expanded: Record<number, boolean> = {};
@@ -431,6 +452,7 @@ export default function ResultsView({
       setCtaModality(result.generationMode === 'video' ? 'video' : 'image');
       setCtaEngagementType('question');
       setCustomCtaQuestion('');
+      setQuestionDraft('');
       setIsEditingQuestion(false);
       setUseAssistantCtaOverride(
         Boolean(result.ctaPrompt?.isAssistantRevised && result.ctaPrompt?.compiledPrompt)
@@ -671,6 +693,7 @@ export default function ResultsView({
     rewriteAbortRef.current?.abort();
     const controller = new AbortController();
     rewriteAbortRef.current = controller;
+    const requestFingerprint = storyFingerprintRef.current;
 
     setRewritingBeatKey(bKey);
     setRewriteError(null);
@@ -692,6 +715,14 @@ export default function ResultsView({
         userSignal: controller.signal,
       });
 
+      if (
+        controller.signal.aborted ||
+        rewriteAbortRef.current !== controller ||
+        storyFingerprintRef.current !== requestFingerprint
+      ) {
+        return false;
+      }
+
       setRewriteUndoMap((prev) => ({
         ...prev,
         [bKey]: beatObj,
@@ -700,21 +731,24 @@ export default function ResultsView({
       if (onUpdateBeat) {
         onUpdateBeat(sceneIndex, beatIndex, rewrittenBeat);
       }
-      if (mobileActiveBeat && mobileActiveBeat.sceneIndex === sceneIndex && mobileActiveBeat.beat.beatIndex === beatIndex) {
-        setMobileActiveBeat({
-          ...mobileActiveBeat,
-          beat: rewrittenBeat,
-        });
-      }
+      setMobileActiveBeat((prev) =>
+        prev && prev.sceneIndex === sceneIndex && prev.beat.beatIndex === beatIndex
+          ? { ...prev, beat: rewrittenBeat }
+          : prev
+      );
 
       setRewriteInstruction('');
       setRewriteSuccess({ beatKey: bKey, message: 'Beat rewritten.' });
-      setTimeout(() => {
+      scheduleUiTimer(() => {
         setRewriteSuccess((curr) => (curr?.beatKey === bKey ? null : curr));
       }, 3500);
       return true;
     } catch (err: any) {
-      if (err?.name === 'AbortError') {
+      if (
+        err?.name === 'AbortError' ||
+        controller.signal.aborted ||
+        rewriteAbortRef.current !== controller
+      ) {
         return false;
       }
       setRewriteError(
@@ -722,7 +756,10 @@ export default function ResultsView({
       );
       return false;
     } finally {
-      setRewritingBeatKey(null);
+      if (rewriteAbortRef.current === controller) {
+        rewriteAbortRef.current = null;
+        setRewritingBeatKey(null);
+      }
     }
   };
 
@@ -756,7 +793,7 @@ export default function ResultsView({
     });
     setRewriteError(null);
     setRewriteSuccess({ beatKey: bKey, message: 'Rewrite undone.' });
-    setTimeout(() => {
+    scheduleUiTimer(() => {
       setRewriteSuccess((curr) => (curr?.beatKey === bKey ? null : curr));
     }, 3000);
   };
@@ -792,6 +829,26 @@ export default function ResultsView({
     copyToClipboard(fullScript, 'clean-script');
   };
 
+  const downloadTextFile = (filename: string, content: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.href = url;
+    downloadAnchor.download = filename;
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    downloadAnchor.remove();
+    scheduleUiTimer(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const csvCell = (val: unknown): string => {
+    let str = String(val ?? '');
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+
   // Export functions
   const downloadEdlExport = () => {
     setIsExportMenuOpen(false);
@@ -801,25 +858,21 @@ export default function ResultsView({
       format,
       includeVoiceoverAudio,
     });
-    const dataStr = 'data:text/plain;charset=utf-8,' + encodeURIComponent(edlContent);
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `timeline-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.edl`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    downloadTextFile(
+      `timeline-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.edl`,
+      edlContent,
+      'text/plain;charset=utf-8'
+    );
   };
 
   const downloadSrtExport = () => {
     setIsExportMenuOpen(false);
-    const srtContent = generateSRTSubtitles(normalizedScenes);
-    const dataStr = 'data:text/plain;charset=utf-8,' + encodeURIComponent(srtContent);
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `subtitles-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.srt`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    const srtContent = generateSRTSubtitles(normalizedScenes, { isI2V: isI2VWorkflow });
+    downloadTextFile(
+      `subtitles-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.srt`,
+      srtContent,
+      'text/plain;charset=utf-8'
+    );
   };
 
   const downloadJsonExport = () => {
@@ -830,13 +883,11 @@ export default function ResultsView({
       thumbnail: activeThumbnail || undefined,
       ctaPrompt: activeCta || undefined,
     };
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportPayload, null, 2));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `storyboard-production-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    downloadTextFile(
+      `storyboard-production-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.json`,
+      JSON.stringify(exportPayload, null, 2),
+      'application/json;charset=utf-8'
+    );
   };
 
   const downloadCsvExport = () => {
@@ -866,50 +917,47 @@ export default function ResultsView({
           'Spoken Narration',
           isVideoExport ? 'Visual Video Prompt' : 'Visual Image Prompt',
         ];
-    const rows: string[][] = [headers];
+    const rows: string[][] = [headers.map(csvCell)];
 
     normalizedScenes.forEach((scene) => {
       (scene.beats || []).forEach((beat) => {
         if (isI2VWorkflow) {
           const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format, { includeVoiceoverAudio });
           rows.push([
-            `Scene ${scene.index}`,
-            `SCENE ${toRomanNumeral(scene.index)}`,
-            `Beat ${beat.beatIndex}`,
-            `${beat.estimatedSeconds}s`,
-            beat.shotType || 'Medium Shot',
-            beat.cameraAngle || 'Eye-level',
-            beat.cameraMovement || 'Static',
-            `"${beat.textSpan.replace(/"/g, '""')}"`,
-            `"${pair.startFramePrompt.replace(/"/g, '""')}"`,
-            `"${pair.motionPrompt.replace(/"/g, '""')}"`,
+            csvCell(`Scene ${scene.index}`),
+            csvCell(`SCENE ${toRomanNumeral(scene.index)}`),
+            csvCell(`Beat ${beat.beatIndex}`),
+            csvCell(`${beat.estimatedSeconds}s`),
+            csvCell(beat.shotType || 'Medium Shot'),
+            csvCell(beat.cameraAngle || 'Eye-level'),
+            csvCell(beat.cameraMovement || 'Static'),
+            csvCell(beat.textSpan || ''),
+            csvCell(pair.startFramePrompt),
+            csvCell(pair.motionPrompt),
           ]);
         } else {
           const compiledPrompt =
-            compiledPromptByKey.get(buildBeatCopyKey(scene.index, beat.beatIndex)) || beat.imagePrompt;
-          const row = [
-            `Scene ${scene.index}`,
-            `SCENE ${toRomanNumeral(scene.index)}`,
-            `Beat ${beat.beatIndex}`,
-            `${beat.estimatedSeconds}s`,
-            beat.shotType || 'Medium Shot',
-            beat.cameraAngle || 'Eye-level',
-            beat.cameraMovement || 'Static',
-            `"${beat.textSpan.replace(/"/g, '""')}"`,
-            `"${compiledPrompt.replace(/"/g, '""')}"`,
-          ];
-          rows.push(row);
+            compiledPromptByKey.get(buildBeatCopyKey(scene.index, beat.beatIndex)) || beat.imagePrompt || '';
+          rows.push([
+            csvCell(`Scene ${scene.index}`),
+            csvCell(`SCENE ${toRomanNumeral(scene.index)}`),
+            csvCell(`Beat ${beat.beatIndex}`),
+            csvCell(`${beat.estimatedSeconds}s`),
+            csvCell(beat.shotType || 'Medium Shot'),
+            csvCell(beat.cameraAngle || 'Eye-level'),
+            csvCell(beat.cameraMovement || 'Static'),
+            csvCell(beat.textSpan || ''),
+            csvCell(compiledPrompt),
+          ]);
         }
       });
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + encodeURIComponent(rows.map((e) => e.join(',')).join('\n'));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', csvContent);
-    downloadAnchor.setAttribute('download', `shotlist-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.csv`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    downloadTextFile(
+      `shotlist-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.csv`,
+      rows.map((e) => e.join(',')).join('\n'),
+      'text/csv;charset=utf-8'
+    );
   };
 
   const downloadMarkdownExport = () => {
@@ -1014,13 +1062,11 @@ export default function ResultsView({
       md += `### Clean Plate CTA Prompt (Background Loop Only)\n\`\`\`text\n${activeCta.cleanPlatePrompt}\n\`\`\`\n\n`;
     }
 
-    const dataStr = 'data:text/markdown;charset=utf-8,' + encodeURIComponent(md);
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `storyboard-shotlist-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.md`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    downloadTextFile(
+      `storyboard-shotlist-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.md`,
+      md,
+      'text/markdown;charset=utf-8'
+    );
   };
 
   const allExpanded =
@@ -1100,10 +1146,8 @@ export default function ResultsView({
             <button
               type="button"
               id="open-style-cast-btn"
-              aria-hidden="true"
-              tabIndex={-1}
               onClick={() => setIsStyleModalOpen(true)}
-              className="hidden"
+              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
             >
               Style &amp; Cast
             </button>
@@ -1148,7 +1192,7 @@ export default function ResultsView({
                   : generationStatusMessage && /^(?:Stage 4|Repairing|Server busy)/i.test(generationStatusMessage)
                     ? `Step 2B: Verifying & Polishing Visual Prompts (${normalizedScenes.length} ${normalizedScenes.length === 1 ? 'Scene' : 'Scenes'}, ${totalBeatsCount} ${totalBeatsCount === 1 ? 'Beat' : 'Beats'})`
                     : normalizedScenes.length > 0
-                      ? `Step 2: Streaming Scene ${normalizedScenes[normalizedScenes.length - 1].index}, Beat ${normalizedScenes[normalizedScenes.length - 1].beats.length} (${totalBeatsCount} ${totalBeatsCount === 1 ? 'Beat' : 'Beats'} Total)`
+                      ? `Step 2: Streaming Scene ${normalizedScenes[normalizedScenes.length - 1].index}${totalPlannedScenes && totalPlannedScenes > 0 ? ` of ${totalPlannedScenes}` : ''}, Beat ${normalizedScenes[normalizedScenes.length - 1].beats.length} (${totalBeatsCount} ${totalBeatsCount === 1 ? 'Beat' : 'Beats'} Total)`
                       : 'Step 1: Story Bible Locked - Preparing Scene 1, Beat 1'}
               </div>
               <p className="text-xs text-[#A0A09A] truncate">
@@ -1329,8 +1373,18 @@ export default function ResultsView({
                 >
                   {/* Clean Scene Header (Zero Pill Clutter) */}
                   <div
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isExpanded}
                     onClick={() => toggleSceneExpand(scene.index)}
-                    className="w-full flex items-center justify-between px-4 sm:px-5 py-3.5 bg-[#161614] hover:bg-[#1b1b19] cursor-pointer transition-colors border-b border-white/10 select-none gap-3"
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleSceneExpand(scene.index);
+                      }
+                    }}
+                    className="w-full flex items-center justify-between px-4 sm:px-5 py-3.5 bg-[#161614] hover:bg-[#1b1b19] cursor-pointer transition-colors border-b border-white/10 select-none gap-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white"
                   >
                     <div className="flex items-baseline gap-2.5 min-w-0 flex-wrap">
                       <span className="font-display text-sm sm:text-base font-medium text-white whitespace-nowrap">
@@ -1446,8 +1500,18 @@ export default function ResultsView({
                               <div
                                 key={beat.beatIndex}
                                 id={`desktop-beat-chip-${scene.index}-${beat.beatIndex}`}
+                                role="button"
+                                tabIndex={0}
+                                aria-pressed={isSelectedDesktop}
                                 onClick={() => handleBeatClick(scene.index, romanScene, beat, beats)}
-                                className={`flex-none w-[210px] sm:w-auto snap-start border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 min-h-[112px] cursor-pointer transition-colors group select-none rounded-[3px] ${
+                                onKeyDown={(e) => {
+                                  if (e.target !== e.currentTarget) return;
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    handleBeatClick(scene.index, romanScene, beat, beats);
+                                  }
+                                }}
+                                className={`flex-none w-[210px] sm:w-auto snap-start border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 min-h-[112px] cursor-pointer transition-colors group select-none rounded-[3px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white ${
                                   isSelectedDesktop
                                     ? isVideoMode
                                       ? 'bg-[#1B1810] border-amber-400 lg:ring-1 lg:ring-amber-400/50'
@@ -1484,7 +1548,7 @@ export default function ResultsView({
                                       </span>
                                     )}
                                     <span className="font-mono text-xs text-emerald-400/90 tabular-nums">
-                                      ~{beat.estimatedSeconds}s
+                                      ~{isI2VWorkflow ? resolveI2VClipSeconds(beat, scene) : beat.estimatedSeconds}s
                                     </span>
                                   </div>
                                 </div>
@@ -1525,8 +1589,18 @@ export default function ResultsView({
             className="bg-[#121211] border border-white/15 rounded-[3px] overflow-hidden"
           >
             <div
+              role="button"
+              tabIndex={0}
+              aria-expanded={isThumbnailExpanded}
               onClick={() => setIsThumbnailExpanded(!isThumbnailExpanded)}
-              className="w-full flex items-center justify-between p-4 sm:p-5 bg-[#161614] hover:bg-[#1a1a18] cursor-pointer transition-colors border-b border-white/10 select-none flex-wrap gap-3"
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsThumbnailExpanded((prev) => !prev);
+                }
+              }}
+              className="w-full flex items-center justify-between p-4 sm:p-5 bg-[#161614] hover:bg-[#1a1a18] cursor-pointer transition-colors border-b border-white/10 select-none flex-wrap gap-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white"
             >
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-baseline gap-2.5 flex-wrap">
@@ -1687,8 +1761,18 @@ export default function ResultsView({
             className="bg-[#121211] border border-white/15 rounded-[3px] overflow-hidden"
           >
             <div
+              role="button"
+              tabIndex={0}
+              aria-expanded={isCtaExpanded}
               onClick={() => setIsCtaExpanded(!isCtaExpanded)}
-              className="w-full flex items-center justify-between p-4 sm:p-5 bg-[#161614] hover:bg-[#1a1a18] cursor-pointer transition-colors border-b border-white/10 select-none flex-wrap gap-3"
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsCtaExpanded((prev) => !prev);
+                }
+              }}
+              className="w-full flex items-center justify-between p-4 sm:p-5 bg-[#161614] hover:bg-[#1a1a18] cursor-pointer transition-colors border-b border-white/10 select-none flex-wrap gap-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white"
             >
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-baseline gap-2.5 flex-wrap">
@@ -1926,7 +2010,14 @@ export default function ResultsView({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setIsEditingQuestion(!isEditingQuestion)}
+                        onClick={() => {
+                          if (!isEditingQuestion) {
+                            setQuestionDraft(customCtaQuestion || activeCta.questionText);
+                            setIsEditingQuestion(true);
+                          } else {
+                            setIsEditingQuestion(false);
+                          }
+                        }}
                         className="text-xs font-display text-[#9C9C96] hover:text-white underline cursor-pointer"
                       >
                         {isEditingQuestion ? 'Cancel Edit' : 'Edit Question'}
@@ -1937,18 +2028,19 @@ export default function ResultsView({
                       <div className="space-y-2">
                           <input
                             type="text"
-                            value={customCtaQuestion || activeCta.questionText}
-                            onChange={(e) => {
-                              setUseAssistantCtaOverride(false);
-                              setCustomCtaQuestion(e.target.value);
-                            }}
+                            value={questionDraft}
+                            onChange={(e) => setQuestionDraft(e.target.value)}
                             placeholder="Type custom closing question..."
                             className="w-full px-3 py-2 bg-[#161614] border border-white/20 rounded-[3px] text-xs text-white focus:outline-none focus:border-white/50"
                           />
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => setIsEditingQuestion(false)}
+                              onClick={() => {
+                                setUseAssistantCtaOverride(false);
+                                setCustomCtaQuestion(questionDraft.trim());
+                                setIsEditingQuestion(false);
+                              }}
                               className="px-3 py-1 bg-white text-black text-xs font-display font-medium rounded-[3px] cursor-pointer"
                             >
                               Apply
@@ -1958,6 +2050,7 @@ export default function ResultsView({
                               onClick={() => {
                                 setUseAssistantCtaOverride(false);
                                 setCustomCtaQuestion('');
+                                setQuestionDraft('');
                                 setIsEditingQuestion(false);
                               }}
                               className="px-3 py-1 bg-[#181816] text-[#A0A09A] hover:text-white text-xs font-display rounded-[3px] border border-white/10 cursor-pointer"
@@ -2075,7 +2168,7 @@ export default function ResultsView({
 
             <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-[#8C8C86] tabular-nums">
               <span>{fullScript.trim().split(/\s+/).filter(Boolean).length} Words</span>
-              <span>Estimated Pacing: ~{formatSecondsToMinutes(result.totalDurationSeconds)}</span>
+              <span>Estimated Pacing: ~{formatSecondsToMinutes(effectiveTotalDuration)}</span>
             </div>
           </div>
           )}
@@ -2286,7 +2379,7 @@ export default function ResultsView({
                         .join(' · ')}
                     </span>
                     <span className="font-mono text-emerald-400/90 tabular-nums shrink-0">
-                      ~{inspBeat.estimatedSeconds}s
+                      ~{isI2VWorkflow ? resolveI2VClipSeconds(inspBeat, inspScene) : inspBeat.estimatedSeconds}s
                     </span>
                   </div>
 
@@ -2748,15 +2841,19 @@ export default function ResultsView({
       {isStyleModalOpen &&
         createPortal(
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Visual Style and Character Continuity"
             className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
             onClick={(e) => {
               if (e.target === e.currentTarget) setIsStyleModalOpen(false);
             }}
           >
-            <div className="w-full max-w-3xl max-h-[88vh] bg-[#121210] border border-white/20 rounded-[4px] shadow-2xl flex flex-col overflow-hidden text-[#F5F5F0]">
+            <div
+              ref={styleModalRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Visual Style and Character Continuity"
+              className="w-full max-w-3xl max-h-[88vh] bg-[#121210] border border-white/20 rounded-[4px] shadow-2xl flex flex-col overflow-hidden text-[#F5F5F0] focus:outline-none"
+            >
               <div className="flex items-center justify-between px-5 py-3.5 bg-[#161614] border-b border-white/10 shrink-0">
                 <div className="flex items-center gap-2.5">
                   <Layers size={16} className="text-white" />

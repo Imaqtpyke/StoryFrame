@@ -8,7 +8,7 @@
 import { StoryBible, AiProvider, GenerationMode, GeminiModelQuality } from '../types';
 import { WrittenPromptBeat } from './stage3PromptWriter';
 import { composeDenseCharacterLock, composeDenseLocationLock } from './pipelineSchemas';
-import { callGroqChatCompletion } from './groqClient';
+import { callGroqChatCompletion, extractCleanJson, resolveDefaultGroqModel } from './groqClient';
 import { executeGeminiSchemaCall } from './unifiedAiService';
 
 export interface BeatCheckResult {
@@ -190,12 +190,14 @@ export function verifyTextLeaks(beat: WrittenPromptBeat, bible?: StoryBible): Be
     }
   }
 
-  // No raw digits in image prompt if present in overlay
+  // No stray digits in image prompt if present in overlay (matching whole numbers & ignoring --ar aspect flags)
   if (beat.overlayText) {
+    const promptWithoutAr = prompt.replace(/--ar\s+[0-9:]+/gi, '');
     const digitMatch = beat.overlayText.match(/\d+/g);
     if (digitMatch) {
       for (const d of digitMatch) {
-        if (prompt.includes(d)) {
+        const digitBoundaryRegex = new RegExp(`(?<!\\d)${d}(?!\\d)`);
+        if (digitBoundaryRegex.test(promptWithoutAr)) {
           issues.push(`Prompt mentions digit sequence "${d}" which belongs solely in overlayText`);
         }
       }
@@ -208,7 +210,7 @@ export function verifyTextLeaks(beat: WrittenPromptBeat, bible?: StoryBible): Be
 /**
  * Check 3: Subject presence and valid sentence openings
  */
-export function verifySubjectAndGrammar(beat: WrittenPromptBeat, bible: StoryBible): BeatCheckResult {
+export function verifySubjectAndGrammar(beat: WrittenPromptBeat, _bible: StoryBible): BeatCheckResult {
   const issues: string[] = [];
   const prompt = (beat.imagePrompt || '').trim();
 
@@ -578,7 +580,11 @@ export function verifyBeatStoryFlow(beat: WrittenPromptBeat, bible: StoryBible):
       .filter((w) => w.length > 4)
       .slice(0, 6);
 
-    const hasNameOrRole = [...idTokens, ...roleTokens].some((tok) => new RegExp(`\\b${tok}\\b`, 'i').test(lowerPrompt));
+    const escapeRegExp = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hasNameOrRole = [...idTokens, ...roleTokens].some((tok) => {
+      const escaped = escapeRegExp(tok);
+      return new RegExp(`(?:^|[^a-z0-9_])${escaped}(?:$|[^a-z0-9_])`, 'i').test(lowerPrompt);
+    });
     const matchedLockCount = lockTokens.filter((tok) => lowerPrompt.includes(tok)).length;
 
     if (!hasNameOrRole && matchedLockCount < 2) {
@@ -732,15 +738,18 @@ Return ONLY the corrected prompt text as plain string with no markdown formattin
         apiKey,
         [{ role: 'user', content: prompt }],
         {
-          model: groqModel || (modelQuality === 'high' ? 'openai/gpt-oss-120b' : 'qwen/qwen3.8-27b'),
+          model: resolveDefaultGroqModel(groqModel, modelQuality),
           jsonMode: false,
+          includeReasoningOptions: true,
           temperature: 0.1,
+          signal: userSignal,
         }
       );
-      if (fixedText && fixedText.trim()) {
+      const cleanFixedText = fixedText ? fixedText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim() : '';
+      if (cleanFixedText) {
         return {
           ...beat,
-          imagePrompt: fixedText.trim().replace(/^["']|["']$/g, ''),
+          imagePrompt: cleanFixedText.replace(/^["']|["']$/g, ''),
         };
       }
     } else {
@@ -784,9 +793,14 @@ export async function runSceneCritic(
   apiKey: string,
   modelQuality: GeminiModelQuality = 'standard',
   provider: AiProvider = 'gemini',
-  groqModel?: string
+  groqModel?: string,
+  userSignal?: AbortSignal
 ): Promise<Map<number, string[]>> {
   const critiqueMap = new Map<number, string[]>();
+
+  if (userSignal?.aborted) {
+    throw new DOMException('Cancelled by user', 'AbortError');
+  }
 
   const prompt = `You are an independent script supervisor and critic.
 Evaluate whether the following final image prompts accurately visualize the story without hallucinating or leaking text.
@@ -826,12 +840,13 @@ Output JSON format:
         apiKey,
         [{ role: 'user', content: prompt }],
         {
-          model: groqModel || (modelQuality === 'high' ? 'openai/gpt-oss-120b' : 'qwen/qwen3.8-27b'),
+          model: resolveDefaultGroqModel(groqModel, modelQuality),
           jsonMode: true,
           temperature: 0.1,
+          signal: userSignal,
         }
       );
-      parsed = JSON.parse(rawText);
+      parsed = extractCleanJson(rawText);
     } else {
       parsed = await executeGeminiSchemaCall<any>({
         apiKey,
@@ -841,6 +856,7 @@ Output JSON format:
         temperature: 0.1,
         thinkingLevel: 'minimal',
         errorContext: `Scene ${sceneIndex} critic`,
+        userSignal,
       });
     }
 
@@ -851,7 +867,10 @@ Output JSON format:
         }
       }
     }
-  } catch {
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || userSignal?.aborted) {
+      throw err;
+    }
     // Critic pass is non-blocking on network failure
   }
 
@@ -922,7 +941,7 @@ export async function stage4VerifyAndRepairScene(
 
   // Independent LLM critic pass is opt-in to keep long-form execution fast on free-tier quotas
   if (options?.runLlmCritic) {
-    const criticIssues = await runSceneCritic(sceneIndex, sceneNarration, verifiedBeats, bible, apiKey, modelQuality, provider, groqModel);
+    const criticIssues = await runSceneCritic(sceneIndex, sceneNarration, verifiedBeats, bible, apiKey, modelQuality, provider, groqModel, userSignal);
     for (const b of verifiedBeats) {
       const issues = criticIssues.get(b.beatIndex);
       if (issues && issues.length > 0) {

@@ -1,17 +1,21 @@
-import React from 'react';
-import { ShieldAlert, ArrowLeft, Sliders, ExternalLink, Key, CheckCircle2 } from 'lucide-react';
+import { ShieldAlert, ArrowLeft, ExternalLink, Key, CheckCircle2 } from 'lucide-react';
+import { AiProvider } from '../types';
 
 interface Forbidden403ViewProps {
   errorMessage?: string;
+  aiProvider?: AiProvider;
   onBackToEdit: () => void;
   onOpenModelOptions?: () => void;
 }
 
 export default function Forbidden403View({
   errorMessage,
+  aiProvider = 'gemini',
   onBackToEdit,
   onOpenModelOptions,
 }: Forbidden403ViewProps) {
+  const isGroq = aiProvider === 'groq';
+
   return (
     <div className="w-full max-w-3xl mx-auto space-y-6 font-narrative text-[#F5F5F0] py-6 sm:py-10 animate-in fade-in duration-200">
       {/* Top Back Navigation */}
@@ -41,7 +45,7 @@ export default function Forbidden403View({
                 ACCESS RESTRICTED
               </span>
               <span className="font-editorial-meta text-[9px] text-[#A0A09A]">
-                Google Generative Language API
+                {isGroq ? 'Groq Cloud API' : 'Google Generative Language API'}
               </span>
             </div>
             <h2 className="text-base sm:text-xl font-display font-medium text-white tracking-tight">
@@ -58,26 +62,49 @@ export default function Forbidden403View({
           <span className="font-editorial-meta text-[9px] sm:text-[10px] text-white uppercase tracking-wider block">
             Self-Service Authorization Checklist:
           </span>
-          <ul className="space-y-2 text-xs text-[#C4C4BE] font-narrative">
-            <li className="flex items-start gap-2">
-              <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
-              <span>
-                <strong className="text-white">Enable Generative Language API:</strong> In your Google Cloud / Google AI Studio project, ensure that the <em>Generative Language API</em> is active and enabled for this API key.
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
-              <span>
-                <strong className="text-white">Check HTTP Referrer Restrictions:</strong> If your key has HTTP website restrictions, verify that this application URL is whitelisted, or set website restrictions to <em>None</em> in the Google Cloud console for testing.
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
-              <span>
-                <strong className="text-white">Verify Active AI Studio Key:</strong> Keys generated directly in Google AI Studio have automatic permissions for Gemini models.
-              </span>
-            </li>
-          </ul>
+          {isGroq ? (
+            <ul className="space-y-2 text-xs text-[#C4C4BE] font-narrative">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-white">Verify Active Groq API Key:</strong> In Groq Console, confirm your <code className="text-white">gsk_...</code> key is active and has not been revoked or restricted.
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-white">Check Workspace &amp; Model Access:</strong> Ensure your Groq organization allows inference on the selected model, or switch models under <em>Model &amp; API Settings</em>.
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-white">Check Network or Proxy Rules:</strong> If you are on a corporate firewall or VPN, confirm browser access to <em>api.groq.com</em> is permitted.
+                </span>
+              </li>
+            </ul>
+          ) : (
+            <ul className="space-y-2 text-xs text-[#C4C4BE] font-narrative">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-white">Enable Generative Language API:</strong> In your Google Cloud / Google AI Studio project, ensure that the <em>Generative Language API</em> is active and enabled for this API key.
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-white">Check HTTP Referrer Restrictions:</strong> If your key has HTTP website restrictions, verify that this application URL is whitelisted, or set website restrictions to <em>None</em> in the Google Cloud console for testing.
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-white">Verify Active AI Studio Key:</strong> Keys generated directly in Google AI Studio have automatic permissions for Gemini models.
+                </span>
+              </li>
+            </ul>
+          )}
         </div>
 
         {/* Action Buttons */}
@@ -104,12 +131,12 @@ export default function Forbidden403View({
           </button>
 
           <a
-            href="https://aistudio.google.com/app/apikey"
+            href={isGroq ? 'https://console.groq.com/keys' : 'https://aistudio.google.com/app/apikey'}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center px-3 py-2 text-[#A0A09A] hover:text-white text-xs font-editorial-meta transition-colors ml-auto gap-1"
           >
-            <span>Google AI Studio Console</span>
+            <span>{isGroq ? 'Groq Console Keys' : 'Google AI Studio Console'}</span>
             <ExternalLink size={12} />
           </a>
         </div>

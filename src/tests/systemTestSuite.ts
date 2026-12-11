@@ -9,7 +9,6 @@ import {
   sanitizeImagePromptShotFraming,
   splitPhraseIntoSubBeats,
   enforceBeatCeilings,
-  cleanRedundantOnScreenText,
   extractGeographicAnchor,
   generateCartographicPrompt,
 } from '../services/beatSplitting';
@@ -19,6 +18,10 @@ import {
 } from '../services/videoSuitability';
 import {
   extractStoryTitle,
+  addHistoryItem,
+  clearAllHistory,
+  getHistoryItems,
+  updateHistoryResult,
 } from '../services/historyStorage';
 import {
   cleanAndDeduplicatePrompt,
@@ -66,6 +69,9 @@ import {
   tryRepairTruncatedJson,
   getGroqReasoningOptions,
   stripReasoningWrappers,
+  resolveDefaultGroqModel,
+  getGroqExecutionChain,
+  callGroqChatCompletion,
 } from '../services/groqClient';
 import {
   robustJsonParse,
@@ -139,6 +145,7 @@ import {
   getAssistantSystemInstruction,
   cleanAssistantText,
   detectRequestedExtractionScope,
+  GROQ_MAX_ATTACHMENT_PAYLOAD_BYTES,
 } from '../services/assistantChatService';
 import {
   buildStoryFingerprint,
@@ -164,7 +171,10 @@ import {
   applyOpeningHookContrast,
   splitOversizedImageBeats,
   normalizeAndRepairStage2Scenes,
+  stage2GenerateBeatPlan,
 } from '../services/stage2BeatPlan';
+import { stage1GenerateStoryBible } from '../services/stage1StoryBible';
+import { FREE_IMAGE_TOOLS, FREE_VIDEO_TOOLS, FREE_TTS_TOOLS } from '../data/toolsData';
 import {
   buildOpeningHookStage3Guidance,
   getOpeningHookBeatIndices,
@@ -509,6 +519,7 @@ assert(occurrences === 1, 'Prompt Deduplication', 'Deduplicates identical senten
 // 9.4 Removes redundant explicit Character Continuity trailer if present
 const continuityPrompt = 'Kael wearing white cotton shirt and blue slippers. Character Continuity (Kael: white cotton shirt and blue slippers).';
 const cleanedContinuityPrompt = cleanAndDeduplicatePrompt(continuityPrompt, false);
+assert(!cleanedContinuityPrompt.includes('Character Continuity (Kael:'), 'Prompt Deduplication', 'Removes redundant explicit Character Continuity trailer');
 // ============================================================================
 // 10. NEGATIVE CONTROL TEST (DEFECTS 1, 2, 5, 6 CATCH VERIFICATION)
 // ============================================================================
@@ -555,14 +566,13 @@ assert(
 console.log('--- Running Test Suite 12: Portrait Mode & Safe Zones ---');
 import {
   SHORT_FORM_PACING,
-  LONG_FORM_PACING,
   enforceStage2Pacing,
   buildPlannedScenesFromCustomScenes,
   PlannedScene,
   PlannedBeat,
 } from '../services/stage2BeatPlan';
 import { hashStoryInput, getCachedStoryBible, setCachedStoryBible, clearCachedStoryBible } from '../services/bibleCache';
-import { stage0PrepareNarration, extractAuthorNotes } from '../services/stage0Prepare';
+import { stage0PrepareNarration } from '../services/stage0Prepare';
 import { verifyBeatCodeChecks } from '../services/stage4VerifyRepair';
 import type { WrittenPromptBeat } from '../services/stage3PromptWriter';
 
@@ -576,7 +586,7 @@ try {
 
 const portraitPrepared = stage0PrepareNarration(portraitFixtureText);
 assert(Boolean(portraitPrepared.authorNotes), 'Portrait Mode', 'Strips and extracts NOTES: block before narration word tiling');
-assert(portraitPrepared.authorNotes?.includes('Vertical 9:16 Portrait'), 'Portrait Mode', 'Canonizes portrait safety zones in author notes');
+assert(Boolean(portraitPrepared.authorNotes?.includes('Vertical 9:16 Portrait')), 'Portrait Mode', 'Canonizes portrait safety zones in author notes');
 
 // Test Portrait safe zone prompt rule:
 const validPortraitPrompt = 'Vertical 9:16 portrait composition, eye-level framing. Maya, a 28-year-old barista with olive skin and tied-back dark curly hair, pours steamed milk into a ceramic cup at the espresso bar. Her face and action are positioned in the upper-middle vertical third, keeping the bottom fifth and lateral margins completely clear of key focal elements for interface overlays. Warm tungsten pendant lighting, soft filmic grain.';
@@ -3668,10 +3678,12 @@ function runTestSuite34() {
         "narratorLine": "Your lender hits you`;
   const extractedPartial = extractCompletedStoryboardFields(streamingChunk);
   assert(
-    extractedPartial.scenes.length === 1 &&
-      extractedPartial.scenes[0].index === 1 &&
-      extractedPartial.styleProfile?.artStyle === 'Stop-motion diorama' &&
-      extractedPartial.characterSheet?.Homeowner?.includes('grey knit sweater'),
+    Boolean(
+      extractedPartial.scenes.length === 1 &&
+        extractedPartial.scenes[0].index === 1 &&
+        extractedPartial.styleProfile?.artStyle === 'Stop-motion diorama' &&
+        extractedPartial.characterSheet?.Homeowner?.includes('grey knit sweater')
+    ),
     'Suite 34: Option B Phrase Cuts, Streaming JSON & AI Usage',
     '34.4 Extracts Finished Scene 1 and Continuity Metadata While Scene 2 Is Still Streaming',
     `scenes=${extractedPartial.scenes.length}`
@@ -4081,16 +4093,18 @@ function runTestSuite36() {
     targetVideoDuration: 5,
   });
   assert(
-    bibleOnlyResult !== null &&
-      bibleOnlyResult.scenes.length === 0 &&
-      bibleOnlyResult.thumbnail === undefined &&
-      bibleOnlyResult.progress?.isPartial === true &&
-      bibleOnlyResult.progress?.stageLabel?.includes('Story Bible') &&
-      beat1StreamedResult !== null &&
-      beat1StreamedResult.scenes.length === 1 &&
-      beat1StreamedResult.scenes[0].beats.length === 1 &&
-      beat1StreamedResult.thumbnail === undefined &&
-      beat1StreamedResult.progress?.stageLabel?.includes('Scene 1, Beat 1'),
+    Boolean(
+      bibleOnlyResult !== null &&
+        bibleOnlyResult.scenes.length === 0 &&
+        bibleOnlyResult.thumbnail === undefined &&
+        bibleOnlyResult.progress?.isPartial === true &&
+        bibleOnlyResult.progress?.stageLabel?.includes('Story Bible') &&
+        beat1StreamedResult !== null &&
+        beat1StreamedResult.scenes.length === 1 &&
+        beat1StreamedResult.scenes[0].beats.length === 1 &&
+        beat1StreamedResult.thumbnail === undefined &&
+        beat1StreamedResult.progress?.stageLabel?.includes('Scene 1, Beat 1')
+    ),
     'Suite 36: Beat-by-Beat Streaming, Story Bible First & Deferred Thumbnail',
     '36.4 Builds Story Bible First Partial State & Beat 1 Partial State With Deferred Thumbnail Undefined',
     `bibleScenes=${bibleOnlyResult?.scenes.length} thumb=${String(bibleOnlyResult?.thumbnail)} label=${beat1StreamedResult?.progress?.stageLabel}`
@@ -8576,13 +8590,611 @@ async function runTestSuite56() {
       thinkCleaned.includes('[APPLY_CHARACTER_STYLE]') &&
       capturedGroqPayload?.reasoning_effort === 'none' &&
       capturedGroqPayload?.reasoning_format === 'hidden' &&
-      capturedGroqPayload?.max_tokens === 2048 &&
+      capturedGroqPayload?.max_tokens === 4096 &&
       groqUserText.includes('TEXTURE-ONLY EXTRACTION') &&
       !groqTexReply.includes('<think>') &&
       groqTexReply.includes('coarse matte clay grain'),
     'Suite 56: Live Audit Regression Fixes',
     '56.5 Supports Texture-Only Extraction Mode, Intent-Aware Prefixes, <think> Stripping & Groq Assistant Alignment',
     `scopes=${scopeNegated}/${scopeOnly}/${scopeStyleOnly}/${scopeBoth} | effort=${String(capturedGroqPayload?.reasoning_effort)} | maxTok=${String(capturedGroqPayload?.max_tokens)} | reply=${groqTexReply}`
+  );
+}
+
+// ============================================================================
+// 57. AUDIT HARDENING REGRESSIONS (VERIFY BOUNDARIES & MANUSCRIPT ISOLATION)
+// ============================================================================
+function runTestSuite57() {
+  console.log('\n--- Running Test Suite 57: Audit Hardening Regressions ---');
+
+  // 57.1 verifyTextLeaks ignores substring digits ("1" inside "12") and "--ar 9:16" while catching standalone matches
+  const safeOverlayBeat = {
+    beatIndex: 1,
+    textSpan: 'Week one challenge begins',
+    depicts: 'Contestants entering the candlelit foyer for the opening challenge',
+    kind: 'literal' as const,
+    intensity: 'medium' as const,
+    shotSize: 'Wide Shot',
+    angle: 'eye-level',
+    newInfo: 'Introduces 12 contestants entering the foyer',
+    imagePrompt:
+      'Vertical 9:16 portrait composition, Wide Shot of 12 contestants entering a candlelit foyer --ar 9:16',
+    overlayText: 'Week 1',
+    estimatedSeconds: 3,
+    wordRange: [0, 3] as [number, number],
+    subjectIds: [],
+  };
+  const leakedOverlayBeat = {
+    ...safeOverlayBeat,
+    imagePrompt: 'Vertical 9:16 portrait composition, Close-Up of chalkboard reading Week 1 --ar 9:16',
+  };
+  const safeOverlayRes = verifyTextLeaks(safeOverlayBeat);
+  const leakedOverlayRes = verifyTextLeaks(leakedOverlayBeat);
+  assert(
+    safeOverlayRes.passed &&
+      !leakedOverlayRes.passed &&
+      leakedOverlayRes.issues.some((i) => i.includes('digit sequence "1"')),
+    'Suite 57: Audit Hardening Regressions',
+    '57.1 verifyTextLeaks Uses Whole-Number Digit Boundaries & Exempts --ar Ratio',
+    `safe=${JSON.stringify(safeOverlayRes)} | leaked=${JSON.stringify(leakedOverlayRes)}`
+  );
+
+  // 57.2 verifyBeatStoryFlow safely escapes RegExp metacharacters in cast IDs and roles
+  const regexBible: StoryBible = {
+    styleFamily: 'photoreal',
+    worldStyle: 'Photoreal submarine sci-fi lighting and brushed titanium textures',
+    cast: [
+      {
+        id: 'Unit-A+',
+        role: '(Lead)',
+        visualLock: 'Silver armored drone with glowing amber optical lens',
+        permanentAnatomy: 'Compact brushed silver spherical chassis',
+        eraWardrobe: 'Matte titanium plating',
+        surfacePatterns: 'Weathered carbon seams',
+      },
+    ],
+    locations: [],
+    threat: { canonicalLook: 'None', allowedVariants: [] },
+    motifs: [],
+    events: [],
+    referents: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    spatialMap: 'Submarine corridor',
+  };
+  let flowDidThrow = false;
+  let flowRes = { passed: false, issues: [] as string[] };
+  try {
+    flowRes = verifyBeatStoryFlow(
+      {
+        beatIndex: 1,
+        textSpan: 'The scout drone scans ahead',
+        depicts: 'Unit-A+ hovering along the wet metal corridor',
+        kind: 'literal',
+        intensity: 'medium',
+        shotSize: 'Medium Shot',
+        angle: 'eye-level',
+        newInfo: 'Scout drone moves forward',
+        imagePrompt:
+          'Medium Shot at eye-level of Unit-A+ hovering along a wet dark metal corridor. --ar 16:9',
+        estimatedSeconds: 3,
+        wordRange: [0, 4],
+        subjectIds: ['Unit-A+'],
+      },
+      regexBible
+    );
+  } catch {
+    flowDidThrow = true;
+  }
+  assert(
+    !flowDidThrow && flowRes.passed,
+    'Suite 57: Audit Hardening Regressions',
+    '57.2 verifyBeatStoryFlow Escapes Special Characters in Cast ID/Role Tokens',
+    `threw=${flowDidThrow} | res=${JSON.stringify(flowRes)}`
+  );
+
+  // 57.3 Generic 16:9 manuscript parses cleanly without Twelve Suspects bleed or Kelvin tags
+  const genericManuscript = `# Harbor Watch
+Format: 16:9 widescreen landscape (1080p)
+
+### Clip 1 — Harbor Arrival (0:00–0:05)
+Duration: 5s
+Voice-over: A freighter glides into a straight foggy channel before dawn.
+Visual: Low aerial tracking shot following a weathered cargo vessel across dark harbor ripples.
+Camera: Slow push-in across misty pilings.
+
+### Clip 2 — Signal Tower (0:05–0:11)
+Duration: 6s
+Voice-over: An amber beacon pulses from the quiet stone tower.
+Visual: Wide shot of an old stone lighthouse flashing across wet docks.
+Camera: Static wide composition.`;
+
+  const parsedGeneric = parseManuscriptMarkdown(genericManuscript);
+  const genericValidation = validateManuscript(genericManuscript, { enforceLanguageRule: false });
+  const savedGenericContinuity = syncStoryResultToContinuity(
+    parsedGeneric.storyResult,
+    1,
+    'Harbor Watch Audit Test'
+  );
+
+  assert(
+    genericValidation.isValid &&
+      parsedGeneric.format === 'long' &&
+      parsedGeneric.totalDurationSeconds === 11 &&
+      parsedGeneric.clips.length === 2 &&
+      parsedGeneric.seriesRoadmap.length === 0 &&
+      parsedGeneric.clips[0].videoPrompt.includes('Widescreen 16:9 cinematic video') &&
+      !parsedGeneric.clips[0].videoPrompt.includes('3200K') &&
+      !parsedGeneric.clips[0].videoPrompt.includes('5600K') &&
+      !Object.keys(parsedGeneric.storyResult.characterSheet).some((k) => k.includes('Contestant A')) &&
+      savedGenericContinuity.episodes.length === 1 &&
+      !savedGenericContinuity.episodes.some((ep) => ep.title.includes('Twelve Suspects')),
+    'Suite 57: Audit Hardening Regressions',
+    '57.3 Isolates Generic 16:9 Manuscripts & Continuity From Twelve Suspects Presets and Kelvin Tags',
+    `format=${parsedGeneric.format} | dur=${parsedGeneric.totalDurationSeconds} | roadmap=${parsedGeneric.seriesRoadmap.length} | epCount=${savedGenericContinuity.episodes.length} | cast=${Object.keys(parsedGeneric.storyResult.characterSheet).join(',')}`
+  );
+}
+
+function runTestSuite58() {
+  console.log('\n--- Running Test Suite 58: SRT Silent Beats, History Variants & Episode Draft Inheritance ---');
+
+  // 58.1 SRT export skips silent reaction beats instead of duplicating full scene narration
+  const srtWithSilentBeat = generateSRTSubtitles([
+    {
+      index: 1,
+      narratorLine: 'He froze when the door clicked.',
+      estimatedSeconds: 4,
+      beats: [
+        { beatIndex: 1, textSpan: 'He froze when the door clicked.', imagePrompt: 'Wide shot', estimatedSeconds: 2 },
+        { beatIndex: 2, textSpan: '', imagePrompt: 'Close-up silent reaction', estimatedSeconds: 2 },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'Only the clock ticked.',
+      estimatedSeconds: 4,
+      beats: [
+        { beatIndex: 1, textSpan: '', imagePrompt: 'Wall clock shot', estimatedSeconds: 2 },
+        { beatIndex: 2, textSpan: '', imagePrompt: 'Pendulum close-up', estimatedSeconds: 2 },
+      ],
+    },
+  ]);
+  const cueMatchesScene1 = srtWithSilentBeat.match(/He froze when the door clicked\./g) || [];
+  const cueMatchesScene2 = srtWithSilentBeat.match(/Only the clock ticked\./g) || [];
+  assert(
+    cueMatchesScene1.length === 1 &&
+      srtWithSilentBeat.includes('00:00:00,000 --> 00:00:02,000') &&
+      cueMatchesScene2.length === 1 &&
+      srtWithSilentBeat.includes('00:00:04,000 --> 00:00:08,000'),
+    'Suite 58: SRT & Storage Regressions',
+    '58.1 SRT Emits Silent Beat Scenes Without Duplicating Spoken Narration',
+    `scene1Count=${cueMatchesScene1.length} | scene2Count=${cueMatchesScene2.length}`
+  );
+
+  // 58.2 History preserves distinct platform/duration variants & updateHistoryResult honors quota eviction
+  clearAllHistory();
+  const baseReq = {
+    story: 'A clockmaker finds a backwards pocket watch in winter.',
+    characterStyle: '35mm noir realism',
+    format: 'short' as const,
+    platform: 'TikTok',
+    durationMode: 'automatic' as const,
+    generationMode: 'video' as const,
+    videoWorkflow: 'standard' as const,
+    videoVoiceoverAudio: true,
+    targetVideoDuration: 5,
+    beatMode: 'automatic' as const,
+  };
+  const baseRes: any = {
+    title: 'Backwards Watch',
+    totalDurationSeconds: 10,
+    styleProfile: {
+      artStyle: '35mm noir realism',
+      colorPalette: 'Cold slate and brass',
+      lighting: 'Low-key tungsten',
+      eraAndSetting: '1920s workshop',
+    },
+    characterSheet: {},
+    locationSheet: {},
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'A clockmaker finds a backwards pocket watch.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'A clockmaker finds a backwards pocket watch.', imagePrompt: 'Old prompt', estimatedSeconds: 5 }],
+      },
+    ],
+  };
+  addHistoryItem(baseReq, baseRes);
+  addHistoryItem({ ...baseReq, platform: 'YouTube Shorts', targetVideoDuration: 10 }, baseRes);
+  const twoVariants = getHistoryItems();
+  const editedTitle = 'Edited Watch Title';
+  const afterUpdate = updateHistoryResult({ ...baseRes, title: editedTitle }, undefined, twoVariants[1]?.id);
+  const updatedSecond = afterUpdate.find((h) => h.id === twoVariants[1]?.id);
+  assert(
+    twoVariants.length === 2 && updatedSecond?.result?.title === editedTitle,
+    'Suite 58: SRT & Storage Regressions',
+    '58.2 History Preserves Distinct Platform/Clip-Duration Variants and Updates By ID',
+    `variants=${twoVariants.length} | updatedTitle=${updatedSecond?.result?.title}`
+  );
+  clearAllHistory();
+
+  // 58.3 Series continuity episode draft inherits long format, YouTube platform, and non-48s duration
+  const longContinuity = syncStoryResultToContinuity(
+    {
+      ...baseRes,
+      title: 'Longform Chronicle',
+      totalDurationSeconds: 90,
+      generationMode: 'image',
+    },
+    1,
+    'Longform Chronicle',
+    { format: 'long', platform: 'YouTube' }
+  );
+  const ep2Long = initializeNextEpisodeDraft(longContinuity, 2, {
+    format: 'long',
+    platform: 'YouTube',
+    durationSeconds: 90,
+    generationMode: 'image',
+  });
+  assert(
+    ep2Long.format === 'long' &&
+      ep2Long.platform === 'YouTube' &&
+      ep2Long.generationMode === 'image' &&
+      ep2Long.durationSeconds === 90 &&
+      ep2Long.draftStoryText.includes('16:9'),
+    'Suite 58: SRT & Storage Regressions',
+    '58.3 Episode Draft Inherits Series Format, Platform, Mode, and Duration',
+    `format=${ep2Long.format} | platform=${ep2Long.platform} | mode=${ep2Long.generationMode} | dur=${ep2Long.durationSeconds}`
+  );
+}
+
+// ============================================================================
+// 59. PROVIDER & MODEL PARITY, GROQ TELEMETRY, FAILOVER & SCHEMA CONTRACTS
+// ============================================================================
+async function runTestSuite59() {
+  console.log('\n--- Running Test Suite 59: Provider/Model Parity & Telemetry ---');
+
+  // 59.1 Default Groq resolution & execution chain
+  assert(
+    resolveDefaultGroqModel(undefined, 'standard') === 'openai/gpt-oss-120b' &&
+      resolveDefaultGroqModel('custom', 'standard') === 'openai/gpt-oss-120b' &&
+      resolveDefaultGroqModel(undefined, 'lite') === 'openai/gpt-oss-20b' &&
+      resolveDefaultGroqModel('qwen/qwen3.8-27b', 'standard') === 'qwen/qwen3.8-27b' &&
+      getGroqExecutionChain('openai/gpt-oss-120b', false).join('->') === 'openai/gpt-oss-120b->openai/gpt-oss-20b' &&
+      getGroqExecutionChain('qwen/qwen3.8-27b', true).join('->') === 'qwen/qwen3.8-27b',
+    'Suite 59: Provider/Model Parity & Telemetry',
+    '59.1 Aligns Default Groq Model Resolution & Text-Only Failover Chains',
+    `std=${resolveDefaultGroqModel(undefined, 'standard')} | custom=${resolveDefaultGroqModel('custom', 'standard')} | lite=${resolveDefaultGroqModel(undefined, 'lite')}`
+  );
+
+  // 59.2 Groq usage separates reasoning_tokens into thoughtTokens without double-counting totalTokens
+  resetAiUsage();
+  extractAndRecordGroqUsage(
+    {
+      usage: {
+        prompt_tokens: 400,
+        completion_tokens: 550,
+        total_tokens: 950,
+        completion_tokens_details: { reasoning_tokens: 150 },
+      },
+    },
+    'qwen/qwen3.8-27b'
+  );
+  const snap59 = getAiUsageSnapshot();
+  resetAiUsage();
+  assert(
+    snap59.session.inputTokens === 400 &&
+      snap59.session.outputTokens === 400 &&
+      snap59.session.thoughtTokens === 150 &&
+      snap59.session.totalTokens === 950,
+    'Suite 59: Provider/Model Parity & Telemetry',
+    '59.2 Extracts Groq Reasoning Tokens Without Double-Counting Total Tokens',
+    JSON.stringify(snap59.session)
+  );
+
+  // 59.3 Groq 400 json_validate_failed retry preserves reasoning options + repairs failed_generation telemetry + rich 404/413/429 diagnostics
+  const origFetch59 = globalThis.fetch;
+  const capturedBodies: any[] = [];
+  try {
+    let callCount = 0;
+    globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+      callCount++;
+      capturedBodies.push(JSON.parse(String(init?.body || '{}')));
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: 'Failed to validate JSON (json_validate_failed)',
+              failed_generation: '{"bad":',
+            },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"ok":true}' } }],
+          usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const retryOut = await callGroqChatCompletion(
+      'gsk_test_parity_12345',
+      [{ role: 'user', content: 'Return JSON' }],
+      { model: 'qwen/qwen3.8-27b', jsonMode: true }
+    );
+    const err404 = sanitizeGenericErrorMessage('API error (404): model_not_found', 'gsk_test', 'groq', 'bad/model-id');
+    const err413 = sanitizeGenericErrorMessage('API error (413): request entity too large', 'gsk_test', 'groq', 'openai/gpt-oss-120b');
+    const err429 = sanitizeGenericErrorMessage('API error (429): Rate limit reached. Please try again in 12s (TPM)', 'gsk_test', 'groq', 'openai/gpt-oss-120b');
+
+    assert(
+      retryOut === '{"ok":true}' &&
+        capturedBodies.length === 2 &&
+        capturedBodies[1].reasoning_effort === 'none' &&
+        capturedBodies[1].reasoning_format === 'hidden' &&
+        err404.includes('bad/model-id') &&
+        err404.includes('404') &&
+        err413.includes('413') &&
+        err429.includes('12s') &&
+        err429.includes('openai/gpt-oss-120b'),
+      'Suite 59: Provider/Model Parity & Telemetry',
+      '59.3 Preserves Groq Reasoning Controls on json_validate_failed Retries and Formats 404/413/429 Diagnostics',
+      `bodies=${capturedBodies.length} | err404=${err404} | err429=${err429}`
+    );
+  } finally {
+    globalThis.fetch = origFetch59;
+  }
+
+  // 59.4 Groq streaming sends include_usage, records tokens, and fails over on 503 busy
+  resetAiUsage();
+  const streamPayloads: any[] = [];
+  const streamStatuses: string[] = [];
+  try {
+    globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      streamPayloads.push(parsedBody);
+      if (parsedBody.model === 'openai/gpt-oss-120b') {
+        return new Response(JSON.stringify({ error: { message: 'Service unavailable' } }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const sse =
+        'data: {"choices":[{"delta":{"content":"{\\"scenes\\":[{\\"sceneIndex\\":1,\\"prompts\\":[{\\"beatIndex\\":1,\\"imagePrompt\\":\\"Wide shot\\"}]}]}"}}]}\n\n' +
+        'data: {"x_groq":{"usage":{"prompt_tokens":200,"completion_tokens":120,"total_tokens":320,"completion_tokens_details":{"reasoning_tokens":20}}}}\n\n' +
+        'data: [DONE]\n\n';
+      const stream = new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(sse));
+          c.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }) as typeof fetch;
+
+    const groqStreamed = await streamJsonLlmWithSceneProgress<any>({
+      provider: 'groq',
+      apiKey: 'gsk_test_stream_12345',
+      groqModel: 'openai/gpt-oss-120b',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      onStatusMessage: (m) => streamStatuses.push(m),
+      onPartialStoryboard: () => {},
+    });
+    const streamUsageSnap = getAiUsageSnapshot();
+    resetAiUsage();
+
+    assert(
+      Array.isArray(groqStreamed?.scenes) &&
+        groqStreamed.scenes.length === 1 &&
+        streamPayloads[0]?.stream_options?.include_usage === true &&
+        streamPayloads.some((p) => p.model === 'openai/gpt-oss-20b') &&
+        streamStatuses.some((s) => s.includes('openai/gpt-oss-20b')) &&
+        streamUsageSnap.session.totalTokens === 320 &&
+        streamUsageSnap.session.thoughtTokens === 20,
+      'Suite 59: Provider/Model Parity & Telemetry',
+      '59.4 Groq Streaming Sends include_usage, Records Thinking/Output Tokens, and Fails Over on 503',
+      `models=${streamPayloads.map((p) => p.model).join(',')} | usage=${JSON.stringify(streamUsageSnap.session)}`
+    );
+  } finally {
+    globalThis.fetch = origFetch59;
+  }
+
+  // 59.5 Assistant Chat Gemini uses thinking fallback to 'none' with temperature/topP & rejects oversized Groq media
+  const chatPayloads: any[] = [];
+  try {
+    let chatCall = 0;
+    globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+      chatCall++;
+      chatPayloads.push(JSON.parse(String(init?.body || '{}')));
+      if (chatCall === 1) {
+        return new Response(JSON.stringify({ error: { message: 'thinkingLevel not supported' } }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fallback chat reply.' }] } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const chatReply = await sendChatMessage(
+      [],
+      'Give me a short framing tip.',
+      'AIzaSyFakeChatTestKey123456',
+      'lite',
+      'gemini'
+    );
+
+    let rejectedOversizedGroq = false;
+    try {
+      const bigPayload = 'A'.repeat(GROQ_MAX_ATTACHMENT_PAYLOAD_BYTES + 100);
+      await sendChatMessage(
+        [],
+        'Analyze this image.',
+        'gsk_test_oversize_12345',
+        'standard',
+        'groq',
+        'qwen/qwen3.8-27b',
+        '',
+        [
+          {
+            id: 'big-1',
+            name: 'huge.jpg',
+            mimeType: 'image/jpeg',
+            dataUrl: `data:image/jpeg;base64,${bigPayload}`,
+            base64Data: bigPayload,
+            role: 'style',
+          },
+        ]
+      );
+    } catch (err: any) {
+      rejectedOversizedGroq = /4 MB/i.test(err?.message || '');
+    }
+
+    const finalGeminiChatCfg = chatPayloads[chatPayloads.length - 1]?.generationConfig;
+    assert(
+      chatReply === 'Fallback chat reply.' &&
+        chatPayloads.length === 2 &&
+        !finalGeminiChatCfg?.thinkingConfig &&
+        finalGeminiChatCfg?.temperature === 0.6 &&
+        finalGeminiChatCfg?.maxOutputTokens === 4096 &&
+        rejectedOversizedGroq === true,
+      'Suite 59: Provider/Model Parity & Telemetry',
+      '59.5 Assistant Chat Gemini Falls Back Cleanly on thinkingConfig 400 and Enforces Groq 4 MB Media Ceiling',
+      `calls=${chatPayloads.length} | cfg=${JSON.stringify(finalGeminiChatCfg)} | bigGroq=${rejectedOversizedGroq}`
+    );
+  } finally {
+    globalThis.fetch = origFetch59;
+  }
+
+  // 59.6 Stage 1 & Stage 2 Groq prompts embed explicit JSON skeletons & toolsData drops Gemini 2.0 references
+  let groqStage1Prompt = '';
+  let groqStage2Prompt = '';
+  try {
+    let stageReqIdx = 0;
+    globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+      stageReqIdx++;
+      const parsed = JSON.parse(String(init?.body || '{}'));
+      const userMsg = parsed?.messages?.[1]?.content || '';
+      if (stageReqIdx === 1) {
+        groqStage1Prompt = userMsg;
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    cast: [{ id: 'hero', role: 'Traveler', visualLock: 'Tall traveler in wool coat.' }],
+                    threat: { canonicalLook: 'none', allowedVariants: [] },
+                    locations: [{ id: 'road', visualLock: 'Dusty cobblestone road.' }],
+                    motifs: [],
+                    events: ['Hero walks road'],
+                    referents: [],
+                    withheld: [],
+                    forbidden: [],
+                    worldStyle: '35mm cinematic film',
+                    styleFamily: 'photoreal',
+                    assumptions: [],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      groqStage2Prompt = userMsg;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  scenes: [
+                    {
+                      index: 1,
+                      narratorLine: 'Hero walks alone down the cold road.',
+                      timeOfDay: 'Dusk',
+                      lightingState: 'Cold grey twilight',
+                      beats: [
+                        {
+                          startWordIndex: 0,
+                          endWordIndex: 6,
+                          depicts: 'Hero walking along cobblestone road.',
+                          kind: 'literal',
+                          intensity: 'low',
+                          subjectIds: ['hero'],
+                          shotSize: 'wide',
+                          angle: 'eye level',
+                          shotRole: 'story_action',
+                          newInfo: 'Opening road',
+                        },
+                      ],
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const bibleOut = await stage1GenerateStoryBible(
+      'Hero walks alone down the cold road.',
+      undefined,
+      'gsk_test_schema_12345',
+      'standard',
+      undefined,
+      undefined,
+      'groq',
+      'openai/gpt-oss-120b'
+    );
+    await stage2GenerateBeatPlan(
+      [
+        { index: 0, word: 'Hero', cleanWord: 'hero', startSec: 0, endSec: 0.4, isEstimated: true },
+        { index: 1, word: 'walks', cleanWord: 'walks', startSec: 0.4, endSec: 0.8, isEstimated: true },
+        { index: 2, word: 'alone', cleanWord: 'alone', startSec: 0.8, endSec: 1.2, isEstimated: true },
+        { index: 3, word: 'down', cleanWord: 'down', startSec: 1.2, endSec: 1.5, isEstimated: true },
+        { index: 4, word: 'the', cleanWord: 'the', startSec: 1.5, endSec: 1.7, isEstimated: true },
+        { index: 5, word: 'cold', cleanWord: 'cold', startSec: 1.7, endSec: 2.0, isEstimated: true },
+        { index: 6, word: 'road.', cleanWord: 'road', startSec: 2.0, endSec: 2.5, isEstimated: true },
+      ],
+      bibleOut,
+      'short',
+      'image',
+      'gsk_test_schema_12345',
+      'standard',
+      undefined,
+      undefined,
+      'groq',
+      'openai/gpt-oss-120b'
+    );
+  } finally {
+    globalThis.fetch = origFetch59;
+  }
+
+  const allToolsText = [...FREE_IMAGE_TOOLS, ...FREE_VIDEO_TOOLS, ...FREE_TTS_TOOLS]
+    .map((t) => `${t.name} ${t.highlight} ${t.description}`)
+    .join(' ');
+
+  assert(
+    groqStage1Prompt.includes('"visualLock"') &&
+      groqStage1Prompt.includes('"lightingArc"') &&
+      groqStage1Prompt.includes('"thumbnailHook"') &&
+      groqStage2Prompt.includes('"startWordIndex"') &&
+      groqStage2Prompt.includes('"blockingCue"') &&
+      groqStage2Prompt.includes('"shotRole"') &&
+      !/Gemini 2\.0/i.test(allToolsText),
+    'Suite 59: Provider/Model Parity & Telemetry',
+    '59.6 Stage 1/2 Groq Prompts Include Exact JSON Field Skeletons and Tools Directory Removes Outdated Gemini 2.0 Copy',
+    `s1=${groqStage1Prompt.includes('"visualLock"')} | s2=${groqStage2Prompt.includes('"startWordIndex"')} | has20=${/Gemini 2\.0/i.test(allToolsText)}`
   );
 }
 
@@ -8621,6 +9233,9 @@ runTestSuite21().then(async () => {
   runTestSuite54();
   runTestSuite55();
   await runTestSuite56();
+  runTestSuite57();
+  runTestSuite58();
+  await runTestSuite59();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

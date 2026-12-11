@@ -97,7 +97,10 @@ export function deriveDynamicColorPalette(
   if (hasExplicitHorrorCue || (/\bdark\b/.test(combined) && !hasWarmSunlitCue)) {
     return 'Deep obsidian shadows, pale moonlight slate, desaturated ash gray, and muted crimson';
   }
-  if (styleFamily === 'anime_cel' || /\b(?:anime|cel|ghibli|studio\s+ghibli)\b/.test(combined)) {
+  if (styleFamily === 'illustration_2d' && /\b(?:anime|cel|ghibli|studio\s+ghibli)\b/.test(combined)) {
+    return 'Rich sky blues, warm twilight amber, crisp shadow indigo, and balanced cel tones';
+  }
+  if (/\b(?:anime|cel|ghibli|studio\s+ghibli)\b/.test(combined)) {
     return 'Rich sky blues, warm twilight amber, crisp shadow indigo, and balanced cel tones';
   }
   if (/\b(?:sunlit|sunset|golden\s+hour|warm|candle|fireplace|desert|dune|terracotta|ochre|vintage|retro)\b/.test(combined)) {
@@ -109,6 +112,11 @@ export function deriveDynamicColorPalette(
   return 'Rich atmospheric slate shadows balanced with warm key highlights and grounded natural tones';
 }
 
+function resolveTargetVideoDuration(req: GenerateStoryRequest): number | undefined {
+  if (req.generationMode !== 'video') return undefined;
+  return req.targetVideoDuration || (typeof req.durationSeconds === 'number' && req.durationSeconds <= 15 ? req.durationSeconds : 5);
+}
+
 export function getGroundedProgressForRequest(req: GenerateStoryRequest | null | undefined): GroundedCheckpointProgress | null {
   if (!req || !req.story || !req.story.trim()) return null;
 
@@ -118,17 +126,24 @@ export function getGroundedProgressForRequest(req: GenerateStoryRequest | null |
   if (prepared.words.length === 0) return null;
 
   const isVideo = req.generationMode === 'video';
+  const targetVideoDuration = resolveTargetVideoDuration(req);
   const key = buildCheckpointKey(
     prepared.cleanNarration,
     prepared.authorNotes,
-    req.format || 'long',
+    req.format || 'short',
     req.generationMode || 'image',
     req.modelQuality || 'standard',
     req.characterStyle,
-    isVideo ? req.targetVideoDuration : undefined,
+    targetVideoDuration,
     req.openingHookPriority,
     isVideo ? req.videoWorkflow : undefined,
-    isVideo ? req.videoVoiceoverAudio : undefined
+    isVideo ? req.videoVoiceoverAudio : undefined,
+    {
+      aiProvider: req.aiProvider,
+      groqModel: req.groqModel,
+      beatMode: req.beatMode,
+      customScenes: req.customScenes,
+    }
   );
   return summarizeGroundedCheckpoint(key);
 }
@@ -141,17 +156,24 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
   if (prepared.words.length === 0) return;
 
   const isVideo = req.generationMode === 'video';
+  const targetVideoDuration = resolveTargetVideoDuration(req);
   const key = buildCheckpointKey(
     prepared.cleanNarration,
     prepared.authorNotes,
-    req.format || 'long',
+    req.format || 'short',
     req.generationMode || 'image',
     req.modelQuality || 'standard',
     req.characterStyle,
-    isVideo ? req.targetVideoDuration : undefined,
+    targetVideoDuration,
     req.openingHookPriority,
     isVideo ? req.videoWorkflow : undefined,
-    isVideo ? req.videoVoiceoverAudio : undefined
+    isVideo ? req.videoVoiceoverAudio : undefined,
+    {
+      aiProvider: req.aiProvider,
+      groqModel: req.groqModel,
+      beatMode: req.beatMode,
+      customScenes: req.customScenes,
+    }
   );
   clearGroundedCheckpoint(key);
 }
@@ -356,9 +378,7 @@ export async function executeGroundedPipeline(
   const provider = req.aiProvider || 'gemini';
   const groqModel = req.groqModel;
   const isVideo = generationMode === 'video';
-  const targetVideoDuration = isVideo
-    ? req.targetVideoDuration || (typeof req.durationSeconds === 'number' && req.durationSeconds <= 15 ? req.durationSeconds : 5)
-    : undefined;
+  const targetVideoDuration = resolveTargetVideoDuration(req);
 
   // --------------------------------------------------------------------------
   // Stage 0: Preparation (Strip NOTES: from narration, index words, parse timings)
@@ -382,7 +402,13 @@ export async function executeGroundedPipeline(
     targetVideoDuration,
     req.openingHookPriority,
     isVideo ? req.videoWorkflow : undefined,
-    isVideo ? req.videoVoiceoverAudio : undefined
+    isVideo ? req.videoVoiceoverAudio : undefined,
+    {
+      aiProvider: provider,
+      groqModel,
+      beatMode: req.beatMode,
+      customScenes: req.customScenes,
+    }
   );
 
   let checkpoint = getGroundedCheckpoint(checkpointKey);

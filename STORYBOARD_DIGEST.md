@@ -134,7 +134,7 @@ export interface VideoSuitability {
 ## 4. Current AI Processing Pipelines
 
 ### Model Layer
-- **Engine:** Google Gemini API (Gemini 3.8 Flash for high-speed drafting, Gemini 3.1 Pro for high-reasoning cinematic director passes).
+- **Engine:** Google Gemini API (Gemini 4 Hydrogen for high-speed drafting, Gemini 3.1 Pro Preview for high-reasoning cinematic director passes).
 - **Format Enforcement:** Strict JSON schema extraction with markdown codeblock stripping and sanitization.
 - **Fail-Safe Processing:** Zero-warning direct single-pass execution, with client-side `AbortController` cancellation so users retain complete control without intrusive blocking dialogs.
 

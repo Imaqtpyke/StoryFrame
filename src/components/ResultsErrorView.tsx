@@ -1,9 +1,10 @@
-import React from 'react';
 import { AlertCircle, ArrowLeft, RefreshCw, RotateCcw, Sliders } from 'lucide-react';
 import { GroundedCheckpointProgress } from '../services/groundedCheckpoint';
+import { AiProvider } from '../types';
 
 interface ResultsErrorViewProps {
   errorMessage: string;
+  aiProvider?: AiProvider;
   onBackToEdit: () => void;
   onRetry: () => void;
   onStartFresh?: () => void;
@@ -13,15 +14,18 @@ interface ResultsErrorViewProps {
 
 export default function ResultsErrorView({
   errorMessage,
+  aiProvider = 'gemini',
   onBackToEdit,
   onRetry,
   onStartFresh,
   resumeProgress,
   onOpenModelOptions,
 }: ResultsErrorViewProps) {
+  const isGroq = aiProvider === 'groq';
   const isKeyError =
     errorMessage.toLowerCase().includes('api key') ||
     errorMessage.toLowerCase().includes('quota') ||
+    errorMessage.toLowerCase().includes('rate limit') ||
     errorMessage.toLowerCase().includes('unauthenticated') ||
     errorMessage.toLowerCase().includes('permission');
 
@@ -82,7 +86,9 @@ export default function ResultsErrorView({
         <div className="p-3.5 bg-[#171715] border border-white/10 rounded-[2px] text-xs text-[#9C9C96] leading-relaxed">
           {isKeyError ? (
             <p>
-              Please verify that your Google Gemini API key has been properly entered and has active quotas enabled. Your story text and configurations remain safely preserved.
+              {isGroq
+                ? 'Please verify that your Groq API key has been properly entered and has active rate limits and permissions at console.groq.com/keys. Your story text and configurations remain safely preserved.'
+                : 'Please verify that your Google Gemini API key has been properly entered and has active quotas enabled. Your story text and configurations remain safely preserved.'}
             </p>
           ) : (
             <p>

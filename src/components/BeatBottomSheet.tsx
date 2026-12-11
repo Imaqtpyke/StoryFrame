@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Beat, GenerationMode, VideoWorkflowMode, Scene, StyleProfile, StoryFormat } from '../types';
 import { compileBeatPrompt, compileBeatI2VPair } from '../services/promptCompiler';
 import { evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
+import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 import {
   X,
   Copy,
@@ -96,27 +97,15 @@ export default function BeatBottomSheet({
   rewriteSuccessMessage = null,
 }: BeatBottomSheetProps) {
   const [isRewriteOpen, setIsRewriteOpen] = useState(false);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const sheetActive = isOpen && Boolean(beat);
 
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useDialogAccessibility({
+    isOpen: sheetActive,
+    containerRef: sheetRef,
+    initialFocusRef: sheetRef,
+    onClose,
+  });
 
   useEffect(() => {
     if (rewriteError) {
@@ -124,7 +113,7 @@ export default function BeatBottomSheet({
     }
   }, [rewriteError]);
 
-  if (!isOpen || !beat) return null;
+  if (!sheetActive || !beat) return null;
 
   const isVideoMode = generationMode === 'video';
   const currentSceneIndex = allBeatsInScene.findIndex((b) => b.beatIndex === beat.beatIndex);
@@ -198,17 +187,19 @@ export default function BeatBottomSheet({
   return createPortal(
     <div
       id="mobile-beat-bottom-sheet-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="mobile-beat-title"
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
+        ref={sheetRef}
+        tabIndex={-1}
         id="mobile-beat-bottom-sheet"
-        className="w-full max-h-[88vh] bg-[#121210] border-t border-white/20 rounded-t-[6px] shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-200 font-narrative text-[#F5F5F0]"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mobile-beat-title"
+        className="w-full max-h-[88vh] bg-[#121210] border-t border-white/20 rounded-t-[6px] shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-200 font-narrative text-[#F5F5F0] focus:outline-none"
       >
         {/* Drag handle */}
         <div className="pt-2.5 pb-1 flex justify-center shrink-0 cursor-pointer" onClick={onClose}>

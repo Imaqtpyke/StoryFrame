@@ -7,7 +7,6 @@
 import { StoryBible } from '../types';
 import { WrittenPromptBeat } from '../services/stage3PromptWriter';
 import {
-  verifyBeatCodeChecks,
   verifyTextLeaks,
   verifySubjectAndGrammar,
   verifyNearDuplicates,

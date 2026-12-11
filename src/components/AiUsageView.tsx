@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowLeft, CheckCircle2, KeyRound, RotateCcw } from 'lucide-react';
 import { ActivePage } from '../types';
 import {
@@ -83,10 +83,17 @@ function UsageScopeCard({
 export default function AiUsageView({ onBack, onNavigate }: AiUsageViewProps) {
   const [usage, setUsage] = useState<AiUsageSnapshot>(() => getAiUsageSnapshot());
   const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setUsage(getAiUsageSnapshot());
-    return subscribeAiUsage((next) => setUsage(next));
+    const unsubscribe = subscribeAiUsage((next) => setUsage(next));
+    return () => {
+      unsubscribe();
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+      }
+    };
   }, []);
 
   const hasUsage =
@@ -116,7 +123,13 @@ export default function AiUsageView({ onBack, onNavigate }: AiUsageViewProps) {
     const cleared = resetAiUsage();
     setUsage(cleared);
     setResetNotice('All local AI usage counters were cleared.');
-    window.setTimeout(() => setResetNotice(null), 4000);
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+    }
+    resetTimerRef.current = setTimeout(() => {
+      resetTimerRef.current = null;
+      setResetNotice(null);
+    }, 4000);
   };
 
   return (
@@ -135,7 +148,7 @@ export default function AiUsageView({ onBack, onNavigate }: AiUsageViewProps) {
 
         <div className="flex items-center gap-4">
           <span className="text-xs font-mono text-[#7C7C76] hidden sm:inline whitespace-nowrap">
-            StoryFrame v3.7 · Client BYOK Tracker
+            StoryFrame · Client BYOK Tracker
           </span>
           {onNavigate && (
             <button

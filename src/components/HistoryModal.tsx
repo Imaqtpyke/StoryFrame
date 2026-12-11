@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { HistoryItem } from '../types';
+import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 import {
   X,
   History,
@@ -38,6 +39,13 @@ export default function HistoryModal({
   const [showClearConfirm, setShowClearConfirm] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogAccessibility({
+    isOpen,
+    containerRef: dialogRef,
+    onClose,
+  });
 
   useEffect(() => {
     const checkScreen = () => {
@@ -49,25 +57,9 @@ export default function HistoryModal({
   }, []);
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
+    if (!isOpen) {
       setShowClearConfirm(false);
     }
-    return () => {
-      document.body.style.overflow = '';
-    };
   }, [isOpen]);
 
   const filteredItems = useMemo(() => {
@@ -107,8 +99,6 @@ export default function HistoryModal({
       return 'Recently';
     }
   };
-
-  if (!isOpen) return null;
 
   const renderFilterBar = () => (
     <div className="px-4 sm:px-6 py-3 border-b border-white/10 bg-[#141412] flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
@@ -155,7 +145,8 @@ export default function HistoryModal({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center">
+      {isOpen && (
+      <div key="history-modal-root" className="fixed inset-0 z-50 flex items-center justify-center">
         {/* Backdrop Overlay */}
         <motion.div
           id="history-backdrop"
@@ -170,12 +161,14 @@ export default function HistoryModal({
 
         {isMobile ? (
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             id="history-drawer-mobile"
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-            className="fixed inset-y-0 right-0 w-[92vw] max-w-[380px] h-full bg-[#111110] border-l border-white/15 flex flex-col z-50 shadow-2xl text-[#F5F5F0]"
+            className="fixed inset-y-0 right-0 w-[92vw] max-w-[380px] h-full bg-[#111110] border-l border-white/15 flex flex-col z-50 shadow-2xl text-[#F5F5F0] focus:outline-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby="history-heading"
@@ -346,12 +339,14 @@ export default function HistoryModal({
           </motion.div>
         ) : (
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             id="history-modal-desktop"
             initial={{ scale: 0.98, opacity: 0, y: 8 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.98, opacity: 0, y: 8 }}
             transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-            className="relative w-full max-w-3xl max-h-[85vh] bg-[#121210] border border-white/15 rounded-[4px] shadow-2xl flex flex-col z-50 overflow-hidden text-[#F5F5F0] mx-4"
+            className="relative w-full max-w-3xl max-h-[85vh] bg-[#121210] border border-white/15 rounded-[4px] shadow-2xl flex flex-col z-50 overflow-hidden text-[#F5F5F0] mx-4 focus:outline-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby="history-heading-desktop"
@@ -550,6 +545,7 @@ export default function HistoryModal({
           </motion.div>
         )}
       </div>
+      )}
     </AnimatePresence>
   );
 }

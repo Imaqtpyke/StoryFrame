@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Shield,
@@ -41,7 +41,8 @@ export default function LegalView({ page, onBack, onNavigate }: LegalViewProps) 
     setAiProvider,
     geminiApiKey,
     groqApiKey,
-    rememberInSession,
+    rememberGeminiInSession,
+    rememberGroqInSession,
     setCustomApiKey,
     clearCustomApiKey,
   } = useApiKey();
@@ -49,8 +50,29 @@ export default function LegalView({ page, onBack, onNavigate }: LegalViewProps) 
   const [selectedProviderTab, setSelectedProviderTab] = useState<AiProvider>(aiProvider);
   const [keyDraft, setKeyDraft] = useState(aiProvider === 'groq' ? groqApiKey : geminiApiKey);
   const [showKeyText, setShowKeyText] = useState(false);
-  const [rememberDraft, setRememberDraft] = useState(rememberInSession);
+  const [rememberDraft, setRememberDraft] = useState(
+    aiProvider === 'groq' ? rememberGroqInSession : rememberGeminiInSession
+  );
   const [keyActionNotice, setKeyActionNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) {
+        clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleNoticeClear = (delayMs: number) => {
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = setTimeout(() => {
+      noticeTimerRef.current = null;
+      setKeyActionNotice(null);
+    }, delayMs);
+  };
 
   useEffect(() => {
     setSelectedProviderTab(aiProvider);
@@ -58,8 +80,10 @@ export default function LegalView({ page, onBack, onNavigate }: LegalViewProps) 
 
   useEffect(() => {
     setKeyDraft(selectedProviderTab === 'groq' ? groqApiKey : geminiApiKey);
-    setRememberDraft(rememberInSession);
-  }, [selectedProviderTab, geminiApiKey, groqApiKey, rememberInSession]);
+    setRememberDraft(
+      selectedProviderTab === 'groq' ? rememberGroqInSession : rememberGeminiInSession
+    );
+  }, [selectedProviderTab, geminiApiKey, groqApiKey, rememberGeminiInSession, rememberGroqInSession]);
 
   const isTerms = page === 'terms';
   const isPrivacy = page === 'privacy';
@@ -85,7 +109,7 @@ export default function LegalView({ page, onBack, onNavigate }: LegalViewProps) 
           ? 'Please enter a Groq API key before applying.'
           : 'Please enter a Google Gemini API key before applying.'
       );
-      setTimeout(() => setKeyActionNotice(null), 3000);
+      scheduleNoticeClear(3000);
       return;
     }
     setAiProvider(selectedProviderTab);
@@ -95,19 +119,20 @@ export default function LegalView({ page, onBack, onNavigate }: LegalViewProps) 
         ? 'Groq API key saved for this browser session.'
         : 'Google Gemini API key saved for this browser session.'
     );
-    setTimeout(() => setKeyActionNotice(null), 4000);
+    scheduleNoticeClear(4000);
   };
 
   const handleClearCurrentKey = () => {
     clearCustomApiKey(selectedProviderTab);
     setKeyDraft('');
+    setRememberDraft(false);
     setShowKeyText(false);
     setKeyActionNotice(
       selectedProviderTab === 'groq'
         ? 'Groq API key removed from local browser memory.'
         : 'Gemini API key removed from local browser memory.'
     );
-    setTimeout(() => setKeyActionNotice(null), 3000);
+    scheduleNoticeClear(3000);
   };
 
   const pageMeta = isSecurity
@@ -153,7 +178,7 @@ export default function LegalView({ page, onBack, onNavigate }: LegalViewProps) 
         </button>
 
         <span className="font-mono text-xs text-[#8C8C86]">
-          StoryFrame v3.7 · Updated November 2026
+          StoryFrame · Direct Browser Workspace
         </span>
       </div>
 
@@ -341,6 +366,14 @@ export default function LegalView({ page, onBack, onNavigate }: LegalViewProps) 
                         {showKeyText ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                     </div>
+                    {((selectedProviderTab === 'gemini' && keyDraft.trim().startsWith('gsk_')) ||
+                      (selectedProviderTab === 'groq' && keyDraft.trim().startsWith('AIza'))) && (
+                      <p role="status" className="text-xs text-amber-300 font-narrative">
+                        {selectedProviderTab === 'gemini'
+                          ? 'This looks like a Groq API key (gsk_...). Switch to the Groq Cloud tab or enter a Gemini key.'
+                          : 'This looks like a Google Gemini key (AIza...). Switch to the Google Gemini tab or enter a Groq key.'}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -485,7 +518,7 @@ export default function LegalView({ page, onBack, onNavigate }: LegalViewProps) 
                       {
                         num: '05',
                         title: 'Inspect Beats & Export to Your Editor',
-                        body: 'Click any beat card to copy its prompt, view transition editing notes, or copy the continuous voiceover script. Export ready-to-import files as EDL, SRT subtitles, CSV shot lists, Markdown, or JSON.',
+                        body: 'Click any beat card to copy its prompt, inspect camera directions and spoken phrases, or copy the continuous voiceover script. Export ready-to-import files as EDL, SRT subtitles, CSV shot lists, Markdown, or JSON.',
                       },
                     ].map((step, idx) => (
                       <div key={step.num}>

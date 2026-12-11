@@ -1,4 +1,5 @@
 import { AiProvider } from '../types';
+import { getSafeLocalStorage, readJsonStorage, writeJsonStorage } from './storageUtils';
 
 export interface AiUsageBucket {
   requests: number;
@@ -101,7 +102,7 @@ function cloneByModel(byModel: Record<string, ModelUsageEntry>): Record<string, 
 
 function loadSnapshotFromStorage(): AiUsageSnapshot {
   const todayDate = getTodayIsoDate();
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined' && !getSafeLocalStorage()) {
     if (memorySnapshot.todayDate !== todayDate) {
       memorySnapshot = {
         ...memorySnapshot,
@@ -118,25 +119,21 @@ function loadSnapshotFromStorage(): AiUsageSnapshot {
     };
   }
 
-  let storedLocal: any = null;
+  const storedLocal = readJsonStorage<any>(LOCAL_USAGE_KEY, null);
   let storedSession: any = null;
-  try {
-    const rawLocal = window.localStorage.getItem(LOCAL_USAGE_KEY);
-    if (rawLocal) storedLocal = JSON.parse(rawLocal);
-  } catch {
-    storedLocal = null;
-  }
-  try {
-    const rawSession = window.sessionStorage.getItem(SESSION_USAGE_KEY);
-    if (rawSession) storedSession = JSON.parse(rawSession);
-  } catch {
-    storedSession = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const rawSession = window.sessionStorage.getItem(SESSION_USAGE_KEY);
+      if (rawSession) storedSession = JSON.parse(rawSession);
+    } catch {
+      storedSession = null;
+    }
   }
 
   const allTime = sanitizeBucket(storedLocal?.allTime);
   const storedDate = typeof storedLocal?.todayDate === 'string' ? storedLocal.todayDate : '';
   const today = storedDate === todayDate ? sanitizeBucket(storedLocal?.today) : emptyBucket();
-  const session = sanitizeBucket(storedSession);
+  const session = storedSession ? sanitizeBucket(storedSession) : { ...memorySnapshot.session };
   const byModel = sanitizeByModel(storedLocal?.byModel);
 
   return {
@@ -153,23 +150,16 @@ function loadSnapshotFromStorage(): AiUsageSnapshot {
 
 function persistSnapshot(snapshot: AiUsageSnapshot): void {
   memorySnapshot = snapshot;
+  writeJsonStorage(LOCAL_USAGE_KEY, {
+    todayDate: snapshot.todayDate,
+    today: snapshot.today,
+    allTime: snapshot.allTime,
+    byModel: snapshot.byModel,
+    lastProvider: snapshot.lastProvider,
+    lastModel: snapshot.lastModel,
+    updatedAt: snapshot.updatedAt,
+  });
   if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(
-        LOCAL_USAGE_KEY,
-        JSON.stringify({
-          todayDate: snapshot.todayDate,
-          today: snapshot.today,
-          allTime: snapshot.allTime,
-          byModel: snapshot.byModel,
-          lastProvider: snapshot.lastProvider,
-          lastModel: snapshot.lastModel,
-          updatedAt: snapshot.updatedAt,
-        })
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
     try {
       window.sessionStorage.setItem(SESSION_USAGE_KEY, JSON.stringify(snapshot.session));
     } catch {
@@ -284,14 +274,23 @@ export function extractAndRecordGroqUsage(resJson: any, model: string): AiUsageS
     return recordAiUsage({ provider: 'groq', model });
   }
   const inputTokens = Number(usage.prompt_tokens) || 0;
-  const outputTokens = Number(usage.completion_tokens) || 0;
-  const totalTokens = Number(usage.total_tokens) || inputTokens + outputTokens;
+  const rawCompletionTokens = Number(usage.completion_tokens) || 0;
+  const thoughtTokens = Math.max(
+    0,
+    Number(usage.completion_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens ?? 0) || 0
+  );
+  // OpenAI/Groq completion_tokens includes reasoning_tokens; separate visible output vs reasoning to match Gemini accounting
+  const outputTokens =
+    thoughtTokens > 0 && rawCompletionTokens >= thoughtTokens
+      ? rawCompletionTokens - thoughtTokens
+      : rawCompletionTokens;
+  const totalTokens = Number(usage.total_tokens) || inputTokens + outputTokens + thoughtTokens;
   return recordAiUsage({
     provider: 'groq',
     model,
     inputTokens,
     outputTokens,
-    thoughtTokens: 0,
+    thoughtTokens,
     totalTokens,
   });
 }

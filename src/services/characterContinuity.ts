@@ -2,15 +2,6 @@ import { StyleProfile, VisualStyleFamily } from '../types';
 import { classifyVisualStyleFamily, getStyleNativeRenderCue } from './promptCompiler';
 import { formatEntityDisplayName, normalizeUnicodeAndDashes } from './beatProgressionEngine';
 
-export interface CharacterIdentity {
-  name: string;
-  summary: string;
-  ageBracket?: string;
-  biometricFeatures?: string;
-  signatureWardrobe?: string;
-  lightingInteraction?: string;
-}
-
 export interface CharacterReferencePacket {
   characterName: string;
   identitySummary: string;
@@ -27,22 +18,6 @@ export interface LocationMasterPlate {
   emptySetPrompt: string;
   lightingAndAnchorTags: string[];
   workflowAdvice: string;
-}
-
-/**
- * Parses character description text into structured attributes
- */
-export function parseCharacterIdentity(name: string, description: string): CharacterIdentity {
-  const desc = description.trim();
-
-  return {
-    name,
-    summary: desc,
-    ageBracket: desc.match(/\b(\d{1,2}|early|mid|late\s+\d{0,2}s?)\s*(?:years? old|yo|-year-old)?\b/i)?.[0] || 'adult',
-    biometricFeatures: desc,
-    signatureWardrobe: desc.match(/(?:wearing|in|dressed in|outfit:?)\s*([^,.]+)/i)?.[1]?.trim(),
-    lightingInteraction: 'soft directional studio key light preserving crisp surface contours and facial details',
-  };
 }
 
 function getReferenceFramingAndLighting(

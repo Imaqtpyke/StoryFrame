@@ -1,4 +1,4 @@
-import { Scene, Beat, StoryFormat, StyleProfile } from '../types';
+import { Scene, StoryFormat, StyleProfile } from '../types';
 import { compileBeatI2VPair, resolveI2VClipSeconds } from './promptCompiler';
 
 export interface PacingMetrics {
@@ -15,7 +15,7 @@ export interface PacingMetrics {
  * Standard conversational/narration rate is ~140 words per minute (2.33 words/sec).
  */
 export function calculatePacing(narration: string, allocatedSeconds: number): PacingMetrics {
-  const words = narration.split(/\s+/).filter(Boolean);
+  const words = (narration || '').split(/\s+/).filter(Boolean);
   const wordCount = words.length;
   const safeAllocated = Math.max(0.5, allocatedSeconds);
   const wordsPerMinute = Math.round((wordCount / safeAllocated) * 60);
@@ -142,7 +142,7 @@ export function generateCMX3600EDL(
       const numStr = String(eventNumber).padStart(3, '0');
       lines.push(`${numStr}  AX       V     C        ${secondsToSMPTE(srcIn, fps)} ${secondsToSMPTE(srcOut, fps)} ${secondsToSMPTE(recIn, fps)} ${secondsToSMPTE(recOut, fps)}`);
       lines.push(`* FROM CLIP NAME: SCENE_${scene.index}`);
-      lines.push(`* COMMENT: ${scene.narratorLine.replace(/[\r\n]+/g, ' ').slice(0, 100)}`);
+      lines.push(`* COMMENT: ${(scene.narratorLine || '').replace(/[\r\n]+/g, ' ').slice(0, 100)}`);
       lines.push('');
       eventNumber++;
     } else {
@@ -161,7 +161,7 @@ export function generateCMX3600EDL(
         lines.push(`${numStr}  AX       V     C        ${secondsToSMPTE(srcIn, fps)} ${secondsToSMPTE(srcOut, fps)} ${secondsToSMPTE(recIn, fps)} ${secondsToSMPTE(recOut, fps)}`);
         lines.push(`* FROM CLIP NAME: ${clipName}`);
         lines.push(`* SHOT TYPE: ${beat.shotType || 'Medium Shot'} | CAMERA: ${beat.cameraMovement || 'Static'}`);
-        lines.push(`* DIALOGUE: ${beat.textSpan.replace(/[\r\n]+/g, ' ').slice(0, 90)}`);
+        lines.push(`* DIALOGUE: ${(beat.textSpan || '').replace(/[\r\n]+/g, ' ').slice(0, 90)}`);
         let startFrameText = beat.startFramePrompt;
         let motionText = beat.i2vMotionPrompt;
         if (i2vOptions?.enabled && (!startFrameText || !motionText || beat.userRewritten)) {
@@ -181,7 +181,7 @@ export function generateCMX3600EDL(
         if (motionText) {
           lines.push(`* MOTION PROMPT: ${motionText.replace(/[\r\n]+/g, ' ').slice(0, 1000)}`);
         } else {
-          lines.push(`* PROMPT: ${beat.imagePrompt.replace(/[\r\n]+/g, ' ').slice(0, 1000)}`);
+          lines.push(`* PROMPT: ${(beat.imagePrompt || '').replace(/[\r\n]+/g, ' ').slice(0, 1000)}`);
         }
         lines.push('');
         eventNumber++;
@@ -195,7 +195,7 @@ export function generateCMX3600EDL(
 /**
  * Generates standard SRT Subtitle file for the spoken narration across all beats/scenes
  */
-export function generateSRTSubtitles(scenes: Scene[]): string {
+export function generateSRTSubtitles(scenes: Scene[], options?: { isI2V?: boolean }): string {
   const srtBlocks: string[] = [];
   let currentTime = 0;
   let subtitleIndex = 1;
@@ -209,23 +209,48 @@ export function generateSRTSubtitles(scenes: Scene[]): string {
       const endTime = currentTime + duration;
       currentTime = endTime;
 
-      if (scene.narratorLine && scene.narratorLine.trim()) {
-        srtBlocks.push(`${subtitleIndex}\n${secondsToSRTTime(startTime)} --> ${secondsToSRTTime(endTime)}\n${scene.narratorLine.trim()}\n`);
+      const narratorText = (scene.narratorLine || '').trim();
+      if (narratorText) {
+        srtBlocks.push(`${subtitleIndex}\n${secondsToSRTTime(startTime)} --> ${secondsToSRTTime(endTime)}\n${narratorText}\n`);
         subtitleIndex++;
       }
     } else {
-      beats.forEach((beat) => {
-        const duration = Math.max(1, beat.estimatedSeconds || 2);
-        const startTime = currentTime;
-        const endTime = currentTime + duration;
-        currentTime = endTime;
-
-        const text = beat.textSpan && beat.textSpan.trim() ? beat.textSpan.trim() : scene.narratorLine.trim();
-        if (text) {
-          srtBlocks.push(`${subtitleIndex}\n${secondsToSRTTime(startTime)} --> ${secondsToSRTTime(endTime)}\n${text}\n`);
+      const hasSpokenBeat = beats.some((b) => Boolean((b.textSpan || '').trim()));
+      if (!hasSpokenBeat) {
+        const sceneStart = currentTime;
+        const sceneDuration = beats.reduce(
+          (sum, beat) =>
+            sum +
+            (options?.isI2V
+              ? resolveI2VClipSeconds(beat, scene)
+              : Math.max(1, beat.estimatedSeconds || 2)),
+          0
+        );
+        const sceneEnd = sceneStart + sceneDuration;
+        currentTime = sceneEnd;
+        const fallbackText = (scene.narratorLine || '').trim();
+        if (fallbackText) {
+          srtBlocks.push(
+            `${subtitleIndex}\n${secondsToSRTTime(sceneStart)} --> ${secondsToSRTTime(sceneEnd)}\n${fallbackText}\n`
+          );
           subtitleIndex++;
         }
-      });
+      } else {
+        beats.forEach((beat) => {
+          const duration = options?.isI2V
+            ? resolveI2VClipSeconds(beat, scene)
+            : Math.max(1, beat.estimatedSeconds || 2);
+          const startTime = currentTime;
+          const endTime = currentTime + duration;
+          currentTime = endTime;
+
+          const text = (beat.textSpan || '').trim();
+          if (text) {
+            srtBlocks.push(`${subtitleIndex}\n${secondsToSRTTime(startTime)} --> ${secondsToSRTTime(endTime)}\n${text}\n`);
+            subtitleIndex++;
+          }
+        });
+      }
     }
   });
 

@@ -8,7 +8,7 @@
 
 import { StoryBible } from '../types';
 import { WrittenPromptBeat } from '../services/stage3PromptWriter';
-import { verifyBeatCodeChecks, verifyWordCoverage } from '../services/stage4VerifyRepair';
+import { verifyBeatCodeChecks } from '../services/stage4VerifyRepair';
 import { stage0PrepareNarration } from '../services/stage0Prepare';
 
 export function runPositiveVerificationSuite(fixtureNarration: string): { passed: boolean; results: string[] } {

@@ -89,7 +89,7 @@ function formatReadableEntityLabel(id: string): string {
     .join(' ');
 }
 
-function formatBibleContextForStage3(bible: StoryBible, format: StoryFormat, isVideoMode: boolean): {
+function formatBibleContextForStage3(bible: StoryBible, isVideoMode: boolean): {
   castDescriptions: string;
   parallelDescriptions: string;
   locationDescriptions: string;
@@ -207,7 +207,7 @@ export async function stage3WriteScenePrompts(
 ): Promise<WrittenPromptBeat[]> {
   const isVideoMode = generationMode === 'video';
   const clipSeconds = targetVideoDuration || sceneMeta?.estimatedSeconds || 4;
-  const ctx = formatBibleContextForStage3(bible, format, isVideoMode);
+  const ctx = formatBibleContextForStage3(bible, isVideoMode);
 
   const beatsSummary = beats
     .map((b) => {
@@ -462,7 +462,7 @@ export async function stage3WriteScenePromptsBatch(
   }
 
   const isVideoMode = generationMode === 'video';
-  const ctx = formatBibleContextForStage3(bible, format, isVideoMode);
+  const ctx = formatBibleContextForStage3(bible, isVideoMode);
   const sceneLabelRange = `${sceneBatch[0].sceneIndex} to ${sceneBatch[sceneBatch.length - 1].sceneIndex}`;
 
   const scenesSummary = sceneBatch

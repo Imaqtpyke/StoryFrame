@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Copy, Check, User, Sparkles, BookOpen, Layers, MapPin } from 'lucide-react';
 import { StyleProfile } from '../types';
@@ -8,6 +8,8 @@ import {
   CharacterReferencePacket,
   LocationMasterPlate,
 } from '../services/characterContinuity';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 
 interface CharacterReferenceModalProps {
   isOpen: boolean;
@@ -37,6 +39,23 @@ export default function CharacterReferenceModal({
   const [selectedCharName, setSelectedCharName] = useState<string>(characters[0]?.[0] || '');
   const [selectedLocName, setSelectedLocName] = useState<string>(locations[0]?.[0] || '');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const modalActive = isOpen && (characters.length > 0 || locations.length > 0);
+
+  useDialogAccessibility({
+    isOpen: modalActive,
+    containerRef: dialogRef,
+    onClose,
+  });
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -62,28 +81,7 @@ export default function CharacterReferenceModal({
     }
   }, [locations, selectedLocName, locationSheet]);
 
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen || (characters.length === 0 && locations.length === 0)) return null;
+  if (!modalActive) return null;
 
   const isLocView = activeSection === 'locations' && locations.length > 0;
   const activeCharName = selectedCharName && characterSheet[selectedCharName] ? selectedCharName : characters[0]?.[0] || '';
@@ -100,13 +98,16 @@ export default function CharacterReferenceModal({
       : null;
 
   const handleCopy = async (text: string, id: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 2000);
-    } catch (err) {
-      console.error('Failed to copy:', err);
+    const copied = await copyTextToClipboard(text);
+    if (!copied) return;
+    setCopiedId(id);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
     }
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedId((curr) => (curr === id ? null : curr));
+    }, 2000);
   };
 
   const handleCopyFullPacket = () => {
@@ -152,15 +153,19 @@ ${packet.midjourneyCrefAdvice}
   return createPortal(
     <div
       id="character-reference-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="reference-packet-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-3xl max-h-[90vh] bg-[#121210] border border-white/20 rounded-lg shadow-2xl flex flex-col overflow-hidden font-narrative text-[#F5F5F0]">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reference-packet-title"
+        className="w-full max-w-3xl max-h-[90vh] bg-[#121210] border border-white/20 rounded-lg shadow-2xl flex flex-col overflow-hidden font-narrative text-[#F5F5F0] focus:outline-none"
+      >
         {/* Modal Header */}
         <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 bg-[#171715] border-b border-white/10 shrink-0">
           <div className="flex items-center space-x-2.5">

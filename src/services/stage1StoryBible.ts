@@ -1,5 +1,5 @@
 /**
- * Stage 1: Story Bible (Structured Gemini Call)
+ * Stage 1: Story Bible (Structured Narrative Architecture)
  * Generates an authoritative Story Bible over the entire narrative:
  * canonical cast, threat look, locations, recurring motifs, causal chain,
  * figurative referents, withheld elements, forbidden anachronisms,
@@ -364,11 +364,58 @@ Output valid JSON matching the schema without em dashes.`;
   let bible: StoryBible;
 
   if (provider === 'groq') {
+    const groqSchemaSkeleton = `
+
+EXACT REQUIRED JSON STRUCTURE (use these exact camelCase keys):
+{
+  "cast": [
+    {
+      "id": "lead_character",
+      "role": "Short narrative role",
+      "visualLock": "60 to 80 word static physical anchor covering build, face, outerwear, repeating patterns, carried gear, footwear, material finish",
+      "permanentAnatomy": "Immutable age, build, facial geometry, eyes, hair, skin/surface material",
+      "eraWardrobe": "Period-accurate outerwear, fasteners, belts, carried gear, footwear",
+      "surfacePatterns": "Specific repeating weaves, wear marks, trim borders, material finishes",
+      "blockingDefault": "Default spatial position in group shots"
+    }
+  ],
+  "threat": {
+    "canonicalLook": "Single visual/physical threat description or 'none'",
+    "allowedVariants": ["Optional stage variants or empty array"]
+  },
+  "locations": [
+    {
+      "id": "primary_location",
+      "visualLock": "60 to 80 word environment anchor covering terrain/architecture, textures, props, horizon landmarks",
+      "spatialPlacement": "3D spatial layout of doorways, props, and landmarks",
+      "surfacePatterns": "Repeating ground, wall, foliage, or material textures",
+      "stateTimeline": [{ "phase": "Opening", "stateDescription": "Physical condition in this phase" }]
+    }
+  ],
+  "motifs": [{ "id": "motif_id", "description": "Recurring physical prop description" }],
+  "events": ["Ordered chronological story events"],
+  "referents": [{ "phrase": "figurative phrase", "concreteEntity": "real story object", "visualDepiction": "concrete image" }],
+  "withheld": ["Hidden elements whose cause must not be shown"],
+  "forbidden": ["Forbidden anachronisms or invented elements"],
+  "worldStyle": "Single coherent still-render medium, palette, light words, mood (<40 words)",
+  "styleFamily": "photoreal | stylized_3d | stop_motion | illustration_2d | minimalist_flat",
+  "spatialMap": "Concise spatial connection between locations",
+  "lightingArc": [{ "phase": "Opening", "timeOfDay": "Dusk", "lightingDescription": "Natural visual lighting words only" }],
+  "parallelCast": [{ "sourceId": "adult_id", "parallelId": "young_id", "continuityBridge": "Shared immutable visual trait" }],
+  "assumptions": ["Explicit assumptions where story was silent"],
+  "thumbnailHook": {
+    "heroMoment": "Peak conflict visual line",
+    "expression": "Lead subject expression",
+    "hookText": "2 TO 4 WORD ALL CAPS HOOK",
+    "alternateHooks": ["ALT HOOK ONE", "ALT HOOK TWO"]
+  }
+}`;
+
     bible = await executeJsonLlmCall<StoryBible>({
       provider: 'groq',
       apiKey,
       systemPrompt: 'You are an expert film director and master story architect. Analyze the narrative and create an authoritative STORY BIBLE. Output valid JSON without em dashes.',
-      userPrompt: prompt,
+      userPrompt: `${prompt}${groqSchemaSkeleton}`,
       modelQuality,
       groqModel,
       userSignal,

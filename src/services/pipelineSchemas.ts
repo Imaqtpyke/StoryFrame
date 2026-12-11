@@ -211,9 +211,21 @@ export function validateStoryBibleWithZod(raw: unknown): StoryBible {
     return parsed.data as StoryBible;
   }
   const fallback = StoryBibleZodSchema.parse({});
+  const rawObj = typeof raw === 'object' && raw !== null ? (raw as Record<string, any>) : {};
   return {
     ...fallback,
-    ...(typeof raw === 'object' && raw !== null ? (raw as Partial<StoryBible>) : {}),
+    ...rawObj,
+    cast: Array.isArray(rawObj.cast) ? rawObj.cast : fallback.cast,
+    locations: Array.isArray(rawObj.locations) ? rawObj.locations : fallback.locations,
+    events: Array.isArray(rawObj.events) ? rawObj.events : fallback.events,
+    motifs: Array.isArray(rawObj.motifs) ? rawObj.motifs : fallback.motifs,
+    referents: Array.isArray(rawObj.referents) ? rawObj.referents : fallback.referents,
+    withheld: Array.isArray(rawObj.withheld) ? rawObj.withheld : fallback.withheld,
+    forbidden: Array.isArray(rawObj.forbidden) ? rawObj.forbidden : fallback.forbidden,
+    assumptions: Array.isArray(rawObj.assumptions) ? rawObj.assumptions : fallback.assumptions,
+    lightingArc: Array.isArray(rawObj.lightingArc) ? rawObj.lightingArc : fallback.lightingArc,
+    parallelCast: Array.isArray(rawObj.parallelCast) ? rawObj.parallelCast : fallback.parallelCast,
+    threat: typeof rawObj.threat === 'object' && rawObj.threat !== null ? rawObj.threat : fallback.threat,
   };
 }
 
@@ -222,7 +234,42 @@ export function validateStage2PlanWithZod(raw: unknown) {
   if (parsed.success) {
     return parsed.data;
   }
-  return Stage2PlanZodSchema.parse({});
+  const rawScenes =
+    typeof raw === 'object' && raw !== null && Array.isArray((raw as any).scenes)
+      ? ((raw as any).scenes as any[])
+      : [];
+  const rescuedScenes = rawScenes
+    .map((sc, scIdx) => {
+      if (!sc || typeof sc !== 'object') return null;
+      const rawBeats = Array.isArray(sc.beats) ? (sc.beats as any[]) : [];
+      const rescuedBeats = rawBeats
+        .map((b) => {
+          const res = Stage2BeatZodSchema.safeParse(b);
+          if (res.success) return res.data;
+          if (!b || typeof b !== 'object') return null;
+          return {
+            ...Stage2BeatZodSchema.parse({}),
+            ...(typeof b.startWordIndex === 'number' ? { startWordIndex: Math.max(0, Math.floor(b.startWordIndex)) } : {}),
+            ...(typeof b.endWordIndex === 'number' ? { endWordIndex: Math.max(0, Math.floor(b.endWordIndex)) } : {}),
+            ...(typeof b.depicts === 'string' ? { depicts: b.depicts.trim() } : {}),
+            ...(Array.isArray(b.subjectIds)
+              ? { subjectIds: b.subjectIds.filter((s: unknown): s is string => typeof s === 'string').map((s: string) => s.trim()) }
+              : {}),
+            ...(typeof b.newInfo === 'string' ? { newInfo: b.newInfo.trim() } : {}),
+          };
+        })
+        .filter((b): b is NonNullable<typeof b> => Boolean(b));
+      return {
+        index: typeof sc.index === 'number' && sc.index >= 1 ? Math.floor(sc.index) : scIdx + 1,
+        narratorLine: typeof sc.narratorLine === 'string' ? sc.narratorLine.trim() : '',
+        ...(typeof sc.timeOfDay === 'string' ? { timeOfDay: sc.timeOfDay.trim() } : {}),
+        ...(typeof sc.lightingState === 'string' ? { lightingState: sc.lightingState.trim() } : {}),
+        beats: rescuedBeats,
+      };
+    })
+    .filter((sc): sc is NonNullable<typeof sc> => Boolean(sc));
+
+  return { scenes: rescuedScenes };
 }
 
 export function validateStage3SceneWithZod(raw: unknown) {
@@ -230,5 +277,17 @@ export function validateStage3SceneWithZod(raw: unknown) {
   if (parsed.success) {
     return parsed.data;
   }
-  return Stage3SceneZodSchema.parse({});
+  const obj = typeof raw === 'object' && raw !== null ? (raw as any) : {};
+  const rawPrompts = Array.isArray(obj.prompts) ? (obj.prompts as any[]) : [];
+  const rescuedPrompts = rawPrompts
+    .map((p) => {
+      const res = Stage3PromptItemZodSchema.safeParse(p);
+      return res.success ? res.data : null;
+    })
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+  return {
+    sceneIndex: typeof obj.sceneIndex === 'number' && obj.sceneIndex >= 1 ? Math.floor(obj.sceneIndex) : 1,
+    prompts: rescuedPrompts,
+  };
 }

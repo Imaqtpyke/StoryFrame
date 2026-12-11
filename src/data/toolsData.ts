@@ -9,10 +9,10 @@ export interface ToolItem {
 
 export const FREE_IMAGE_TOOLS: ToolItem[] = [
   {
-    name: 'Google Gemini & Imagen 3',
+    name: 'Google Gemini Image',
     url: 'https://gemini.google.com',
     pricingTag: '100% Free',
-    highlight: 'Imagen 3 Engine',
+    highlight: 'Gemini Image & Imagen Engine',
     description: 'Generates high-definition, photorealistic and stylized images directly in Google Gemini chat with state-of-the-art prompt fidelity.',
     bestFor: 'Fast cinematic shot generation, lighting accuracy, and natural language prompts.',
   },
@@ -20,8 +20,8 @@ export const FREE_IMAGE_TOOLS: ToolItem[] = [
     name: 'Microsoft Designer (Bing Image Creator)',
     url: 'https://www.bing.com/create',
     pricingTag: 'Free (Boosts Daily)',
-    highlight: 'DALL-E 3 Powered',
-    description: 'Direct free access to OpenAI’s DALL-E 3 model with generous daily fast boost tokens and unlimited standard generations.',
+    highlight: 'OpenAI Image Powered',
+    description: 'Direct free access to OpenAI image generation models with generous daily fast boost tokens and unlimited standard generations.',
     bestFor: 'Photorealism, complex multi-object composition, and creative art styles.',
   },
   {
@@ -140,11 +140,11 @@ export const FREE_VIDEO_TOOLS: ToolItem[] = [
     bestFor: 'Micro-beat camera movements and precise directorial shot transitions.',
   },
   {
-    name: 'Runway (Gen-2 & Gen-3 Alpha)',
+    name: 'Runway (Gen-3 & Gen-4)',
     url: 'https://runwayml.com',
     pricingTag: 'Free Trial Credits',
-    highlight: 'Director-Grade Motion Brush',
-    description: 'Industry standard video suite providing motion brush, camera control, and Image-to-Video generation.',
+    highlight: 'Director-Grade Motion Control',
+    description: 'Industry standard video suite providing motion control, camera choreography, and Image-to-Video generation.',
     bestFor: 'Fine-tuned cinematic camera pans and selective motion control.',
   },
   {
@@ -170,8 +170,8 @@ export const FREE_TTS_TOOLS: ToolItem[] = [
     name: 'Google AI Studio & Gemini Audio',
     url: 'https://aistudio.google.com',
     pricingTag: '100% Free Developer Tier',
-    highlight: 'Gemini 2.0 Native Speech',
-    description: 'Generate lifelike human speech and voice outputs directly with Gemini 2.0 Flash / Pro multi-modal audio capabilities.',
+    highlight: 'Gemini Native Speech & TTS',
+    description: 'Generate lifelike human speech, multi-speaker dialogue, and natural narration directly with Gemini multimodal audio and TTS capabilities.',
     bestFor: 'Conversational acting, natural script read-throughs, and multi-speaker voice pacing.',
   },
   {

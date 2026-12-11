@@ -204,14 +204,15 @@ export function stage0PrepareNarration(
     let isEstimated = true;
 
     if (timingSource === 'actual' && spans.length > 0) {
-      // Find matching span by index or approximate position
       if (i < spans.length) {
         startSec = spans[i].startSec;
         endSec = spans[i].endSec;
+        runningSec = endSec;
         isEstimated = false;
       } else {
         startSec = runningSec;
         endSec = runningSec + 1 / standardWordsPerSec;
+        runningSec = endSec;
       }
     } else {
       startSec = Math.round(runningSec * 100) / 100;

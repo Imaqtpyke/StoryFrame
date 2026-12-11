@@ -13,10 +13,10 @@ import ScrollToTopButton from './components/ScrollToTopButton';
 import HistoryModal from './components/HistoryModal';
 import AssistantChatDrawer from './components/AssistantChatDrawer';
 import { ApiKeyProvider, useApiKey } from './context/ApiKeyContext';
-import { generateStoryDirectly } from './services/geminiClient';
-import { getGroundedProgressForRequest, clearGroundedProgressForRequest } from './services/groundedPipeline';
+import { assembleCleanPrompt } from './services/geminiClient';
+import { executeGroundedPipeline, getGroundedProgressForRequest, clearGroundedProgressForRequest } from './services/groundedPipeline';
 import { getHistoryItems, addHistoryItem, deleteHistoryItem, clearAllHistory, updateHistoryResult } from './services/historyStorage';
-import { normalizeUnicodeAndDashes, synchronizeBeatMetadataWithPrompt } from './services/beatProgressionEngine';
+import { formatFinalBeatPrompt, normalizeUnicodeAndDashes, synchronizeBeatMetadataWithPrompt } from './services/beatProgressionEngine';
 import { compileCtaPrompt, compileThumbnailPrompt } from './services/promptCompiler';
 import { ActivePage, Beat, CtaPlatform, GenerateStoryRequest, HistoryItem, StoryGenerationResult } from './types';
 
@@ -24,7 +24,7 @@ function isForbiddenError(msg: string | null): boolean {
   if (!msg) return false;
   const lower = msg.toLowerCase();
   return (
-    lower.includes('403') ||
+    /\b403\b/.test(lower) ||
     lower.includes('permission denied') ||
     lower.includes('caller does not have permission') ||
     lower.includes('generative language api') ||
@@ -46,11 +46,38 @@ function StoryFrameMain() {
   const [generationStatusMessage, setGenerationStatusMessage] = useState<string | null>(null);
   const [assistantCharacterStyleOverride, setAssistantCharacterStyleOverride] = useState<{ style: string; nonce: number } | null>(null);
   const activeAbortControllerRef = useRef<AbortController | null>(null);
+  const resultRef = useRef<StoryGenerationResult | null>(null);
+  const activeHistoryIdRef = useRef<string | null>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Load history on initial mount
+  const setResultAndSync = (next: StoryGenerationResult | null) => {
+    resultRef.current = next;
+    setResult(next);
+  };
+
+  // Load history on initial mount & clean up pending timers on unmount
   useEffect(() => {
     setHistoryItems(getHistoryItems());
+    return () => {
+      if (focusTimerRef.current) {
+        clearTimeout(focusTimerRef.current);
+      }
+    };
   }, []);
+
+  const scheduleFocusElement = (elementId: string) => {
+    if (focusTimerRef.current) {
+      clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = setTimeout(() => {
+      focusTimerRef.current = null;
+      const el = document.getElementById(elementId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        (el as HTMLElement).focus();
+      }
+    }, 150);
+  };
 
   const handleGenerateStory = async (data: GenerateStoryRequest) => {
     if (activeAbortControllerRef.current) {
@@ -63,7 +90,8 @@ function StoryFrameMain() {
     setErrorMessage(null);
     setGenerationStatusMessage(null);
     setLastRequest(data);
-    setResult(null);
+    setResultAndSync(null);
+    activeHistoryIdRef.current = null;
     window.scrollTo({ top: 0, behavior: 'instant' });
 
     const selectedProvider = data.aiProvider || aiProvider || 'gemini';
@@ -78,33 +106,49 @@ function StoryFrameMain() {
       }
 
       // Direct client-side generation using BYOK with user signal support and live Story Bible + beat streaming updates
-      const responseData = await generateStoryDirectly(
+      const responseData = await executeGroundedPipeline(
         data,
         apiKey.trim(),
         controller.signal,
-        (msg) => setGenerationStatusMessage(msg),
+        (msg) => {
+          if (activeAbortControllerRef.current === controller) {
+            setGenerationStatusMessage(msg);
+          }
+        },
         (partialResult) => {
           if (
             !controller.signal.aborted &&
+            activeAbortControllerRef.current === controller &&
             partialResult &&
             (partialResult.styleProfile ||
               partialResult.storyBible ||
               (partialResult.scenes && partialResult.scenes.length > 0))
           ) {
-            setResult(partialResult);
+            setResultAndSync(partialResult);
           }
         }
       );
-      setResult(responseData);
+
+      if (controller.signal.aborted || activeAbortControllerRef.current !== controller) {
+        return;
+      }
+
+      setResultAndSync(responseData);
 
       // Save to local history
       const updatedHistory = addHistoryItem(data, responseData);
+      activeHistoryIdRef.current = updatedHistory[0]?.id || null;
       setHistoryItems(updatedHistory);
 
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
-      if (err?.name === 'AbortError' || err?.message?.includes('cancelled')) {
-        setIsLoading(false);
+      if (err?.name === 'AbortError' || err?.message?.includes('cancelled') || controller.signal.aborted) {
+        if (activeAbortControllerRef.current === controller) {
+          setIsLoading(false);
+        }
+        return;
+      }
+      if (activeAbortControllerRef.current !== controller) {
         return;
       }
       const errorMsg =
@@ -116,8 +160,10 @@ function StoryFrameMain() {
       const safeErrorMsg = apiKey && apiKey.length > 6 ? errorMsg.replaceAll(apiKey, '[REDACTED]') : errorMsg;
       setErrorMessage(safeErrorMsg);
     } finally {
-      setIsLoading(false);
-      activeAbortControllerRef.current = null;
+      if (activeAbortControllerRef.current === controller) {
+        setIsLoading(false);
+        activeAbortControllerRef.current = null;
+      }
     }
   };
 
@@ -127,17 +173,26 @@ function StoryFrameMain() {
       activeAbortControllerRef.current = null;
     }
     setIsLoading(false);
+    setGenerationStatusMessage(null);
     setErrorMessage(null);
-    setResult((prev) =>
-      prev && Array.isArray(prev.scenes) && prev.scenes.length > 0
-        ? { ...prev, progress: undefined }
-        : null
-    );
+    const current = resultRef.current;
+    if (current && Array.isArray(current.scenes) && current.scenes.length > 0) {
+      setResultAndSync({ ...current, progress: undefined });
+    } else {
+      setResultAndSync(null);
+    }
   };
 
   const handleSelectFromHistory = (item: HistoryItem) => {
+    if (activeAbortControllerRef.current) {
+      activeAbortControllerRef.current.abort();
+      activeAbortControllerRef.current = null;
+    }
+    setIsLoading(false);
+    setGenerationStatusMessage(null);
     setLastRequest(item.request);
-    setResult(item.result);
+    setResultAndSync(item.result);
+    activeHistoryIdRef.current = item.id;
     setErrorMessage(null);
     setActivePage('generator');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -145,11 +200,15 @@ function StoryFrameMain() {
 
   const handleDeleteHistoryItem = (id: string) => {
     const updated = deleteHistoryItem(id);
+    if (activeHistoryIdRef.current === id) {
+      activeHistoryIdRef.current = null;
+    }
     setHistoryItems(updated);
   };
 
   const handleClearAllHistory = () => {
     const updated = clearAllHistory();
+    activeHistoryIdRef.current = null;
     setHistoryItems(updated);
   };
 
@@ -159,7 +218,9 @@ function StoryFrameMain() {
       activeAbortControllerRef.current = null;
     }
     setIsLoading(false);
-    setResult(null);
+    setGenerationStatusMessage(null);
+    setResultAndSync(null);
+    activeHistoryIdRef.current = null;
     setErrorMessage(null);
     setActivePage('generator');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -171,7 +232,9 @@ function StoryFrameMain() {
       activeAbortControllerRef.current = null;
     }
     setIsLoading(false);
-    setResult(null);
+    setGenerationStatusMessage(null);
+    setResultAndSync(null);
+    activeHistoryIdRef.current = null;
     setLastRequest(null);
     setAssistantCharacterStyleOverride(null);
     setErrorMessage(null);
@@ -180,11 +243,17 @@ function StoryFrameMain() {
   };
 
   const handleDirectResult = (resultData: StoryGenerationResult, requestData: GenerateStoryRequest) => {
+    if (activeAbortControllerRef.current) {
+      activeAbortControllerRef.current.abort();
+      activeAbortControllerRef.current = null;
+    }
     setIsLoading(false);
+    setGenerationStatusMessage(null);
     setErrorMessage(null);
     setLastRequest(requestData);
-    setResult(resultData);
+    setResultAndSync(resultData);
     const updatedHistory = addHistoryItem(requestData, resultData);
+    activeHistoryIdRef.current = updatedHistory[0]?.id || null;
     setHistoryItems(updatedHistory);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -195,11 +264,20 @@ function StoryFrameMain() {
     format: 'short' | 'long';
     generationMode: 'video' | 'image';
     targetVideoDuration: number;
+    durationSeconds?: number;
     platform: string;
     characterSheet?: Record<string, string>;
   }) => {
+    if (activeAbortControllerRef.current) {
+      activeAbortControllerRef.current.abort();
+      activeAbortControllerRef.current = null;
+    }
+    const prevWorkflow = resultRef.current?.videoWorkflow;
+    const prevVoiceover = resultRef.current?.videoVoiceoverAudio;
     setIsLoading(false);
-    setResult(null);
+    setGenerationStatusMessage(null);
+    setResultAndSync(null);
+    activeHistoryIdRef.current = null;
     setErrorMessage(null);
     setLastRequest({
       story: draftPayload.story,
@@ -207,12 +285,12 @@ function StoryFrameMain() {
       format: draftPayload.format,
       platform: draftPayload.platform,
       durationMode: 'preset',
-      durationSeconds: 48,
+      durationSeconds: draftPayload.durationSeconds || 48,
       generationMode: draftPayload.generationMode,
-      videoWorkflow: draftPayload.generationMode === 'video' ? (result?.videoWorkflow || 'standard') : undefined,
+      videoWorkflow: draftPayload.generationMode === 'video' ? (prevWorkflow || 'standard') : undefined,
       videoVoiceoverAudio:
         draftPayload.generationMode === 'video'
-          ? (result?.videoVoiceoverAudio ?? true)
+          ? (prevVoiceover ?? true)
           : undefined,
       targetVideoDuration: draftPayload.targetVideoDuration,
       beatMode: 'automatic',
@@ -221,27 +299,76 @@ function StoryFrameMain() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const persistUpdatedResult = (updatedResult: StoryGenerationResult, titleHint?: string) => {
+    setResultAndSync(updatedResult);
+    const updatedHistory = updateHistoryResult(
+      updatedResult,
+      titleHint,
+      activeHistoryIdRef.current || undefined
+    );
+    setHistoryItems(updatedHistory);
+  };
+
   // Live prompt revision handlers for assistant and storyboard
-  const handleUpdateBeatPrompt = (sceneIndex: number, beatIndex: number, newPrompt: string) => {
-    if (!result) return;
+  const handleUpdateBeatPrompt = (
+    sceneIndex: number,
+    beatIndex: number,
+    newPrompt: string,
+    options?: { isUndo?: boolean; previousBeat?: Beat }
+  ) => {
+    const current = resultRef.current;
+    if (!current) return;
+
+    if (options?.isUndo && options.previousBeat) {
+      const restored = options.previousBeat;
+      const updatedScenes = current.scenes.map((scene) => {
+        if (scene.index !== sceneIndex) return scene;
+        return {
+          ...scene,
+          beats: scene.beats.map((b) =>
+            b.beatIndex === beatIndex ? { ...restored } : b
+          ),
+        };
+      });
+      persistUpdatedResult({ ...current, scenes: updatedScenes }, current.title);
+      return;
+    }
+
+    const isLongForm = lastRequest?.format === 'long';
+    const isVideoMode = current.generationMode === 'video';
     let cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
-    if (result.generationMode === 'video') {
+    if (isVideoMode) {
       cleanPrompt = cleanPrompt
         .replace(/\s*--ar\s+[0-9:]+/gi, '')
         .replace(/\s{2,}/g, ' ')
         .trim();
     }
-    const updatedScenes = result.scenes.map((scene) => {
+
+    const updatedScenes = current.scenes.map((scene) => {
       if (scene.index === sceneIndex) {
         const updatedBeats = scene.beats.map((beat) => {
           if (beat.beatIndex === beatIndex) {
-            const synced = synchronizeBeatMetadataWithPrompt({
+            const candidate: Beat = {
               ...beat,
               imagePrompt: cleanPrompt,
-              userRewritten: true,
+              userRewritten: !options?.isUndo,
               flaggedIssue: undefined,
+            };
+            const formatted = formatFinalBeatPrompt(candidate, isLongForm, isVideoMode, {
+              styleProfile: current.styleProfile,
+              characterSheet: current.characterSheet,
+              locationSheet: current.locationSheet,
             });
-            return synced;
+            const assembled = assembleCleanPrompt(formatted.imagePrompt, isLongForm, isVideoMode);
+            const synced = synchronizeBeatMetadataWithPrompt({
+              ...formatted,
+              imagePrompt: isVideoMode ? assembled.replace(/\s*--ar\s+[0-9:]+/gi, '').trim() : assembled,
+            });
+            return {
+              ...synced,
+              userRewritten: !options?.isUndo,
+              flaggedIssue: undefined,
+            };
           }
           return beat;
         });
@@ -249,63 +376,52 @@ function StoryFrameMain() {
       }
       return scene;
     });
-    const updatedResult: StoryGenerationResult = {
-      ...result,
-      scenes: updatedScenes,
-    };
-    setResult(updatedResult);
-    const updatedHistory = updateHistoryResult(updatedResult, result.title);
-    setHistoryItems(updatedHistory);
+    persistUpdatedResult({ ...current, scenes: updatedScenes }, current.title);
   };
 
   const handleUpdateBeat = (sceneIndex: number, beatIndex: number, updatedBeat: Beat) => {
-    setResult((prev) => {
-      if (!prev) return prev;
-      const updatedScenes = prev.scenes.map((scene) => {
-        if (scene.index !== sceneIndex) return scene;
-        return {
-          ...scene,
-          beats: scene.beats.map((b) =>
-            b.beatIndex === beatIndex ? { ...b, ...updatedBeat } : b
-          ),
-        };
-      });
-      const updatedResult: StoryGenerationResult = {
-        ...prev,
-        scenes: updatedScenes,
+    const current = resultRef.current;
+    if (!current) return;
+    const updatedScenes = current.scenes.map((scene) => {
+      if (scene.index !== sceneIndex) return scene;
+      return {
+        ...scene,
+        beats: scene.beats.map((b) =>
+          b.beatIndex === beatIndex ? { ...b, ...updatedBeat } : b
+        ),
       };
-      const updatedHistory = updateHistoryResult(updatedResult, prev.title);
-      setHistoryItems(updatedHistory);
-      return updatedResult;
     });
+    persistUpdatedResult({ ...current, scenes: updatedScenes }, current.title);
   };
 
   const handleUpdateThumbnailPrompt = (newPrompt: string) => {
-    if (!result) return;
+    const current = resultRef.current;
+    if (!current) return;
     const cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
     const baseThumbnail =
-      result.thumbnail ||
+      current.thumbnail ||
       compileThumbnailPrompt({
-        styleProfile: result.styleProfile,
-        characterSheet: result.characterSheet,
-        storyPremise: result.scenes.map((s) => s.narratorLine).join(' '),
+        styleProfile: current.styleProfile,
+        characterSheet: current.characterSheet,
+        storyPremise: current.scenes.map((s) => s.narratorLine).join(' '),
         format: lastRequest?.format || 'short',
         platform: lastRequest?.platform || 'TikTok',
       });
-    const updatedResult: StoryGenerationResult = {
-      ...result,
-      thumbnail: {
-        ...baseThumbnail,
-        compiledPrompt: cleanPrompt,
+    persistUpdatedResult(
+      {
+        ...current,
+        thumbnail: {
+          ...baseThumbnail,
+          compiledPrompt: cleanPrompt,
+        },
       },
-    };
-    setResult(updatedResult);
-    const updatedHistory = updateHistoryResult(updatedResult, result.title);
-    setHistoryItems(updatedHistory);
+      current.title
+    );
   };
 
   const handleUpdateCtaPrompt = (newPrompt: string) => {
-    if (!result) return;
+    const current = resultRef.current;
+    if (!current) return;
     const cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
     const rawPlatformLower = (lastRequest?.platform || '').toLowerCase();
     const ctaPlatform: CtaPlatform = rawPlatformLower.includes('youtube')
@@ -314,26 +430,26 @@ function StoryFrameMain() {
         ? 'tiktok'
         : 'general';
     const baseCta =
-      result.ctaPrompt ||
+      current.ctaPrompt ||
       compileCtaPrompt({
-        storyPremise: result.scenes.map((s) => s.narratorLine).join(' '),
-        styleProfile: result.styleProfile,
-        characterSheet: result.characterSheet,
+        storyPremise: current.scenes.map((s) => s.narratorLine).join(' '),
+        styleProfile: current.styleProfile,
+        characterSheet: current.characterSheet,
         format: lastRequest?.format || 'short',
         platform: ctaPlatform,
-        modality: result.generationMode === 'video' ? 'video' : 'image',
+        modality: current.generationMode === 'video' ? 'video' : 'image',
       });
-    const updatedResult: StoryGenerationResult = {
-      ...result,
-      ctaPrompt: {
-        ...baseCta,
-        compiledPrompt: cleanPrompt,
-        isAssistantRevised: Boolean(cleanPrompt),
+    persistUpdatedResult(
+      {
+        ...current,
+        ctaPrompt: {
+          ...baseCta,
+          compiledPrompt: cleanPrompt,
+          isAssistantRevised: Boolean(cleanPrompt),
+        },
       },
-    };
-    setResult(updatedResult);
-    const updatedHistory = updateHistoryResult(updatedResult, result.title);
-    setHistoryItems(updatedHistory);
+      current.title
+    );
   };
 
   const isForbidden = activePage === 'error-403' || (activePage === 'generator' && errorMessage && isForbiddenError(errorMessage));
@@ -349,12 +465,15 @@ function StoryFrameMain() {
         onOpenHistory={() => setIsHistoryOpen(true)}
         onOpenAssistant={() => setIsAssistantOpen(true)}
         historyCount={historyItems.length}
+        isHistoryOpen={isHistoryOpen}
+        isAssistantOpen={isAssistantOpen}
       />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-12 sm:pb-16 relative z-10">
         {isForbidden ? (
           <Forbidden403View
             errorMessage={errorMessage || undefined}
+            aiProvider={lastRequest?.aiProvider || aiProvider}
             onBackToEdit={handleBackToEdit}
             onOpenModelOptions={() => {
               handleBackToEdit();
@@ -372,6 +491,7 @@ function StoryFrameMain() {
           ) : !isLoading && errorMessage && lastRequest ? (
             <ResultsErrorView
               errorMessage={errorMessage}
+              aiProvider={lastRequest?.aiProvider || aiProvider}
               onBackToEdit={handleBackToEdit}
               resumeProgress={getGroundedProgressForRequest(lastRequest)}
               onRetry={() => {
@@ -451,20 +571,15 @@ function StoryFrameMain() {
         currentCharacterStyle={assistantCharacterStyleOverride?.style ?? lastRequest?.characterStyle ?? ''}
         onApplyCharacterStyle={(style) => {
           setIsAssistantOpen(false);
-          const wasAwayFromGeneratorForm = result !== null || activePage !== 'generator';
+          const wasAwayFromGeneratorForm = resultRef.current !== null || activePage !== 'generator';
           setActivePage('generator');
-          setResult(null);
+          setResultAndSync(null);
+          activeHistoryIdRef.current = null;
           setAssistantCharacterStyleOverride({ style, nonce: Date.now() });
           if (wasAwayFromGeneratorForm) {
             setLastRequest((prev) => (prev ? { ...prev, characterStyle: style } : prev));
           }
-          setTimeout(() => {
-            const styleEl = document.getElementById('character-prompt-input');
-            if (styleEl) {
-              styleEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              (styleEl as HTMLInputElement).focus();
-            }
-          }, 150);
+          scheduleFocusElement('character-prompt-input');
         }}
         onUpdateBeatPrompt={handleUpdateBeatPrompt}
         onUpdateThumbnailPrompt={handleUpdateThumbnailPrompt}
@@ -472,7 +587,8 @@ function StoryFrameMain() {
         onApplyStoryIdea={(idea) => {
           setIsAssistantOpen(false);
           setActivePage('generator');
-          setResult(null);
+          setResultAndSync(null);
+          activeHistoryIdRef.current = null;
           setLastRequest((prev) => ({
             story: idea,
             characterStyle: assistantCharacterStyleOverride?.style ?? prev?.characterStyle ?? '',
@@ -481,17 +597,10 @@ function StoryFrameMain() {
             durationMode: prev?.durationMode || 'automatic',
             generationMode: prev?.generationMode || 'image',
           }));
-          setTimeout(() => {
-            const inputEl = document.getElementById('story-input-box');
-            if (inputEl) {
-              inputEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              (inputEl as HTMLTextAreaElement).focus();
-            }
-          }, 150);
+          scheduleFocusElement('story-input-box');
         }}
         onOpenModelOptions={() => {
           setActivePage('generator');
-          setResult(null);
           setOpenModelOptionsTrigger((prev) => prev + 1);
         }}
       />

@@ -16,6 +16,8 @@ interface ApiKeyContextType {
   apiKey: string;
   hasCustomKey: boolean;
   rememberInSession: boolean;
+  rememberGeminiInSession: boolean;
+  rememberGroqInSession: boolean;
 
   // Provider-specific keys
   geminiApiKey: string;
@@ -38,6 +40,8 @@ const ApiKeyContext = createContext<ApiKeyContextType>({
   apiKey: '',
   hasCustomKey: false,
   rememberInSession: false,
+  rememberGeminiInSession: false,
+  rememberGroqInSession: false,
   geminiApiKey: '',
   groqApiKey: '',
   modelQuality: 'standard',
@@ -62,7 +66,8 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [aiProvider, setAiProviderState] = useState<AiProvider>('gemini');
   const [geminiApiKey, setGeminiApiKey] = useState<string>(envGeminiKey);
   const [groqApiKey, setGroqApiKey] = useState<string>(envGroqKey);
-  const [rememberInSession, setRememberInSession] = useState<boolean>(true);
+  const [rememberGeminiInSession, setRememberGeminiInSession] = useState<boolean>(true);
+  const [rememberGroqInSession, setRememberGroqInSession] = useState<boolean>(true);
   const [modelQuality, setModelQualityState] = useState<GeminiModelQuality>('standard');
   const [groqModel, setGroqModelState] = useState<string>('openai/gpt-oss-120b');
 
@@ -78,6 +83,7 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const storedGemini = sessionStorage.getItem(GEMINI_STORAGE_KEY);
       if (storedGemini && storedGemini.trim()) {
         setGeminiApiKey(storedGemini.trim());
+        setRememberGeminiInSession(true);
       } else if (envGeminiKey) {
         setGeminiApiKey(envGeminiKey);
       }
@@ -86,6 +92,7 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const storedGroq = sessionStorage.getItem(GROQ_STORAGE_KEY);
       if (storedGroq && storedGroq.trim()) {
         setGroqApiKey(storedGroq.trim());
+        setRememberGroqInSession(true);
       } else if (envGroqKey) {
         setGroqApiKey(envGroqKey);
       }
@@ -135,9 +142,9 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setCustomApiKey = (newKey: string, remember: boolean, targetProvider?: AiProvider) => {
     const trimmed = newKey.trim();
     const target = targetProvider || aiProvider;
-    setRememberInSession(remember);
 
     if (target === 'groq') {
+      setRememberGroqInSession(remember);
       setGroqApiKey(trimmed);
       try {
         if (remember && trimmed) {
@@ -149,6 +156,7 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Ignore storage errors
       }
     } else {
+      setRememberGeminiInSession(remember);
       setGeminiApiKey(trimmed);
       try {
         if (remember && trimmed) {
@@ -166,6 +174,7 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const target = targetProvider || aiProvider;
     if (target === 'groq') {
       setGroqApiKey('');
+      setRememberGroqInSession(false);
       try {
         sessionStorage.removeItem(GROQ_STORAGE_KEY);
       } catch {
@@ -173,6 +182,7 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     } else {
       setGeminiApiKey('');
+      setRememberGeminiInSession(false);
       try {
         sessionStorage.removeItem(GEMINI_STORAGE_KEY);
       } catch {
@@ -181,8 +191,9 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  // Active key based on currently selected provider
+  // Active key & session preference based on currently selected provider
   const activeKey = aiProvider === 'groq' ? groqApiKey : geminiApiKey;
+  const rememberInSession = aiProvider === 'groq' ? rememberGroqInSession : rememberGeminiInSession;
 
   return (
     <ApiKeyContext.Provider
@@ -192,6 +203,8 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         apiKey: activeKey,
         hasCustomKey: Boolean(activeKey && activeKey.trim().length > 0),
         rememberInSession,
+        rememberGeminiInSession,
+        rememberGroqInSession,
         geminiApiKey,
         groqApiKey,
         modelQuality,

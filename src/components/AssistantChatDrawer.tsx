@@ -22,6 +22,7 @@ import {
 import {
   AssistantChatMessage,
   AssistantImageAttachment,
+  Beat,
   StoryGenerationResult,
   StoryFormat
 } from '../types';
@@ -46,6 +47,9 @@ import {
   processReferenceVideoFile
 } from '../utils/videoAttachment';
 import { useApiKey } from '../context/ApiKeyContext';
+import { resolveDefaultGroqModel } from '../services/groqClient';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 
 interface AssistantChatDrawerProps {
   isOpen: boolean;
@@ -56,7 +60,12 @@ interface AssistantChatDrawerProps {
   onOpenModelOptions?: () => void;
   currentResult?: StoryGenerationResult | null;
   format?: StoryFormat;
-  onUpdateBeatPrompt?: (sceneIndex: number, beatIndex: number, newPrompt: string) => void;
+  onUpdateBeatPrompt?: (
+    sceneIndex: number,
+    beatIndex: number,
+    newPrompt: string,
+    options?: { isUndo?: boolean; previousBeat?: Beat }
+  ) => void;
   onUpdateThumbnailPrompt?: (newPrompt: string) => void;
   onUpdateCtaPrompt?: (newPrompt: string) => void;
 }
@@ -88,17 +97,41 @@ export default function AssistantChatDrawer({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [appliedId, setAppliedId] = useState<string | null>(null);
-  const [appliedRevisions, setAppliedRevisions] = useState<Record<string, { previousPrompt: string; label: string }>>({});
+  const [appliedRevisions, setAppliedRevisions] = useState<
+    Record<string, { previousPrompt: string; previousBeat?: Beat; label: string }>
+  >({});
   const [appliedStyleRevisions, setAppliedStyleRevisions] = useState<Record<string, { previousStyle: string }>>({});
 
-  const activeGroqModel = groqModel || (modelQuality === 'high' ? 'openai/gpt-oss-120b' : 'qwen/qwen3.8-27b');
+  const prevStorySignatureRef = useRef<string>('');
+  useEffect(() => {
+    const sig = `${currentResult?.title || ''}::${currentResult?.scenes?.length || 0}::${currentResult?.scenes?.[0]?.narratorLine || ''}`;
+    if (prevStorySignatureRef.current !== sig) {
+      prevStorySignatureRef.current = sig;
+      setAppliedRevisions({});
+      setAppliedStyleRevisions({});
+    }
+  }, [currentResult]);
+
+  const activeGroqModel = resolveDefaultGroqModel(groqModel, modelQuality);
   const providerAttachmentCap = getMaxImagesForProvider(aiProvider, activeGroqModel);
+  const isGroqTextOnly = aiProvider === 'groq' && providerAttachmentCap === 0;
   const effectiveAttachmentSlotLimit = providerAttachmentCap > 0 ? providerAttachmentCap : MAX_ASSISTANT_IMAGES;
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const requestAbortRef = useRef<AbortController | null>(null);
+  const fileProcessAbortRef = useRef<AbortController | null>(null);
+  const activeSendNonceRef = useRef(0);
+  const clearedNonceRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useDialogAccessibility({
+    isOpen,
+    containerRef: drawerRef,
+    initialFocusRef: textareaRef,
+    onClose,
+  });
 
   // Build live context string from currentResult
   const storyContext = useMemo(() => {
@@ -160,38 +193,24 @@ export default function AssistantChatDrawer({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const drawerTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const scheduleDrawerTimer = (fn: () => void, delayMs: number) => {
+    const id = setTimeout(() => {
+      drawerTimersRef.current.delete(id);
+      fn();
+    }, delayMs);
+    drawerTimersRef.current.add(id);
+    return id;
+  };
+
   useEffect(() => {
     if (isOpen) {
       scrollToBottom();
-      setTimeout(() => {
-        textareaRef.current?.focus();
-      }, 200);
-    }
-  }, [isOpen, messages, isSending]);
-
-  // Lock body scroll when drawer is open
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
     } else {
-      document.body.style.overflow = '';
       setErrorMessage(null);
     }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [isOpen]);
-
-  // Escape key closes drawer
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, messages, isSending]);
 
   const groupAttachmentsForDisplay = (attachments: AssistantImageAttachment[]) => {
     const groups: Array<{
@@ -253,6 +272,14 @@ export default function AssistantChatDrawer({
     if (!files || files.length === 0 || isSending || isProcessingImage) return;
     setErrorMessage(null);
 
+    if (isGroqTextOnly) {
+      setErrorMessage(
+        `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select a vision-capable Groq model (such as Qwen 3.8 27B or Llama 4 Scout) under Model Options before attaching images or videos.`
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
     const fileArray = Array.from(files);
     const initialRemaining = effectiveAttachmentSlotLimit - pendingAttachments.length;
     if (initialRemaining <= 0) {
@@ -262,6 +289,10 @@ export default function AssistantChatDrawer({
       return;
     }
 
+    fileProcessAbortRef.current?.abort();
+    const controller = new AbortController();
+    fileProcessAbortRef.current = controller;
+
     setIsProcessingImage(true);
     setVideoExtractProgress(null);
     let currentUsedSlots = pendingAttachments.length;
@@ -270,6 +301,9 @@ export default function AssistantChatDrawer({
 
     try {
       for (const file of fileArray) {
+        if (controller.signal.aborted || fileProcessAbortRef.current !== controller) {
+          break;
+        }
         const remainingSlots = effectiveAttachmentSlotLimit - currentUsedSlots;
         if (remainingSlots <= 0) {
           skippedNotice = `Attachment limit reached (${effectiveAttachmentSlotLimit} slots max for the active model). Extra files were skipped.`;
@@ -279,21 +313,34 @@ export default function AssistantChatDrawer({
         if (isVideoReferenceFile(file)) {
           const sheets = await processReferenceVideoFile(file, {
             maxSheets: Math.min(2, remainingSlots),
+            signal: controller.signal,
             onProgress: (completed, total) => {
-              setVideoExtractProgress({
-                completed,
-                total,
-                fileName: file.name || 'video',
-              });
+              if (!controller.signal.aborted && fileProcessAbortRef.current === controller) {
+                setVideoExtractProgress({
+                  completed,
+                  total,
+                  fileName: file.name || 'video',
+                });
+              }
             },
           });
+          if (controller.signal.aborted || fileProcessAbortRef.current !== controller) {
+            break;
+          }
           processed.push(...sheets);
           currentUsedSlots += sheets.length;
         } else {
           const attachment = await processReferenceImageFile(file, 'both');
+          if (controller.signal.aborted || fileProcessAbortRef.current !== controller) {
+            break;
+          }
           processed.push(attachment);
           currentUsedSlots += 1;
         }
+      }
+
+      if (controller.signal.aborted || fileProcessAbortRef.current !== controller) {
+        return;
       }
 
       if (processed.length > 0) {
@@ -304,12 +351,32 @@ export default function AssistantChatDrawer({
 
       if (skippedNotice) {
         setErrorMessage(skippedNotice);
-      } else if (aiProvider === 'groq' && !isGroqVisionModel(activeGroqModel)) {
-        setErrorMessage(
-          `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or Qwen 3.8 27B under Model Options before sending visual references.`
-        );
+      } else if (aiProvider === 'groq') {
+        if (!isGroqVisionModel(activeGroqModel)) {
+          setErrorMessage(
+            `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select a vision-capable Groq model (such as Qwen 3.8 27B or Llama 4 Scout) under Model Options before sending visual references.`
+          );
+        } else {
+          const totalBytes = [...pendingAttachments, ...processed].reduce(
+            (sum, att) => sum + (att.dataUrl?.length || att.base64Data?.length || 0),
+            0
+          );
+          if (totalBytes > 3_400_000) {
+            const sizeMb = (totalBytes / (1024 * 1024)).toFixed(1);
+            setErrorMessage(
+              `Attached media (${sizeMb} MB) exceeds Groq's ~4 MB request limit. Remove an attachment or switch to Google Gemini.`
+            );
+          }
+        }
       }
     } catch (err: any) {
+      if (
+        err?.name === 'AbortError' ||
+        controller.signal.aborted ||
+        fileProcessAbortRef.current !== controller
+      ) {
+        return;
+      }
       if (processed.length > 0) {
         setPendingAttachments((prev) =>
           [...prev, ...processed].slice(0, effectiveAttachmentSlotLimit)
@@ -319,8 +386,11 @@ export default function AssistantChatDrawer({
         err?.message || 'Could not process the selected image or video. Please try another file.'
       );
     } finally {
-      setIsProcessingImage(false);
-      setVideoExtractProgress(null);
+      if (fileProcessAbortRef.current === controller) {
+        fileProcessAbortRef.current = null;
+        setIsProcessingImage(false);
+        setVideoExtractProgress(null);
+      }
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -366,14 +436,14 @@ export default function AssistantChatDrawer({
     }
 
     if (aiProvider === 'groq' && attachmentsToSend.length > 0) {
-      const activeGroqModel = groqModel || (modelQuality === 'high' ? 'openai/gpt-oss-120b' : 'qwen/qwen3.8-27b');
-      if (!isGroqVisionModel(activeGroqModel)) {
-        setErrorMessage(`The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B under Model Options to analyze reference images.`);
+      const currentGroqModel = resolveDefaultGroqModel(groqModel, modelQuality);
+      if (!isGroqVisionModel(currentGroqModel)) {
+        setErrorMessage(`The active Groq model (${currentGroqModel}) only supports text. Switch to Gemini or select a vision-capable Groq model (such as Qwen 3.8 27B or Llama 4 Scout) under Model Options to analyze reference images.`);
         return;
       }
-      const maxGroqImages = getMaxImagesForProvider('groq', activeGroqModel);
+      const maxGroqImages = getMaxImagesForProvider('groq', currentGroqModel);
       if (attachmentsToSend.length > maxGroqImages) {
-        setErrorMessage(`The active Groq model (${activeGroqModel}) accepts up to ${maxGroqImages} reference images per message. Remove extra images or switch to Gemini for up to ${MAX_ASSISTANT_IMAGES} images.`);
+        setErrorMessage(`The active Groq model (${currentGroqModel}) accepts up to ${maxGroqImages} reference images per message. Remove extra images or switch to Gemini for up to ${MAX_ASSISTANT_IMAGES} images.`);
         return;
       }
     }
@@ -403,6 +473,8 @@ export default function AssistantChatDrawer({
     requestAbortRef.current?.abort();
     const controller = new AbortController();
     requestAbortRef.current = controller;
+    const sendId = ++activeSendNonceRef.current;
+    const clearNonceAtStart = clearedNonceRef.current;
 
     try {
       const reply = await sendChatMessage(
@@ -416,6 +488,13 @@ export default function AssistantChatDrawer({
         attachmentsToSend,
         controller.signal
       );
+      if (
+        controller.signal.aborted ||
+        sendId !== activeSendNonceRef.current ||
+        clearNonceAtStart !== clearedNonceRef.current
+      ) {
+        return;
+      }
       const assistantMessage: AssistantChatMessage = {
         id: `assistant-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         role: 'assistant',
@@ -424,36 +503,52 @@ export default function AssistantChatDrawer({
       };
       setMessages([...nextHistoryWithUser, assistantMessage]);
     } catch (err: any) {
-      // Preserve the user's draft and attached images on error
-      setMessages(previousMessages);
-      if (textToSend === undefined) {
-        setInputText(rawText);
-        setPendingAttachments(attachmentsToSend);
-      }
-      if (err?.name !== 'AbortError') {
-        setErrorMessage(
-          err?.message || 'An error occurred while connecting to the assistant. Please try again.'
-        );
+      const wasClearedOrSuperseded =
+        clearNonceAtStart !== clearedNonceRef.current || sendId !== activeSendNonceRef.current;
+      if (!wasClearedOrSuperseded) {
+        // Preserve the user's draft and attached images on error or drawer close
+        setMessages(previousMessages);
+        if (textToSend === undefined) {
+          setInputText(rawText);
+          setPendingAttachments(attachmentsToSend);
+        }
+        if (err?.name !== 'AbortError') {
+          setErrorMessage(
+            err?.message || 'An error occurred while connecting to the assistant. Please try again.'
+          );
+        }
       }
     } finally {
       if (requestAbortRef.current === controller) {
         requestAbortRef.current = null;
+        setIsSending(false);
       }
-      setIsSending(false);
     }
   };
 
   useEffect(() => {
-    if (!isOpen && requestAbortRef.current) {
-      requestAbortRef.current.abort();
-      requestAbortRef.current = null;
-      setIsSending(false);
+    if (!isOpen) {
+      if (requestAbortRef.current) {
+        requestAbortRef.current.abort();
+        requestAbortRef.current = null;
+        setIsSending(false);
+      }
+      if (fileProcessAbortRef.current) {
+        fileProcessAbortRef.current.abort();
+        fileProcessAbortRef.current = null;
+        setIsProcessingImage(false);
+        setVideoExtractProgress(null);
+      }
     }
   }, [isOpen]);
 
   useEffect(() => {
+    const timers = drawerTimersRef.current;
     return () => {
       requestAbortRef.current?.abort();
+      fileProcessAbortRef.current?.abort();
+      timers.forEach((id) => clearTimeout(id));
+      timers.clear();
     };
   }, []);
 
@@ -461,7 +556,7 @@ export default function AssistantChatDrawer({
     if (isSending) return;
     setInputText(text);
     setErrorMessage(null);
-    setTimeout(() => {
+    scheduleDrawerTimer(() => {
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
         textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
@@ -472,7 +567,9 @@ export default function AssistantChatDrawer({
   };
 
   const handleClearHistory = () => {
+    clearedNonceRef.current += 1;
     requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
     clearStoredChatHistory();
     setMessages([]);
     setPendingAttachments([]);
@@ -482,34 +579,10 @@ export default function AssistantChatDrawer({
   };
 
   const handleCopyText = async (id: string, text: string) => {
-    let copied = false;
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      }
-    } catch {
-      copied = false;
-    }
-    if (!copied && typeof document !== 'undefined') {
-      try {
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.left = '-9999px';
-        document.body.appendChild(textarea);
-        textarea.focus();
-        textarea.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(textarea);
-      } catch {
-        copied = false;
-      }
-    }
+    const copied = await copyTextToClipboard(text);
     if (copied) {
       setCopiedId(id);
-      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+      scheduleDrawerTimer(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
     } else {
       setErrorMessage('Unable to copy to clipboard. Check browser permissions and try again.');
     }
@@ -519,7 +592,7 @@ export default function AssistantChatDrawer({
     if (onApplyStoryIdea) {
       onApplyStoryIdea(text);
       setAppliedId(id);
-      setTimeout(() => setAppliedId(null), 2500);
+      scheduleDrawerTimer(() => setAppliedId(null), 2500);
       onClose();
     }
   };
@@ -536,6 +609,7 @@ export default function AssistantChatDrawer({
       ...prev,
       [tagId]: {
         previousPrompt: originalPrompt,
+        previousBeat: targetBeat ? { ...targetBeat } : undefined,
         label: `Scene ${sceneIndex} Beat ${beatIndex}`,
       },
     }));
@@ -544,7 +618,10 @@ export default function AssistantChatDrawer({
   const handleUndoBeatRevision = (tagId: string, sceneIndex: number, beatIndex: number) => {
     const revision = appliedRevisions[tagId];
     if (!revision || !onUpdateBeatPrompt) return;
-    onUpdateBeatPrompt(sceneIndex, beatIndex, revision.previousPrompt);
+    onUpdateBeatPrompt(sceneIndex, beatIndex, revision.previousPrompt, {
+      isUndo: true,
+      previousBeat: revision.previousBeat,
+    });
     setAppliedRevisions((prev) => {
       const next = { ...prev };
       delete next[tagId];
@@ -648,11 +725,14 @@ export default function AssistantChatDrawer({
 
           {/* Drawer panel */}
           <motion.div
+            ref={drawerRef}
+            tabIndex={-1}
+            id="assistant-drawer-panel"
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-            className="relative w-full sm:w-[480px] md:w-[540px] h-full bg-[#0C0C0B] border-l border-white/10 flex flex-col shadow-2xl z-10 font-narrative"
+            className="relative w-full sm:w-[480px] md:w-[540px] h-full bg-[#0C0C0B] border-l border-white/10 flex flex-col shadow-2xl z-10 font-narrative focus:outline-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby="assistant-drawer-title"
@@ -1334,9 +1414,11 @@ export default function AssistantChatDrawer({
                     }
                     aria-label="Attach Reference Image or Video"
                     title={
-                      pendingAttachments.length >= effectiveAttachmentSlotLimit
-                        ? `Maximum ${effectiveAttachmentSlotLimit} reference slots attached`
-                        : 'Attach reference image or video (max 1m 30s, 50MB)'
+                      isGroqTextOnly
+                        ? `Current Groq model (${activeGroqModel}) is text-only; switch to Gemini or a vision Groq model (Qwen 3.8 27B / Llama 4 Scout)`
+                        : pendingAttachments.length >= effectiveAttachmentSlotLimit
+                          ? `Maximum ${effectiveAttachmentSlotLimit} reference slots attached`
+                          : 'Attach reference image or video (max 1m 30s, 50MB)'
                     }
                     className="shrink-0 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#121211] hover:bg-[#222220] text-[#D4D4CE] hover:text-white rounded-[4px] border border-white/15 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus:ring-1 focus:ring-white"
                   >

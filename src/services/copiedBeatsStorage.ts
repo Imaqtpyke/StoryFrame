@@ -1,4 +1,5 @@
 import { StoryGenerationResult } from '../types';
+import { getSafeLocalStorage, readJsonStorage } from './storageUtils';
 
 export const COPIED_BEATS_STORAGE_KEY = 'storyframe_copied_beats_v1';
 const MAX_STORED_STORIES = 25;
@@ -8,45 +9,24 @@ interface CopiedBeatsStore {
   order: string[];
 }
 
-function getStorage(): Storage | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
-    }
-    if (typeof localStorage !== 'undefined') {
-      return localStorage;
-    }
-  } catch {
-    // Storage unavailable (private mode / sandboxed)
-  }
-  return null;
-}
-
 const memoryFallbackStore: CopiedBeatsStore = {
   stories: {},
   order: [],
 };
 
 function readStore(): CopiedBeatsStore {
-  const storage = getStorage();
-  if (!storage) {
+  if (!getSafeLocalStorage()) {
     return memoryFallbackStore;
   }
-  try {
-    const raw = storage.getItem(COPIED_BEATS_STORAGE_KEY);
-    if (!raw) return { stories: {}, order: [] };
-    const parsed = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      parsed.stories &&
-      typeof parsed.stories === 'object' &&
-      Array.isArray(parsed.order)
-    ) {
-      return parsed as CopiedBeatsStore;
-    }
-  } catch {
-    // Ignore corrupted storage
+  const parsed = readJsonStorage<unknown>(COPIED_BEATS_STORAGE_KEY, null);
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    (parsed as CopiedBeatsStore).stories &&
+    typeof (parsed as CopiedBeatsStore).stories === 'object' &&
+    Array.isArray((parsed as CopiedBeatsStore).order)
+  ) {
+    return parsed as CopiedBeatsStore;
   }
   return { stories: {}, order: [] };
 }
@@ -59,7 +39,7 @@ function writeStore(store: CopiedBeatsStore): void {
     }
   }
 
-  const storage = getStorage();
+  const storage = getSafeLocalStorage();
   if (!storage) {
     memoryFallbackStore.stories = store.stories;
     memoryFallbackStore.order = store.order;

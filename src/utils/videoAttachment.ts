@@ -168,15 +168,28 @@ export function calculateVideoFrameCellSize(
   };
 }
 
-function seekVideoToTime(video: HTMLVideoElement, timeSec: number): Promise<void> {
+function seekVideoToTime(video: HTMLVideoElement, timeSec: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Video frame extraction cancelled.', 'AbortError'));
+      return;
+    }
+
     const clampedTime = Math.max(0, Math.min(timeSec, Math.max(0, (video.duration || timeSec) - 0.02)));
     let settled = false;
 
     const cleanup = () => {
       video.removeEventListener('seeked', onSeeked);
       video.removeEventListener('error', onError);
+      signal?.removeEventListener('abort', onAbort);
       window.clearTimeout(timeoutId);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new DOMException('Video frame extraction cancelled.', 'AbortError'));
     };
 
     const onSeeked = () => {
@@ -202,20 +215,35 @@ function seekVideoToTime(video: HTMLVideoElement, timeSec: number): Promise<void
 
     video.addEventListener('seeked', onSeeked);
     video.addEventListener('error', onError);
+    signal?.addEventListener('abort', onAbort, { once: true });
     video.currentTime = clampedTime;
   });
 }
 
 function loadVideoMetadata(
   video: HTMLVideoElement,
-  objectUrl: string
+  objectUrl: string,
+  signal?: AbortSignal
 ): Promise<{ duration: number; width: number; height: number }> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Video processing cancelled.', 'AbortError'));
+      return;
+    }
+
     let settled = false;
     const cleanup = () => {
       video.removeEventListener('loadedmetadata', onLoaded);
       video.removeEventListener('error', onError);
+      signal?.removeEventListener('abort', onAbort);
       window.clearTimeout(timeoutId);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new DOMException('Video processing cancelled.', 'AbortError'));
     };
 
     const onLoaded = () => {
@@ -245,6 +273,7 @@ function loadVideoMetadata(
 
     video.addEventListener('loadedmetadata', onLoaded);
     video.addEventListener('error', onError);
+    signal?.addEventListener('abort', onAbort, { once: true });
     video.src = objectUrl;
     video.load();
   });
@@ -266,8 +295,13 @@ export async function processReferenceVideoFile(
   options?: {
     maxSheets?: number;
     onProgress?: (completedFrames: number, totalFrames: number) => void;
+    signal?: AbortSignal;
   }
 ): Promise<AssistantImageAttachment[]> {
+  if (options?.signal?.aborted) {
+    throw new DOMException('Video processing cancelled.', 'AbortError');
+  }
+
   const initialError = validateReferenceVideoMetadata(file);
   if (initialError) {
     throw new Error(initialError);
@@ -283,7 +317,7 @@ export async function processReferenceVideoFile(
   let sheetCtx: CanvasRenderingContext2D | null = null;
 
   try {
-    const meta = await loadVideoMetadata(video, objectUrl);
+    const meta = await loadVideoMetadata(video, objectUrl, options?.signal);
     const durationError = validateReferenceVideoMetadata(file, meta.duration);
     if (durationError) {
       throw new Error(durationError);
@@ -311,6 +345,10 @@ export async function processReferenceVideoFile(
     let completed = 0;
 
     for (let sheetIdx = 0; sheetIdx < plan.sheetCount; sheetIdx++) {
+      if (options?.signal?.aborted) {
+        throw new DOMException('Video processing cancelled.', 'AbortError');
+      }
+
       sheetCtx.fillStyle = '#0A0A09';
       sheetCtx.fillRect(0, 0, sheetWidth, sheetHeight);
 
@@ -319,7 +357,10 @@ export async function processReferenceVideoFile(
 
       for (let i = 0; i < sheetTimestamps.length; i++) {
         const ts = sheetTimestamps[i];
-        await seekVideoToTime(video, ts);
+        await seekVideoToTime(video, ts, options?.signal);
+        if (options?.signal?.aborted) {
+          throw new DOMException('Video processing cancelled.', 'AbortError');
+        }
 
         const col = i % plan.cols;
         const row = Math.floor(i / plan.cols);

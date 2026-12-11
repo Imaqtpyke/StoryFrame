@@ -2,10 +2,36 @@
 // Dispatched directly from the browser to Groq's OpenAI-compatible endpoint.
 // Keys remain strictly in client sessionStorage and are never transmitted to third-party servers.
 
-import { fetchWithExponentialBackoff } from '../utils/retryFetch';
+import { GeminiModelQuality } from '../types';
+import { fetchWithExponentialBackoff, parseRetryAfterMs } from '../utils/retryFetch';
 import { extractAndRecordGroqUsage } from './aiUsageStorage';
 
 export const GROQ_API_BASE_URL = 'https://api.groq.com/openai/v1/chat/completions';
+
+export function resolveDefaultGroqModel(
+  groqModel?: string,
+  modelQuality?: GeminiModelQuality
+): string {
+  const cleaned = typeof groqModel === 'string' ? groqModel.trim() : '';
+  if (cleaned && cleaned.toLowerCase() !== 'custom') {
+    return cleaned;
+  }
+  if (modelQuality === 'lite') {
+    return 'openai/gpt-oss-20b';
+  }
+  return 'openai/gpt-oss-120b';
+}
+
+export function getGroqExecutionChain(primaryModel: string, hasImages: boolean = false): string[] {
+  const clean = (primaryModel || '').trim() || 'openai/gpt-oss-120b';
+  if (hasImages) {
+    return [clean];
+  }
+  if (clean === 'openai/gpt-oss-120b' || clean === 'qwen/qwen3.8-27b') {
+    return [clean, 'openai/gpt-oss-20b'];
+  }
+  return [clean];
+}
 
 export type GroqChatContentPart =
   | { type: 'text'; text: string }
@@ -203,12 +229,13 @@ export async function callGroqChatCompletion(
       : sanitizePromptText(m.content),
   }));
 
+  const shouldApplyReasoning = options.includeReasoningOptions !== false;
   const payload: Record<string, any> = {
     model,
     messages: sanitizedMessages,
     temperature,
     max_tokens: maxTokens,
-    ...(options.jsonMode || options.includeReasoningOptions ? getGroqReasoningOptions(model) : {}),
+    ...(shouldApplyReasoning ? getGroqReasoningOptions(model) : {}),
   };
 
   if (options.jsonMode) {
@@ -248,8 +275,9 @@ export async function callGroqChatCompletion(
     let errorDetail = '';
     let failedGen: string | undefined = undefined;
 
+    let errJson: any = null;
     try {
-      const errJson = await response.json();
+      errJson = await response.json();
       errorDetail = errJson?.error?.message || JSON.stringify(errJson);
       failedGen = errJson?.error?.failed_generation;
     } catch {
@@ -263,23 +291,28 @@ export async function callGroqChatCompletion(
     const isUnsupportedParamErr =
       response.status === 400 &&
       /(?:reasoning_effort|reasoning_format|response_format|stream_options|unsupported|unknown field|extra_forbidden)/i.test(errorDetail);
+    const rejectedReasoningParam =
+      response.status === 400 &&
+      /(?:reasoning_effort|reasoning_format|include_reasoning)/i.test(errorDetail);
 
     if (isJsonValidateErr) {
       if (failedGen && typeof failedGen === 'string' && failedGen.trim().length > 10) {
         const repaired = tryRepairTruncatedJson(failedGen);
         if (repaired && typeof repaired === 'object') {
+          extractAndRecordGroqUsage(errJson || {}, model);
           return JSON.stringify(repaired);
         }
       }
     }
 
     if (isJsonValidateErr || isUnsupportedParamErr) {
-      // 2. Retry once WITHOUT response_format: json_object or optional reasoning params
+      // 2. Retry once WITHOUT response_format: json_object (keeping reasoning controls unless Groq rejected them)
       // so client-side extractCleanJson cleanly extracts structured JSON, or non-JSON chat proceeds cleanly.
       if (options.jsonMode || isUnsupportedParamErr) {
         if (options.onStatusMessage && options.jsonMode) {
           options.onStatusMessage('Re-requesting from Groq with resilient JSON mode...');
         }
+        const keepReasoning = shouldApplyReasoning && !rejectedReasoningParam;
         const fallbackPayload: Record<string, any> = {
           model,
           messages: options.jsonMode
@@ -294,6 +327,7 @@ export async function callGroqChatCompletion(
             : sanitizedMessages,
           temperature,
           max_tokens: maxTokens,
+          ...(keepReasoning ? getGroqReasoningOptions(model) : {}),
         };
 
         const fallbackResp = await executeRequest(fallbackPayload);
@@ -304,23 +338,30 @@ export async function callGroqChatCompletion(
           if (fallbackContent && typeof fallbackContent === 'string') {
             return fallbackContent;
           }
+          throw new Error('Empty response received from Groq API.');
         }
+
+        let fallbackErrDetail = '';
+        try {
+          const fallbackErrJson = await fallbackResp.json();
+          fallbackErrDetail = fallbackErrJson?.error?.message || JSON.stringify(fallbackErrJson);
+        } catch {
+          fallbackErrDetail = await fallbackResp.text().catch(() => 'Unknown network error');
+        }
+        response = fallbackResp;
+        errorDetail = fallbackErrDetail;
       }
     }
 
-    if (response.status === 401) {
-      throw new Error(
-        'Groq API key is invalid or unauthorized. Please verify your API key from console.groq.com/keys.'
-      );
-    } else if (response.status === 429) {
-      throw new Error(
-        'Groq free-tier rate limit reached. Please wait a few seconds before trying again.'
-      );
-    } else {
-      throw new Error(
-        `Groq API error (${response.status}): ${sanitizeGroqErrorMessage(errorDetail, trimmedKey)}`
-      );
-    }
+    throw new Error(
+      formatGroqHttpError(
+        response.status,
+        errorDetail,
+        trimmedKey,
+        model,
+        response.headers?.get?.('retry-after')
+      )
+    );
   }
 
   const data = await response.json();
@@ -391,13 +432,81 @@ export function extractCleanJson(raw: string): any {
   throw new Error(`Failed to parse structured JSON from model response: ${cleaned.slice(0, 160)}...`);
 }
 
-/**
- * Redacts any accidental leakage of API keys from error messages.
- */
-export function sanitizeGroqErrorMessage(msg: string, keyToRedact?: string): string {
-  let sanitized = msg;
+export function formatGroqHttpError(
+  status: number,
+  errorDetail: string,
+  keyToRedact?: string,
+  modelId?: string,
+  retryAfterHeader?: string | null
+): string {
+  const cleaned = redactGroqKeys(errorDetail || '', keyToRedact);
+  const modelLabel = modelId ? ` (${modelId})` : '';
+
+  if (status === 401) {
+    return 'Groq API key is invalid or unauthorized (401). Please verify your API key from console.groq.com/keys.';
+  }
+  if (status === 403) {
+    return `Groq access denied (403) for model${modelLabel}. Verify your Groq organization permissions or switch models under Model & API Options.`;
+  }
+  if (status === 404) {
+    return `Groq model${modelLabel} was not found or is unsupported (404). Check active model IDs at console.groq.com/docs/models or switch models under Model & API Options.`;
+  }
+  if (status === 413) {
+    return `Request payload or token size exceeds Groq limits for${modelLabel || ' this model'} (413). Shorten the story, reduce reference images, or switch to a larger-context model.`;
+  }
+  if (status === 429) {
+    const retryResp = retryAfterHeader ? { headers: new Headers({ 'retry-after': retryAfterHeader }) } : undefined;
+    const retryMs = parseRetryAfterMs(retryResp, cleaned);
+    const waitHint = retryMs ? ` Wait ${Math.ceil(retryMs / 1000)}s before retrying.` : '';
+    const isTpm = /tokens?\s*per\s*minute|\bTPM\b|request too large/i.test(cleaned);
+    const isDaily = /tokens?\s*per\s*day|\bTPD\b|requests?\s*per\s*day|\bRPD\b/i.test(cleaned);
+    if (isDaily) {
+      return `Groq daily free-tier rate limit exhausted${modelLabel} (429). Switch to another Groq model (such as OpenAI GPT-OSS 20B) or Google Gemini under Model & API Options.`;
+    }
+    if (isTpm) {
+      return `Groq tokens-per-minute (TPM) rate limit reached${modelLabel} (429).${waitHint} Try a lighter Groq model (such as OpenAI GPT-OSS 20B) or switch to Google Gemini.`;
+    }
+    return `Groq free-tier rate limit reached${modelLabel} (429).${waitHint} Please wait a few seconds or switch models under Model & API Options.`;
+  }
+  if (status === 503 || status >= 500) {
+    return `Groq Cloud servers are temporarily busy (${status})${modelLabel}. Please wait a moment and try again.`;
+  }
+  return `Groq API error (${status}): ${cleaned || 'Unknown error'}`;
+}
+
+function redactGroqKeys(msg: string, keyToRedact?: string): string {
+  let sanitized = msg || '';
   if (keyToRedact && keyToRedact.length > 6) {
     sanitized = sanitized.split(keyToRedact).join('[REDACTED]');
   }
   return sanitized.replace(/gsk_[a-zA-Z0-9_-]+/g, '[REDACTED_GROQ_KEY]');
+}
+
+/**
+ * Redacts any accidental leakage of API keys from error messages and maps raw Groq HTTP errors cleanly.
+ */
+export function sanitizeGroqErrorMessage(msg: string, keyToRedact?: string, modelId?: string): string {
+  const cleaned = redactGroqKeys(msg, keyToRedact);
+  const lower = cleaned.toLowerCase();
+
+  if (/\b401\b/.test(lower) || lower.includes('invalid api key') || lower.includes('unauthorized')) {
+    return formatGroqHttpError(401, cleaned, keyToRedact, modelId);
+  }
+  if (/\b403\b/.test(lower) || lower.includes('permission') || lower.includes('forbidden')) {
+    return formatGroqHttpError(403, cleaned, keyToRedact, modelId);
+  }
+  if (/\b404\b/.test(lower) || lower.includes('model_not_found') || lower.includes('does not exist')) {
+    return formatGroqHttpError(404, cleaned, keyToRedact, modelId);
+  }
+  if (/\b413\b/.test(lower) || lower.includes('payload too large') || lower.includes('request entity too large')) {
+    return formatGroqHttpError(413, cleaned, keyToRedact, modelId);
+  }
+  if (/\b429\b/.test(lower) || lower.includes('rate limit') || lower.includes('rate_limit_exceeded')) {
+    return formatGroqHttpError(429, cleaned, keyToRedact, modelId);
+  }
+  if (/\b503\b/.test(lower) || lower.includes('service unavailable') || lower.includes('overloaded')) {
+    return formatGroqHttpError(503, cleaned, keyToRedact, modelId);
+  }
+
+  return cleaned;
 }

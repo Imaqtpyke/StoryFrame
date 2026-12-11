@@ -177,12 +177,6 @@
     padding-left: 0.75rem;
     padding-right: 0.75rem;
   }
-
-  /* Beat cards inside scene cards flatten redundant nesting margins */
-  [id^="beat-card-"] {
-    margin-left: 0 !important;
-    margin-right: 0 !important;
-  }
 }
 
 @media (max-width: 768px) {
@@ -192,36 +186,7 @@
   }
 }
 
-/* Silky Smooth Liquid Light Fill Wave Animations */
-@keyframes liquidWaveScrollFront {
-  0% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(0, -50%, 0);
-  }
-}
-
-@keyframes liquidWaveScrollBack {
-  0% {
-    transform: translate3d(0, -50%, 0);
-  }
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes liquidSurfaceCalmGlow {
-  0%, 100% {
-    opacity: 0.75;
-    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.7));
-  }
-  50% {
-    opacity: 0.95;
-    filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.95));
-  }
-}
-
+/* Silky Smooth Liquid Shimmer Animation */
 @keyframes liquidGentleShimmer {
   0% {
     transform: translate3d(-150%, 0, 0) skewX(-15deg);
@@ -229,35 +194,6 @@
   100% {
     transform: translate3d(350%, 0, 0) skewX(-15deg);
   }
-}
-
-.animate-liquid-wave-front {
-  animation: liquidWaveScrollFront 3.6s linear infinite;
-  will-change: transform;
-}
-
-.animate-liquid-wave-back {
-  animation: liquidWaveScrollBack 4.8s linear infinite;
-  will-change: transform;
-}
-
-.animate-liquid-glow {
-  animation: liquidSurfaceCalmGlow 3s ease-in-out infinite;
-}
-
-@keyframes liquidSurfaceAmberGlow {
-  0%, 100% {
-    opacity: 0.8;
-    filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.75));
-  }
-  50% {
-    opacity: 1;
-    filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.95));
-  }
-}
-
-.animate-liquid-glow-amber {
-  animation: liquidSurfaceAmberGlow 3s ease-in-out infinite;
 }
 
 .animate-liquid-shimmer {

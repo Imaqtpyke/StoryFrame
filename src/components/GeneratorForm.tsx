@@ -202,7 +202,6 @@ export default function GeneratorForm({
   const [generationMode, setGenerationMode] = useState<GenerationMode>(initialValues?.generationMode || 'image');
   const [videoWorkflow, setVideoWorkflow] = useState<VideoWorkflowMode>(initialValues?.videoWorkflow || 'standard');
   const [beatMode, setBeatMode] = useState<'automatic' | 'custom'>(initialValues?.beatMode || 'automatic');
-  const [customScenes, setCustomScenes] = useState<CustomSceneDefinition[]>(initialValues?.customScenes || []);
   const [story, setStory] = useState(initialValues?.story || '');
   const [characterStyle, setCharacterStyle] = useState(
     externalCharacterStyle ? externalCharacterStyle.style : (initialValues?.characterStyle || '')
@@ -210,16 +209,42 @@ export default function GeneratorForm({
   const appliedExternalStyleNonceRef = useRef<number>(externalCharacterStyle?.nonce || 0);
   const [format, setFormat] = useState<StoryFormat>(initialValues?.format || 'short');
   const [platform, setPlatform] = useState(initialValues?.platform || 'TikTok');
-  const [videoDurationValue, setVideoDurationValue] = useState(
-    initialValues?.targetVideoDuration ? String(initialValues.targetVideoDuration) : '5'
+  const initialVideoDurationStr = initialValues?.targetVideoDuration
+    ? String(initialValues.targetVideoDuration)
+    : '5';
+  const initialVideoDurationIsPreset = VIDEO_DURATIONS.some(
+    (opt) => opt.value !== 'custom' && opt.value === initialVideoDurationStr
   );
-  const [customVideoSeconds, setCustomVideoSeconds] = useState('');
+  const [videoDurationValue, setVideoDurationValue] = useState(
+    initialVideoDurationIsPreset ? initialVideoDurationStr : 'custom'
+  );
+  const [customVideoSeconds, setCustomVideoSeconds] = useState(
+    initialVideoDurationIsPreset ? '' : initialVideoDurationStr
+  );
   const [openingHookPriority, setOpeningHookPriority] = useState<boolean>(Boolean(initialValues?.openingHookPriority));
   const [videoVoiceoverAudio, setVideoVoiceoverAudio] = useState<boolean>(
     initialValues?.videoVoiceoverAudio !== undefined ? Boolean(initialValues.videoVoiceoverAudio) : true
   );
   const [showDirectorControls, setShowDirectorControls] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(!hasCustomKey);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const scheduleTimer = (fn: () => void, delayMs: number) => {
+    const id = setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, delayMs);
+    timersRef.current.add(id);
+    return id;
+  };
+
+  useEffect(() => {
+    const activeTimers = timersRef.current;
+    return () => {
+      activeTimers.forEach((id) => clearTimeout(id));
+      activeTimers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (externalCharacterStyle && externalCharacterStyle.nonce > appliedExternalStyleNonceRef.current) {
@@ -231,7 +256,7 @@ export default function GeneratorForm({
   useEffect(() => {
     if (openModelOptionsTrigger && openModelOptionsTrigger > 0) {
       setShowAdvanced(true);
-      setTimeout(() => {
+      scheduleTimer(() => {
         const el = document.getElementById('model-options-section');
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -242,18 +267,31 @@ export default function GeneratorForm({
 
   useEffect(() => {
     if (initialValues) {
-      if (initialValues.story !== undefined) setStory(initialValues.story);
-      if (initialValues.characterStyle !== undefined) setCharacterStyle(initialValues.characterStyle);
-      if (initialValues.format !== undefined) setFormat(initialValues.format);
-      if (initialValues.platform !== undefined) setPlatform(initialValues.platform);
-      if (initialValues.generationMode !== undefined) setGenerationMode(initialValues.generationMode);
-      if (initialValues.videoWorkflow !== undefined) setVideoWorkflow(initialValues.videoWorkflow);
-      if (initialValues.beatMode !== undefined) setBeatMode(initialValues.beatMode);
-      if (initialValues.customScenes !== undefined) setCustomScenes(initialValues.customScenes);
-      if (initialValues.targetVideoDuration !== undefined) setVideoDurationValue(String(initialValues.targetVideoDuration));
-      if (initialValues.modelQuality !== undefined) setModelQuality(initialValues.modelQuality);
-      if (initialValues.openingHookPriority !== undefined) setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
-      if (initialValues.videoVoiceoverAudio !== undefined) setVideoVoiceoverAudio(Boolean(initialValues.videoVoiceoverAudio));
+      setStory(initialValues.story ?? '');
+      setCharacterStyle(initialValues.characterStyle ?? '');
+      setFormat(initialValues.format ?? 'short');
+      setPlatform(initialValues.platform ?? 'TikTok');
+      setGenerationMode(initialValues.generationMode ?? 'image');
+      setVideoWorkflow(initialValues.videoWorkflow ?? 'standard');
+      setBeatMode(initialValues.beatMode ?? 'automatic');
+      if (initialValues.targetVideoDuration !== undefined) {
+        const strVal = String(initialValues.targetVideoDuration);
+        if (VIDEO_DURATIONS.some((opt) => opt.value !== 'custom' && opt.value === strVal)) {
+          setVideoDurationValue(strVal);
+          setCustomVideoSeconds('');
+        } else {
+          setVideoDurationValue('custom');
+          setCustomVideoSeconds(strVal);
+        }
+      } else {
+        setVideoDurationValue('5');
+        setCustomVideoSeconds('');
+      }
+      setAiProvider(initialValues.aiProvider ?? 'gemini');
+      setModelQuality(initialValues.modelQuality ?? 'standard');
+      if (initialValues.groqModel !== undefined) setGroqModel(initialValues.groqModel);
+      setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
+      setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
     }
   }, [initialValues]);
 
@@ -323,23 +361,39 @@ export default function GeneratorForm({
   }, [aiProvider, geminiApiKey, groqApiKey, rememberInSession]);
 
   const isKnownGroqModel = GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel && o.value !== 'custom');
-  const [customGroqInput, setCustomGroqInput] = useState(isKnownGroqModel ? '' : groqModel);
+  const [customGroqInput, setCustomGroqInput] = useState(
+    groqModel === 'custom' || isKnownGroqModel ? '' : groqModel
+  );
+  const [isCustomGroqMode, setIsCustomGroqMode] = useState(!isKnownGroqModel || groqModel === 'custom');
+
+  useEffect(() => {
+    const known = GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel && o.value !== 'custom');
+    if (groqModel === 'custom') {
+      setIsCustomGroqMode(true);
+    } else if (!known && groqModel.trim()) {
+      setIsCustomGroqMode(true);
+      setCustomGroqInput(groqModel);
+    } else if (known) {
+      setIsCustomGroqMode(false);
+      setCustomGroqInput('');
+    }
+  }, [groqModel]);
 
   const handleSelectGroqModel = (val: string) => {
     if (val === 'custom') {
-      const initial = customGroqInput.trim() || 'qwen/qwen3.8-27b';
-      setCustomGroqInput(initial);
-      setGroqModel(initial);
+      setIsCustomGroqMode(true);
+      setGroqModel(customGroqInput.trim());
     } else {
+      setIsCustomGroqMode(false);
+      setCustomGroqInput('');
       setGroqModel(val);
     }
   };
 
   const handleCustomGroqInputChange = (text: string) => {
     setCustomGroqInput(text);
-    if (text.trim()) {
-      setGroqModel(text.trim());
-    }
+    setIsCustomGroqMode(true);
+    setGroqModel(text.trim());
   };
 
   const handleSwitchProvider = (newProvider: AiProvider) => {
@@ -352,7 +406,7 @@ export default function GeneratorForm({
     e.preventDefault();
     if (!keyInput.trim()) {
       setKeyFeedback('Please enter an API key before applying.');
-      setTimeout(() => setKeyFeedback(null), 3000);
+      scheduleTimer(() => setKeyFeedback(null), 3000);
       return;
     }
     setCustomApiKey(keyInput.trim(), rememberOptIn, aiProvider);
@@ -362,7 +416,7 @@ export default function GeneratorForm({
         : 'Gemini API key applied for this session.'
     );
     setFormValidationNotice(null);
-    setTimeout(() => setKeyFeedback(null), 4000);
+    scheduleTimer(() => setKeyFeedback(null), 4000);
   };
 
   const handleClearKey = (e: MouseEvent) => {
@@ -372,7 +426,7 @@ export default function GeneratorForm({
     setRememberOptIn(false);
     setShowKeyText(false);
     setKeyFeedback(aiProvider === 'groq' ? 'Groq key removed from session.' : 'Gemini key removed from session.');
-    setTimeout(() => setKeyFeedback(null), 3000);
+    scheduleTimer(() => setKeyFeedback(null), 3000);
   };
 
   const handlePickRandomStory = () => {
@@ -528,21 +582,6 @@ export default function GeneratorForm({
 
   const handleToggleBeatMode = (mode: 'automatic' | 'custom') => {
     setBeatMode(mode);
-    if (mode === 'custom') {
-      if (story.trim()) {
-        setCustomScenes(partitionStoryIntoScenes(story));
-      }
-    } else {
-      if (customScenes.length > 0) {
-        const reconstructed = customScenes
-          .map((s) => s.narratorLine || s.beats.map((b) => b.textSpan).join(' '))
-          .filter(Boolean)
-          .join(' ');
-        if (reconstructed.trim()) {
-          setStory(reconstructed.trim());
-        }
-      }
-    }
   };
 
   const handleAutoInsertBeatMarkers = () => {
@@ -568,10 +607,11 @@ export default function GeneratorForm({
   };
 
   const isManuscriptFormat =
-    /(?:###\s*Clip\s*\d+|Clip\s*\d+:)/i.test(story) &&
-    /(?:\*\*Voice-over:\*\*|\*\*Visual:\*\*|Voice-over:|Visual:)/i.test(story);
+    /^(?:###\s+Clip\s+\d+|Clip\s+\d+\s*[:—–(-])/im.test(story) &&
+    /^(?:\*\*)?Voice-?over:(?:\*\*)?/im.test(story) &&
+    /^(?:\*\*)?Visual:(?:\*\*)?/im.test(story);
   const detectedClipsCount = isManuscriptFormat
-    ? (story.match(/(?:###\s*Clip\s*\d+|Clip\s*\d+:)/gi) || []).length
+    ? (story.match(/^(?:###\s+Clip\s+\d+|Clip\s+\d+\s*[:—–(-])/gim) || []).length
     : 0;
 
   const handleSubmit = (e: FormEvent) => {
@@ -585,11 +625,24 @@ export default function GeneratorForm({
           const resolvedWorkflow: VideoWorkflowMode | undefined =
             parsed.generationMode === 'video' ? videoWorkflow : undefined;
           const resolvedVoiceover = parsed.generationMode === 'video' ? videoVoiceoverAudio : undefined;
+          let resolvedPlatform = platform;
+          if (parsed.format === 'long' && !LONG_PLATFORMS.some((p) => p.value === platform)) {
+            resolvedPlatform = platform === 'General/Any (9:16)' ? 'General/Any (16:9)' : 'YouTube';
+          } else if (parsed.format === 'short' && !SHORT_PLATFORMS.some((p) => p.value === platform)) {
+            resolvedPlatform =
+              platform === 'General/Any (16:9)'
+                ? 'General/Any (9:16)'
+                : platform === 'YouTube'
+                  ? 'YouTube Shorts'
+                  : 'TikTok';
+          }
+          setFormat(parsed.format);
+          setPlatform(resolvedPlatform);
           const directRequest: GenerateStoryRequest = {
             story: story.trim(),
             characterStyle: characterStyle.trim() || parsed.storyResult.styleProfile.artStyle,
             format: parsed.format,
-            platform,
+            platform: resolvedPlatform,
             durationMode: 'preset',
             durationSeconds: parsed.totalDurationSeconds,
             generationMode: parsed.generationMode,
@@ -619,7 +672,7 @@ export default function GeneratorForm({
           ? 'Please enter and apply your Groq API key in the Model & API Settings panel before generating.'
           : 'Please enter and apply your Gemini API key in the Model & API Settings panel before generating.'
       );
-      setTimeout(() => {
+      scheduleTimer(() => {
         const el = document.getElementById('model-options-section');
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 80);
@@ -658,7 +711,7 @@ export default function GeneratorForm({
     let parsedCustomScenes: CustomSceneDefinition[] | undefined = undefined;
     const inlineMatches = story.match(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi);
 
-    if (beatMode === 'custom' || (inlineMatches && inlineMatches.length > 0)) {
+    if (inlineMatches && inlineMatches.length > 0) {
       const tokens = story.split(/(\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\])/gi);
       const parsedBeats: { text: string; beatIndex: number }[] = [];
       let currentText = '';
@@ -684,20 +737,43 @@ export default function GeneratorForm({
       }
 
       if (parsedBeats.length > 0) {
-        const cleanCustomNarratorLine = stripInlineBeatMarkers(story, true).replace(/\s+/g, ' ').trim();
-        parsedCustomScenes = [
-          {
-            id: 'scene-1',
-            sceneIndex: 1,
-            narratorLine: cleanCustomNarratorLine,
-            beats: parsedBeats.map((pb, idx) => ({
+        const sceneBuckets: Array<Array<{ text: string; beatIndex: number }>> = [];
+        let activeBucket: Array<{ text: string; beatIndex: number }> = [];
+        for (const pb of parsedBeats) {
+          activeBucket.push(pb);
+          if (/[.!?]["'”’)\]]*$/.test(pb.text.trim())) {
+            sceneBuckets.push(activeBucket);
+            activeBucket = [];
+          }
+        }
+        if (activeBucket.length > 0) {
+          sceneBuckets.push(activeBucket);
+        }
+
+        let globalBeatOffset = 0;
+        parsedCustomScenes = sceneBuckets.map((bucket, sIdx) => {
+          const narratorLine = bucket.map((b) => b.text).join(' ').replace(/\s+/g, ' ').trim();
+          const beats = bucket.map((pb) => {
+            const idx = globalBeatOffset++;
+            return {
               id: `beat-${idx + 1}`,
               textSpan: pb.text,
               shotType: idx === 0 ? 'Establishing Shot' : idx % 2 === 0 ? 'Close-Up' : 'Medium Shot',
               userGuidance: `Camera shot dedicated exclusively to this clause: "${pb.text}"`,
-            })),
-          },
-        ];
+            };
+          });
+          return {
+            id: `scene-${sIdx + 1}`,
+            sceneIndex: sIdx + 1,
+            narratorLine,
+            beats,
+          };
+        });
+      }
+    } else if (beatMode === 'custom') {
+      const partitioned = partitionStoryIntoScenes(story);
+      if (partitioned.length > 0) {
+        parsedCustomScenes = partitioned;
       }
     }
 
@@ -1073,7 +1149,7 @@ export default function GeneratorForm({
               type="button"
               onClick={() => {
                 setShowAdvanced(true);
-                setTimeout(() => {
+                scheduleTimer(() => {
                   const el = document.getElementById('model-options-section');
                   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }, 60);
@@ -1388,14 +1464,30 @@ export default function GeneratorForm({
                       label="Groq Model"
                       options={GROQ_MODEL_OPTIONS}
                       selectedValue={
-                        GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel)
-                          ? groqModel
-                          : 'custom'
+                        isCustomGroqMode ||
+                        groqModel === 'custom' ||
+                        !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel)
+                          ? 'custom'
+                          : groqModel
                       }
                       onSelect={handleSelectGroqModel}
-                      headerBadge="FREE TIER SAFE"
+                      headerBadge={
+                        isCustomGroqMode ||
+                        groqModel === 'custom' ||
+                        !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel)
+                          ? 'CUSTOM MODEL'
+                          : groqModel === 'openai/gpt-oss-120b'
+                            ? '120B REASONING'
+                            : groqModel === 'qwen/qwen3.8-27b'
+                              ? '27B + VISION'
+                              : groqModel === 'openai/gpt-oss-20b'
+                                ? 'ULTRA FAST 20B'
+                                : 'FREE TIER LPU'
+                      }
                     />
-                    {(groqModel === 'custom' || !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel)) && (
+                    {(isCustomGroqMode ||
+                      groqModel === 'custom' ||
+                      !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel)) && (
                       <div className="space-y-1.5">
                         <label
                           htmlFor="custom-groq-model-input"
@@ -1408,7 +1500,7 @@ export default function GeneratorForm({
                           id="custom-groq-model-input"
                           value={customGroqInput}
                           onChange={(e) => handleCustomGroqInputChange(e.target.value)}
-                          placeholder="e.g. qwen/qwen3.8-27b"
+                          placeholder="e.g. meta-llama/llama-4-scout-17b-16e-instruct"
                           className="w-full px-3 py-2 bg-[#0C0C0B] text-white border border-white/20 rounded-[3px] text-xs font-mono focus:outline-none focus:border-white placeholder:text-[#555550]"
                         />
                       </div>
@@ -1453,6 +1545,18 @@ export default function GeneratorForm({
                       {showKeyText ? <EyeOff size={14} /> : <Eye size={14} />}
                     </button>
                   </div>
+
+                  {((aiProvider === 'gemini' && keyInput.trim().startsWith('gsk_')) ||
+                    (aiProvider === 'groq' && keyInput.trim().startsWith('AIza'))) && (
+                    <p
+                      role="status"
+                      className="text-xs text-amber-300 font-narrative"
+                    >
+                      {aiProvider === 'gemini'
+                        ? 'This looks like a Groq API key (gsk_...). Switch AI Provider to Groq Cloud or enter a Gemini key.'
+                        : 'This looks like a Google Gemini key (AIza...). Switch AI Provider to Google Gemini or enter a Groq key.'}
+                    </p>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <label className="flex items-center gap-2 text-xs text-[#9C9C96] cursor-pointer select-none">

@@ -1,14 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { GenerateStoryRequest } from '../types';
 import {
   ArrowLeft,
   Clapperboard,
   Image as ImageIcon,
   Clock,
-  Copy,
   Layers,
   Film,
-  Camera,
   XCircle,
 } from 'lucide-react';
 

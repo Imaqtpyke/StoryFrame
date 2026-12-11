@@ -8,6 +8,7 @@
 import { Scene, StoryBible } from '../types';
 import { PlannedScene } from './stage2BeatPlan';
 import { hashStoryInput } from './bibleCache';
+import { getSafeLocalStorage } from './storageUtils';
 
 export interface GroundedPipelineCheckpoint {
   key: string;
@@ -31,14 +32,6 @@ const STORAGE_PREFIX = 'storyframe_grounded_ckpt_v5_';
 const CHECKPOINT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const memoryFallbackStore = new Map<string, GroundedPipelineCheckpoint>();
 
-function hasLocalStorage(): boolean {
-  try {
-    return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
-  } catch {
-    return false;
-  }
-}
-
 function normalizeStyleForKey(style?: string): string {
   return (style || '').trim().toLowerCase().slice(0, 120);
 }
@@ -53,14 +46,28 @@ export function buildCheckpointKey(
   targetVideoDuration?: number,
   openingHookPriority?: boolean,
   videoWorkflow?: string,
-  videoVoiceoverAudio?: boolean
+  videoVoiceoverAudio?: boolean,
+  options?: {
+    aiProvider?: string;
+    groqModel?: string;
+    beatMode?: string;
+    customScenes?: unknown[];
+  }
 ): string {
   const baseHash = hashStoryInput(cleanNarration, authorNotes, characterStyle);
   const clipTag = generationMode === 'video' && targetVideoDuration ? `_clip${targetVideoDuration}s` : '';
+  const providerTag =
+    options?.aiProvider && options.aiProvider !== 'gemini'
+      ? `_${options.aiProvider}${options.groqModel ? `_${hashStoryInput(options.groqModel)}` : ''}`
+      : '';
+  const customTag =
+    options?.beatMode === 'custom'
+      ? `_custom_${hashStoryInput(JSON.stringify(options.customScenes || []))}`
+      : '';
   const hookTag = openingHookPriority ? '_hook3s' : '';
   const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  return `${baseHash}_${format}_${generationMode}_${modelQuality}_${normalizeStyleForKey(characterStyle)}${clipTag}${hookTag}${workflowTag}${voiceoverTag}`;
+  return `${baseHash}_${format}_${generationMode}_${modelQuality}_${normalizeStyleForKey(characterStyle)}${clipTag}${providerTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
 }
 
 export function getGroundedCheckpoint(key: string): GroundedPipelineCheckpoint | null {
@@ -75,15 +82,16 @@ export function getGroundedCheckpoint(key: string): GroundedPipelineCheckpoint |
     return mem;
   }
 
-  if (!hasLocalStorage()) return null;
+  const storage = getSafeLocalStorage();
+  if (!storage) return null;
 
   try {
-    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${key}`);
+    const raw = storage.getItem(`${STORAGE_PREFIX}${key}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as GroundedPipelineCheckpoint;
     if (!parsed || typeof parsed.updatedAt !== 'number') return null;
     if (Date.now() - parsed.updatedAt > CHECKPOINT_TTL_MS) {
-      window.localStorage.removeItem(`${STORAGE_PREFIX}${key}`);
+      storage.removeItem(`${STORAGE_PREFIX}${key}`);
       return null;
     }
     if (!Array.isArray(parsed.completedScenes)) {
@@ -104,22 +112,23 @@ export function saveGroundedCheckpoint(checkpoint: GroundedPipelineCheckpoint): 
   };
   memoryFallbackStore.set(checkpoint.key, payload);
 
-  if (!hasLocalStorage()) return;
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
 
   try {
-    window.localStorage.setItem(`${STORAGE_PREFIX}${checkpoint.key}`, JSON.stringify(payload));
+    storage.setItem(`${STORAGE_PREFIX}${checkpoint.key}`, JSON.stringify(payload));
   } catch {
     // Prune older StoryFrame checkpoints if storage quota is tight and retry once
     try {
       const keysToRemove: string[] = [];
-      for (let i = 0; i < window.localStorage.length; i++) {
-        const k = window.localStorage.key(i);
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
         if (k && k.startsWith(STORAGE_PREFIX) && k !== `${STORAGE_PREFIX}${checkpoint.key}`) {
           keysToRemove.push(k);
         }
       }
-      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
-      window.localStorage.setItem(`${STORAGE_PREFIX}${checkpoint.key}`, JSON.stringify(payload));
+      keysToRemove.forEach((k) => storage.removeItem(k));
+      storage.setItem(`${STORAGE_PREFIX}${checkpoint.key}`, JSON.stringify(payload));
     } catch {
       // Non-fatal: in-memory fallback remains intact for active session retry
     }
@@ -129,9 +138,10 @@ export function saveGroundedCheckpoint(checkpoint: GroundedPipelineCheckpoint): 
 export function clearGroundedCheckpoint(key: string): void {
   if (!key) return;
   memoryFallbackStore.delete(key);
-  if (!hasLocalStorage()) return;
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
   try {
-    window.localStorage.removeItem(`${STORAGE_PREFIX}${key}`);
+    storage.removeItem(`${STORAGE_PREFIX}${key}`);
   } catch {
     // Ignore storage removal errors
   }
@@ -139,16 +149,17 @@ export function clearGroundedCheckpoint(key: string): void {
 
 export function clearAllGroundedCheckpoints(): void {
   memoryFallbackStore.clear();
-  if (!hasLocalStorage()) return;
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
   try {
     const keysToRemove: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
       if (k && k.startsWith(STORAGE_PREFIX)) {
         keysToRemove.push(k);
       }
     }
-    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+    keysToRemove.forEach((k) => storage.removeItem(k));
   } catch {
     // Ignore
   }

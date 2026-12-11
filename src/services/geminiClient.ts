@@ -4,7 +4,6 @@
 
 import {
   GenerateStoryRequest,
-  OnPartialStoryCallback,
   StoryGenerationResult,
   StyleProfile,
   Beat,
@@ -27,7 +26,6 @@ import {
   stripTransientExpressionsAndPoses,
   synchronizeBeatMetadataWithPrompt,
 } from './beatProgressionEngine';
-import { executeGroundedPipeline } from './groundedPipeline';
 import { PartialStoryboardStreamState } from './unifiedAiService';
 
 function removeEmDashes(text: string): string {
@@ -221,14 +219,6 @@ export function sanitizeCharacterIdentitySheet(desc: string): string {
   cleaned = stripTransientExpressionsAndPoses(cleaned);
   cleaned = cleaned.replace(/\s{2,}/g, ' ').replace(/\s+([,.;])/g, '$1').trim();
   return cleaned;
-}
-
-/**
- * Ensures beats within a scene never repeat identical visual descriptions,
- * delegating to deduplicateAndProgressSceneBeats with Option A visual-event pacing.
- */
-export function enforceBeatToBeatProgression(beats: Beat[]): Beat[] {
-  return deduplicateAndProgressSceneBeats(beats);
 }
 
 /**
@@ -427,7 +417,7 @@ export function buildPartialStoryResultFromStream(params: {
             estimatedSeconds:
               typeof b.estimatedSeconds === 'number' && b.estimatedSeconds > 0 ? b.estimatedSeconds : 1.5,
           });
-          const shotType = preSynced.shotType;
+          const shotType = preSynced.shotType || 'Medium Shot';
           const cameraAngle = preSynced.cameraAngle;
           const cameraMovement = preSynced.cameraMovement;
           prompt = sanitizeStillImageMotionAndOptics(prompt, shotType, isVideoMode);
@@ -498,41 +488,4 @@ export function buildPartialStoryResultFromStream(params: {
       stageLabel: computedStageLabel,
     },
   };
-}
-
-// ============================================================================
-// PRIMARY STORY GENERATOR
-// Routes all stories (short/long, image/video, automatic/custom)
-// through the 5-stage Grounded Pipeline.
-// ============================================================================
-export async function generateOriginalStory(
-  req: GenerateStoryRequest,
-  apiKey: string,
-  userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void,
-  onPartialResult?: OnPartialStoryCallback
-): Promise<StoryGenerationResult> {
-  return executeGroundedPipeline(
-    req,
-    apiKey,
-    userSignal,
-    onStatusMessage,
-    onPartialResult
-  );
-}
-
-export async function generateStoryDirectly(
-  req: GenerateStoryRequest,
-  apiKey: string,
-  userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void,
-  onPartialResult?: OnPartialStoryCallback
-): Promise<StoryGenerationResult> {
-  return generateOriginalStory(
-    req,
-    apiKey,
-    userSignal,
-    onStatusMessage,
-    onPartialResult
-  );
 }

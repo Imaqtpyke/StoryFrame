@@ -5,7 +5,6 @@ import {
   generateCartographicPrompt,
   getWordCount,
   populateSceneTransitionHints,
-  sanitizeImagePromptShotFraming,
   splitPhraseIntoSubBeats,
 } from './beatSplitting';
 import { executeJsonLlmCall } from './unifiedAiService';
@@ -1571,8 +1570,8 @@ export function injectCompactCharacterLocks(
               .toLowerCase()
               .replace(/[^a-z0-9\s-]/g, ' ')
               .split(/[\s-]+/)
-              .filter((w) => w.length > 2 && !traitStopWords.has(w));
-            const cOverlap = cWords.filter((w) => anchorTokenSet.has(w) || GENERIC_VISUAL_TRAIT_WORDS.has(w)).length;
+              .filter((w: string) => w.length > 2 && !traitStopWords.has(w));
+            const cOverlap = cWords.filter((w: string) => anchorTokenSet.has(w) || GENERIC_VISUAL_TRAIT_WORDS.has(w)).length;
             if (cWords.length > 0 && cOverlap / cWords.length >= 0.45) {
               if (restAction) {
                 parts[dropCount] = restAction;
@@ -1592,9 +1591,9 @@ export function injectCompactCharacterLocks(
             /^(?:a|an|the|stout|lean|tall|short|young|older|middle-aged|elderly|wearing|in|with|carrying|clad)\b/i.test(pTrim) &&
             pWords.length <= 24;
           if (pWords.length === 0 || (!isDescriptiveRoleAppositive && pWords.length > 9)) break;
-          const contentWords = pWords.filter((w) => !traitStopWords.has(w));
+          const contentWords = pWords.filter((w: string) => !traitStopWords.has(w));
           if (contentWords.length === 0) break;
-          const overlap = contentWords.filter((w) => anchorTokenSet.has(w) || GENERIC_VISUAL_TRAIT_WORDS.has(w)).length;
+          const overlap = contentWords.filter((w: string) => anchorTokenSet.has(w) || GENERIC_VISUAL_TRAIT_WORDS.has(w)).length;
           const threshold = isDescriptiveRoleAppositive ? 0.42 : 0.7;
           if (overlap / contentWords.length >= threshold || (isDescriptiveRoleAppositive && overlap >= 3)) {
             dropCount++;
@@ -2221,10 +2220,12 @@ export function formatFinalBeatPrompt(
       /,\s*(?:extreme[-\s]*close[-\s]*up|close[-\s]*up|medium\s+close[-\s]*up|medium\s+shot|wide\s+shot|extreme\s+wide\s+shot)\b(?=\s*,|\s+(?:low|high|eye)[-\s])/gi,
       ''
     );
+    const safeAngle = synced.cameraAngle || '';
+    const safeShot = synced.shotType || 'Medium Shot';
     const shotAlreadyIncludesAngle =
-      Boolean(synced.cameraAngle) &&
-      synced.shotType.toLowerCase().includes(synced.cameraAngle.toLowerCase());
-    const angleLabel = synced.cameraAngle && !shotAlreadyIncludesAngle ? `, ${synced.cameraAngle}` : '';
+      Boolean(safeAngle) &&
+      safeShot.toLowerCase().includes(safeAngle.toLowerCase());
+    const angleLabel = safeAngle && !shotAlreadyIncludesAngle ? `, ${safeAngle}` : '';
     if (!isVideoMode) {
       const lowerFirst = body.charAt(0).toLowerCase() + body.slice(1);
       const startsWithOf = /^(?:of|showing|depicting|capturing)\b/i.test(lowerFirst);
@@ -2258,7 +2259,7 @@ export function formatFinalBeatPrompt(
           /^Over-the-shoulder(?:\s+framing|\s*\(OTS\))?/i,
           `Over-the-Shoulder (OTS), ${synced.cameraAngle}`
         );
-      } else if (/^Macro\s+detail\s+of\b/i.test(body) && /extreme\s+close/i.test(synced.shotType)) {
+      } else if (/^Macro\s+detail\s+of\b/i.test(body) && /extreme\s+close/i.test(synced.shotType || '')) {
         body = body.replace(/^Macro\s+detail\s+of\b/i, `Extreme Close-Up, ${synced.cameraAngle}, macro detail of`);
       } else if (/^Extreme\s+wide(?:\s+exterior)?\s+shot\s+(?:of|on)\b/i.test(body)) {
         body = body.replace(
@@ -2656,7 +2657,7 @@ export function verifyAndRepairSceneNarrationCoverage(
  */
 export function sanitizeEraBleedAcrossScenes(
   scenes: Scene[],
-  styleProfile: StyleProfile,
+  _styleProfile: StyleProfile,
   locationSheet: Record<string, string>
 ): Scene[] {
   const historicalShiftRegex =
@@ -3555,7 +3556,6 @@ export async function runTwoPhaseProgressionAndRepair(
       const orientationText = isLongForm
         ? 'Cinematic 16:9 widescreen composition'
         : 'Vertical 9:16 portrait composition';
-      const arFlag = isLongForm ? '--ar 16:9' : '--ar 9:16';
       const videoClipBudgetNote =
         isVideoMode && targetVideoDuration && targetVideoDuration > 0
           ? `\n- VIDEO CLIP DURATION LOCK: Each scene represents ONE continuous ${targetVideoDuration}-second AI video clip. Keep ${targetVideoDuration <= 5 ? '2 to 3' : '3 to 4'} cohesive sub-beats whose "estimatedSeconds" values sum cleanly to ${targetVideoDuration}.0s (avoid cramming 5-6 unrelated scene jumps into one short clip).`

@@ -1,4 +1,5 @@
 import { GenerationMode, StoryFormat, VideoWorkflowMode } from '../types';
+import { getSafeLocalStorage, readJsonStorage, writeJsonStorage } from './storageUtils';
 
 export const STYLE_PRESETS_STORAGE_KEY = 'storyframe_style_presets_v1';
 const MAX_PRESETS = 30;
@@ -28,20 +29,6 @@ export interface SaveStylePresetInput {
 
 let memoryFallbackPresets: StylePreset[] = [];
 
-function getStorage(): Storage | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
-    }
-    if (typeof localStorage !== 'undefined') {
-      return localStorage;
-    }
-  } catch {
-    // Storage unavailable
-  }
-  return null;
-}
-
 function sanitizePresetsList(raw: unknown): StylePreset[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -61,31 +48,19 @@ function sanitizePresetsList(raw: unknown): StylePreset[] {
 }
 
 export function loadStylePresets(): StylePreset[] {
-  const storage = getStorage();
-  if (!storage) {
+  if (!getSafeLocalStorage()) {
     return [...memoryFallbackPresets];
   }
-  try {
-    const raw = storage.getItem(STYLE_PRESETS_STORAGE_KEY);
-    if (!raw) return [];
-    return sanitizePresetsList(JSON.parse(raw));
-  } catch {
-    return [];
-  }
+  return sanitizePresetsList(readJsonStorage<unknown>(STYLE_PRESETS_STORAGE_KEY, []));
 }
 
 function writePresets(presets: StylePreset[]): void {
   const clean = sanitizePresetsList(presets);
-  const storage = getStorage();
-  if (!storage) {
+  if (!getSafeLocalStorage()) {
     memoryFallbackPresets = clean;
     return;
   }
-  try {
-    storage.setItem(STYLE_PRESETS_STORAGE_KEY, JSON.stringify(clean));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeJsonStorage(STYLE_PRESETS_STORAGE_KEY, clean);
 }
 
 export function saveStylePreset(input: SaveStylePresetInput): {

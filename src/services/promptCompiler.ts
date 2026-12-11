@@ -285,7 +285,7 @@ export function compileBeatPrompt(
   beat: Beat,
   scene: Scene,
   styleProfile: StyleProfile | undefined,
-  targetModel?: TargetModel,
+  _targetModel?: TargetModel,
   format: StoryFormat = 'short',
   generationMode: GenerationMode = 'video',
   options?: { includeVoiceoverAudio?: boolean }
@@ -435,7 +435,6 @@ export function lintStoryboard(
   styleProfile?: StyleProfile
 ): LintIssue[] {
   const issues: LintIssue[] = [];
-  const knownCharacters = Object.keys(characterSheet || {}).map((c) => c.toLowerCase());
   const isMono = isMonochromeStyle(styleProfile);
 
   scenes.forEach((scene) => {
@@ -496,7 +495,7 @@ export function lintStoryboard(
           id: `L05-scene-${sceneIndex}-beat-${beatIndex}`,
           severity: 'info',
           message: `Beat ${beatIndex}: Lighting direction is unspecified.`,
-          suggestion: 'Add lighting guidance (e.g. key light 5600K, rim light, golden hour) to prevent flat renders.',
+          suggestion: 'Add lighting guidance (e.g. warm key light, cool rim light, golden hour) to prevent flat renders.',
           sceneIndex,
           beatIndex,
         });
@@ -1556,11 +1555,9 @@ export function compileCtaPrompt(params: {
   const hasCharacters = characters.length > 0;
   let primaryCharName = 'the story';
   let primaryCharClause = 'the central visual centerpiece';
-  let primaryRawDesc = '';
   let isNonHumanoidCta = false;
   if (hasCharacters) {
     const [rawName, rawDesc] = characters[0];
-    primaryRawDesc = rawDesc || '';
     const cleanDesc = sanitizeMonochromeLighting(
       (stripTransientExpressionsAndPoses(rawDesc) || rawDesc).replace(/[.!?]+$/, '').trim(),
       params.styleProfile

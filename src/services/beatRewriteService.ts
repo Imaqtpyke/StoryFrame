@@ -318,10 +318,18 @@ function formatRewriteError(
 ): string {
   const raw = error instanceof Error ? error.message : String(error || '');
   if (raw.includes('429') || /quota|rate limit/i.test(raw)) {
+    if (aiProvider === 'groq') {
+      return (
+        sanitizeGenericErrorMessage(raw, apiKey, 'groq', modelId) ||
+        'Groq rate limit reached. Wait a few seconds before retrying or switch Groq models in Model & API Settings.'
+      );
+    }
     return formatGemini429Error(raw, modelId);
   }
   if (/401|403|api key|permission/i.test(raw)) {
-    return 'Your API key was rejected or lacks permission. Check Model & API Settings and try again.';
+    return aiProvider === 'groq'
+      ? 'Your Groq API key was rejected or lacks permission. Check Model & API Settings (console.groq.com/keys) and try again.'
+      : 'Your Gemini API key was rejected or lacks permission. Check Model & API Settings and try again.';
   }
   const friendly = sanitizeGenericErrorMessage(raw, apiKey, aiProvider, modelId);
   return friendly || 'Unable to rewrite this beat right now. Your instruction is preserved so you can try again.';
@@ -399,7 +407,14 @@ export async function rewriteSingleBeatPrompt(
     if (err?.name === 'AbortError') {
       throw err;
     }
-    throw new Error(formatRewriteError(err, apiKey, aiProvider, resolveGeminiModelId(modelQuality)));
+    throw new Error(
+      formatRewriteError(
+        err,
+        apiKey,
+        aiProvider,
+        aiProvider === 'groq' ? groqModel : resolveGeminiModelId(modelQuality)
+      )
+    );
   }
 
   const rawPrompt = typeof parsed?.imagePrompt === 'string' ? parsed.imagePrompt.trim() : '';

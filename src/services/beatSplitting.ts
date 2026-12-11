@@ -211,7 +211,7 @@ export function generateCartographicPrompt(
   isVideoMode: boolean = false,
   styleProfile?: StyleProfile
 ): string {
-  const lighting = styleProfile?.lighting || 'warm 3200K cinematic directional key light with soft atmospheric rim fill';
+  const lighting = styleProfile?.lighting || 'warm tungsten cinematic directional key light with soft atmospheric rim fill';
   const rawArtStyle = styleProfile?.artStyle || 'cinematic hyperrealism';
   const colorPalette = styleProfile?.colorPalette || 'harmonious color grading matching story tone';
   const eraAndSetting = styleProfile?.eraAndSetting || 'scholarly historical setting';
@@ -453,8 +453,10 @@ export function mergeRedundantNearDuplicateBeats(
       : 0;
 
     const isIdenticalPrompt = cleanP1 === cleanP2 || tokenOverlap > 0.65;
-    // Allow merging near-duplicates up to 3.2 seconds or 16 words to prevent duplicate frozen frames
-    const fitsWithinCeiling = combinedSeconds <= 3.2 && combinedWords <= 16;
+    // Allow merging near-duplicates up to 3.2s / 16 words (or expanded video ceilings) to prevent duplicate frozen frames
+    const fitsWithinCeiling =
+      combinedSeconds <= Math.max(3.2, maxBeatSeconds) &&
+      combinedWords <= Math.max(16, maxBeatWords);
 
     if (isIdenticalPrompt && fitsWithinCeiling) {
       // Merge next into current
@@ -646,7 +648,7 @@ export function splitPhraseIntoSubBeats(phrase: string, maxWordsPerBeat: number 
  */
 export function enforceBeatCeilings(
   beats: Beat[],
-  sceneIndex: number,
+  _sceneIndex: number,
   options?: { isVideoMode?: boolean; targetVideoDuration?: number; styleProfile?: StyleProfile }
 ): Beat[] {
   const isVideoMode = !!options?.isVideoMode;

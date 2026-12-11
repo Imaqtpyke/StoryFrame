@@ -1,15 +1,22 @@
 import { AiProvider, GeminiModelQuality } from '../types';
-import { abortableSleep, fetchWithExponentialBackoff, parseRetryAfterMs } from '../utils/retryFetch';
+import {
+  abortableSleep,
+  fetchWithExponentialBackoff,
+  parseRetryAfterMs,
+  readStreamChunkWithTimeout,
+} from '../utils/retryFetch';
 import {
   callGroqChatCompletion,
   extractCleanJson,
+  getGroqExecutionChain,
   getGroqReasoningOptions,
   GROQ_API_BASE_URL,
+  resolveDefaultGroqModel,
   sanitizeGroqErrorMessage,
   sanitizePromptText,
   stripReasoningWrappers,
 } from './groqClient';
-import { extractAndRecordGeminiUsage, extractAndRecordGroqUsage } from './aiUsageStorage';
+import { extractAndRecordGeminiUsage, extractAndRecordGroqUsage, recordAiUsage } from './aiUsageStorage';
 
 export interface UnifiedJsonRequest {
   provider?: AiProvider;
@@ -17,6 +24,7 @@ export interface UnifiedJsonRequest {
   systemPrompt: string;
   userPrompt: string;
   modelQuality?: GeminiModelQuality;
+  modelOverride?: string;
   groqModel?: string;
   userSignal?: AbortSignal;
   onStatusMessage?: (msg: string) => void;
@@ -51,16 +59,194 @@ export function getGeminiModelDisplayName(modelId?: string): string {
   return modelId;
 }
 
+export function isGeminiThinkingModel(modelId: string): boolean {
+  return (
+    modelId === 'gemini-4-hydrogen' ||
+    modelId === 'gemini-3.1-pro-preview' ||
+    modelId === 'gemini-3.1-flash-lite'
+  );
+}
+
 /**
  * Returns the ordered list of Gemini models to try. When Gemini 4 Hydrogen is selected
  * and hits busy (503/5xx) or quota/rate-limit (429) responses, we fail over to Gemini 3.1 Flash Lite.
  */
-export function getGeminiExecutionChain(modelQuality?: GeminiModelQuality): string[] {
+export function getGeminiExecutionChain(modelQuality?: GeminiModelQuality, modelOverride?: string): string[] {
+  if (modelOverride && modelOverride.trim()) {
+    return [modelOverride.trim()];
+  }
   const primary = resolveGeminiModelId(modelQuality);
   if (primary === 'gemini-4-hydrogen') {
     return ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
   }
   return [primary];
+}
+
+function buildGeminiGeneratePayload(opts: {
+  modelId: string;
+  promptText?: string;
+  contents?: any[];
+  systemInstruction?: string;
+  thinkingLevel: 'minimal' | 'low' | 'medium' | 'high' | 'none';
+  responseMimeType?: string;
+  responseSchema?: Record<string, any>;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+}): Record<string, any> {
+  const {
+    modelId,
+    promptText,
+    contents,
+    systemInstruction,
+    thinkingLevel,
+    responseMimeType,
+    responseSchema,
+    temperature,
+    topP,
+    maxTokens,
+  } = opts;
+  const generationConfig: Record<string, any> = {};
+  if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
+  if (responseSchema) generationConfig.responseSchema = responseSchema;
+
+  const usingThinking = isGeminiThinkingModel(modelId) && thinkingLevel !== 'none';
+  if (usingThinking) {
+    generationConfig.thinkingConfig = {
+      thinkingLevel: resolveThinkingLevelForModel(modelId, thinkingLevel as 'minimal' | 'low' | 'medium' | 'high'),
+    };
+  } else {
+    if (typeof temperature === 'number') generationConfig.temperature = temperature;
+    if (typeof topP === 'number') generationConfig.topP = topP;
+  }
+
+  if (typeof maxTokens === 'number' && maxTokens > 0) {
+    generationConfig.maxOutputTokens = maxTokens;
+  }
+
+  const payload: Record<string, any> = {
+    contents: Array.isArray(contents) && contents.length > 0
+      ? contents
+      : [{ role: 'user', parts: [{ text: promptText || '' }] }],
+    generationConfig,
+  };
+
+  if (systemInstruction && systemInstruction.trim()) {
+    payload.systemInstruction = {
+      parts: [{ text: systemInstruction.trim() }],
+    };
+  }
+
+  return payload;
+}
+
+export async function fetchGeminiWithThinkingFallback(opts: {
+  endpoint: string;
+  modelId: string;
+  promptText?: string;
+  contents?: any[];
+  systemInstruction?: string;
+  requestedLevel: 'minimal' | 'low' | 'medium' | 'high';
+  responseMimeType?: string;
+  responseSchema?: Record<string, any>;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  userSignal?: AbortSignal;
+  hasFallbackNext: boolean;
+  maxAttempts?: number;
+  timeoutMs?: number;
+  onRetry?: (attempt: number, maxAttempts: number, delayMs: number, error: any) => void;
+  formatBadRequestError?: (status: number, bodyText: string) => string;
+}): Promise<Response> {
+  const {
+    endpoint,
+    modelId,
+    promptText,
+    contents,
+    systemInstruction,
+    requestedLevel,
+    responseMimeType,
+    responseSchema,
+    temperature,
+    topP,
+    maxTokens,
+    userSignal,
+    hasFallbackNext,
+    maxAttempts = 4,
+    timeoutMs,
+    onRetry,
+    formatBadRequestError,
+  } = opts;
+
+  const isThinkingModel = isGeminiThinkingModel(modelId);
+  const makePayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none') =>
+    buildGeminiGeneratePayload({
+      modelId,
+      promptText,
+      contents,
+      systemInstruction,
+      thinkingLevel: level,
+      responseMimeType,
+      responseSchema,
+      temperature,
+      topP,
+      maxTokens,
+    });
+
+  let resp = await fetchWithExponentialBackoff(
+    (attemptSignal) =>
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(makePayload(requestedLevel)),
+        signal: attemptSignal || userSignal,
+      }),
+    {
+      signal: userSignal,
+      maxAttempts: hasFallbackNext ? Math.min(maxAttempts, 2) : maxAttempts,
+      initialDelayMs: hasFallbackNext ? 1500 : 2000,
+      ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
+      onRetry,
+    }
+  );
+
+  if (!resp.ok && resp.status === 400 && isThinkingModel) {
+    const firstErrText = await resp.text().catch(() => '');
+    if (/\bthink/i.test(firstErrText)) {
+      const nextLevel: 'low' | 'none' = requestedLevel === 'minimal' ? 'low' : 'none';
+      resp = await fetchWithExponentialBackoff(
+        (attemptSignal) =>
+          fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(makePayload(nextLevel)),
+            signal: attemptSignal || userSignal,
+          }),
+        { signal: userSignal, maxAttempts: 3, ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}) }
+      );
+      if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
+        resp = await fetchWithExponentialBackoff(
+          (attemptSignal) =>
+            fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(makePayload('none')),
+              signal: attemptSignal || userSignal,
+            }),
+          { signal: userSignal, maxAttempts: 3, ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}) }
+        );
+      }
+    } else {
+      throw new Error(
+        formatBadRequestError
+          ? formatBadRequestError(resp.status, firstErrText)
+          : `API error (${resp.status}): ${firstErrText}`
+      );
+    }
+  }
+
+  return resp;
 }
 
 function isRetryableBusyStatusOrError(status?: number, errMessage?: string): boolean {
@@ -184,7 +370,7 @@ export function sanitizeGenericErrorMessage(
   }
 
   if (provider === 'groq') {
-    return sanitizeGroqErrorMessage(cleaned, apiKey);
+    return sanitizeGroqErrorMessage(cleaned, apiKey, modelId);
   }
 
   const lower = cleaned.toLowerCase();
@@ -245,6 +431,7 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
     systemPrompt,
     userPrompt,
     modelQuality = 'standard',
+    modelOverride,
     groqModel,
     userSignal,
     onStatusMessage,
@@ -267,37 +454,54 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
     );
   }
 
-  // Provider: GROQ CLOUD
+  // Provider: GROQ CLOUD (with busy/rate-limit fallback for preset text models)
   if (provider === 'groq') {
-    const targetModel = groqModel || (modelQuality === 'high' ? 'openai/gpt-oss-120b' : 'qwen/qwen3.8-27b');
-    try {
-      const rawText = await callGroqChatCompletion(
-        trimmedKey,
-        [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        {
-          model: targetModel,
-          temperature,
-          maxTokens: maxTokens || 8192,
-          signal: userSignal,
-          onStatusMessage,
-          jsonMode: true,
-        }
-      );
+    const primaryGroqModel = resolveDefaultGroqModel(groqModel, modelQuality);
+    const groqChain = getGroqExecutionChain(primaryGroqModel, false);
+    let lastGroqModel = groqChain[0];
 
-      return robustJsonParse<T>(rawText);
-    } catch (err: any) {
-      if (userSignal?.aborted || err?.name === 'AbortError') {
-        throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+    for (let gIdx = 0; gIdx < groqChain.length; gIdx++) {
+      const targetModel = groqChain[gIdx];
+      lastGroqModel = targetModel;
+      const hasFallbackNext = gIdx < groqChain.length - 1;
+
+      try {
+        const rawText = await callGroqChatCompletion(
+          trimmedKey,
+          [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          {
+            model: targetModel,
+            temperature,
+            maxTokens: maxTokens || 8192,
+            signal: userSignal,
+            onStatusMessage,
+            jsonMode: true,
+          }
+        );
+
+        return robustJsonParse<T>(rawText);
+      } catch (err: any) {
+        if (userSignal?.aborted || err?.name === 'AbortError') {
+          throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+        }
+        if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
+          if (onStatusMessage) {
+            onStatusMessage(
+              `${targetModel} is busy or rate-limited. Switching to ${groqChain[gIdx + 1]}...`
+            );
+          }
+          continue;
+        }
+        throw new Error(sanitizeGenericErrorMessage(err?.message || 'Groq request failed', trimmedKey, 'groq', lastGroqModel));
       }
-      throw new Error(sanitizeGenericErrorMessage(err?.message || 'Groq request failed', trimmedKey, 'groq'));
     }
   }
 
   // Provider: GEMINI (Google Generative Language API with automatic 4-Hydrogen -> 3.1-Flash-Lite busy failover)
-  const modelChain = getGeminiExecutionChain(modelQuality);
+  const modelChain = getGeminiExecutionChain(modelQuality, modelOverride);
   let lastModelAttempted = modelChain[0];
 
   for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
@@ -305,106 +509,37 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
     lastModelAttempted = targetModel;
     const hasFallbackNext = mIdx < modelChain.length - 1;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${trimmedKey}`;
-
-    const isThinkingModel =
-      targetModel === 'gemini-4-hydrogen' ||
-      targetModel === 'gemini-3.1-pro-preview' ||
-      targetModel === 'gemini-3.1-flash-lite';
     const defaultThinking: 'minimal' | 'low' = targetModel === 'gemini-3.1-pro-preview' ? 'low' : 'minimal';
-
-    const buildGeminiPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
-      const generationConfig: Record<string, any> = {
-        responseMimeType: 'application/json',
-      };
-
-      // Gemini 3 & 4 thinking models configure thinkingConfig instead of legacy temperature/topP
-      if (isThinkingModel) {
-        if (level !== 'none') {
-          generationConfig.thinkingConfig = {
-            thinkingLevel: resolveThinkingLevelForModel(targetModel, level),
-          };
-        }
-      } else {
-        generationConfig.temperature = temperature;
-        generationConfig.topP = topP;
-      }
-
-      if (typeof maxTokens === 'number' && maxTokens > 0) {
-        generationConfig.maxOutputTokens = maxTokens;
-      }
-
-      return {
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
-          },
-        ],
-        generationConfig,
-      };
-    };
+    const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel || defaultThinking);
 
     try {
-      const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel || defaultThinking);
-      let resp = await fetchWithExponentialBackoff(
-        (attemptSignal) =>
-          fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(buildGeminiPayload(requestedLevel)),
-            signal: attemptSignal || userSignal,
-          }),
-        {
-          signal: userSignal,
-          maxAttempts: hasFallbackNext ? 2 : 4,
-          initialDelayMs: hasFallbackNext ? 1500 : 2000,
-          onRetry: (attempt, maxAttempts, delayMs, err) => {
-            if (onStatusMessage) {
-              const sec = Math.ceil(delayMs / 1000);
-              const reasonLabel = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
-              onStatusMessage(`${reasonLabel}. Retrying in ${sec}s (Attempt ${attempt} of ${maxAttempts})...`);
-            }
-          },
-        }
-      );
-
-      if (!resp.ok && resp.status === 400 && isThinkingModel) {
-        const firstErrText = await resp.text().catch(() => '');
-        if (/\bthink/i.test(firstErrText)) {
-          const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-          resp = await fetchWithExponentialBackoff(
-            (attemptSignal) =>
-              fetch(endpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildGeminiPayload(nextLevel)),
-                signal: attemptSignal || userSignal,
-              }),
-            { signal: userSignal, maxAttempts: 3 }
-          );
-          if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
-            resp = await fetchWithExponentialBackoff(
-              (attemptSignal) =>
-                fetch(endpoint, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(buildGeminiPayload('none')),
-                  signal: attemptSignal || userSignal,
-                }),
-              { signal: userSignal, maxAttempts: 3 }
-            );
+      const resp = await fetchGeminiWithThinkingFallback({
+        endpoint,
+        modelId: targetModel,
+        promptText: `${systemPrompt}\n\n${userPrompt}`,
+        requestedLevel,
+        responseMimeType: 'application/json',
+        temperature,
+        topP,
+        maxTokens,
+        userSignal,
+        hasFallbackNext,
+        maxAttempts: 4,
+        onRetry: (attempt, maxAttempts, delayMs, err) => {
+          if (onStatusMessage) {
+            const sec = Math.ceil(delayMs / 1000);
+            const reasonLabel = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
+            onStatusMessage(`${reasonLabel}. Retrying in ${sec}s (Attempt ${attempt} of ${maxAttempts})...`);
           }
-        } else {
-          throw new Error(`API error (${resp.status}): ${firstErrText}`);
-        }
-      }
+        },
+      });
 
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
         if (hasFallbackNext && isRetryableBusyStatusOrError(resp.status, errText)) {
           if (onStatusMessage) {
             onStatusMessage(
-              `Gemini 4 Hydrogen is busy (${resp.status}). Switching to Gemini 3.1 Flash Lite...`
+              `${getGeminiModelDisplayName(targetModel)} is busy (${resp.status}). Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
             );
           }
           continue;
@@ -427,7 +562,7 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
       if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
         if (onStatusMessage) {
           onStatusMessage(
-            `Gemini 4 Hydrogen is busy or timed out. Switching to Gemini 3.1 Flash Lite...`
+            `${getGeminiModelDisplayName(targetModel)} is busy or timed out. Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
           );
         }
         continue;
@@ -484,6 +619,11 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     timeoutMs = 45000,
   } = params;
 
+  const trimmedKey = (apiKey || '').trim();
+  if (!trimmedKey) {
+    throw new Error('Gemini API key is required. Please apply your key under Model & API Options.');
+  }
+
   const modelChain = getGeminiExecutionChain(modelQuality);
   let lastModelName = modelChain[0];
 
@@ -491,99 +631,40 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     const modelName = modelChain[mIdx];
     lastModelName = modelName;
     const hasFallbackNext = mIdx < modelChain.length - 1;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-
-    const isThinkingModel =
-      modelName === 'gemini-4-hydrogen' ||
-      modelName === 'gemini-3.1-pro-preview' ||
-      modelName === 'gemini-3.1-flash-lite';
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${trimmedKey}`;
     const requestedLevel = resolveThinkingLevelForModel(modelName, thinkingLevel);
 
-    const buildPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
-      const generationConfig: Record<string, any> = {};
-      if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
-      if (responseSchema) generationConfig.responseSchema = responseSchema;
-
-      if (isThinkingModel) {
-        if (level !== 'none') {
-          generationConfig.thinkingConfig = {
-            thinkingLevel: resolveThinkingLevelForModel(modelName, level),
-          };
-        }
-      } else {
-        generationConfig.temperature = temperature;
-      }
-
-      return {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig,
-      };
-    };
-
     try {
-      let response = await fetchWithExponentialBackoff(
-        (attemptSignal) =>
-          fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(buildPayload(requestedLevel)),
-            signal: attemptSignal || userSignal,
-          }),
-        {
-          initialDelayMs: hasFallbackNext ? 1500 : 2000,
-          maxAttempts: hasFallbackNext ? Math.min(maxAttempts, 2) : maxAttempts,
-          timeoutMs,
-          signal: userSignal,
-          onRetry: (attempt, maxAttemptsCount, delayMs) => {
-            if (onRetryMessage) onRetryMessage(attempt, maxAttemptsCount, delayMs);
-          },
-        }
-      );
-
-      if (!response.ok && response.status === 400 && isThinkingModel) {
-        const firstErrText = await response.text().catch(() => '');
-        if (/\bthink/i.test(firstErrText)) {
-          const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-          response = await fetchWithExponentialBackoff(
-            (attemptSignal) =>
-              fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildPayload(nextLevel)),
-                signal: attemptSignal || userSignal,
-              }),
-            { signal: userSignal, maxAttempts: 3 }
-          );
-          if (!response.ok && response.status === 400 && nextLevel === 'low') {
-            response = await fetchWithExponentialBackoff(
-              (attemptSignal) =>
-                fetch(url, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(buildPayload('none')),
-                  signal: attemptSignal || userSignal,
-                }),
-              { signal: userSignal, maxAttempts: 3 }
-            );
-          }
-        } else {
-          throw new Error(
-            sanitizeGenericErrorMessage(
-              `${errorContext} (${response.status}): ${firstErrText}`,
-              apiKey,
-              'gemini',
-              modelName
-            )
-          );
-        }
-      }
+      const response = await fetchGeminiWithThinkingFallback({
+        endpoint: url,
+        modelId: modelName,
+        promptText: prompt,
+        requestedLevel,
+        responseMimeType,
+        responseSchema,
+        temperature,
+        userSignal,
+        hasFallbackNext,
+        maxAttempts,
+        timeoutMs,
+        onRetry: (attempt, maxAttemptsCount, delayMs) => {
+          if (onRetryMessage) onRetryMessage(attempt, maxAttemptsCount, delayMs);
+        },
+        formatBadRequestError: (status, bodyText) =>
+          sanitizeGenericErrorMessage(
+            `${errorContext} (${status}): ${bodyText}`,
+            trimmedKey,
+            'gemini',
+            modelName
+          ),
+      });
 
       if (!response.ok) {
         const errText = await response.text().catch(() => '');
         if (hasFallbackNext && isRetryableBusyStatusOrError(response.status, errText)) {
           if (onStatusMessage) {
             onStatusMessage(
-              `Gemini 4 Hydrogen is busy (${response.status}). Switching to Gemini 3.1 Flash Lite...`
+              `${getGeminiModelDisplayName(modelName)} is busy (${response.status}). Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
             );
           }
           continue;
@@ -591,7 +672,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
         throw new Error(
           sanitizeGenericErrorMessage(
             `${errorContext} (${response.status}): ${errText}`,
-            apiKey,
+            trimmedKey,
             'gemini',
             modelName
           )
@@ -616,7 +697,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
       if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
         if (onStatusMessage) {
           onStatusMessage(
-            `Gemini 4 Hydrogen is busy or timed out. Switching to Gemini 3.1 Flash Lite...`
+            `${getGeminiModelDisplayName(modelName)} is busy or timed out. Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
           );
         }
         continue;
@@ -624,7 +705,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
       throw new Error(
         sanitizeGenericErrorMessage(
           err?.message || `${errorContext} failed`,
-          apiKey,
+          trimmedKey,
           'gemini',
           lastModelName
         )
@@ -635,7 +716,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
   throw new Error(
     sanitizeGenericErrorMessage(
       `${errorContext} failed`,
-      apiKey,
+      trimmedKey,
       'gemini',
       lastModelName
     )
@@ -1031,6 +1112,7 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
     systemPrompt,
     userPrompt,
     modelQuality = 'standard',
+    modelOverride,
     groqModel,
     userSignal,
     onStatusMessage,
@@ -1092,160 +1174,221 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
     return false;
   };
 
-  // Provider: GROQ CLOUD STREAMING (retries with stream: true intact on 400 validation errors)
+  // Provider: GROQ CLOUD STREAMING (retries with stream: true intact on 400 validation errors + includes usage + failover)
   if (provider === 'groq') {
-    const targetModel = groqModel || (modelQuality === 'high' ? 'openai/gpt-oss-120b' : 'qwen/qwen3.8-27b');
+    const primaryGroqModel = resolveDefaultGroqModel(groqModel, modelQuality);
+    const groqChain = getGroqExecutionChain(primaryGroqModel, false);
     const baseMessages = [
       { role: 'system', content: sanitizePromptText(systemPrompt) },
       { role: 'user', content: sanitizePromptText(userPrompt) },
     ];
 
-    const runGroqStreamAttempt = async (strictJson: boolean): Promise<Response> => {
-      const attemptPayload: Record<string, any> = {
-        model: targetModel,
-        messages: strictJson
-          ? baseMessages
-          : [
-              ...baseMessages,
-              {
-                role: 'user',
-                content:
-                  'CRITICAL INSTRUCTION: Output strictly valid, raw JSON only starting directly with { and no markdown fences or commentary.',
-              },
-            ],
-        temperature,
-        max_tokens: maxTokens || 8192,
-        stream: true,
-        ...(strictJson ? getGroqReasoningOptions(targetModel) : {}),
-      };
-      if (strictJson) {
-        attemptPayload.response_format = { type: 'json_object' };
-      }
+    for (let gIdx = 0; gIdx < groqChain.length; gIdx++) {
+      const targetModel = groqChain[gIdx];
+      const hasFallbackNext = gIdx < groqChain.length - 1;
+      accumulatedText = '';
+      lastEmittedSignature = '';
+      lastUsageChunk = null;
 
-      return fetchWithExponentialBackoff(
-        (attemptSignal) =>
-          fetch(GROQ_API_BASE_URL, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${trimmedKey}`,
+      const runGroqStreamAttempt = async (
+        strictJson: boolean,
+        keepReasoning: boolean = true,
+        includeUsage: boolean = true
+      ): Promise<Response> => {
+        const attemptPayload: Record<string, any> = {
+          model: targetModel,
+          messages: strictJson
+            ? baseMessages
+            : [
+                ...baseMessages,
+                {
+                  role: 'user',
+                  content:
+                    'CRITICAL INSTRUCTION: Output strictly valid, raw JSON only starting directly with { and no markdown fences or commentary.',
+                },
+              ],
+          temperature,
+          max_tokens: maxTokens || 8192,
+          stream: true,
+          ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
+          ...(keepReasoning ? getGroqReasoningOptions(targetModel) : {}),
+        };
+        if (strictJson) {
+          attemptPayload.response_format = { type: 'json_object' };
+        }
+
+        return fetchWithExponentialBackoff(
+          (attemptSignal) =>
+            fetch(GROQ_API_BASE_URL, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${trimmedKey}`,
+              },
+              body: JSON.stringify(attemptPayload),
+              signal: attemptSignal || userSignal,
+            }),
+          {
+            initialDelayMs: 2000,
+            maxAttempts: hasFallbackNext ? 2 : 4,
+            timeoutMs: 90000,
+            signal: userSignal,
+            onRetry: (attempt, maxAttempts, delayMs) => {
+              if (onStatusMessage) {
+                onStatusMessage(
+                  `Groq busy. Retrying in ${Math.ceil(delayMs / 1000)}s (Attempt ${attempt}/${maxAttempts})...`
+                );
+              }
             },
-            body: JSON.stringify(attemptPayload),
-            signal: attemptSignal || userSignal,
-          }),
-        {
-          initialDelayMs: 2000,
-          maxAttempts: 4,
-          timeoutMs: 90000,
-          signal: userSignal,
-          onRetry: (attempt, maxAttempts, delayMs) => {
+          }
+        );
+      };
+
+      try {
+        let resp = await runGroqStreamAttempt(true, true, true);
+
+        // If Groq rejects strict json_object, stream_options, or reasoning params during streaming,
+        // retry WHILE KEEPING stream: true active and keeping reasoning controls unless rejected.
+        if (!resp.ok && resp.status === 400) {
+          const first400Text = await resp.text().catch(() => '');
+          const rejectedReasoning = /(?:reasoning_effort|reasoning_format|include_reasoning)/i.test(first400Text);
+          const rejectedStreamOpts = /stream_options|include_usage/i.test(first400Text);
+          if (onStatusMessage) {
+            onStatusMessage('Switching Groq stream to resilient live JSON mode...');
+          }
+          resp = await runGroqStreamAttempt(false, !rejectedReasoning, !rejectedStreamOpts);
+        }
+
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => '');
+          if (hasFallbackNext && isRetryableBusyStatusOrError(resp.status, errText)) {
             if (onStatusMessage) {
               onStatusMessage(
-                `Groq busy. Retrying in ${Math.ceil(delayMs / 1000)}s (Attempt ${attempt}/${maxAttempts})...`
+                `${targetModel} is busy (${resp.status}). Switching to ${groqChain[gIdx + 1]}...`
               );
             }
-          },
-        }
-      );
-    };
-
-    try {
-      let resp = await runGroqStreamAttempt(true);
-
-      // If Groq rejects strict json_object or optional reasoning params during streaming,
-      // retry WHILE KEEPING stream: true active instead of silently dropping to non-streaming.
-      if (!resp.ok && resp.status === 400) {
-        if (onStatusMessage) {
-          onStatusMessage('Switching Groq stream to resilient live JSON mode...');
-        }
-        resp = await runGroqStreamAttempt(false);
-      }
-
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
-        if (resp.status === 429 || resp.status === 401 || resp.status === 403 || resp.status === 404 || resp.status === 400) {
+            continue;
+          }
+          if (
+            resp.status === 429 ||
+            resp.status === 401 ||
+            resp.status === 403 ||
+            resp.status === 404 ||
+            resp.status === 413 ||
+            resp.status === 400
+          ) {
+            throw new Error(sanitizeGenericErrorMessage(`API error (${resp.status}): ${errText}`, trimmedKey, 'groq', targetModel));
+          }
           throw new Error(sanitizeGenericErrorMessage(`API error (${resp.status}): ${errText}`, trimmedKey, 'groq', targetModel));
         }
-        return executeJsonLlmCall<T>(params);
-      }
 
-      if (!resp.body || typeof resp.body.getReader !== 'function') {
-        return executeJsonLlmCall<T>(params);
-      }
+        if (!resp.body || typeof resp.body.getReader !== 'function') {
+          throw new Error('Response body stream reader unavailable.');
+        }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let sseBuffer = '';
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuffer = '';
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        sseBuffer += decoder.decode(value, { stream: true });
-        const lines = sseBuffer.split(/\r?\n/);
-        sseBuffer = lines.pop() || '';
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const dataStr = line.slice(5).trim();
-          if (!dataStr || dataStr === '[DONE]') continue;
-          try {
-            const chunk = JSON.parse(dataStr);
-            if (chunk?.usage || chunk?.x_groq?.usage) {
-              lastUsageChunk = chunk;
-            }
-            const delta = chunk?.choices?.[0]?.delta?.content;
-            if (typeof delta === 'string') {
-              accumulatedText += delta;
-              if (emitProgressIfReady()) {
-                // Yield one turn so React paints each newly completed beat/scene progressively
-                // rather than batching fast Groq LPU bursts into one render
-                await new Promise((resolve) => setTimeout(resolve, 0));
+        while (true) {
+          const { done, value } = await readStreamChunkWithTimeout(reader, 45000, userSignal);
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          const lines = sseBuffer.split(/\r?\n/);
+          sseBuffer = lines.pop() || '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const dataStr = line.slice(5).trim();
+            if (!dataStr || dataStr === '[DONE]') continue;
+            try {
+              const chunk = JSON.parse(dataStr);
+              if (chunk?.usage || chunk?.x_groq?.usage) {
+                lastUsageChunk = chunk;
               }
+              const delta = chunk?.choices?.[0]?.delta?.content;
+              if (typeof delta === 'string') {
+                accumulatedText += delta;
+                if (emitProgressIfReady()) {
+                  await new Promise((resolve) => setTimeout(resolve, 0));
+                }
+              }
+            } catch {
+              // Ignore partial SSE frames
             }
-          } catch {
-            // Ignore partial SSE frames
           }
         }
-      }
 
-      if (sseBuffer.trim().startsWith('data:')) {
-        const trailing = sseBuffer.trim().slice(5).trim();
-        if (trailing && trailing !== '[DONE]') {
-          try {
-            const chunk = JSON.parse(trailing);
-            if (chunk?.usage || chunk?.x_groq?.usage) lastUsageChunk = chunk;
-            const delta = chunk?.choices?.[0]?.delta?.content;
-            if (typeof delta === 'string') {
-              accumulatedText += delta;
-              emitProgressIfReady();
+        if (sseBuffer.trim().startsWith('data:')) {
+          const trailing = sseBuffer.trim().slice(5).trim();
+          if (trailing && trailing !== '[DONE]') {
+            try {
+              const chunk = JSON.parse(trailing);
+              if (chunk?.usage || chunk?.x_groq?.usage) lastUsageChunk = chunk;
+              const delta = chunk?.choices?.[0]?.delta?.content;
+              if (typeof delta === 'string') {
+                accumulatedText += delta;
+                emitProgressIfReady();
+              }
+            } catch {
+              // Ignore trailing incomplete chunk
             }
-          } catch {
-            // Ignore trailing incomplete chunk
           }
         }
-      }
 
-      if (lastUsageChunk) {
-        extractAndRecordGroqUsage(lastUsageChunk, targetModel);
+        if (lastUsageChunk) {
+          extractAndRecordGroqUsage(lastUsageChunk, targetModel);
+        } else if (accumulatedText.trim()) {
+          recordAiUsage({ provider: 'groq', model: targetModel });
+        }
+        if (!accumulatedText.trim()) {
+          throw new Error('Empty response received from Groq streaming endpoint.');
+        }
+        return robustJsonParse<T>(accumulatedText);
+      } catch (err: any) {
+        if (userSignal?.aborted || err?.name === 'AbortError') {
+          throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+        }
+        if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
+          if (onStatusMessage) {
+            onStatusMessage(
+              `${targetModel} is busy or timed out. Switching to ${groqChain[gIdx + 1]}...`
+            );
+          }
+          continue;
+        }
+        throw new Error(sanitizeGenericErrorMessage(err?.message || 'Groq request failed', trimmedKey, 'groq', targetModel));
       }
-      if (!accumulatedText.trim()) {
-        return executeJsonLlmCall<T>(params);
-      }
-      return robustJsonParse<T>(accumulatedText);
-    } catch (err: any) {
-      if (userSignal?.aborted || err?.name === 'AbortError') {
-        throw new DOMException('Generation request was cancelled by user.', 'AbortError');
-      }
-      if (/429|rate limit|quota|unauthorized|401|403|404/i.test(String(err?.message || ''))) {
-        throw new Error(sanitizeGenericErrorMessage(err.message, trimmedKey, 'groq', targetModel));
-      }
-      return executeJsonLlmCall<T>(params);
     }
   }
 
   // Provider: GEMINI SSE STREAMING (with automatic 4-Hydrogen -> 3.1-Flash-Lite failover when busy)
-  const modelChain = getGeminiExecutionChain(modelQuality);
+  const modelChain = getGeminiExecutionChain(modelQuality, modelOverride);
   let lastModelAttempted = modelChain[0];
+
+  const processGeminiSseLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') return;
+    try {
+      const chunk = JSON.parse(dataStr);
+      if (chunk?.usageMetadata) {
+        lastUsageChunk = chunk;
+      }
+      const parts = chunk?.candidates?.[0]?.content?.parts;
+      if (Array.isArray(parts)) {
+        for (const p of parts) {
+          if (p && !p.thought && typeof p.text === 'string') {
+            accumulatedText += p.text;
+          }
+        }
+        emitProgressIfReady();
+      }
+    } catch {
+      // Ignore partial SSE lines
+    }
+  };
 
   for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
     const targetModel = modelChain[mIdx];
@@ -1257,97 +1400,38 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
     lastEmittedSignature = '';
     lastUsageChunk = null;
 
-    const isThinkingModel =
-      targetModel === 'gemini-4-hydrogen' ||
-      targetModel === 'gemini-3.1-pro-preview' ||
-      targetModel === 'gemini-3.1-flash-lite';
     const requestedLevel = resolveThinkingLevelForModel(targetModel, thinkingLevel);
 
-    const buildPayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none'): Record<string, any> => {
-      const generationConfig: Record<string, any> = {
-        responseMimeType: 'application/json',
-      };
-      if (isThinkingModel) {
-        if (level !== 'none') {
-          generationConfig.thinkingConfig = {
-            thinkingLevel: resolveThinkingLevelForModel(targetModel, level),
-          };
-        }
-      } else {
-        generationConfig.temperature = temperature;
-        generationConfig.topP = topP;
-      }
-      if (typeof maxTokens === 'number' && maxTokens > 0) {
-        generationConfig.maxOutputTokens = maxTokens;
-      }
-      return {
-        contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
-        generationConfig,
-      };
-    };
-
     try {
-      let resp = await fetchWithExponentialBackoff(
-        (attemptSignal) =>
-          fetch(streamEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(buildPayload(requestedLevel)),
-            signal: attemptSignal || userSignal,
-          }),
-        {
-          signal: userSignal,
-          maxAttempts: hasFallbackNext ? 2 : 4,
-          initialDelayMs: hasFallbackNext ? 1500 : 2000,
-          timeoutMs: 90000,
-          onRetry: (attempt, maxAttempts, delayMs, err) => {
-            if (onStatusMessage) {
-              const sec = Math.ceil(delayMs / 1000);
-              const reasonLabel = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
-              onStatusMessage(`${reasonLabel}. Retrying in ${sec}s (Attempt ${attempt} of ${maxAttempts})...`);
-            }
-          },
-        }
-      );
-
-      if (!resp.ok && resp.status === 400 && isThinkingModel) {
-        const errText = await resp.text().catch(() => '');
-        if (/\bthink/i.test(errText)) {
-          const nextLevel = requestedLevel === 'minimal' ? 'low' : 'none';
-          resp = await fetchWithExponentialBackoff(
-            (attemptSignal) =>
-              fetch(streamEndpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildPayload(nextLevel)),
-                signal: attemptSignal || userSignal,
-              }),
-            { signal: userSignal, timeoutMs: 90000, maxAttempts: 3 }
-          );
-          if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
-            resp = await fetchWithExponentialBackoff(
-              (attemptSignal) =>
-                fetch(streamEndpoint, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(buildPayload('none')),
-                  signal: attemptSignal || userSignal,
-                }),
-              { signal: userSignal, timeoutMs: 90000, maxAttempts: 3 }
-            );
+      const resp = await fetchGeminiWithThinkingFallback({
+        endpoint: streamEndpoint,
+        modelId: targetModel,
+        promptText: `${systemPrompt}\n\n${userPrompt}`,
+        requestedLevel,
+        responseMimeType: 'application/json',
+        temperature,
+        topP,
+        maxTokens,
+        userSignal,
+        hasFallbackNext,
+        maxAttempts: 4,
+        timeoutMs: 90000,
+        onRetry: (attempt, maxAttempts, delayMs, err) => {
+          if (onStatusMessage) {
+            const sec = Math.ceil(delayMs / 1000);
+            const reasonLabel = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
+            onStatusMessage(`${reasonLabel}. Retrying in ${sec}s (Attempt ${attempt} of ${maxAttempts})...`);
           }
-        } else {
-          throw new Error(`API error (${resp.status}): ${errText}`);
-        }
-      }
+        },
+      });
 
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
-        // Fail over from Gemini 4 Hydrogen to Gemini 3.1 Flash Lite on 503/429/5xx busy responses
+        // Fail over to secondary model on 503/429/5xx busy responses
         if (hasFallbackNext && isRetryableBusyStatusOrError(resp.status, errText)) {
           if (onStatusMessage) {
             onStatusMessage(
-              `Gemini 4 Hydrogen is busy (${resp.status}). Switching to Gemini 3.1 Flash Lite...`
+              `${getGeminiModelDisplayName(targetModel)} is busy (${resp.status}). Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
             );
           }
           continue;
@@ -1358,9 +1442,7 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
       }
 
       if (!resp.body || typeof resp.body.getReader !== 'function') {
-        const effectiveQuality: GeminiModelQuality =
-          targetModel === 'gemini-3.1-flash-lite' ? 'lite' : modelQuality;
-        return executeJsonLlmCall<T>({ ...params, modelQuality: effectiveQuality });
+        return executeJsonLlmCall<T>({ ...params, modelOverride: targetModel });
       }
 
       const reader = resp.body.getReader();
@@ -1368,34 +1450,18 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
       let sseBuffer = '';
 
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readStreamChunkWithTimeout(reader, 45000, userSignal);
         if (done) break;
         sseBuffer += decoder.decode(value, { stream: true });
         const lines = sseBuffer.split(/\r?\n/);
         sseBuffer = lines.pop() || '';
         for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const dataStr = line.slice(5).trim();
-          if (!dataStr || dataStr === '[DONE]') continue;
-          try {
-            const chunk = JSON.parse(dataStr);
-            if (chunk?.usageMetadata) {
-              lastUsageChunk = chunk;
-            }
-            const parts = chunk?.candidates?.[0]?.content?.parts;
-            if (Array.isArray(parts)) {
-              for (const p of parts) {
-                if (p && !p.thought && typeof p.text === 'string') {
-                  accumulatedText += p.text;
-                }
-              }
-              emitProgressIfReady();
-            }
-          } catch {
-            // Ignore partial SSE lines
-          }
+          processGeminiSseLine(rawLine);
         }
+      }
+
+      if (sseBuffer.trim()) {
+        processGeminiSseLine(sseBuffer);
       }
 
       if (lastUsageChunk) {
@@ -1403,9 +1469,7 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
       }
 
       if (!accumulatedText.trim()) {
-        const effectiveQuality: GeminiModelQuality =
-          targetModel === 'gemini-3.1-flash-lite' ? 'lite' : modelQuality;
-        return executeJsonLlmCall<T>({ ...params, modelQuality: effectiveQuality });
+        return executeJsonLlmCall<T>({ ...params, modelOverride: targetModel });
       }
 
       return robustJsonParse<T>(accumulatedText);
@@ -1416,7 +1480,7 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
       if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
         if (onStatusMessage) {
           onStatusMessage(
-            `Gemini 4 Hydrogen is busy or timed out. Switching to Gemini 3.1 Flash Lite...`
+            `${getGeminiModelDisplayName(targetModel)} is busy or timed out. Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
           );
         }
         continue;
