@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, CheckCircle2, KeyRound, RotateCcw } from 'lucide-react';
-import { ActivePage } from '../types';
+import { ArrowLeft, CheckCircle2, KeyRound, RotateCcw } from 'lucide-react';
 import {
   AiUsageBucket,
   AiUsageSnapshot,
@@ -13,7 +12,7 @@ import {
 
 interface AiUsageViewProps {
   onBack: () => void;
-  onNavigate?: (page: ActivePage) => void;
+  onOpenModelOptions?: () => void;
 }
 
 function formatLastUpdated(timestamp?: number): string {
@@ -33,11 +32,9 @@ function formatLastUpdated(timestamp?: number): string {
 
 function UsageScopeCard({
   title,
-  subtitle,
   bucket,
 }: {
   title: string;
-  subtitle: string;
   bucket: AiUsageBucket;
 }) {
   const combinedOutputTokens = bucket.outputTokens + bucket.thoughtTokens;
@@ -51,7 +48,6 @@ function UsageScopeCard({
             {bucket.requests} {bucket.requests === 1 ? 'req' : 'reqs'}
           </span>
         </div>
-        <p className="text-xs text-[#8C8C86]">{subtitle}</p>
         <div className="pt-1 flex items-baseline gap-2.5">
           <span className="text-3xl font-medium tracking-tight text-white font-display tabular-nums">
             {formatCompactTokenCount(bucket.totalTokens)}
@@ -80,7 +76,7 @@ function UsageScopeCard({
   );
 }
 
-export default function AiUsageView({ onBack, onNavigate }: AiUsageViewProps) {
+export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewProps) {
   const [usage, setUsage] = useState<AiUsageSnapshot>(() => getAiUsageSnapshot());
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -143,25 +139,19 @@ export default function AiUsageView({ onBack, onNavigate }: AiUsageViewProps) {
           className="inline-flex items-center space-x-2 text-sm text-[#A8A8A2] hover:text-white transition-colors font-display min-h-[38px] px-1 -ml-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft size={16} />
-          <span>Back to Story Generator</span>
+          <span>Back to Generator</span>
         </button>
 
         <div className="flex items-center gap-4">
-          <span className="text-xs font-mono text-[#7C7C76] hidden sm:inline whitespace-nowrap">
-            StoryFrame · Client BYOK Tracker
-          </span>
-          {onNavigate && (
+          {onOpenModelOptions && (
             <button
               type="button"
-              id="ai-usage-manage-keys-btn"
-              onClick={() => {
-                onNavigate('byok-security');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
+              id="ai-usage-open-model-settings-btn"
+              onClick={onOpenModelOptions}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-display text-[#E6E6E0] hover:text-white bg-[#141412] hover:bg-[#1C1C19] border border-white/15 hover:border-white/30 rounded-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <KeyRound size={13} className="text-[#A8A8A2]" />
-              <span>Manage API Keys</span>
+              <span>Open Model &amp; API Settings</span>
             </button>
           )}
         </div>
@@ -169,17 +159,10 @@ export default function AiUsageView({ onBack, onNavigate }: AiUsageViewProps) {
 
       {/* Page Title & Reset Row */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-mono text-[#9C9C96]">
-            <Activity size={14} className="text-amber-400 shrink-0" />
-            <span>Direct Browser Telemetry</span>
-          </div>
+        <div>
           <h1 className="text-2xl sm:text-3xl font-medium tracking-tight text-white font-display">
             AI Token &amp; Request Usage
           </h1>
-          <p className="text-sm text-[#9C9C96] max-w-2xl">
-            Live token and request counts read directly from your Google Gemini and Groq Cloud API responses.
-          </p>
         </div>
 
         <button
@@ -209,17 +192,14 @@ export default function AiUsageView({ onBack, onNavigate }: AiUsageViewProps) {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <UsageScopeCard
           title="Current Session"
-          subtitle="Active browser tab until closed"
           bucket={usage.session}
         />
         <UsageScopeCard
           title={`Today (${usage.todayDate})`}
-          subtitle="Resets automatically each calendar day"
           bucket={usage.today}
         />
         <UsageScopeCard
           title="All Time"
-          subtitle="Cumulative total stored in this browser"
           bucket={usage.allTime}
         />
       </div>
@@ -322,55 +302,100 @@ export default function AiUsageView({ onBack, onNavigate }: AiUsageViewProps) {
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-white/10 bg-[#151513] text-[#9C9C96] font-display">
-                  <th className="py-3 px-5 font-medium">Model</th>
-                  <th className="py-3 px-4 font-medium">Provider</th>
-                  <th className="py-3 px-4 font-medium text-right">Requests</th>
-                  <th className="py-3 px-4 font-medium text-right">Input</th>
-                  <th className="py-3 px-4 font-medium text-right">Output</th>
-                  <th className="py-3 px-4 font-medium text-right">Thinking</th>
-                  <th className="py-3 px-5 font-medium text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.06] font-mono tabular-nums">
-                {modelEntries.map((entry) => (
-                  <tr
-                    key={`${entry.provider}:${entry.model}`}
-                    className="hover:bg-white/[0.02] transition-colors"
-                  >
-                    <td className="py-3 px-5 text-white font-medium">{entry.model}</td>
-                    <td className="py-3 px-4 text-[#B5B5AE] font-display">
-                      {entry.provider === 'groq' ? 'Groq Cloud' : 'Google Gemini'}
-                    </td>
-                    <td className="py-3 px-4 text-right text-[#D5D5CF]">
-                      {entry.requests.toLocaleString()}
-                    </td>
-                    <td className="py-3 px-4 text-right text-[#D5D5CF]">
-                      {entry.inputTokens.toLocaleString()}
-                    </td>
-                    <td className="py-3 px-4 text-right text-[#D5D5CF]">
-                      {entry.outputTokens.toLocaleString()}
-                    </td>
-                    <td className="py-3 px-4 text-right text-[#9C9C96]">
-                      {entry.thoughtTokens.toLocaleString()}
-                    </td>
-                    <td className="py-3 px-5 text-right text-white font-medium">
-                      {entry.totalTokens.toLocaleString()}
-                    </td>
+          <>
+            {/* Mobile Stacked Cards (< sm) */}
+            <div className="sm:hidden divide-y divide-white/[0.08]">
+              {modelEntries.map((entry) => (
+                <div
+                  key={`mobile:${entry.provider}:${entry.model}`}
+                  className="p-4 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-mono font-medium text-white truncate">
+                        {entry.model}
+                      </div>
+                      <div className="text-[11px] font-display text-[#9C9C96]">
+                        {entry.provider === 'groq' ? 'Groq Cloud' : 'Google Gemini'}
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono tabular-nums text-white font-medium shrink-0">
+                      {entry.totalTokens.toLocaleString()} tok
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 pt-1 text-[11px] font-mono tabular-nums text-[#B5B5AE]">
+                    <div>
+                      <span className="block text-[10px] text-[#8E8E88]">Reqs</span>
+                      <span>{entry.requests.toLocaleString()}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-[#8E8E88]">Input</span>
+                      <span>{formatCompactTokenCount(entry.inputTokens)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-[#8E8E88]">Output</span>
+                      <span>{formatCompactTokenCount(entry.outputTokens)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-[#8E8E88]">Think</span>
+                      <span>{formatCompactTokenCount(entry.thoughtTokens)}</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table (sm+) */}
+            <div className="hidden sm:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 bg-[#151513] text-[#9C9C96] font-display">
+                    <th className="py-3 px-5 font-medium">Model</th>
+                    <th className="py-3 px-4 font-medium">Provider</th>
+                    <th className="py-3 px-4 font-medium text-right">Requests</th>
+                    <th className="py-3 px-4 font-medium text-right">Input</th>
+                    <th className="py-3 px-4 font-medium text-right">Output</th>
+                    <th className="py-3 px-4 font-medium text-right">Thinking</th>
+                    <th className="py-3 px-5 font-medium text-right">Total</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06] font-mono tabular-nums">
+                  {modelEntries.map((entry) => (
+                    <tr
+                      key={`${entry.provider}:${entry.model}`}
+                      className="hover:bg-white/[0.02] transition-colors"
+                    >
+                      <td className="py-3 px-5 text-white font-medium">{entry.model}</td>
+                      <td className="py-3 px-4 text-[#B5B5AE] font-display">
+                        {entry.provider === 'groq' ? 'Groq Cloud' : 'Google Gemini'}
+                      </td>
+                      <td className="py-3 px-4 text-right text-[#D5D5CF]">
+                        {entry.requests.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 text-right text-[#D5D5CF]">
+                        {entry.inputTokens.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 text-right text-[#D5D5CF]">
+                        {entry.outputTokens.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 text-right text-[#9C9C96]">
+                        {entry.thoughtTokens.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-5 text-right text-white font-medium">
+                        {entry.totalTokens.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
       {/* Local Storage Privacy Notice */}
       <section className="bg-[#111110] border border-white/10 rounded-[3px] px-5 py-4 text-xs text-[#9C9C96] leading-relaxed">
-        Usage figures are calculated directly from official API response metadata (<code className="font-mono text-[#D5D5CF]">usageMetadata</code> for Google Gemini and <code className="font-mono text-[#D5D5CF]">usage</code> for Groq Cloud). Counts remain strictly inside your browser (<code className="font-mono text-[#D5D5CF]">sessionStorage</code> for Current Session and <code className="font-mono text-[#D5D5CF]">localStorage</code> for Today, All Time, and Model Breakdown) and are never sent to external servers.
+        Calculated directly from API responses and stored locally in your browser. Story history, presets, checkpoints, and series continuity stay on this device and are never sent to external servers.
       </section>
     </div>
   );

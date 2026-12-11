@@ -157,9 +157,3 @@ export async function processReferenceImageFile(
     decoded.cleanup();
   }
 }
-
-export function formatAttachmentRoleLabel(role: AssistantImageRole): string {
-  if (role === 'character') return 'Character';
-  if (role === 'style') return 'Visual Style';
-  return 'Character & Style';
-}

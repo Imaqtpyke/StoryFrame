@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import { ChevronUp } from 'lucide-react';
 
 export default function ScrollToTopButton() {
@@ -6,16 +7,10 @@ export default function ScrollToTopButton() {
 
   useEffect(() => {
     const handleScroll = () => {
-      // Show when user has scrolled down past 280px
-      if (window.scrollY > 280) {
-        setIsVisible(true);
-      } else {
-        setIsVisible(false);
-      }
+      setIsVisible(window.scrollY > 280);
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
-    // Initial check
     handleScroll();
 
     return () => {
@@ -30,17 +25,24 @@ export default function ScrollToTopButton() {
     });
   };
 
-  if (!isVisible) return null;
-
   return (
-    <button
-      type="button"
-      id="scroll-to-top-button"
-      onClick={scrollToTop}
-      aria-label="Scroll to top of page"
-      className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-20 p-2.5 min-w-[40px] min-h-[40px] bg-[#141412]/90 hover:bg-[#1E1E1C] active:bg-[#282826] text-white border border-white/20 hover:border-white transition-all shadow-xl backdrop-blur-sm group flex items-center justify-center focus:outline-none focus:ring-1 focus:ring-white"
-    >
-      <ChevronUp size={20} className="transition-transform duration-200 group-hover:-translate-y-0.5" />
-    </button>
+    <AnimatePresence>
+      {isVisible && (
+        <motion.button
+          key="scroll-to-top-button"
+          type="button"
+          id="scroll-to-top-button"
+          onClick={scrollToTop}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 8 }}
+          transition={{ duration: 0.16, ease: 'easeOut' }}
+          aria-label="Scroll to top of page"
+          className="fixed bottom-[4.5rem] right-4 sm:bottom-6 sm:right-6 z-30 p-2.5 min-w-[40px] min-h-[40px] bg-[#141412]/90 hover:bg-[#1E1E1C] active:bg-[#282826] text-white border border-white/20 hover:border-white rounded-[3px] transition-colors shadow-xl backdrop-blur-sm group flex items-center justify-center focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
+        >
+          <ChevronUp size={20} className="transition-transform duration-200 group-hover:-translate-y-0.5" />
+        </motion.button>
+      )}
+    </AnimatePresence>
   );
 }

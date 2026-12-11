@@ -137,67 +137,6 @@ export function cleanAndDeduplicatePrompt(
   return cleaned;
 }
 
-const BOILERPLATE_PATTERNS = [
-  /shot on 35mm[^.]*\./gi,
-  /vertical 9:16[^.]*\./gi,
-  /cinematic 16:9[^.]*\./gi,
-  /--ar\s+[0-9:]+/gi,
-  /visual style:[^.]*\./gi,
-  /character continuity \([^)]*\)\.?/gi,
-  /location continuity \([^)]*\)\.?/gi,
-  /\bar\s+[0-9:]+[.,]?/gi,
-];
-
-const STOP_WORDS = new Set(
-  'a an the of in on at to with and or as by for from is are was were its it this that his her their into over under across just than then'.split(' ')
-);
-
-export function getCorePromptTokens(prompt: string): string[] {
-  let cleaned = prompt;
-  for (const pattern of BOILERPLATE_PATTERNS) {
-    cleaned = cleaned.replace(pattern, ' ');
-  }
-  // Strip any legacy variation table prefixes
-  cleaned = cleaned.replace(/^(?:the altered environment|emphasizing grounded scale|focusing on tactile textures|vantage perspective[^.]*|reaction angle[^.]*)\.\s*/i, '');
-  return cleaned
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 2 && !STOP_WORDS.has(w));
-}
-
-function compute3GramShingles(tokens: string[]): Set<string> {
-  const s = new Set<string>();
-  for (let i = 0; i <= tokens.length - 3; i++) {
-    s.add(tokens.slice(i, i + 3).join(' '));
-  }
-  return s;
-}
-
-function jaccardIndex(a: Set<string>, b: Set<string>): number {
-  if (!a.size || !b.size) return 0;
-  let intersection = 0;
-  for (const item of a) {
-    if (b.has(item)) intersection++;
-  }
-  return intersection / (a.size + b.size - intersection);
-}
-
-export function calculatePromptSimilarity(a: string, b: string): number {
-  const tokensA = getCorePromptTokens(a);
-  const tokensB = getCorePromptTokens(b);
-  if (tokensA.length === 0 || tokensB.length === 0) return 0;
-
-  const shinglesA = compute3GramShingles(tokensA);
-  const shinglesB = compute3GramShingles(tokensB);
-  const wordsA = new Set(tokensA);
-  const wordsB = new Set(tokensB);
-
-  const shingleScore = jaccardIndex(shinglesA, shinglesB);
-  const wordScore = jaccardIndex(wordsA, wordsB);
-  return 0.6 * shingleScore + 0.4 * wordScore;
-}
-
 /**
  * Strips frozen physical poses, hand gestures, and specific props from character continuity sheets.
  * Ensures the characterSheet retains only locked biometric identity (face, hair, skin) and wardrobe.

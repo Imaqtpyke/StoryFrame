@@ -511,8 +511,8 @@ export async function sendChatMessage(
   if (!trimmedKey) {
     throw new Error(
       provider === 'groq'
-        ? 'Please configure a valid Groq API key in Model & API Options (console.groq.com/keys) to chat with the assistant.'
-        : 'Please configure a valid Gemini API key in Model & API Options to chat with the assistant.'
+        ? 'Please configure a valid Groq API key in Model & API Settings (console.groq.com/keys) to chat with the assistant.'
+        : 'Please configure a valid Gemini API key in Model & API Settings to chat with the assistant.'
     );
   }
 
@@ -538,7 +538,7 @@ export async function sendChatMessage(
 
     if (newAttachments.length > 0 && !supportsVision) {
       throw new Error(
-        `The active Groq model (${targetModel}) only supports text. Switch to Gemini or select a vision-capable Groq model (such as Qwen 3.8 27B or Llama 4 Scout) under Model Options to analyze reference images and videos.`
+        `The active Groq model (${targetModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID) under Model & API Settings to analyze reference images and videos.`
       );
     }
 

@@ -66,8 +66,8 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [aiProvider, setAiProviderState] = useState<AiProvider>('gemini');
   const [geminiApiKey, setGeminiApiKey] = useState<string>(envGeminiKey);
   const [groqApiKey, setGroqApiKey] = useState<string>(envGroqKey);
-  const [rememberGeminiInSession, setRememberGeminiInSession] = useState<boolean>(true);
-  const [rememberGroqInSession, setRememberGroqInSession] = useState<boolean>(true);
+  const [rememberGeminiInSession, setRememberGeminiInSession] = useState<boolean>(false);
+  const [rememberGroqInSession, setRememberGroqInSession] = useState<boolean>(false);
   const [modelQuality, setModelQualityState] = useState<GeminiModelQuality>('standard');
   const [groqModel, setGroqModelState] = useState<string>('openai/gpt-oss-120b');
 

@@ -15,11 +15,6 @@ export interface WrittenPromptBeat extends PlannedBeat {
   flaggedIssue?: string;
 }
 
-export interface WrittenScenePrompts {
-  sceneIndex: number;
-  beats: WrittenPromptBeat[];
-}
-
 export interface SceneStage3Meta {
   narratorLine?: string;
   estimatedSeconds?: number;

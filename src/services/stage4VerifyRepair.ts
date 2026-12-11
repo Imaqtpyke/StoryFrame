@@ -74,36 +74,6 @@ export function calculateShingleOverlap(setA: Set<string>, setB: Set<string>): n
   return intersection / Math.min(setA.size, setB.size);
 }
 
-/**
- * Check 1: Narration word coverage
- */
-export function verifyWordCoverage(beats: WrittenPromptBeat[], totalWordCount: number): BeatCheckResult {
-  const issues: string[] = [];
-  if (beats.length === 0) {
-    return { passed: false, issues: ['No beats provided for scene'] };
-  }
-
-  for (let i = 0; i < beats.length; i++) {
-    const b = beats[i];
-    if (i === 0 && b.wordRange[0] !== 0) {
-      issues.push(`First beat does not start at word index 0 (starts at ${b.wordRange[0]})`);
-    }
-    if (i > 0) {
-      const prev = beats[i - 1];
-      if (b.wordRange[0] !== prev.wordRange[1] + 1) {
-        issues.push(`Gap or overlap between Beat ${prev.beatIndex} (end: ${prev.wordRange[1]}) and Beat ${b.beatIndex} (start: ${b.wordRange[0]})`);
-      }
-    }
-  }
-
-  const lastBeat = beats[beats.length - 1];
-  if (lastBeat.wordRange[1] !== totalWordCount - 1) {
-    issues.push(`Final beat does not end at word index ${totalWordCount - 1} (ends at ${lastBeat.wordRange[1]})`);
-  }
-
-  return { passed: issues.length === 0, issues };
-}
-
 const ABSTRACT_NARRATION_LEAK_CUE =
   /\b(?:realized|remembered|decided|discovered|described|explained|whispered|wondered|thought|believed|promised|expected|built|subscribe|continued|revealed|never\s+knew|since\s+birth|years\s+ago|was\s+the|every\s+single)\b/i;
 

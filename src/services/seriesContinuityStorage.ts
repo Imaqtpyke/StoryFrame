@@ -1,11 +1,12 @@
 /**
  * Persistent Series Continuity Storage
  * Manages multi-episode story continuity, character sheets, locked rules,
- * and episodic states across browser sessions using localStorage.
+ * and episodic states across browser sessions using IndexedDB (with localStorage/memory fallback).
  */
 
 import { StyleProfile, StoryBible, Scene, StoryGenerationResult, StoryFormat, GenerationMode } from '../types';
 import { getSafeLocalStorage } from './storageUtils';
+import { idbClear, idbGetAll, idbPut, idbPutMany, isIndexedDbAvailable } from './indexedDbStore';
 
 export interface SeriesEpisodeState {
   episodeNumber: number;
@@ -38,7 +39,14 @@ export interface SeriesContinuityState {
   lastUpdated: number;
 }
 
+interface StoredSeriesRecord {
+  key: string;
+  value?: SeriesContinuityState;
+  activeKey?: string;
+}
+
 const STORAGE_KEY = 'storyframe_series_continuity_v1';
+const ACTIVE_POINTER_KEY = '__active_series_key__';
 
 /**
  * Generates a storage key for a specific series title
@@ -49,20 +57,52 @@ export function getSeriesStorageKey(seriesTitle: string): string {
 }
 
 const memoryStore = new Map<string, string>();
+let hasLocalMutationBeforeHydrate = false;
 
 function getStorageItem(key: string): string | null {
+  const mem = memoryStore.get(key);
+  if (mem !== undefined) {
+    return mem;
+  }
   const storage = getSafeLocalStorage();
   if (storage) {
     try {
-      return storage.getItem(key);
+      const val = storage.getItem(key);
+      if (val !== null) {
+        memoryStore.set(key, val);
+      }
+      return val;
     } catch {
       // restricted iframe / environment fallback
     }
   }
-  return memoryStore.get(key) || null;
+  return null;
 }
 
 function setStorageItem(key: string, value: string): void {
+  memoryStore.set(key, value);
+  hasLocalMutationBeforeHydrate = true;
+
+  if (isIndexedDbAvailable()) {
+    if (key === `${STORAGE_KEY}_active`) {
+      void idbPut<StoredSeriesRecord>('series', {
+        key: ACTIVE_POINTER_KEY,
+        activeKey: value,
+      });
+    } else {
+      try {
+        const parsed = JSON.parse(value) as SeriesContinuityState;
+        void idbPut<StoredSeriesRecord>('series', {
+          key,
+          value: parsed,
+        });
+      } catch {
+        // Ignore invalid JSON payload
+      }
+    }
+    return;
+  }
+
   const storage = getSafeLocalStorage();
   if (storage) {
     try {
@@ -71,11 +111,163 @@ function setStorageItem(key: string, value: string): void {
       // restricted iframe / environment fallback
     }
   }
-  memoryStore.set(key, value);
+}
+
+export async function hydrateSeriesContinuityFromIndexedDB(): Promise<void> {
+  if (!isIndexedDbAvailable()) {
+    return;
+  }
+
+  try {
+    const idbRecords = await idbGetAll<StoredSeriesRecord>('series');
+    const recordsToMigrate: StoredSeriesRecord[] = [];
+    const legacyKeysToRemove: string[] = [];
+
+    if (!hasLocalMutationBeforeHydrate) {
+      for (const rec of idbRecords) {
+        if (rec.key === ACTIVE_POINTER_KEY && rec.activeKey) {
+          memoryStore.set(`${STORAGE_KEY}_active`, rec.activeKey);
+        } else if (rec.value) {
+          memoryStore.set(rec.key, JSON.stringify(rec.value));
+        }
+      }
+    }
+
+    const storage = getSafeLocalStorage();
+    if (storage) {
+      const idbKeys = new Set(idbRecords.map((r) => r.key));
+      for (let i = 0; i < storage.length; i++) {
+        const lsKey = storage.key(i);
+        if (!lsKey || !lsKey.startsWith(STORAGE_KEY)) continue;
+        legacyKeysToRemove.push(lsKey);
+        const raw = storage.getItem(lsKey);
+        if (!raw) continue;
+
+        if (lsKey === `${STORAGE_KEY}_active`) {
+          if (!memoryStore.has(lsKey)) {
+            memoryStore.set(lsKey, raw);
+          }
+          if (!idbKeys.has(ACTIVE_POINTER_KEY)) {
+            recordsToMigrate.push({ key: ACTIVE_POINTER_KEY, activeKey: raw });
+          }
+        } else {
+          try {
+            const parsed = JSON.parse(raw) as SeriesContinuityState;
+            if (!memoryStore.has(lsKey)) {
+              memoryStore.set(lsKey, raw);
+            }
+            if (!idbKeys.has(lsKey)) {
+              recordsToMigrate.push({ key: lsKey, value: parsed });
+            }
+          } catch {
+            // Skip malformed legacy entry
+          }
+        }
+      }
+
+      if (recordsToMigrate.length > 0) {
+        const persisted = await idbPutMany('series', recordsToMigrate);
+        if (persisted) {
+          legacyKeysToRemove.forEach((k) => {
+            try {
+              storage.removeItem(k);
+            } catch {
+              // Ignore cleanup failures
+            }
+          });
+        }
+      } else if (legacyKeysToRemove.length > 0 && idbRecords.length > 0) {
+        legacyKeysToRemove.forEach((k) => {
+          try {
+            storage.removeItem(k);
+          } catch {
+            // Ignore cleanup failures
+          }
+        });
+      }
+    }
+
+    if (hasLocalMutationBeforeHydrate) {
+      const pendingRecords: StoredSeriesRecord[] = [];
+      for (const [k, v] of memoryStore.entries()) {
+        if (k === `${STORAGE_KEY}_active`) {
+          pendingRecords.push({ key: ACTIVE_POINTER_KEY, activeKey: v });
+        } else if (k.startsWith(STORAGE_KEY)) {
+          try {
+            pendingRecords.push({ key: k, value: JSON.parse(v) as SeriesContinuityState });
+          } catch {
+            // Skip invalid JSON
+          }
+        }
+      }
+      if (pendingRecords.length > 0) {
+        void idbPutMany('series', pendingRecords);
+      }
+    }
+
+  } catch {
+    // Ignore hydration failures
+  }
+}
+
+export function listAllSeriesContinuity(): SeriesContinuityState[] {
+  const result: SeriesContinuityState[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const [key, raw] of memoryStore.entries()) {
+    if (!key.startsWith(STORAGE_KEY) || key === `${STORAGE_KEY}_active`) continue;
+    seenKeys.add(key);
+    try {
+      result.push(JSON.parse(raw) as SeriesContinuityState);
+    } catch {
+      // Skip malformed entry
+    }
+  }
+
+  const storage = getSafeLocalStorage();
+  if (storage) {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (!key || !key.startsWith(STORAGE_KEY) || key === `${STORAGE_KEY}_active` || seenKeys.has(key)) {
+        continue;
+      }
+      const raw = storage.getItem(key);
+      if (!raw) continue;
+      try {
+        result.push(JSON.parse(raw) as SeriesContinuityState);
+      } catch {
+        // Skip malformed entry
+      }
+    }
+  }
+
+  return result.sort((a, b) => (b.lastUpdated || 0) - (a.lastUpdated || 0));
+}
+
+export async function importSeriesContinuityStates(
+  states: SeriesContinuityState[],
+  mode: 'merge' | 'replace' = 'merge'
+): Promise<void> {
+  if (mode === 'replace') {
+    for (const k of Array.from(memoryStore.keys())) {
+      if (k.startsWith(STORAGE_KEY)) {
+        memoryStore.delete(k);
+      }
+    }
+    if (isIndexedDbAvailable()) {
+      await idbClear('series');
+    }
+  }
+
+  for (const state of states) {
+    if (state && typeof state.seriesTitle === 'string' && state.seriesTitle.trim()) {
+      saveSeriesContinuity(state);
+    }
+  }
 }
 
 /**
- * Saves or updates approved series continuity state in localStorage
+ * Saves or updates approved series continuity state
  */
 export function saveSeriesContinuity(state: SeriesContinuityState): void {
   try {
@@ -93,7 +285,7 @@ export function saveSeriesContinuity(state: SeriesContinuityState): void {
 }
 
 /**
- * Loads series continuity state from localStorage
+ * Loads series continuity state
  */
 export function loadSeriesContinuity(seriesTitle?: string): SeriesContinuityState | null {
   try {
@@ -106,42 +298,6 @@ export function loadSeriesContinuity(seriesTitle?: string): SeriesContinuityStat
     console.error('Failed to load series continuity:', err);
     return null;
   }
-}
-
-/**
- * Updates a specific episode's status (e.g. marking Episode 1 completed or Episode 2 drafting)
- */
-export function updateEpisodeStatus(
-  seriesTitle: string,
-  episodeNumber: number,
-  status: 'planned' | 'drafting' | 'completed',
-  approvedScenes?: Scene[],
-  eliminatedContestants?: string[]
-): SeriesContinuityState | null {
-  const current = loadSeriesContinuity(seriesTitle);
-  if (!current) return null;
-
-  const updatedEpisodes = current.episodes.map((ep) => {
-    if (ep.episodeNumber === episodeNumber) {
-      return {
-        ...ep,
-        status,
-        ...(approvedScenes ? { approvedScenes } : {}),
-        ...(eliminatedContestants ? { eliminatedContestants } : {}),
-      };
-    }
-    return ep;
-  });
-
-  const updated: SeriesContinuityState = {
-    ...current,
-    activeEpisodeNumber: episodeNumber,
-    episodes: updatedEpisodes,
-    lastUpdated: Date.now(),
-  };
-
-  saveSeriesContinuity(updated);
-  return updated;
 }
 
 /**

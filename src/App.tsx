@@ -16,6 +16,8 @@ import { ApiKeyProvider, useApiKey } from './context/ApiKeyContext';
 import { assembleCleanPrompt } from './services/geminiClient';
 import { executeGroundedPipeline, getGroundedProgressForRequest, clearGroundedProgressForRequest } from './services/groundedPipeline';
 import { getHistoryItems, addHistoryItem, deleteHistoryItem, clearAllHistory, updateHistoryResult } from './services/historyStorage';
+import { hydrateAllIndexedDbStorage } from './services/workspaceStorage';
+import { IDB_HYDRATED_EVENT } from './services/indexedDbStore';
 import { formatFinalBeatPrompt, normalizeUnicodeAndDashes, synchronizeBeatMetadataWithPrompt } from './services/beatProgressionEngine';
 import { compileCtaPrompt, compileThumbnailPrompt } from './services/promptCompiler';
 import { ActivePage, Beat, CtaPlatform, GenerateStoryRequest, HistoryItem, StoryGenerationResult } from './types';
@@ -33,7 +35,7 @@ function isForbiddenError(msg: string | null): boolean {
 }
 
 function StoryFrameMain() {
-  const { apiKey, aiProvider } = useApiKey();
+  const { apiKey, aiProvider, modelQuality, groqModel } = useApiKey();
   const [activePage, setActivePage] = useState<ActivePage>('generator');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -55,10 +57,18 @@ function StoryFrameMain() {
     setResult(next);
   };
 
-  // Load history on initial mount & clean up pending timers on unmount
+  // Load history on initial mount, hydrate IndexedDB, & clean up pending timers on unmount
   useEffect(() => {
     setHistoryItems(getHistoryItems());
+    const handleHydrated = () => {
+      setHistoryItems(getHistoryItems());
+    };
+    window.addEventListener(IDB_HYDRATED_EVENT, handleHydrated);
+    void hydrateAllIndexedDbStorage().then(() => {
+      setHistoryItems(getHistoryItems());
+    });
     return () => {
+      window.removeEventListener(IDB_HYDRATED_EVENT, handleHydrated);
       if (focusTimerRef.current) {
         clearTimeout(focusTimerRef.current);
       }
@@ -100,8 +110,8 @@ function StoryFrameMain() {
       if (!apiKey || !apiKey.trim()) {
         throw new Error(
           selectedProvider === 'groq'
-            ? 'Groq API key is required. Please apply your key under Model & API Options (console.groq.com/keys) before generating a breakdown.'
-            : 'Gemini API key is required. Please apply your key under Model & API Options before generating a breakdown.'
+            ? 'Groq API key is required. Please apply your key under Model & API Settings (console.groq.com/keys) before generating a breakdown.'
+            : 'Gemini API key is required. Please apply your key under Model & API Settings before generating a breakdown.'
         );
       }
 
@@ -198,6 +208,21 @@ function StoryFrameMain() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleCloneFromHistory = (item: HistoryItem) => {
+    if (activeAbortControllerRef.current) {
+      activeAbortControllerRef.current.abort();
+      activeAbortControllerRef.current = null;
+    }
+    setIsLoading(false);
+    setGenerationStatusMessage(null);
+    setLastRequest(item.request);
+    setResultAndSync(null);
+    activeHistoryIdRef.current = null;
+    setErrorMessage(null);
+    setActivePage('generator');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleDeleteHistoryItem = (id: string) => {
     const updated = deleteHistoryItem(id);
     if (activeHistoryIdRef.current === id) {
@@ -286,6 +311,9 @@ function StoryFrameMain() {
       platform: draftPayload.platform,
       durationMode: 'preset',
       durationSeconds: draftPayload.durationSeconds || 48,
+      aiProvider,
+      modelQuality,
+      groqModel,
       generationMode: draftPayload.generationMode,
       videoWorkflow: draftPayload.generationMode === 'video' ? (prevWorkflow || 'standard') : undefined,
       videoVoiceoverAudio:
@@ -537,13 +565,20 @@ function StoryFrameMain() {
         ) : activePage === 'ai-usage' ? (
           <AiUsageView
             onBack={() => setActivePage('generator')}
-            onNavigate={setActivePage}
+            onOpenModelOptions={() => {
+              setActivePage('generator');
+              setOpenModelOptionsTrigger((prev) => prev + 1);
+            }}
           />
         ) : (
           <LegalView
             page={activePage}
             onBack={() => setActivePage('generator')}
             onNavigate={setActivePage}
+            onOpenModelOptions={() => {
+              setActivePage('generator');
+              setOpenModelOptionsTrigger((prev) => prev + 1);
+            }}
           />
         )}
       </main>
@@ -558,6 +593,7 @@ function StoryFrameMain() {
         onClose={() => setIsHistoryOpen(false)}
         items={historyItems}
         onSelectStory={handleSelectFromHistory}
+        onCloneStory={handleCloneFromHistory}
         onDeleteItem={handleDeleteHistoryItem}
         onClearAll={handleClearAllHistory}
       />
@@ -595,7 +631,13 @@ function StoryFrameMain() {
             format: prev?.format || 'short',
             platform: prev?.platform || 'TikTok',
             durationMode: prev?.durationMode || 'automatic',
+            aiProvider: prev?.aiProvider || aiProvider,
+            modelQuality: prev?.modelQuality || modelQuality,
+            groqModel: prev?.groqModel ?? groqModel,
             generationMode: prev?.generationMode || 'image',
+            videoWorkflow: prev?.generationMode === 'video' ? prev.videoWorkflow : undefined,
+            videoVoiceoverAudio: prev?.generationMode === 'video' ? prev.videoVoiceoverAudio : undefined,
+            targetVideoDuration: prev?.generationMode === 'video' ? prev.targetVideoDuration : undefined,
           }));
           scheduleFocusElement('story-input-box');
         }}

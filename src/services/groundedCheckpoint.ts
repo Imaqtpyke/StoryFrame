@@ -1,14 +1,21 @@
 /**
  * Local Checkpoint Persistence for Long-Form Grounded Pipeline
  * Saves Stage 1 (Story Bible), Stage 2 (Beat Plan), and incremental Stage 3/4 scenes
- * to localStorage (with in-memory fallback for non-browser tests) so failed or busy
- * generations can resume directly from the next incomplete scene.
+ * to IndexedDB (with localStorage/in-memory fallback) so failed or busy
+ * generations can resume directly from the next incomplete scene without hitting 5MB limits.
  */
 
 import { Scene, StoryBible } from '../types';
 import { PlannedScene } from './stage2BeatPlan';
 import { hashStoryInput } from './bibleCache';
 import { getSafeLocalStorage } from './storageUtils';
+import {
+  idbDelete,
+  idbGetAll,
+  idbPut,
+  idbPutMany,
+  isIndexedDbAvailable,
+} from './indexedDbStore';
 
 export interface GroundedPipelineCheckpoint {
   key: string;
@@ -31,6 +38,7 @@ export interface GroundedCheckpointProgress {
 const STORAGE_PREFIX = 'storyframe_grounded_ckpt_v5_';
 const CHECKPOINT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const memoryFallbackStore = new Map<string, GroundedPipelineCheckpoint>();
+let hasLocalMutationBeforeHydrate = false;
 
 function normalizeStyleForKey(style?: string): string {
   return (style || '').trim().toLowerCase().slice(0, 120);
@@ -70,6 +78,84 @@ export function buildCheckpointKey(
   return `${baseHash}_${format}_${generationMode}_${modelQuality}_${normalizeStyleForKey(characterStyle)}${clipTag}${providerTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
 }
 
+export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+
+  try {
+    const now = Date.now();
+    const idbItems = await idbGetAll<GroundedPipelineCheckpoint>('checkpoints');
+    const expiredKeys: string[] = [];
+
+    for (const item of idbItems) {
+      if (!item || typeof item.updatedAt !== 'number' || now - item.updatedAt > CHECKPOINT_TTL_MS) {
+        if (item?.key) expiredKeys.push(item.key);
+        continue;
+      }
+      if (!Array.isArray(item.completedScenes)) {
+        item.completedScenes = [];
+      }
+      if (!hasLocalMutationBeforeHydrate || !memoryFallbackStore.has(item.key)) {
+        memoryFallbackStore.set(item.key, item);
+      }
+    }
+
+    for (const expiredKey of expiredKeys) {
+      void idbDelete('checkpoints', expiredKey);
+    }
+
+    const storage = getSafeLocalStorage();
+    if (storage) {
+      const toMigrate: GroundedPipelineCheckpoint[] = [];
+      const legacyKeys: string[] = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (!k || !k.startsWith(STORAGE_PREFIX)) continue;
+        legacyKeys.push(k);
+        const raw = storage.getItem(k);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw) as GroundedPipelineCheckpoint;
+          if (!parsed || typeof parsed.updatedAt !== 'number' || now - parsed.updatedAt > CHECKPOINT_TTL_MS) {
+            continue;
+          }
+          if (!Array.isArray(parsed.completedScenes)) {
+            parsed.completedScenes = [];
+          }
+          if (!memoryFallbackStore.has(parsed.key)) {
+            memoryFallbackStore.set(parsed.key, parsed);
+            toMigrate.push(parsed);
+          }
+        } catch {
+          // Skip invalid checkpoint
+        }
+      }
+
+      if (toMigrate.length > 0) {
+        const persisted = await idbPutMany('checkpoints', toMigrate);
+        if (persisted) {
+          legacyKeys.forEach((k) => {
+            try {
+              storage.removeItem(k);
+            } catch {
+              // Ignore cleanup errors
+            }
+          });
+        }
+      } else if (legacyKeys.length > 0) {
+        legacyKeys.forEach((k) => {
+          try {
+            storage.removeItem(k);
+          } catch {
+            // Ignore cleanup errors
+          }
+        });
+      }
+    }
+  } catch {
+    // Non-fatal: active session fallback remains intact
+  }
+}
+
 export function getGroundedCheckpoint(key: string): GroundedPipelineCheckpoint | null {
   if (!key) return null;
 
@@ -77,6 +163,9 @@ export function getGroundedCheckpoint(key: string): GroundedPipelineCheckpoint |
   if (mem) {
     if (Date.now() - mem.updatedAt > CHECKPOINT_TTL_MS) {
       memoryFallbackStore.delete(key);
+      if (isIndexedDbAvailable()) {
+        void idbDelete('checkpoints', key);
+      }
       return null;
     }
     return mem;
@@ -110,7 +199,13 @@ export function saveGroundedCheckpoint(checkpoint: GroundedPipelineCheckpoint): 
     ...checkpoint,
     updatedAt: Date.now(),
   };
+  hasLocalMutationBeforeHydrate = true;
   memoryFallbackStore.set(checkpoint.key, payload);
+
+  if (isIndexedDbAvailable()) {
+    void idbPut('checkpoints', payload);
+    return;
+  }
 
   const storage = getSafeLocalStorage();
   if (!storage) return;
@@ -137,31 +232,19 @@ export function saveGroundedCheckpoint(checkpoint: GroundedPipelineCheckpoint): 
 
 export function clearGroundedCheckpoint(key: string): void {
   if (!key) return;
+  hasLocalMutationBeforeHydrate = true;
   memoryFallbackStore.delete(key);
+
+  if (isIndexedDbAvailable()) {
+    void idbDelete('checkpoints', key);
+  }
+
   const storage = getSafeLocalStorage();
   if (!storage) return;
   try {
     storage.removeItem(`${STORAGE_PREFIX}${key}`);
   } catch {
     // Ignore storage removal errors
-  }
-}
-
-export function clearAllGroundedCheckpoints(): void {
-  memoryFallbackStore.clear();
-  const storage = getSafeLocalStorage();
-  if (!storage) return;
-  try {
-    const keysToRemove: string[] = [];
-    for (let i = 0; i < storage.length; i++) {
-      const k = storage.key(i);
-      if (k && k.startsWith(STORAGE_PREFIX)) {
-        keysToRemove.push(k);
-      }
-    }
-    keysToRemove.forEach((k) => storage.removeItem(k));
-  } catch {
-    // Ignore
   }
 }
 

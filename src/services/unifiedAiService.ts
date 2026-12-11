@@ -449,8 +449,8 @@ export async function executeJsonLlmCall<T = any>(params: UnifiedJsonRequest): P
   if (!trimmedKey) {
     throw new Error(
       provider === 'groq'
-        ? 'Groq API key is required. Please apply your key under Model & API Options (get one at console.groq.com/keys).'
-        : 'Gemini API key is required. Please apply your key under Model & API Options.'
+        ? 'Groq API key is required. Please apply your key under Model & API Settings (get one at console.groq.com/keys).'
+        : 'Gemini API key is required. Please apply your key under Model & API Settings.'
     );
   }
 
@@ -621,7 +621,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
 
   const trimmedKey = (apiKey || '').trim();
   if (!trimmedKey) {
-    throw new Error('Gemini API key is required. Please apply your key under Model & API Options.');
+    throw new Error('Gemini API key is required. Please apply your key under Model & API Settings.');
   }
 
   const modelChain = getGeminiExecutionChain(modelQuality);
@@ -1135,8 +1135,8 @@ export async function streamJsonLlmWithSceneProgress<T = any>(
   if (!trimmedKey) {
     throw new Error(
       provider === 'groq'
-        ? 'Groq API key is required. Please apply your key under Model & API Options (console.groq.com/keys).'
-        : 'Gemini API key is required. Please apply your key under Model & API Options.'
+        ? 'Groq API key is required. Please apply your key under Model & API Settings (console.groq.com/keys).'
+        : 'Gemini API key is required. Please apply your key under Model & API Settings.'
     );
   }
 

@@ -1,12 +1,27 @@
 import { StoryGenerationResult } from '../types';
 import { getSafeLocalStorage, readJsonStorage } from './storageUtils';
+import {
+  idbClear,
+  idbDelete,
+  idbGetAll,
+  idbPut,
+  idbPutMany,
+  isIndexedDbAvailable,
+} from './indexedDbStore';
 
 export const COPIED_BEATS_STORAGE_KEY = 'storyframe_copied_beats_v1';
-const MAX_STORED_STORIES = 25;
+const MAX_LOCALSTORAGE_STORED_STORIES = 25;
+const MAX_IDB_STORED_STORIES = 500;
 
 interface CopiedBeatsStore {
   stories: Record<string, Record<string, string>>;
   order: string[];
+}
+
+export interface CopiedBeatsRecord {
+  fingerprint: string;
+  hashes: Record<string, string>;
+  updatedAt: number;
 }
 
 const memoryFallbackStore: CopiedBeatsStore = {
@@ -14,7 +29,10 @@ const memoryFallbackStore: CopiedBeatsStore = {
   order: [],
 };
 
-function readStore(): CopiedBeatsStore {
+let copiedBeatsCache: CopiedBeatsStore | null = null;
+let hasLocalMutationBeforeHydrate = false;
+
+function readLegacyStore(): CopiedBeatsStore {
   if (!getSafeLocalStorage()) {
     return memoryFallbackStore;
   }
@@ -31,8 +49,99 @@ function readStore(): CopiedBeatsStore {
   return { stories: {}, order: [] };
 }
 
-function writeStore(store: CopiedBeatsStore): void {
-  while (store.order.length > MAX_STORED_STORIES) {
+function readStore(): CopiedBeatsStore {
+  if (copiedBeatsCache) {
+    return copiedBeatsCache;
+  }
+  const initial = readLegacyStore();
+  copiedBeatsCache = {
+    stories: { ...initial.stories },
+    order: [...initial.order],
+  };
+  return copiedBeatsCache;
+}
+
+export async function hydrateCopiedBeatsFromIndexedDB(): Promise<void> {
+  if (!isIndexedDbAvailable()) {
+    readStore();
+    return;
+  }
+
+  try {
+    const [idbRecords, legacy] = await Promise.all([
+      idbGetAll<CopiedBeatsRecord>('copiedBeats'),
+      Promise.resolve(readLegacyStore()),
+    ]);
+
+    const sortedIdb = [...idbRecords].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+    const mergedStories: Record<string, Record<string, string>> = {};
+    const orderSet: string[] = [];
+
+    for (const rec of sortedIdb) {
+      if (rec?.fingerprint && rec.hashes && typeof rec.hashes === 'object') {
+        mergedStories[rec.fingerprint] = { ...rec.hashes };
+        orderSet.push(rec.fingerprint);
+      }
+    }
+
+    const toMigrate: CopiedBeatsRecord[] = [];
+    for (const fp of legacy.order || []) {
+      const legacyHashes = legacy.stories?.[fp];
+      if (!legacyHashes || typeof legacyHashes !== 'object') continue;
+      if (!mergedStories[fp]) {
+        mergedStories[fp] = { ...legacyHashes };
+        orderSet.push(fp);
+        toMigrate.push({
+          fingerprint: fp,
+          hashes: { ...legacyHashes },
+          updatedAt: Date.now(),
+        });
+      }
+    }
+
+    if (toMigrate.length > 0) {
+      const persisted = await idbPutMany('copiedBeats', toMigrate);
+      if (persisted) {
+        try {
+          getSafeLocalStorage()?.removeItem(COPIED_BEATS_STORAGE_KEY);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    } else if ((legacy.order || []).length > 0 && sortedIdb.length > 0) {
+      try {
+        getSafeLocalStorage()?.removeItem(COPIED_BEATS_STORAGE_KEY);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+
+    if (hasLocalMutationBeforeHydrate && copiedBeatsCache) {
+      for (const fp of copiedBeatsCache.order) {
+        const localHashes = copiedBeatsCache.stories[fp];
+        if (localHashes) {
+          mergedStories[fp] = { ...(mergedStories[fp] || {}), ...localHashes };
+          if (!orderSet.includes(fp)) orderSet.push(fp);
+          void idbPut<CopiedBeatsRecord>('copiedBeats', {
+            fingerprint: fp,
+            hashes: mergedStories[fp],
+            updatedAt: Date.now(),
+          });
+        }
+      }
+    }
+
+    copiedBeatsCache = {
+      stories: mergedStories,
+      order: orderSet,
+    };
+  } catch {
+    readStore();
+  }
+}
+
+function writeStoreToFallback(store: CopiedBeatsStore): void {
+  while (store.order.length > MAX_LOCALSTORAGE_STORED_STORIES) {
     const oldest = store.order.shift();
     if (oldest) {
       delete store.stories[oldest];
@@ -66,6 +175,55 @@ function writeStore(store: CopiedBeatsStore): void {
     } catch {
       // Ignore persistent storage errors
     }
+  }
+}
+
+export function exportCopiedBeatsRecords(): CopiedBeatsRecord[] {
+  const store = readStore();
+  const now = Date.now();
+  return store.order
+    .filter((fp) => Boolean(store.stories[fp]))
+    .map((fp, idx) => ({
+      fingerprint: fp,
+      hashes: { ...store.stories[fp] },
+      updatedAt: now + idx,
+    }));
+}
+
+export async function importCopiedBeatsRecords(
+  records: CopiedBeatsRecord[],
+  mode: 'merge' | 'replace' = 'merge'
+): Promise<void> {
+  const store = mode === 'replace' ? { stories: {}, order: [] } : readStore();
+  for (const rec of records) {
+    if (!rec?.fingerprint || !rec.hashes || typeof rec.hashes !== 'object') continue;
+    store.stories[rec.fingerprint] = {
+      ...(store.stories[rec.fingerprint] || {}),
+      ...rec.hashes,
+    };
+    store.order = [...store.order.filter((k) => k !== rec.fingerprint), rec.fingerprint];
+  }
+  while (store.order.length > MAX_IDB_STORED_STORIES) {
+    const oldest = store.order.shift();
+    if (oldest) delete store.stories[oldest];
+  }
+  hasLocalMutationBeforeHydrate = true;
+  copiedBeatsCache = store;
+
+  if (isIndexedDbAvailable()) {
+    if (mode === 'replace') {
+      await idbClear('copiedBeats');
+    }
+    await idbPutMany(
+      'copiedBeats',
+      store.order.map((fp) => ({
+        fingerprint: fp,
+        hashes: store.stories[fp],
+        updatedAt: Date.now(),
+      }))
+    );
+  } else {
+    writeStoreToFallback(store);
   }
 }
 
@@ -123,7 +281,32 @@ export function markBeatCopied(
   existing[buildBeatCopyKey(sceneIndex, beatIndex)] = hashPromptText(compiledPrompt);
   store.stories[storyFingerprint] = existing;
   store.order = [...store.order.filter((k) => k !== storyFingerprint), storyFingerprint];
-  writeStore(store);
+  hasLocalMutationBeforeHydrate = true;
+  copiedBeatsCache = store;
+
+  if (isIndexedDbAvailable()) {
+    const evicted: string[] = [];
+    while (store.order.length > MAX_IDB_STORED_STORIES) {
+      const oldest = store.order.shift();
+      if (oldest) {
+        delete store.stories[oldest];
+        evicted.push(oldest);
+      }
+    }
+    void (async () => {
+      await idbPut<CopiedBeatsRecord>('copiedBeats', {
+        fingerprint: storyFingerprint,
+        hashes: existing,
+        updatedAt: Date.now(),
+      });
+      for (const oldFp of evicted) {
+        await idbDelete('copiedBeats', oldFp);
+      }
+    })();
+    return existing;
+  }
+
+  writeStoreToFallback(store);
   return existing;
 }
 
@@ -158,6 +341,12 @@ export function clearCopiedBeatsForStory(storyFingerprint: string): void {
   if (store.stories[storyFingerprint]) {
     delete store.stories[storyFingerprint];
     store.order = store.order.filter((k) => k !== storyFingerprint);
-    writeStore(store);
+    hasLocalMutationBeforeHydrate = true;
+    copiedBeatsCache = store;
+    if (isIndexedDbAvailable()) {
+      void idbDelete('copiedBeats', storyFingerprint);
+      return;
+    }
+    writeStoreToFallback(store);
   }
 }

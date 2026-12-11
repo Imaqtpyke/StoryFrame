@@ -1,8 +1,21 @@
 import { GenerateStoryRequest, HistoryItem, StoryGenerationResult } from '../types';
 import { getSafeLocalStorage, readJsonStorage, writeJsonStorage } from './storageUtils';
+import {
+  idbClear,
+  idbDelete,
+  idbGetAll,
+  idbPut,
+  idbPutMany,
+  isIndexedDbAvailable,
+} from './indexedDbStore';
 
 const STORAGE_KEY = 'storyframe_history_v1';
-const MAX_HISTORY_ITEMS = 30;
+const MAX_LOCALSTORAGE_HISTORY_ITEMS = 30;
+const MAX_IDB_HISTORY_ITEMS = 500;
+
+let historyCache: HistoryItem[] | null = null;
+let hasLocalMutationBeforeHydrate = false;
+let clearedBeforeHydrate = false;
 
 /**
  * Extract a concise, readable title from the story text
@@ -20,15 +33,97 @@ export function extractStoryTitle(story: string): string {
   return truncated + '...';
 }
 
+function sanitizeHistoryList(raw: unknown): HistoryItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is HistoryItem => Boolean(item && item.id && item.result && item.request))
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+
+function readLegacyLocalHistory(): HistoryItem[] {
+  const parsed = readJsonStorage<unknown>(STORAGE_KEY, []);
+  return sanitizeHistoryList(parsed);
+}
+
 /**
- * Load all history items from localStorage
+ * Hydrates in-memory history cache from IndexedDB and migrates any legacy localStorage items.
+ */
+export async function hydrateHistoryFromIndexedDB(): Promise<HistoryItem[]> {
+  if (!isIndexedDbAvailable()) {
+    if (historyCache === null) {
+      historyCache = readLegacyLocalHistory();
+    }
+    return [...historyCache];
+  }
+
+  try {
+    const [idbItems, legacyItems] = await Promise.all([
+      idbGetAll<HistoryItem>('history'),
+      Promise.resolve(readLegacyLocalHistory()),
+    ]);
+
+    const mergedMap = new Map<string, HistoryItem>();
+
+    if (!clearedBeforeHydrate) {
+      for (const item of sanitizeHistoryList(idbItems)) {
+        mergedMap.set(item.id, item);
+      }
+      const missingFromIdb: HistoryItem[] = [];
+      for (const legacy of legacyItems) {
+        if (!mergedMap.has(legacy.id)) {
+          mergedMap.set(legacy.id, legacy);
+          missingFromIdb.push(legacy);
+        }
+      }
+      if (missingFromIdb.length > 0) {
+        const persisted = await idbPutMany('history', missingFromIdb);
+        if (persisted) {
+          try {
+            getSafeLocalStorage()?.removeItem(STORAGE_KEY);
+          } catch {
+            // Ignore localStorage cleanup errors
+          }
+        }
+      } else if (legacyItems.length > 0 && idbItems.length > 0) {
+        try {
+          getSafeLocalStorage()?.removeItem(STORAGE_KEY);
+        } catch {
+          // Ignore localStorage cleanup errors
+        }
+      }
+    }
+
+    if (hasLocalMutationBeforeHydrate && historyCache) {
+      for (const localItem of historyCache) {
+        mergedMap.set(localItem.id, localItem);
+      }
+      void idbPutMany('history', historyCache);
+    }
+
+    const sorted = Array.from(mergedMap.values())
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+      .slice(0, MAX_IDB_HISTORY_ITEMS);
+
+    historyCache = sorted;
+    return [...sorted];
+  } catch {
+    if (historyCache === null) {
+      historyCache = readLegacyLocalHistory();
+    }
+    return [...historyCache];
+  }
+}
+
+/**
+ * Load all history items (fast synchronous cache backed by IndexedDB / localStorage fallback)
  */
 export function getHistoryItems(): HistoryItem[] {
-  const parsed = readJsonStorage<unknown>(STORAGE_KEY, []);
-  if (Array.isArray(parsed)) {
-    return parsed.filter((item): item is HistoryItem => Boolean(item && item.id && item.result && item.request));
+  if (historyCache !== null) {
+    return [...historyCache];
   }
-  return [];
+  const initial = readLegacyLocalHistory();
+  historyCache = initial;
+  return [...initial];
 }
 
 function writeHistoryWithQuotaEviction(items: HistoryItem[], protectedId?: string): HistoryItem[] {
@@ -94,6 +189,61 @@ function writeHistoryWithQuotaEviction(items: HistoryItem[], protectedId?: strin
   return items;
 }
 
+function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest): boolean {
+  const incomingStory = (request.story || '').trim();
+  const incomingMode = request.generationMode || 'image';
+  const incomingWorkflow = incomingMode === 'video' ? request.videoWorkflow || 'standard' : 'image';
+  const incomingStyle = (request.characterStyle || '').trim();
+  const incomingPlatform = (request.platform || '').trim();
+  const incomingVideoDuration = incomingMode === 'video' ? request.targetVideoDuration || 5 : undefined;
+  const incomingVoiceover = incomingMode === 'video' ? Boolean(request.videoVoiceoverAudio) : undefined;
+  const incomingBeatMode = request.beatMode || 'automatic';
+  const incomingHookPriority = Boolean(request.openingHookPriority);
+  const incomingDurationMode = request.durationMode || 'automatic';
+  const incomingDurationSeconds =
+    incomingDurationMode !== 'automatic' ? request.durationSeconds : undefined;
+  const incomingProvider = request.aiProvider || 'gemini';
+  const incomingModelQuality = request.modelQuality || 'standard';
+  const incomingGroqModel = request.groqModel || '';
+  const incomingCustomScenesStr = JSON.stringify(request.customScenes || []);
+
+  const itemStory = (item.request?.story || '').trim();
+  const itemMode = item.request?.generationMode || 'image';
+  const itemWorkflow = itemMode === 'video' ? item.request?.videoWorkflow || 'standard' : 'image';
+  const itemStyle = (item.request?.characterStyle || '').trim();
+  const itemPlatform = (item.request?.platform || '').trim();
+  const itemVideoDuration = itemMode === 'video' ? item.request?.targetVideoDuration || 5 : undefined;
+  const itemVoiceover = itemMode === 'video' ? Boolean(item.request?.videoVoiceoverAudio) : undefined;
+  const itemBeatMode = item.request?.beatMode || 'automatic';
+  const itemHookPriority = Boolean(item.request?.openingHookPriority);
+  const itemDurationMode = item.request?.durationMode || 'automatic';
+  const itemDurationSeconds =
+    itemDurationMode !== 'automatic' ? item.request?.durationSeconds : undefined;
+  const itemProvider = item.request?.aiProvider || 'gemini';
+  const itemModelQuality = item.request?.modelQuality || 'standard';
+  const itemGroqModel = item.request?.groqModel || '';
+  const itemCustomScenesStr = JSON.stringify(item.request?.customScenes || []);
+
+  return (
+    itemStory === incomingStory &&
+    item.request?.format === request.format &&
+    itemMode === incomingMode &&
+    itemWorkflow === incomingWorkflow &&
+    itemStyle === incomingStyle &&
+    itemPlatform === incomingPlatform &&
+    itemVideoDuration === incomingVideoDuration &&
+    itemVoiceover === incomingVoiceover &&
+    itemBeatMode === incomingBeatMode &&
+    itemHookPriority === incomingHookPriority &&
+    itemDurationMode === incomingDurationMode &&
+    itemDurationSeconds === incomingDurationSeconds &&
+    itemProvider === incomingProvider &&
+    itemModelQuality === incomingModelQuality &&
+    itemGroqModel === incomingGroqModel &&
+    itemCustomScenesStr === incomingCustomScenesStr
+  );
+}
+
 /**
  * Add a new generation to history
  */
@@ -108,67 +258,32 @@ export function addHistoryItem(request: GenerateStoryRequest, result: StoryGener
       result,
     };
 
-    const incomingStory = (request.story || '').trim();
-    const incomingMode = request.generationMode || 'image';
-    const incomingWorkflow = incomingMode === 'video' ? request.videoWorkflow || 'standard' : 'image';
-    const incomingStyle = (request.characterStyle || '').trim();
-    const incomingPlatform = (request.platform || '').trim();
-    const incomingVideoDuration = incomingMode === 'video' ? request.targetVideoDuration || 5 : undefined;
-    const incomingVoiceover = incomingMode === 'video' ? Boolean(request.videoVoiceoverAudio) : undefined;
-    const incomingBeatMode = request.beatMode || 'automatic';
-    const incomingHookPriority = Boolean(request.openingHookPriority);
-    const incomingDurationMode = request.durationMode || 'automatic';
-    const incomingDurationSeconds =
-      incomingDurationMode !== 'automatic' ? request.durationSeconds : undefined;
+    const duplicatesToRemove = current.filter((item) => isSameHistoryVariant(item, request));
+    const kept = current.filter((item) => !isSameHistoryVariant(item, request));
+    const maxItems = isIndexedDbAvailable() ? MAX_IDB_HISTORY_ITEMS : MAX_LOCALSTORAGE_HISTORY_ITEMS;
+    const allOrdered = [newItem, ...kept];
+    const updated = allOrdered.slice(0, maxItems);
+    const evicted = allOrdered.slice(maxItems);
 
-    const incomingProvider = request.aiProvider || 'gemini';
-    const incomingModelQuality = request.modelQuality || 'standard';
-    const incomingGroqModel = request.groqModel || '';
-    const incomingCustomScenesStr = JSON.stringify(request.customScenes || []);
+    hasLocalMutationBeforeHydrate = true;
+    historyCache = updated;
 
-    // Deduplicate only exact matches across story and key generation configuration
-    const updated = [
-      newItem,
-      ...current.filter((item) => {
-        const itemStory = (item.request?.story || '').trim();
-        const itemMode = item.request?.generationMode || 'image';
-        const itemWorkflow = itemMode === 'video' ? item.request?.videoWorkflow || 'standard' : 'image';
-        const itemStyle = (item.request?.characterStyle || '').trim();
-        const itemPlatform = (item.request?.platform || '').trim();
-        const itemVideoDuration = itemMode === 'video' ? item.request?.targetVideoDuration || 5 : undefined;
-        const itemVoiceover = itemMode === 'video' ? Boolean(item.request?.videoVoiceoverAudio) : undefined;
-        const itemBeatMode = item.request?.beatMode || 'automatic';
-        const itemHookPriority = Boolean(item.request?.openingHookPriority);
-        const itemDurationMode = item.request?.durationMode || 'automatic';
-        const itemDurationSeconds =
-          itemDurationMode !== 'automatic' ? item.request?.durationSeconds : undefined;
-        const itemProvider = item.request?.aiProvider || 'gemini';
-        const itemModelQuality = item.request?.modelQuality || 'standard';
-        const itemGroqModel = item.request?.groqModel || '';
-        const itemCustomScenesStr = JSON.stringify(item.request?.customScenes || []);
+    if (isIndexedDbAvailable()) {
+      void (async () => {
+        await idbPut('history', newItem);
+        for (const dup of duplicatesToRemove) {
+          await idbDelete('history', dup.id);
+        }
+        for (const oldItem of evicted) {
+          await idbDelete('history', oldItem.id);
+        }
+      })();
+      return [...updated];
+    }
 
-        return !(
-          itemStory === incomingStory &&
-          item.request?.format === request.format &&
-          itemMode === incomingMode &&
-          itemWorkflow === incomingWorkflow &&
-          itemStyle === incomingStyle &&
-          itemPlatform === incomingPlatform &&
-          itemVideoDuration === incomingVideoDuration &&
-          itemVoiceover === incomingVoiceover &&
-          itemBeatMode === incomingBeatMode &&
-          itemHookPriority === incomingHookPriority &&
-          itemDurationMode === incomingDurationMode &&
-          itemDurationSeconds === incomingDurationSeconds &&
-          itemProvider === incomingProvider &&
-          itemModelQuality === incomingModelQuality &&
-          itemGroqModel === incomingGroqModel &&
-          itemCustomScenesStr === incomingCustomScenesStr
-        );
-      }),
-    ].slice(0, MAX_HISTORY_ITEMS);
-
-    return writeHistoryWithQuotaEviction(updated);
+    const written = writeHistoryWithQuotaEviction(updated);
+    historyCache = written;
+    return [...written];
   } catch (err) {
     console.error('Failed to save story to history', err);
     return getHistoryItems();
@@ -182,8 +297,17 @@ export function deleteHistoryItem(id: string): HistoryItem[] {
   try {
     const current = getHistoryItems();
     const updated = current.filter((item) => item.id !== id);
-    writeHistoryWithQuotaEviction(updated);
-    return updated;
+    hasLocalMutationBeforeHydrate = true;
+    historyCache = updated;
+
+    if (isIndexedDbAvailable()) {
+      void idbDelete('history', id);
+      return [...updated];
+    }
+
+    const written = writeHistoryWithQuotaEviction(updated);
+    historyCache = written;
+    return [...written];
   } catch (err) {
     console.error('Failed to remove story from history', err);
     return getHistoryItems();
@@ -194,11 +318,20 @@ export function deleteHistoryItem(id: string): HistoryItem[] {
  * Clear all history items
  */
 export function clearAllHistory(): HistoryItem[] {
+  hasLocalMutationBeforeHydrate = true;
+  clearedBeforeHydrate = true;
+  historyCache = [];
+
   try {
     getSafeLocalStorage()?.removeItem(STORAGE_KEY);
   } catch (err) {
     console.error('Failed to clear history', err);
   }
+
+  if (isIndexedDbAvailable()) {
+    void idbClear('history');
+  }
+
   return [];
 }
 
@@ -214,34 +347,84 @@ export function updateHistoryResult(
     const current = getHistoryItems();
     if (current.length === 0) return [];
     const targetTitle = (storyTitle || updatedResult.title || '').trim();
-    let matchedId: string | undefined;
+    let matchedItem: HistoryItem | undefined;
     const updated = current.map((item) => {
       if (historyId) {
         if (item.id === historyId) {
-          matchedId = item.id;
-          return {
+          matchedItem = {
             ...item,
             result: updatedResult,
           };
+          return matchedItem;
         }
         return item;
       }
       if (
-        !matchedId &&
+        !matchedItem &&
         targetTitle &&
         ((item.result.title || '').trim() === targetTitle || item.storyTitle.trim() === targetTitle)
       ) {
-        matchedId = item.id;
-        return {
+        matchedItem = {
           ...item,
           result: updatedResult,
         };
+        return matchedItem;
       }
       return item;
     });
-    return writeHistoryWithQuotaEviction(updated, matchedId);
+
+    hasLocalMutationBeforeHydrate = true;
+    historyCache = updated;
+
+    if (isIndexedDbAvailable()) {
+      if (matchedItem) {
+        void idbPut('history', matchedItem);
+      }
+      return [...updated];
+    }
+
+    const written = writeHistoryWithQuotaEviction(updated, matchedItem?.id);
+    historyCache = written;
+    return [...written];
   } catch (err) {
     console.error('Failed to update story in history', err);
     return getHistoryItems();
   }
+}
+
+/**
+ * Imports history items into the active store (merging or replacing by ID).
+ */
+export async function importHistoryItems(
+  incomingItems: HistoryItem[],
+  mode: 'merge' | 'replace' = 'merge'
+): Promise<HistoryItem[]> {
+  const cleanIncoming = sanitizeHistoryList(incomingItems);
+  const current = mode === 'replace' ? [] : getHistoryItems();
+  const mergedMap = new Map<string, HistoryItem>();
+  for (const item of current) {
+    mergedMap.set(item.id, item);
+  }
+  for (const item of cleanIncoming) {
+    mergedMap.set(item.id, item);
+  }
+
+  const maxItems = isIndexedDbAvailable() ? MAX_IDB_HISTORY_ITEMS : MAX_LOCALSTORAGE_HISTORY_ITEMS;
+  const combined = Array.from(mergedMap.values())
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    .slice(0, maxItems);
+
+  hasLocalMutationBeforeHydrate = true;
+  historyCache = combined;
+
+  if (isIndexedDbAvailable()) {
+    if (mode === 'replace') {
+      await idbClear('history');
+    }
+    await idbPutMany('history', combined);
+  } else {
+    historyCache = writeHistoryWithQuotaEviction(combined);
+  }
+
+  return [...(historyCache || [])];
 }

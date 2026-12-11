@@ -3,7 +3,7 @@
 **Document Type:** Architectural Review, Multi-Model Verdict & Implementation Plan  
 **Target Application:** StoryFrame (Short-Form Narrative & Visual Production Suite)  
 **Date:** 2026-10-26  
-**Status:** Awaiting User Approval (Step 1 Complete)
+**Status:** Shipped in `src/types.ts`, `src/services/promptCompiler.ts`, and `src/components/ResultsView.tsx`
 
 ---
 

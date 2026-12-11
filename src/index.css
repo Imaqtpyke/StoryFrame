@@ -53,15 +53,6 @@
   font-family: "Times New Roman", Times, Georgia, serif;
 }
 
-/* Editorial hairline border */
-.border-hairline {
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-.border-hairline-subtle {
-  border-color: rgba(255, 255, 255, 0.05);
-}
-
 /* Editorial stamped chip/badge: text-[9px] px-1.5 py-0.5 on mobile, text-[10px] px-2 py-0.5 on desktop */
 .stamp-chip {
   display: inline-flex;
@@ -85,13 +76,6 @@
     letter-spacing: 0.16em;
     padding: 2px 8px;
   }
-}
-
-.stamp-chip-primary {
-  background-color: #FFFFFF;
-  color: #0C0C0B;
-  border: 1px solid #FFFFFF;
-  font-weight: 600;
 }
 
 /* Subtle corner accent brackets component container */
@@ -172,16 +156,16 @@
     font-size: 16px;
   }
 
-  /* Ensure card containers use fluid widths and compact outer padding */
-  #scene-cards-container > div {
+  /* Ensure scene card containers use fluid widths and compact outer padding */
+  #scene-cards-container > div[id^="scene-card-"] {
     padding-left: 0.75rem;
     padding-right: 0.75rem;
   }
 }
 
 @media (max-width: 768px) {
-  /* Ensure minimum tap target sizes on touch devices */
-  button:not(.no-min-touch), a:not(.no-min-touch) {
+  /* Prevent double-tap zoom delay on interactive controls */
+  button, a {
     touch-action: manipulation;
   }
 }
@@ -200,3 +184,54 @@
   animation: liquidGentleShimmer 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   will-change: transform;
 }
+
+/* Monochrome editorial checkbox replacing browser-default blue inputs */
+.editorial-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background-color: #0C0C0B;
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.editorial-checkbox:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.editorial-checkbox:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px #FFFFFF;
+}
+
+.editorial-checkbox::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  transform: scale(0);
+  transition: transform 0.12s ease-out;
+  background-color: #0C0C0B;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+}
+
+.editorial-checkbox:checked {
+  background-color: #FFFFFF;
+  border-color: #FFFFFF;
+}
+
+.editorial-checkbox:checked::before {
+  transform: scale(1);
+}
+
+.editorial-checkbox:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { motion, AnimatePresence } from 'motion/react';
 import { StoryGenerationResult, StoryFormat, Beat, CtaPlatform, CtaModality, CtaEngagementType, Scene } from '../types';
 import BeatBottomSheet from './BeatBottomSheet';
 import CharacterReferenceModal from './CharacterReferenceModal';
@@ -50,6 +51,7 @@ import {
   initializeNextEpisodeDraft,
   hasSavedSeriesContinuity,
 } from '../services/seriesContinuityStorage';
+import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
 import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 
 interface ResultsViewProps {
@@ -147,6 +149,15 @@ export default function ResultsView({
     setCopiedBeatHashes(loadCopiedBeatsMap(storyFingerprint));
   }, [storyFingerprint]);
 
+  useEffect(() => {
+    const syncHydratedState = () => {
+      setCopiedBeatHashes(loadCopiedBeatsMap(storyFingerprintRef.current));
+      setIsContinuitySaved(hasSavedSeriesContinuity(result.title || 'Untitled Series'));
+    };
+    window.addEventListener(IDB_HYDRATED_EVENT, syncHydratedState);
+    return () => window.removeEventListener(IDB_HYDRATED_EVENT, syncHydratedState);
+  }, [result.title]);
+
   // Extra #5: Single-Beat Quick Rewrite & 1-step Undo state
   const [rewritingBeatKey, setRewritingBeatKey] = useState<string | null>(null);
   const [rewriteUndoMap, setRewriteUndoMap] = useState<Record<string, Beat>>({});
@@ -184,7 +195,8 @@ export default function ResultsView({
     };
   }, []);
 
-  // Modal states
+  // Beat filter & Modal states
+  const [beatFilter, setBeatFilter] = useState<'all' | 'uncopied' | 'flagged'>('all');
   const [isRefModalOpen, setIsRefModalOpen] = useState<boolean>(false);
   const [refModalSection, setRefModalSection] = useState<'characters' | 'locations'>('characters');
   const [isStyleModalOpen, setIsStyleModalOpen] = useState<boolean>(false);
@@ -454,6 +466,7 @@ export default function ResultsView({
       setCustomCtaQuestion('');
       setQuestionDraft('');
       setIsEditingQuestion(false);
+      setBeatFilter('all');
       setUseAssistantCtaOverride(
         Boolean(result.ctaPrompt?.isAssistantRevised && result.ctaPrompt?.compiledPrompt)
       );
@@ -586,6 +599,27 @@ export default function ResultsView({
     );
   }, [copiedBeatHashes, flatBeatRefs, compiledPromptByKey]);
 
+  const flaggedBeatKeys = useMemo(() => {
+    const flagged = new Set<string>();
+    flatBeatRefs.forEach(({ scene, beat }) => {
+      const paceWarning = includeVoiceoverAudio
+        ? evaluateVideoClipVoiceoverPace(
+            beat.textSpan || '',
+            isI2VWorkflow
+              ? resolveI2VClipSeconds(beat, scene)
+              : beat.estimatedSeconds || scene.estimatedSeconds || 3
+          )
+        : null;
+      if (beat.flaggedIssue || paceWarning?.isTight) {
+        flagged.add(buildBeatCopyKey(scene.index, beat.beatIndex));
+      }
+    });
+    return flagged;
+  }, [flatBeatRefs, includeVoiceoverAudio, isI2VWorkflow]);
+
+  const uncopiedBeatsCount = Math.max(0, totalBeatsCount - copiedBeatsCount);
+  const copiedProgressPercent = totalBeatsCount > 0 ? Math.round((copiedBeatsCount / totalBeatsCount) * 100) : 0;
+
   const currentFlatIndex = flatBeatRefs.findIndex(
     (item) =>
       item.scene.index === desktopSelection.sceneIndex &&
@@ -657,6 +691,102 @@ export default function ResultsView({
     }
     return true;
   };
+
+  // Desktop keyboard shortcuts: J / ] = next beat, K / [ = prev beat, C = copy active beat & jump next
+  const keyboardNavRef = useRef<{
+    active: { scene: Scene; beat: Beat } | null;
+    prev: { scene: Scene; beat: Beat } | null;
+    next: { scene: Scene; beat: Beat } | null;
+    activePrompt: string;
+    disabled: boolean;
+    focusTarget: (target: { scene: Scene; beat: Beat }) => void;
+    copyAndNext: (prompt: string, sceneIndex: number, beatIndex: number) => void;
+  }>({
+    active: null,
+    prev: null,
+    next: null,
+    activePrompt: '',
+    disabled: true,
+    focusTarget: () => {},
+    copyAndNext: () => {},
+  });
+
+  keyboardNavRef.current = {
+    active: activeInspectorPair,
+    prev: prevFlatPair,
+    next: nextFlatPair,
+    activePrompt: activeInspectorPair
+      ? compiledPromptByKey.get(buildBeatCopyKey(activeInspectorPair.scene.index, activeInspectorPair.beat.beatIndex)) || ''
+      : '',
+    disabled:
+      isRefModalOpen ||
+      isStyleModalOpen ||
+      isRoadmapModalOpen ||
+      Boolean(mobileActiveBeat) ||
+      isExportMenuOpen ||
+      flatBeatRefs.length === 0,
+    focusTarget: (target) => {
+      focusBeatTarget(target, false);
+      scheduleUiTimer(() => {
+        const chip = document.getElementById(`desktop-beat-chip-${target.scene.index}-${target.beat.beatIndex}`);
+        chip?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 40);
+    },
+    copyAndNext: (prompt, sceneIndex, beatIndex) => {
+      void handleCopyBeatPrompt(prompt, sceneIndex, beatIndex, true, false).then((ok) => {
+        if (ok && nextFlatPair) {
+          scheduleUiTimer(() => {
+            const chip = document.getElementById(
+              `desktop-beat-chip-${nextFlatPair.scene.index}-${nextFlatPair.beat.beatIndex}`
+            );
+            chip?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }, 40);
+        }
+      });
+    },
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const state = keyboardNavRef.current;
+      if (state.disabled || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'j' || e.key === ']') {
+        if (state.next) {
+          e.preventDefault();
+          state.focusTarget(state.next);
+        }
+      } else if (key === 'k' || e.key === '[') {
+        if (state.prev) {
+          e.preventDefault();
+          state.focusTarget(state.prev);
+        }
+      } else if (key === 'c') {
+        if (state.active && state.activePrompt) {
+          e.preventDefault();
+          state.copyAndNext(
+            state.activePrompt,
+            state.active.scene.index,
+            state.active.beat.beatIndex
+          );
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleRewriteBeat = async (
     sceneIndex: number,
@@ -1055,7 +1185,7 @@ export default function ResultsView({
     if (activeCta) {
       md += `## Story-Adaptive Call-to-Action Outro Prompt\n\n`;
       md += `- **Platform**: ${activeCta.platform}\n`;
-      md += `- **Modality**: ${activeCta.modality === 'video' ? 'Text to Video Loop (~3s)' : 'Text to Image Freeze Frame'}\n`;
+      md += `- **Modality**: ${activeCta.modality === 'video' ? 'Text to Video Loop (~3s)' : 'Text to Image Still Frame'}\n`;
       md += `- **Intrigue Question**: "${activeCta.questionText}"\n`;
       md += `- **Engagement Focus**: ${activeCta.engagementType}\n\n`;
       md += `### Production CTA Prompt (With Graphic Callout)\n\`\`\`text\n${activeCta.compiledPrompt}\n\`\`\`\n\n`;
@@ -1128,21 +1258,7 @@ export default function ResultsView({
             )}
           </button>
 
-          {(characterEntries.length > 0 || locationEntries.length > 0) && (
-            <button
-              type="button"
-              id="open-reference-plates-btn"
-              onClick={() => {
-                setRefModalSection(characterEntries.length > 0 ? 'characters' : 'locations');
-                setIsRefModalOpen(true);
-              }}
-              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Reference Plates
-            </button>
-          )}
-
-          {(result.styleProfile || characterEntries.length > 0) && (
+          {(result.styleProfile || characterEntries.length > 0 || locationEntries.length > 0) && (
             <button
               type="button"
               id="open-style-cast-btn"
@@ -1357,10 +1473,122 @@ export default function ResultsView({
             </div>
           )}
 
+          {flatBeatRefs.length > 0 && (
+            <div
+              id="beat-progress-filter-bar"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 bg-[#121211] border border-white/10 rounded-[3px]"
+            >
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  id="beat-filter-all-btn"
+                  onClick={() => setBeatFilter('all')}
+                  className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                    beatFilter === 'all'
+                      ? 'bg-white text-black font-semibold'
+                      : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
+                  }`}
+                >
+                  All ({totalBeatsCount})
+                </button>
+                <button
+                  type="button"
+                  id="beat-filter-uncopied-btn"
+                  onClick={() => setBeatFilter('uncopied')}
+                  className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                    beatFilter === 'uncopied'
+                      ? 'bg-white text-black font-semibold'
+                      : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
+                  }`}
+                >
+                  Uncopied ({uncopiedBeatsCount})
+                </button>
+                {flaggedBeatKeys.size > 0 && (
+                  <button
+                    type="button"
+                    id="beat-filter-flagged-btn"
+                    onClick={() => setBeatFilter('flagged')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                      beatFilter === 'flagged'
+                        ? 'bg-amber-400 text-black font-semibold'
+                        : 'text-amber-300 hover:text-amber-200 bg-[#171715] border border-amber-500/30'
+                    }`}
+                  >
+                    <AlertTriangle size={11} />
+                    <span>Tight Pace ({flaggedBeatKeys.size})</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-mono text-[#9C9C96] tabular-nums whitespace-nowrap">
+                  <span className={copiedBeatsCount === totalBeatsCount && totalBeatsCount > 0 ? 'text-emerald-400 font-semibold' : 'text-white'}>
+                    {copiedBeatsCount}
+                  </span>
+                  /{totalBeatsCount} copied
+                </span>
+                <div
+                  className="w-24 sm:w-28 h-1.5 bg-white/10 rounded-[1px] overflow-hidden"
+                  aria-label={`${copiedProgressPercent}% of beats copied`}
+                >
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-200"
+                    style={{ width: `${copiedProgressPercent}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-6" id="scene-cards-container">
+            {(() => {
+              const sceneBeatFilterMatchCount = normalizedScenes.reduce((acc, scene) => {
+                const matching = (scene.beats || []).filter((beat) => {
+                  const key = buildBeatCopyKey(scene.index, beat.beatIndex);
+                  if (beatFilter === 'flagged') return flaggedBeatKeys.has(key);
+                  if (beatFilter === 'uncopied') {
+                    const p = compiledPromptByKey.get(key) || '';
+                    return !isBeatCopiedMatch(copiedBeatHashes, scene.index, beat.beatIndex, p);
+                  }
+                  return true;
+                });
+                return acc + matching.length;
+              }, 0);
+
+              if (beatFilter !== 'all' && flatBeatRefs.length > 0 && sceneBeatFilterMatchCount === 0) {
+                return (
+                  <div className="bg-[#121211] border border-white/15 rounded-[3px] p-6 text-center space-y-3">
+                    <p className="text-sm font-display text-white">
+                      {beatFilter === 'uncopied'
+                        ? 'All beats in this storyboard have been copied.'
+                        : 'No tight-pace or flagged beats remaining.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBeatFilter('all')}
+                      className="px-3.5 py-1.5 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold rounded-[3px] transition-colors cursor-pointer"
+                    >
+                      Show All Beats ({totalBeatsCount})
+                    </button>
+                  </div>
+                );
+              }
+              return null;
+            })()}
             {normalizedScenes.map((scene) => {
               const isCopiedNarration = copiedIndex === `narration-${scene.index}`;
-              const beats = scene.beats || [];
+              const allSceneBeats = scene.beats || [];
+              const beats = beatFilter === 'all'
+                ? allSceneBeats
+                : allSceneBeats.filter((beat) => {
+                    const key = buildBeatCopyKey(scene.index, beat.beatIndex);
+                    if (beatFilter === 'flagged') return flaggedBeatKeys.has(key);
+                    const p = compiledPromptByKey.get(key) || '';
+                    return !isBeatCopiedMatch(copiedBeatHashes, scene.index, beat.beatIndex, p);
+                  });
+              if (beatFilter !== 'all' && beats.length === 0) {
+                return null;
+              }
               const isExpanded = expandedScenes[scene.index] ?? true;
               const romanScene = toRomanNumeral(scene.index);
               const scenePacing = calculatePacing(scene.narratorLine, scene.estimatedSeconds);
@@ -1472,8 +1700,8 @@ export default function ResultsView({
                           </span>
                         </div>
 
-                        {/* Beat Cards Grid (Touch-friendly filmstrip on xs, airy grid on sm+) */}
-                        <div className="flex sm:grid sm:grid-cols-2 md:grid-cols-3 gap-3 overflow-x-auto sm:overflow-visible pb-2 sm:pb-0 snap-x snap-mandatory sm:snap-none">
+                        {/* Beat Cards Grid (Touch-friendly filmstrip on xs, spacious 2-col grid on sm+) */}
+                        <div className="flex sm:grid sm:grid-cols-2 gap-3.5 overflow-x-auto sm:overflow-visible pb-2 sm:pb-0 snap-x snap-mandatory sm:snap-none">
                           {beats.map((beat) => {
                             const isSelectedDesktop =
                               activeInspectorPair?.scene.index === scene.index &&
@@ -1503,12 +1731,12 @@ export default function ResultsView({
                                 role="button"
                                 tabIndex={0}
                                 aria-pressed={isSelectedDesktop}
-                                onClick={() => handleBeatClick(scene.index, romanScene, beat, beats)}
+                                onClick={() => handleBeatClick(scene.index, romanScene, beat, allSceneBeats)}
                                 onKeyDown={(e) => {
                                   if (e.target !== e.currentTarget) return;
                                   if (e.key === 'Enter' || e.key === ' ') {
                                     e.preventDefault();
-                                    handleBeatClick(scene.index, romanScene, beat, beats);
+                                    handleBeatClick(scene.index, romanScene, beat, allSceneBeats);
                                   }
                                 }}
                                 className={`flex-none w-[210px] sm:w-auto snap-start border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 min-h-[112px] cursor-pointer transition-colors group select-none rounded-[3px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white ${
@@ -1553,15 +1781,8 @@ export default function ResultsView({
                                   </div>
                                 </div>
 
-                                <div className="space-y-0.5">
-                                  <div className="text-xs font-display text-[#E6E6E1] truncate">
-                                    {beat.shotType || 'Medium Shot'}
-                                  </div>
-                                  {beat.cameraAngle && (
-                                    <div className="text-[11px] font-narrative text-[#8C8C86] truncate">
-                                      {beat.cameraAngle}
-                                    </div>
-                                  )}
+                                <div className="text-xs font-display text-[#E6E6E1] truncate">
+                                  {beat.shotType || 'Medium Shot'}
                                 </div>
 
                                 <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between gap-1.5">
@@ -1646,28 +1867,9 @@ export default function ResultsView({
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  id="toggle-thumbnail-panel-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsThumbnailExpanded(!isThumbnailExpanded);
-                  }}
-                  className="inline-flex items-center px-2.5 py-1.5 bg-[#1f1f1d] hover:bg-[#2a2a27] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
-                  aria-expanded={isThumbnailExpanded}
-                >
-                  {isThumbnailExpanded ? (
-                    <>
-                      <ChevronUp size={13} className="mr-1 shrink-0" />
-                      <span>Collapse</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown size={13} className="mr-1 shrink-0" />
-                      <span>Expand</span>
-                    </>
-                  )}
-                </button>
+                <div className="p-1 text-[#9C9C96] hover:text-white">
+                  {isThumbnailExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </div>
               </div>
             </div>
 
@@ -1827,34 +2029,15 @@ export default function ResultsView({
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  id="toggle-cta-panel-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsCtaExpanded(!isCtaExpanded);
-                  }}
-                  className="inline-flex items-center px-2.5 py-1.5 bg-[#1f1f1d] hover:bg-[#2a2a27] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
-                  aria-expanded={isCtaExpanded}
-                >
-                  {isCtaExpanded ? (
-                    <>
-                      <ChevronUp size={13} className="mr-1 shrink-0" />
-                      <span>Collapse</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown size={13} className="mr-1 shrink-0" />
-                      <span>Expand</span>
-                    </>
-                  )}
-                </button>
+                <div className="p-1 text-[#9C9C96] hover:text-white">
+                  {isCtaExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </div>
               </div>
             </div>
 
             {isCtaExpanded && (
-              <div className="p-4 sm:p-5 space-y-4 bg-[#121211]">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pb-4 border-b border-white/10">
+              <div className="p-4 sm:p-5 space-y-5 bg-[#121211]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-4 border-b border-white/10">
                   <div className="space-y-1.5">
                     <label className="font-display text-xs text-[#9C9C96] block">
                       Platform Target
@@ -1926,7 +2109,7 @@ export default function ResultsView({
                           ctaModality === 'image' ? 'bg-white text-black font-semibold' : 'text-[#8C8C86] hover:text-white'
                         }`}
                       >
-                        Freeze Frame
+                        Still Frame
                       </button>
                     </div>
                   </div>
@@ -2132,14 +2315,9 @@ export default function ResultsView({
             className="bg-[#121211] border border-white/15 rounded-[3px] p-4 sm:p-5 space-y-3.5"
           >
             <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
-              <div>
-                <h3 className="text-base sm:text-lg font-medium font-display text-white">
-                  Complete Narrator Script
-                </h3>
-                <p className="text-xs text-[#9C9C96] mt-0.5">
-                  Continuous voiceover script for audio recording and timing.
-                </p>
-              </div>
+              <h3 className="text-base sm:text-lg font-medium font-display text-white">
+                Complete Narrator Script
+              </h3>
               <button
                 type="button"
                 id="copy-clean-script-btn"
@@ -2176,14 +2354,9 @@ export default function ResultsView({
           {/* Bottom Export Strip */}
           {isStoryboardReadyForOutro && (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 sm:p-5 bg-[#121211] border border-white/15 rounded-[3px]">
-            <div className="text-center sm:text-left">
-              <span className="text-sm font-medium font-display text-white block">
-                Production Export &amp; Shot Lists
-              </span>
-              <p className="text-xs text-[#9C9C96] mt-0.5">
-                Download EDL timeline, SRT subtitles, CSV shot list, Markdown, or JSON.
-              </p>
-            </div>
+            <span className="text-sm font-medium font-display text-white">
+              Production Export &amp; Shot Lists
+            </span>
 
             <div className="relative" ref={exportMenuRef}>
               <button
@@ -2424,7 +2597,7 @@ export default function ResultsView({
                           <>&ldquo;{inspBeat.textSpan}&rdquo;</>
                         ) : (
                           <span className="not-italic font-mono text-xs text-amber-400">
-                            [Silent Reaction / Action Beat]
+                            [Silent Beat]
                           </span>
                         )}
                       </div>
@@ -2441,19 +2614,16 @@ export default function ResultsView({
                     </div>
 
                     {inspBeat.visualSoundEffect && (
-                      <div className="p-3 bg-[#171510] border border-amber-700/40 rounded-[3px] flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Zap size={14} className="text-amber-400 shrink-0" />
-                          <div>
-                            <span className="font-display text-[11px] text-amber-300 block">
-                              Visual Sound Effect
-                            </span>
-                            <span className="text-xs font-bold text-amber-100">
-                              {inspBeat.visualSoundEffect}
-                            </span>
-                          </div>
+                      <div className="p-3 bg-[#171510] border border-amber-700/40 rounded-[3px] flex items-center gap-2">
+                        <Zap size={14} className="text-amber-400 shrink-0" />
+                        <div>
+                          <span className="font-display text-[11px] text-amber-300 block">
+                            Visual Sound Effect
+                          </span>
+                          <span className="text-xs font-bold text-amber-100">
+                            {inspBeat.visualSoundEffect}
+                          </span>
                         </div>
-                        <span className="text-[11px] font-mono text-amber-300/80">On-frame text</span>
                       </div>
                     )}
 
@@ -2474,7 +2644,7 @@ export default function ResultsView({
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-display text-xs font-medium text-white">
-                                1. Start Frame (Generate Still First)
+                                1. Start Frame
                               </span>
                               <button
                                 type="button"
@@ -2515,7 +2685,7 @@ export default function ResultsView({
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-display text-xs font-medium text-amber-300">
-                                2. Flow Motion (Frames-to-Video)
+                                2. Flow Motion
                               </span>
                               <button
                                 type="button"
@@ -2676,6 +2846,11 @@ export default function ResultsView({
                         )}
                       </div>
 
+                      <div className="flex items-center justify-between text-[11px] font-mono text-[#767670] pt-1 border-t border-white/[0.06]">
+                        <span>Shortcuts: J/K step · C copy &amp; next</span>
+                        <span>{copiedBeatsCount}/{totalBeatsCount} done</span>
+                      </div>
+
                       {thisRewriteSuccess && (
                         <p className="text-xs text-emerald-400 font-narrative">
                           {thisRewriteSuccess}
@@ -2759,8 +2934,8 @@ export default function ResultsView({
           ) : (
             <div className="bg-[#121211] border border-white/15 rounded-[3px] p-6 text-center text-sm text-[#8C8C86]">
               {isGeneratingMore && normalizedScenes.length === 0
-                ? 'Story Bible locked. Waiting for Scene 1, Beat 1 to finish streaming...'
-                : 'Select any beat card on the left to inspect its camera direction and visual prompt.'}
+                ? 'Story Bible locked. Streaming Scene 1...'
+                : 'Select a beat to inspect.'}
             </div>
           )}
         </aside>
@@ -2787,14 +2962,6 @@ export default function ResultsView({
             scene={activeSheetScene}
             beat={activeSheetBeat}
             allBeatsInScene={activeSheetScene?.beats ?? mobileActiveBeat?.allBeats ?? []}
-            onNavigateBeat={(nextBeat) => {
-              if (mobileActiveBeat) {
-                setMobileActiveBeat({
-                  ...mobileActiveBeat,
-                  beat: nextBeat,
-                });
-              }
-            }}
             globalBeatIndex={mobileFlatIndex >= 0 ? mobileFlatIndex : undefined}
             totalGlobalBeats={flatBeatRefs.length}
             hasPrevGlobal={Boolean(mobilePrevPair)}
@@ -2838,57 +3005,68 @@ export default function ResultsView({
       })()}
 
       {/* Style & Continuity Modal */}
-      {isStyleModalOpen &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setIsStyleModalOpen(false);
-            }}
-          >
-            <div
-              ref={styleModalRef}
-              tabIndex={-1}
-              role="dialog"
-              aria-modal="true"
-              aria-label="Visual Style and Character Continuity"
-              className="w-full max-w-3xl max-h-[88vh] bg-[#121210] border border-white/20 rounded-[4px] shadow-2xl flex flex-col overflow-hidden text-[#F5F5F0] focus:outline-none"
+      {createPortal(
+        <AnimatePresence>
+          {isStyleModalOpen && (
+            <motion.div
+              key="style-continuity-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setIsStyleModalOpen(false);
+              }}
             >
-              <div className="flex items-center justify-between px-5 py-3.5 bg-[#161614] border-b border-white/10 shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <Layers size={16} className="text-white" />
-                  <h2 className="font-display text-base font-medium text-white">
-                    Style Profile &amp; Continuity Sheets
-                  </h2>
+              <motion.div
+                ref={styleModalRef}
+                tabIndex={-1}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Visual Style and Character Continuity"
+                initial={{ scale: 0.98, opacity: 0, y: 8 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.98, opacity: 0, y: 8 }}
+                transition={{ type: 'spring', damping: 26, stiffness: 300 }}
+                className="w-full max-w-3xl max-h-[88vh] bg-[#121210] border border-white/20 rounded-[4px] shadow-2xl flex flex-col overflow-hidden text-[#F5F5F0] focus:outline-none"
+              >
+                <div className="flex items-center justify-between px-5 py-3.5 bg-[#161614] border-b border-white/10 shrink-0">
+                  <div className="flex items-center gap-2.5">
+                    <Layers size={16} className="text-white" />
+                    <h2 className="font-display text-base font-medium text-white">
+                      Style Profile &amp; Continuity Sheets
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsStyleModalOpen(false)}
+                    className="p-1.5 text-[#9C9C96] hover:text-white hover:bg-white/10 rounded-[3px] transition-colors cursor-pointer"
+                    aria-label="Close style and cast sheets"
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsStyleModalOpen(false)}
-                  className="p-1.5 text-[#9C9C96] hover:text-white hover:bg-white/10 rounded-[3px] transition-colors cursor-pointer"
-                  aria-label="Close style and cast sheets"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="p-5 overflow-y-auto">
-                <StyleAndCharactersSection
-                  styleProfile={result.styleProfile}
-                  characterSheet={result.characterSheet}
-                  locationSheet={result.locationSheet}
-                  copiedIndex={copiedIndex}
-                  onCopy={copyToClipboard}
-                  isModal
-                  onOpenReferencePacket={(section = 'characters') => {
-                    setIsStyleModalOpen(false);
-                    setRefModalSection(section);
-                    setIsRefModalOpen(true);
-                  }}
-                />
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+                <div className="p-5 overflow-y-auto">
+                  <StyleAndCharactersSection
+                    styleProfile={result.styleProfile}
+                    characterSheet={result.characterSheet}
+                    locationSheet={result.locationSheet}
+                    copiedIndex={copiedIndex}
+                    onCopy={copyToClipboard}
+                    onOpenReferencePacket={(section = 'characters') => {
+                      setIsStyleModalOpen(false);
+                      setRefModalSection(section);
+                      setIsRefModalOpen(true);
+                    }}
+                  />
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
       {/* Multi-Angle Character & Location Master Reference Modal */}
       <CharacterReferenceModal

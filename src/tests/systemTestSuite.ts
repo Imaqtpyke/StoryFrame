@@ -9181,7 +9181,7 @@ async function runTestSuite59() {
   }
 
   const allToolsText = [...FREE_IMAGE_TOOLS, ...FREE_VIDEO_TOOLS, ...FREE_TTS_TOOLS]
-    .map((t) => `${t.name} ${t.highlight} ${t.description}`)
+    .map((t) => `${t.name} ${t.pricingTag} ${t.description}`)
     .join(' ');
 
   assert(

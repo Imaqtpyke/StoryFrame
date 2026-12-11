@@ -18,11 +18,11 @@ interface ResultsSkeletonProps {
 }
 
 const PHASES = [
-  'Analyzing screenplay structure & dramatic tension...',
-  'Extracting locked character sheets & visual continuity...',
-  'Directing camera shot taxonomies & framing...',
-  'Calibrating narration voiceover pacing & timestamps...',
-  'Synthesizing visual prompts & cinematic anchors...',
+  'Analyzing story structure...',
+  'Locking character & location continuity...',
+  'Planning scene shots and framing...',
+  'Calibrating narration timing...',
+  'Writing visual prompts...',
 ];
 
 export default function ResultsSkeleton({ request, onBackToEdit, onCancelRequest, statusMessage }: ResultsSkeletonProps) {
@@ -33,6 +33,8 @@ export default function ResultsSkeleton({ request, onBackToEdit, onCancelRequest
   const isVideoMode = request?.generationMode === 'video';
   const platform = request?.platform || 'TikTok';
   const format = request?.format || 'short';
+  const wordCount = (request?.story || '').split(/\s+/).filter(Boolean).length;
+  const progressTauSeconds = Math.max(7, Math.min(28, wordCount / 18 || 7));
 
   useEffect(() => {
     // Cycle through realistic production phases
@@ -40,13 +42,12 @@ export default function ResultsSkeleton({ request, onBackToEdit, onCancelRequest
       setPhaseIndex((prev) => (prev + 1) % PHASES.length);
     }, 2800);
 
-    // Smooth progress bar simulation & elapsed timer
+    // Smooth progress bar simulation & elapsed timer calibrated to script size
     const startTime = performance.now();
     const progressInterval = setInterval(() => {
       const elapsed = (performance.now() - startTime) / 1000;
       setElapsedSeconds(Math.floor(elapsed));
-      // Asymptote towards 95%
-      const target = 95 * (1 - Math.exp(-elapsed / 6));
+      const target = 95 * (1 - Math.exp(-elapsed / progressTauSeconds));
       setProgress(Math.min(95, Math.max(8, target)));
     }, 120);
 
@@ -54,7 +55,7 @@ export default function ResultsSkeleton({ request, onBackToEdit, onCancelRequest
       clearInterval(phaseInterval);
       clearInterval(progressInterval);
     };
-  }, []);
+  }, [progressTauSeconds]);
 
   const formatElapsed = (sec: number) => {
     const mins = Math.floor(sec / 60);
@@ -77,7 +78,7 @@ export default function ResultsSkeleton({ request, onBackToEdit, onCancelRequest
             className="inline-flex items-center text-xs sm:text-sm text-[#9C9C96] hover:text-white transition-colors min-h-[32px] sm:min-h-[40px] py-1 sm:py-1.5 font-display cursor-pointer"
           >
             <ArrowLeft size={13} className="mr-1.5 shrink-0 sm:w-3.5 sm:h-3.5" />
-            Edit Story and Settings
+            Edit Story
           </button>
         </div>
 
@@ -96,9 +97,6 @@ export default function ResultsSkeleton({ request, onBackToEdit, onCancelRequest
           )}
           <span className="stamp-chip">
             {platform.toUpperCase()} ({format === 'long' ? '16:9' : '9:16'})
-          </span>
-          <span className="stamp-chip bg-white/10 text-white animate-pulse">
-            GENERATING...
           </span>
           {onCancelRequest && (
             <button
@@ -143,24 +141,6 @@ export default function ResultsSkeleton({ request, onBackToEdit, onCancelRequest
             <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-liquid-shimmer" />
           </div>
         </div>
-
-        {/* Long story informative notice */}
-        {elapsedSeconds >= 35 && (
-          <div className="pt-2 text-xs text-[#9C9C96] flex items-center justify-between border-t border-white/5">
-            <span>
-              Detailed cinematic breakdown in progress. Long-form stories take extra time to calibrate.
-            </span>
-            {onCancelRequest && (
-              <button
-                type="button"
-                onClick={onCancelRequest}
-                className="text-xs text-red-400 hover:text-red-300 underline underline-offset-2 ml-2 cursor-pointer shrink-0"
-              >
-                Cancel Request
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Visual Pacing Timeline Bar Skeleton */}

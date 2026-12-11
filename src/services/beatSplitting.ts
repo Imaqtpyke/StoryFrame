@@ -3,7 +3,6 @@ import { Beat, Scene, StyleProfile } from '../types';
 export const MAX_BEAT_SECONDS = 2.2;
 export const MAX_BEAT_WORDS = 6;
 export const IMAGE_PHRASE_MAX_WORDS = 6;
-export const IMAGE_PHRASE_MIN_WORDS = 2;
 
 /**
  * Detects whether a beat's text span or spoken phrase contains a date, year, century, decade, or elapsed time anchor.

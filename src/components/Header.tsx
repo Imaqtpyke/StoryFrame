@@ -11,6 +11,15 @@ interface HeaderProps {
   isHistoryOpen?: boolean;
 }
 
+const PAGE_BREADCRUMB: Record<Exclude<ActivePage, 'generator'>, string> = {
+  'ai-usage': 'AI Usage',
+  'byok-security': 'BYOK Security',
+  guide: 'Help & Guide',
+  terms: 'Terms & Conditions',
+  privacy: 'Privacy Policy',
+  'error-403': 'Access Restricted',
+};
+
 export default function Header({
   activePage,
   onNavigate,
@@ -20,25 +29,35 @@ export default function Header({
   isAssistantOpen = false,
   isHistoryOpen = false,
 }: HeaderProps) {
+  const activeBreadcrumb = activePage !== 'generator' ? PAGE_BREADCRUMB[activePage] : null;
+
   return (
     <header className="w-full border-b border-white/10 bg-[#0C0C0B]/95 backdrop-blur-sm sticky top-0 z-40">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4">
-        <button
-          type="button"
-          id="logo-brand-button"
-          onClick={() => onNavigate('generator')}
-          aria-current={activePage === 'generator' ? 'page' : undefined}
-          className="flex items-center space-x-2.5 text-left group focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[2px] min-h-[40px] py-1 px-1 -ml-1 cursor-pointer"
-        >
-          <div className="w-7 h-7 border border-white/80 flex items-center justify-center rounded-[2px] transition-colors group-hover:bg-white group-hover:text-black">
-            <span className="text-xs font-bold font-serif leading-none">S</span>
-          </div>
-          <span className="text-base sm:text-lg font-normal font-display tracking-tight text-white">
-            StoryFrame
-          </span>
-        </button>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+        <div className="flex items-center min-w-0 gap-2">
+          <button
+            type="button"
+            id="logo-brand-button"
+            onClick={() => onNavigate('generator')}
+            aria-current={activePage === 'generator' ? 'page' : undefined}
+            className="flex items-center space-x-2.5 text-left group focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[2px] min-h-[40px] py-1 px-1 -ml-1 cursor-pointer shrink-0"
+          >
+            <div className="w-7 h-7 border border-white/80 flex items-center justify-center rounded-[2px] transition-colors group-hover:bg-white group-hover:text-black">
+              <span className="text-xs font-bold font-serif leading-none">S</span>
+            </div>
+            <span className="text-base sm:text-lg font-normal font-display tracking-tight text-white">
+              StoryFrame
+            </span>
+          </button>
+          {activeBreadcrumb && (
+            <span className="hidden sm:inline-flex items-center gap-2 text-xs font-mono text-[#8E8E88] truncate">
+              <span className="text-white/20" aria-hidden="true">/</span>
+              <span className="truncate">{activeBreadcrumb}</span>
+            </span>
+          )}
+        </div>
 
-        <nav className="flex items-center gap-1 sm:gap-2 font-display text-xs sm:text-sm">
+        <nav className="flex items-center gap-1 sm:gap-2 font-display text-xs sm:text-sm shrink-0">
           <button
             type="button"
             id="nav-assistant-btn"
@@ -52,7 +71,8 @@ export default function Header({
             }`}
             title="Open AI Assistant"
           >
-            <span>AI Assistant</span>
+            <span className="sm:hidden">Assistant</span>
+            <span className="hidden sm:inline">AI Assistant</span>
           </button>
 
           <button

@@ -831,7 +831,6 @@ export function sanitizeStillImageMotionAndOptics(
 }
 
 export const CHARACTER_ANCHOR_MAX_WORDS = 80;
-export const LOCATION_ANCHOR_MAX_WORDS = 80;
 export const STYLE_ANCHOR_MAX_WORDS = 28;
 
 /**

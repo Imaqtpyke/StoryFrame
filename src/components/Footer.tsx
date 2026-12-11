@@ -27,7 +27,7 @@ export default function Footer({ onNavigate }: FooterProps) {
   };
 
   return (
-    <footer className="w-full border-t border-white/10 bg-[#0C0C0B] py-4 sm:py-5 mt-8 sm:mt-12 relative z-10">
+    <footer className="w-full border-t border-white/10 bg-[#0C0C0B] pt-4 pb-16 sm:py-5 mt-8 sm:mt-12 relative z-10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 font-narrative">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-6">
           <p className="text-[#E5E5DF] font-medium text-sm sm:text-base font-display tracking-tight whitespace-nowrap shrink-0">

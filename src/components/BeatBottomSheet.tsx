@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { motion, AnimatePresence } from 'motion/react';
 import { Beat, GenerationMode, VideoWorkflowMode, Scene, StyleProfile, StoryFormat } from '../types';
 import { compileBeatPrompt, compileBeatI2VPair } from '../services/promptCompiler';
 import { evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
@@ -8,8 +9,6 @@ import {
   X,
   Copy,
   Check,
-  Camera,
-  Video,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -30,7 +29,6 @@ interface BeatBottomSheetProps {
   scene?: Scene;
   beat: Beat | null;
   allBeatsInScene: Beat[];
-  onNavigateBeat: (nextBeat: Beat) => void;
   globalBeatIndex?: number;
   totalGlobalBeats?: number;
   hasPrevGlobal?: boolean;
@@ -68,7 +66,6 @@ export default function BeatBottomSheet({
   scene,
   beat,
   allBeatsInScene,
-  onNavigateBeat,
   globalBeatIndex,
   totalGlobalBeats,
   hasPrevGlobal,
@@ -113,173 +110,160 @@ export default function BeatBottomSheet({
     }
   }, [rewriteError]);
 
-  if (!sheetActive || !beat) return null;
-
   const isVideoMode = generationMode === 'video';
-  const currentSceneIndex = allBeatsInScene.findIndex((b) => b.beatIndex === beat.beatIndex);
-  const localPrevBeat = currentSceneIndex > 0 ? allBeatsInScene[currentSceneIndex - 1] : null;
-  const localNextBeat =
-    currentSceneIndex < allBeatsInScene.length - 1 ? allBeatsInScene[currentSceneIndex + 1] : null;
+  const currentSceneIndex = beat ? allBeatsInScene.findIndex((b) => b.beatIndex === beat.beatIndex) : -1;
 
-  const canGoPrev = typeof hasPrevGlobal === 'boolean' ? hasPrevGlobal : Boolean(localPrevBeat);
-  const canGoNext = typeof hasNextGlobal === 'boolean' ? hasNextGlobal : Boolean(localNextBeat);
+  const canGoPrev = Boolean(hasPrevGlobal && onPrevGlobal);
+  const canGoNext = Boolean(hasNextGlobal && onNextGlobal);
 
   const handlePrev = () => {
     if (onPrevGlobal && canGoPrev) {
       onPrevGlobal();
-    } else if (localPrevBeat) {
-      onNavigateBeat(localPrevBeat);
     }
   };
 
   const handleNext = () => {
     if (onNextGlobal && canGoNext) {
       onNextGlobal();
-    } else if (localNextBeat) {
-      onNavigateBeat(localNextBeat);
     }
   };
 
-  const beatKey = `scene-${sceneIndex}-beat-${beat.beatIndex}`;
-  const isCopiedFlash = copiedIndex === `prompt-${beatKey}`;
-  const isCopiedPrompt = isCopiedFlash || isPersistedCopied;
-  const isCopiedText = copiedIndex === `text-${beatKey}`;
-
-  const activeScene: Scene = scene || {
-    index: sceneIndex,
-    narratorLine: beat.textSpan || '',
-    estimatedSeconds: beat.estimatedSeconds || 5,
-    beats: allBeatsInScene,
-  };
-  const includeVoiceoverAudio = isVideoMode && Boolean(videoVoiceoverAudio);
-  const compiled = compileBeatPrompt(
-    beat,
-    activeScene,
-    styleProfile,
-    'universal',
-    format,
-    generationMode,
-    { includeVoiceoverAudio }
-  );
-  const isI2VWorkflow = isVideoMode && videoWorkflow === 'i2v';
-  const i2vPair = isI2VWorkflow
-    ? compileBeatI2VPair(beat, activeScene, styleProfile, format, { includeVoiceoverAudio })
-    : null;
-  const promptToUse = i2vPair ? i2vPair.motionPrompt : compiled.promptText;
-  const isCopiedStartFrame = copiedIndex === `start-frame-${beatKey}`;
-  const voiceoverPaceWarning = includeVoiceoverAudio
-    ? evaluateVideoClipVoiceoverPace(beat.textSpan || '', beat.estimatedSeconds || activeScene.estimatedSeconds || 3)
-    : null;
-
   const handleSubmitRewrite = async () => {
-    if (!onRewriteBeat) return;
+    if (!onRewriteBeat || !beat) return;
     const ok = await onRewriteBeat(sceneIndex, beat.beatIndex, rewriteInstruction);
     if (ok) {
       setIsRewriteOpen(false);
     }
   };
 
-  const countLabel =
-    typeof globalBeatIndex === 'number' && typeof totalGlobalBeats === 'number' && totalGlobalBeats > 0
-      ? `(${globalBeatIndex + 1} of ${totalGlobalBeats})`
-      : `(${currentSceneIndex + 1} of ${allBeatsInScene.length})`;
+  let promptToUse = '';
+  let i2vPair: ReturnType<typeof compileBeatI2VPair> | null = null;
+  let beatKey = '';
+  let isCopiedFlash = false;
+  let isCopiedPrompt = false;
+  let isCopiedText = false;
+  let isCopiedStartFrame = false;
+  let voiceoverPaceWarning: ReturnType<typeof evaluateVideoClipVoiceoverPace> | null = null;
+  let countLabel = '';
+
+  if (sheetActive && beat) {
+    beatKey = `scene-${sceneIndex}-beat-${beat.beatIndex}`;
+    isCopiedFlash = copiedIndex === `prompt-${beatKey}`;
+    isCopiedPrompt = isCopiedFlash || isPersistedCopied;
+    isCopiedText = copiedIndex === `text-${beatKey}`;
+
+    const activeScene: Scene = scene || {
+      index: sceneIndex,
+      narratorLine: beat.textSpan || '',
+      estimatedSeconds: beat.estimatedSeconds || 5,
+      beats: allBeatsInScene,
+    };
+    const includeVoiceoverAudio = isVideoMode && Boolean(videoVoiceoverAudio);
+    const compiled = compileBeatPrompt(
+      beat,
+      activeScene,
+      styleProfile,
+      'universal',
+      format,
+      generationMode,
+      { includeVoiceoverAudio }
+    );
+    const isI2VWorkflow = isVideoMode && videoWorkflow === 'i2v';
+    i2vPair = isI2VWorkflow
+      ? compileBeatI2VPair(beat, activeScene, styleProfile, format, { includeVoiceoverAudio })
+      : null;
+    promptToUse = i2vPair ? i2vPair.motionPrompt : compiled.promptText;
+    isCopiedStartFrame = copiedIndex === `start-frame-${beatKey}`;
+    voiceoverPaceWarning = includeVoiceoverAudio
+      ? evaluateVideoClipVoiceoverPace(beat.textSpan || '', beat.estimatedSeconds || activeScene.estimatedSeconds || 3)
+      : null;
+    countLabel =
+      typeof globalBeatIndex === 'number' && typeof totalGlobalBeats === 'number' && totalGlobalBeats > 0
+        ? `(${globalBeatIndex + 1} of ${totalGlobalBeats})`
+        : `(${currentSceneIndex + 1} of ${allBeatsInScene.length})`;
+  }
 
   return createPortal(
-    <div
-      id="mobile-beat-bottom-sheet-overlay"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={sheetRef}
-        tabIndex={-1}
-        id="mobile-beat-bottom-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mobile-beat-title"
-        className="w-full max-h-[88vh] bg-[#121210] border-t border-white/20 rounded-t-[6px] shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-200 font-narrative text-[#F5F5F0] focus:outline-none"
-      >
-        {/* Drag handle */}
-        <div className="pt-2.5 pb-1 flex justify-center shrink-0 cursor-pointer" onClick={onClose}>
-          <div className="w-10 h-1 bg-white/25 rounded-[2px]" />
-        </div>
-
-        {/* Sheet Header */}
-        <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between bg-[#161614] shrink-0">
-          <div className="flex items-center space-x-2 min-w-0">
-            <span
-              id="mobile-beat-title"
-              className={`stamp-chip font-bold text-[10px] ${
-                isVideoMode
-                  ? 'bg-amber-950/70 text-amber-300 border-amber-700/80'
-                  : 'bg-white/10 text-white border-white/25'
-              }`}
-            >
-              BEAT {String(beat.beatIndex).padStart(2, '0')}
-            </span>
-            <span className="font-editorial-meta text-[10px] text-[#A8A8A2]">
-              SCENE {sceneRoman}
-            </span>
-            <span className="font-mono text-[10px] text-[#7D7D76] tabular-nums">
-              {countLabel}
-            </span>
-            {isPersistedCopied && (
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-400">
-                <Check size={10} />
-                <span>Copied</span>
-              </span>
-            )}
-          </div>
-
-          <button
-            type="button"
-            id="close-mobile-beat-sheet-btn"
-            onClick={onClose}
-            className="p-2 -mr-1 text-[#8C8C86] hover:text-white rounded-[3px] hover:bg-white/10 transition-colors cursor-pointer"
-            aria-label="Close beat breakdown"
+    <AnimatePresence>
+      {sheetActive && beat && (
+        <motion.div
+          key="mobile-beat-bottom-sheet-overlay"
+          id="mobile-beat-bottom-sheet-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.div
+            ref={sheetRef}
+            tabIndex={-1}
+            id="mobile-beat-bottom-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mobile-beat-title"
+            initial={{ y: '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: '100%' }}
+            transition={{ type: 'spring', damping: 30, stiffness: 320 }}
+            className="w-full max-h-[88vh] bg-[#121210] border-t border-white/20 rounded-t-[6px] shadow-2xl flex flex-col overflow-hidden font-narrative text-[#F5F5F0] focus:outline-none"
           >
-            <X size={18} />
-          </button>
-        </div>
+            {/* Drag handle */}
+            <div className="pt-2.5 pb-1 flex justify-center shrink-0 cursor-pointer" onClick={onClose}>
+              <div className="w-10 h-1 bg-white/25 rounded-[2px]" />
+            </div>
 
-        {/* Badges strip */}
-        <div className="px-4 py-2 bg-[#0E0E0D] border-b border-white/5 flex items-center gap-1.5 flex-wrap shrink-0">
-          {beat.shotType && (
-            <span className="stamp-chip text-[9px]">
-              <Camera size={9} className="mr-1 text-[#9C9C96] shrink-0" />
-              {beat.shotType}
-            </span>
-          )}
-          {beat.cameraAngle && (
-            <span className="stamp-chip text-[9px]">
-              <Video size={9} className="mr-1 text-[#9C9C96] shrink-0" />
-              {beat.cameraAngle}
-            </span>
-          )}
-          {beat.cameraMovement && (
-            <span className="stamp-chip text-[9px]">
-              <Video size={9} className="mr-1 text-[#9C9C96] shrink-0" />
-              {beat.cameraMovement}
-            </span>
-          )}
-          {beat.visualSoundEffect && (
-            <span className="stamp-chip text-[9px] bg-amber-950/60 text-amber-200 border-amber-700/60 font-bold">
-              <Zap size={9} className="mr-1 text-amber-400 shrink-0" />
-              SFX: {beat.visualSoundEffect}
-            </span>
-          )}
-          {beat.overlayText && (
-            <span className="stamp-chip text-[9px] bg-amber-950/60 text-amber-300 border-amber-800/50 font-mono">
-              Overlay: {beat.overlayText}
-            </span>
-          )}
-          <span className="font-mono text-[10px] text-emerald-400/90 ml-auto flex items-center gap-1 tabular-nums">
-            <Clock size={10} />
-            ~{beat.estimatedSeconds}s
-          </span>
-        </div>
+            {/* Sheet Header */}
+            <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between bg-[#161614] shrink-0">
+              <div className="flex items-center space-x-2 min-w-0">
+                <span
+                  id="mobile-beat-title"
+                  className={`stamp-chip font-bold text-[10px] ${
+                    isVideoMode
+                      ? 'bg-amber-950/70 text-amber-300 border-amber-700/80'
+                      : 'bg-white/10 text-white border-white/25'
+                  }`}
+                >
+                  BEAT {String(beat.beatIndex).padStart(2, '0')}
+                </span>
+                <span className="font-editorial-meta text-[10px] text-[#A8A8A2]">
+                  SCENE {sceneRoman}
+                </span>
+                <span className="font-mono text-[10px] text-[#7D7D76] tabular-nums">
+                  {countLabel}
+                </span>
+                {isPersistedCopied && (
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-400">
+                    <Check size={10} />
+                    <span>Copied</span>
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                id="close-mobile-beat-sheet-btn"
+                onClick={onClose}
+                className="p-2 -mr-1 text-[#8C8C86] hover:text-white rounded-[3px] hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Close beat breakdown"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Camera & Pacing Strip */}
+            <div className="px-4 py-2 bg-[#0E0E0D] border-b border-white/5 flex items-center justify-between gap-3 shrink-0">
+              <span className="text-[11px] font-mono text-[#A8A8A2] truncate">
+                {[beat.shotType, beat.cameraAngle, beat.cameraMovement].filter(Boolean).join(' · ') || 'Standard Framing'}
+              </span>
+              <span className="font-mono text-[10px] text-emerald-400/90 flex items-center gap-1 tabular-nums shrink-0">
+                <Clock size={10} />
+                ~{beat.estimatedSeconds}s
+              </span>
+            </div>
 
         {/* Sheet Body */}
         <div className="p-4 overflow-y-auto overscroll-contain space-y-3.5">
@@ -323,7 +307,7 @@ export default function BeatBottomSheet({
                 <>&ldquo;{beat.textSpan}&rdquo;</>
               ) : (
                 <span className="not-italic font-mono text-xs text-amber-400">
-                  [Silent Reaction / Action Beat - No Spoken Dialogue]
+                  [Silent Beat]
                 </span>
               )}
             </div>
@@ -338,34 +322,40 @@ export default function BeatBottomSheet({
             )}
           </div>
 
-          {beat.visualSoundEffect && (
-            <div className="p-3 bg-[#171510] border border-amber-700/40 rounded-[3px] flex items-center justify-between gap-2">
-              <div className="flex items-center space-x-2">
-                <Zap size={14} className="text-amber-400 shrink-0" />
-                <div>
-                  <span className="font-editorial-meta text-[9px] text-amber-300 tracking-wider uppercase block">
-                    Visual Sound Effect
-                  </span>
-                  <span className="font-bold text-xs text-amber-100 tracking-wide">
-                    {beat.visualSoundEffect}
-                  </span>
-                </div>
-              </div>
-              <span className="text-[10px] font-mono text-amber-300/80">
-                Baked into artwork
+          {beat.overlayText && (
+            <div className="px-3 py-2 bg-[#141310] border border-amber-800/40 rounded-[3px] flex items-center justify-between gap-2">
+              <span className="font-editorial-meta text-[9px] text-amber-300 tracking-wider uppercase shrink-0">
+                Overlay
+              </span>
+              <span className="font-mono text-xs text-amber-200 truncate">
+                {beat.overlayText}
               </span>
             </div>
           )}
 
+          {beat.visualSoundEffect && (
+            <div className="p-3 bg-[#171510] border border-amber-700/40 rounded-[3px] flex items-center gap-2">
+              <Zap size={14} className="text-amber-400 shrink-0" />
+              <div>
+                <span className="font-editorial-meta text-[9px] text-amber-300 tracking-wider uppercase block">
+                  Visual Sound Effect
+                </span>
+                <span className="font-bold text-xs text-amber-100 tracking-wide">
+                  {beat.visualSoundEffect}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Structured Visual / Video Prompt (or Flow I2V Start Frame + Motion Pair) */}
-          {isI2VWorkflow && i2vPair ? (
+          {i2vPair ? (
             <div className="space-y-3">
               {/* 1. Start Frame Prompt */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-display text-xs tracking-wide flex items-center gap-1.5">
                     <ImageIcon size={12} className="text-[#C4C4BE]" />
-                    <span className="text-white font-medium">1. Start Frame (Generate Still First)</span>
+                    <span className="text-white font-medium">1. Start Frame</span>
                   </span>
                   <button
                     type="button"
@@ -407,7 +397,7 @@ export default function BeatBottomSheet({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-display text-xs tracking-wide flex items-center gap-1.5">
                     <Clapperboard size={12} className="text-amber-400" />
-                    <span className="text-amber-300 font-medium">2. Flow Motion (Frames-to-Video)</span>
+                    <span className="text-amber-300 font-medium">2. Flow Motion</span>
                   </span>
                   <button
                     type="button"
@@ -662,7 +652,7 @@ export default function BeatBottomSheet({
             ) : (
               <>
                 <Copy size={13} className="text-black shrink-0" />
-                <span>{canGoNext ? 'Copy & Next Beat' : isVideoMode ? 'Copy Final Prompt' : 'Copy Final Prompt'}</span>
+                <span>{canGoNext ? 'Copy & Next Beat' : 'Copy Final Prompt'}</span>
               </>
             )}
           </button>
@@ -682,8 +672,10 @@ export default function BeatBottomSheet({
             <ChevronRight size={14} />
           </button>
         </div>
-      </div>
-    </div>,
+      </motion.div>
+    </motion.div>
+      )}
+    </AnimatePresence>,
     document.body
   );
 }

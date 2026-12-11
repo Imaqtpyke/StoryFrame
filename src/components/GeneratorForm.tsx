@@ -14,7 +14,6 @@ import {
 } from '../types';
 import { stripInlineBeatMarkers } from '../services/stage0Prepare';
 import {
-  RefreshCw,
   AlertCircle,
   Eye,
   EyeOff,
@@ -28,6 +27,7 @@ import {
   Bookmark,
   X,
   Dices,
+  ExternalLink,
 } from 'lucide-react';
 import { parseManuscriptMarkdown } from '../services/scriptParser';
 import {
@@ -37,6 +37,7 @@ import {
   deleteStylePreset,
   applyStylePresetToState,
 } from '../services/stylePresetStorage';
+import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
 
 interface GeneratorFormProps {
   onSubmit: (data: GenerateStoryRequest) => void;
@@ -74,7 +75,7 @@ const LONG_PLATFORMS: DropdownOption[] = [
 
 const BEAT_PACING_OPTIONS: DropdownOption[] = [
   { value: 'automatic', label: 'Automatic' },
-  { value: 'custom', label: 'Manual' },
+  { value: 'custom', label: 'Manual Beats' },
 ];
 
 const ASPECT_RATIO_OPTIONS: DropdownOption[] = [
@@ -83,20 +84,20 @@ const ASPECT_RATIO_OPTIONS: DropdownOption[] = [
 ];
 
 const VIDEO_DURATIONS: DropdownOption[] = [
-  { value: '3', label: '3 seconds', sublabel: 'Google Flow minimum fast cut' },
-  { value: '4', label: '4 seconds', sublabel: 'Fast cut / short reaction' },
-  { value: '5', label: '5 seconds', sublabel: 'Kling / Runway / Luma standard' },
-  { value: '6', label: '6 seconds', sublabel: 'Standard AI clip duration' },
-  { value: '7', label: '7 seconds', sublabel: 'Extended shot' },
-  { value: '8', label: '8 seconds', sublabel: 'Extended shot' },
-  { value: '9', label: '9 seconds', sublabel: 'Extended shot' },
-  { value: '10', label: '10 seconds', sublabel: 'Sora / Kling 10s generation' },
-  { value: '11', label: '11 seconds', sublabel: 'Long cinematic sequence' },
-  { value: '12', label: '12 seconds', sublabel: 'Long cinematic sequence' },
-  { value: '13', label: '13 seconds', sublabel: 'Long cinematic sequence' },
-  { value: '14', label: '14 seconds', sublabel: 'Long cinematic sequence' },
-  { value: '15', label: '15 seconds', sublabel: 'Maximum single-clip generation' },
-  { value: 'custom', label: 'Custom seconds', sublabel: 'Specify exact seconds' },
+  { value: '3', label: '3 seconds', sublabel: 'Flow fast cut' },
+  { value: '4', label: '4 seconds' },
+  { value: '5', label: '5 seconds', sublabel: 'Standard' },
+  { value: '6', label: '6 seconds' },
+  { value: '7', label: '7 seconds' },
+  { value: '8', label: '8 seconds' },
+  { value: '9', label: '9 seconds' },
+  { value: '10', label: '10 seconds', sublabel: 'Extended' },
+  { value: '11', label: '11 seconds' },
+  { value: '12', label: '12 seconds' },
+  { value: '13', label: '13 seconds' },
+  { value: '14', label: '14 seconds' },
+  { value: '15', label: '15 seconds', sublabel: 'Max clip' },
+  { value: 'custom', label: 'Custom seconds' },
 ];
 
 const AI_PROVIDER_OPTIONS: DropdownOption[] = [
@@ -105,7 +106,6 @@ const AI_PROVIDER_OPTIONS: DropdownOption[] = [
     label: 'Google Gemini',
     badge: 'Standard & Pro',
     badgeColor: 'amber',
-    description: 'Direct browser execution via Google Generative Language API.',
     icon: <Sparkles size={14} className="text-amber-400 shrink-0" />,
   },
   {
@@ -113,7 +113,6 @@ const AI_PROVIDER_OPTIONS: DropdownOption[] = [
     label: 'Groq Cloud',
     badge: 'Free Tier LPU',
     badgeColor: 'emerald',
-    description: 'Ultra-fast inference via console.groq.com/keys with 120B and 27B models.',
     icon: <Zap size={14} className="text-emerald-400 shrink-0" />,
   },
 ];
@@ -124,21 +123,18 @@ const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
     label: 'Gemini 3.1 Flash Lite',
     badge: 'Free Tier Safe',
     badgeColor: 'emerald',
-    description: 'Lightweight model with lower token and rate usage to avoid 429 throttling on Free Tier keys.',
   },
   {
     value: 'standard',
     label: 'Gemini 4 Hydrogen',
-    badge: 'Standard: Fast',
+    badge: 'Recommended',
     badgeColor: 'default',
-    description: 'Recommended: High-speed inference and precise narrative scene-to-beat partitioning.',
   },
   {
     value: 'high',
     label: 'Gemini 3.1 Pro Preview',
-    badge: 'Pro Tier / Billed',
+    badge: 'Pro / Billed',
     badgeColor: 'amber',
-    description: 'Deep cinematic reasoning for complex narratives (often requires Cloud Billing / Tier 1).',
   },
 ];
 
@@ -146,30 +142,26 @@ const GROQ_MODEL_OPTIONS: DropdownOption[] = [
   {
     value: 'openai/gpt-oss-120b',
     label: 'OpenAI GPT-OSS 120B',
-    badge: 'Recommended: 120B',
+    badge: 'Recommended',
     badgeColor: 'emerald',
-    description: 'High-capacity 120B reasoning on Groq LPU hardware for full screenplay breakdowns.',
   },
   {
     value: 'qwen/qwen3.8-27b',
     label: 'Qwen 3.8 27B',
-    badge: 'Alibaba Cloud',
+    badge: 'Vision + Text',
     badgeColor: 'blue',
-    description: 'Versatile 27B reasoning with rapid token generation and structured JSON output.',
   },
   {
     value: 'openai/gpt-oss-20b',
     label: 'OpenAI GPT-OSS 20B',
-    badge: 'Ultra Fast',
+    badge: 'Fastest',
     badgeColor: 'default',
-    description: 'Low-latency 20B model for near-instant scene generation and rapid drafting.',
   },
   {
     value: 'custom',
     label: 'Custom Model ID...',
     badge: 'Custom',
     badgeColor: 'default',
-    description: 'Manually specify any model ID from console.groq.com.',
   },
 ];
 
@@ -304,6 +296,7 @@ export default function GeneratorForm({
 
   // Channel Style DNA Presets (Extra #2)
   const [stylePresets, setStylePresets] = useState<StylePreset[]>(() => loadStylePresets());
+  const [showAllPresets, setShowAllPresets] = useState(false);
   const [isPresetSaveOpen, setIsPresetSaveOpen] = useState(false);
   const [presetNameInput, setPresetNameInput] = useState('');
   const [presetIncludeFormat, setPresetIncludeFormat] = useState(false);
@@ -312,48 +305,13 @@ export default function GeneratorForm({
     message: string;
   } | null>(null);
 
-  // Progressive illumination and stage tracking for breakdown generation
-  const [progress, setProgress] = useState(0);
-  const [progressPhase, setProgressPhase] = useState('');
-
   useEffect(() => {
-    let animationFrameId: number;
-    if (isLoading) {
-      setProgress(2);
-      setProgressPhase('Analyzing screenplay structure...');
-      const startTime = performance.now();
-
-      const animate = (currentTime: number) => {
-        const elapsed = (currentTime - startTime) / 1000;
-        const progressTarget = 96 * (1 - Math.exp(-elapsed / 4.5));
-        const p = Math.min(95.8, Math.max(2, progressTarget));
-
-        if (elapsed < 2.8) {
-          setProgressPhase('Analyzing screenplay structure...');
-        } else if (elapsed < 6.5) {
-          setProgressPhase('Extracting character staging and locations...');
-        } else if (elapsed < 11.0) {
-          setProgressPhase('Directing camera angles and movement...');
-        } else if (elapsed < 15.0) {
-          setProgressPhase('Synthesizing visual prompts and anchors...');
-        } else {
-          setProgressPhase('Finalizing production storyboard...');
-        }
-
-        setProgress(p);
-        animationFrameId = requestAnimationFrame(animate);
-      };
-
-      animationFrameId = requestAnimationFrame(animate);
-    } else {
-      setProgress(0);
-      setProgressPhase('');
-    }
-
-    return () => {
-      if (animationFrameId) cancelAnimationFrame(animationFrameId);
+    const syncPresets = () => {
+      setStylePresets(loadStylePresets());
     };
-  }, [isLoading]);
+    window.addEventListener(IDB_HYDRATED_EVENT, syncPresets);
+    return () => window.removeEventListener(IDB_HYDRATED_EVENT, syncPresets);
+  }, []);
 
   useEffect(() => {
     setKeyInput(aiProvider === 'groq' ? groqApiKey : geminiApiKey);
@@ -365,6 +323,10 @@ export default function GeneratorForm({
     groqModel === 'custom' || isKnownGroqModel ? '' : groqModel
   );
   const [isCustomGroqMode, setIsCustomGroqMode] = useState(!isKnownGroqModel || groqModel === 'custom');
+  const isCustomGroqSelected =
+    isCustomGroqMode ||
+    groqModel === 'custom' ||
+    !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel);
 
   useEffect(() => {
     const known = GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel && o.value !== 'custom');
@@ -547,41 +509,11 @@ export default function GeneratorForm({
     });
   };
 
-  const partitionStoryIntoScenes = (sourceText: string): CustomSceneDefinition[] => {
-    const cleaned = sourceText.trim();
-    if (!cleaned) return [];
-
-    const rawSentences = cleaned
-      .split(/(?<=[.?!])\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const sentences = rawSentences.length > 0 ? rawSentences : [cleaned];
-
-    return sentences.map((sentence, sIdx) => {
-      const phrases = sentence
-        .split(/(?<=[,;:])\s+|\s+(?=and\s+|but\s+|while\s+|as\s+|when\s+|because\s+|even\s+though\s+|so\s+next\s+time\s+|don't\s+just\s+ask\s+|ask\s+what\s+)/i)
-        .map((p) => p.trim())
-        .filter(Boolean);
-
-      const beatPhrases = phrases.length > 0 ? phrases : [sentence];
-
-      return {
-        id: `scene-${Date.now()}-${sIdx}`,
-        sceneIndex: sIdx + 1,
-        narratorLine: sentence,
-        beats: beatPhrases.map((phrase, bIdx) => ({
-          id: `beat-${Date.now()}-${sIdx}-${bIdx}`,
-          textSpan: phrase,
-          userGuidance: '',
-          shotType: bIdx === 0 ? 'Wide Shot' : bIdx === 1 ? 'Medium Shot' : 'Close-Up',
-        })),
-      };
-    });
-  };
-
   const handleToggleBeatMode = (mode: 'automatic' | 'custom') => {
     setBeatMode(mode);
+    if (mode === 'automatic') {
+      setFormValidationNotice(null);
+    }
   };
 
   const handleAutoInsertBeatMarkers = () => {
@@ -604,6 +536,7 @@ export default function GeneratorForm({
     }
     const marked = clauses.map((c, idx) => `${c} (beat ${idx + 1})`).join(' ');
     setStory(marked);
+    setFormValidationNotice(null);
   };
 
   const isManuscriptFormat =
@@ -770,11 +703,22 @@ export default function GeneratorForm({
           };
         });
       }
-    } else if (beatMode === 'custom') {
-      const partitioned = partitionStoryIntoScenes(story);
-      if (partitioned.length > 0) {
-        parsedCustomScenes = partitioned;
-      }
+    }
+
+    if (beatMode === 'custom' && !parsedCustomScenes) {
+      setFormValidationNotice(
+        'Manual Beats is selected, but no (beat 1) markers were found. Add markers, click Auto-Insert Markers, or switch Beat Pacing to Automatic.'
+      );
+      scheduleTimer(() => {
+        const el =
+          document.getElementById('auto-insert-beat-markers-btn') ||
+          document.getElementById('story-input-box');
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          (el as HTMLElement).focus();
+        }
+      }, 60);
+      return;
     }
 
     const effectiveBeatMode = parsedCustomScenes ? 'custom' : 'automatic';
@@ -811,7 +755,7 @@ export default function GeneratorForm({
       : `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
   const activeModelSummary =
     aiProvider === 'groq'
-      ? `Groq: ${groqModel}`
+      ? `Groq: ${groqModel.trim() || 'Custom model...'}`
       : modelQuality === 'high'
         ? 'Gemini 3.1 Pro Preview'
         : modelQuality === 'lite'
@@ -912,8 +856,8 @@ export default function GeneratorForm({
                 Exact Story or Script
               </label>
 
-              <div className="flex items-center gap-2.5">
-                <span className="font-mono tabular-nums text-[11px] text-[#8C8C86]">
+              <div className="flex items-center gap-2">
+                <span className="font-mono tabular-nums text-[11px] text-[#8E8E88]">
                   {wordCount} {wordCount === 1 ? 'word' : 'words'}
                 </span>
                 {isManuscriptFormat && (
@@ -937,6 +881,22 @@ export default function GeneratorForm({
                 >
                   <Dices size={14} />
                 </button>
+                {story.trim().length > 0 && (
+                  <button
+                    type="button"
+                    id="clear-story-input-btn"
+                    onClick={() => {
+                      setStory('');
+                      setFormValidationNotice(null);
+                    }}
+                    disabled={isLoading}
+                    title="Clear story input"
+                    aria-label="Clear story input"
+                    className="p-1.5 bg-[#181816] hover:bg-red-950/40 text-[#9C9C96] hover:text-red-300 border border-white/15 hover:border-red-500/40 rounded-[3px] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer flex items-center justify-center shrink-0 disabled:opacity-50"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -948,8 +908,8 @@ export default function GeneratorForm({
               disabled={isLoading}
               placeholder={
                 beatMode === 'custom'
-                  ? 'e.g. She fell (beat 1) two miles through open air (beat 2), strapped to three airplane seats, and survived (beat 3).'
-                  : 'Paste your story or exact narrator script. StoryFrame preserves every word verbatim without expanding it.'
+                  ? 'e.g. She fell (beat 1) two miles through open air (beat 2) and survived (beat 3).'
+                  : 'Paste your story or exact narrator script...'
               }
               className={`w-full p-4 bg-[#121211] hover:bg-[#151513] focus:bg-[#121211] text-[#F5F5F0] placeholder:text-[#666660] border rounded-[3px] transition-colors focus:outline-none text-sm sm:text-base leading-relaxed resize-y story-textarea-scroll ${
                 beatMode === 'custom'
@@ -962,7 +922,7 @@ export default function GeneratorForm({
             {beatMode === 'custom' && (
               <div className="text-xs text-amber-200/90 flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#18150D] border border-amber-500/30 rounded-[3px]">
                 <span>
-                  Manual Beats: place <strong>(beat 1)</strong>, <strong>(beat 2)</strong>, <strong>(beat 3)</strong> after each phrase.
+                  Mark cuts with <strong>(beat 1)</strong>, <strong>(beat 2)</strong> tags.
                 </span>
                 <div className="flex items-center gap-2.5">
                   <button
@@ -1017,11 +977,22 @@ export default function GeneratorForm({
 
             {stylePresets.length > 0 && (
               <div id="saved-style-presets-strip" className="space-y-1.5">
-                <span className="block font-editorial-meta text-[10px] text-[#8C8C86]">
-                  SAVED STYLE PRESETS
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="block font-editorial-meta text-[10px] text-[#8E8E88]">
+                    SAVED STYLE PRESETS ({stylePresets.length})
+                  </span>
+                  {stylePresets.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllPresets((prev) => !prev)}
+                      className="text-[11px] font-display text-[#9C9C96] hover:text-white transition-colors cursor-pointer"
+                    >
+                      {showAllPresets ? 'Show fewer' : `Show all (${stylePresets.length})`}
+                    </button>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-2">
-                  {stylePresets.map((preset) => {
+                  {(showAllPresets ? stylePresets : stylePresets.slice(0, 4)).map((preset) => {
                     const isActive = characterStyle.trim() === preset.characterStyle.trim();
                     return (
                       <div
@@ -1042,7 +1013,7 @@ export default function GeneratorForm({
                           <Bookmark size={11} className={isActive ? 'text-amber-300 shrink-0' : 'text-[#8C8C86] shrink-0'} />
                           <span className="max-w-[180px] truncate">{preset.name}</span>
                           {preset.includeFormatAndDuration && preset.format && (
-                            <span className="font-mono text-[10px] text-[#8C8C86]">
+                            <span className="font-mono text-[10px] text-[#8E8E88]">
                               {preset.format === 'short' ? '9:16' : '16:9'}
                               {preset.generationMode === 'video' && preset.targetVideoDuration
                                 ? ` ${preset.targetVideoDuration}s`
@@ -1056,7 +1027,7 @@ export default function GeneratorForm({
                           disabled={isLoading}
                           aria-label={`Delete preset ${preset.name}`}
                           title="Delete preset"
-                          className="px-1.5 py-1.5 text-[#7D7D76] hover:text-red-400 border-l border-white/10 transition-colors cursor-pointer disabled:opacity-40"
+                          className="px-1.5 py-1.5 text-[#8E8E88] hover:text-red-400 border-l border-white/10 transition-colors cursor-pointer disabled:opacity-40"
                         >
                           <X size={12} />
                         </button>
@@ -1089,20 +1060,16 @@ export default function GeneratorForm({
                   />
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-[#C4C4BE] cursor-pointer select-none">
+                <label className="flex items-center gap-2.5 text-xs text-[#C4C4BE] cursor-pointer select-none">
                   <input
                     type="checkbox"
                     id="style-preset-include-format-checkbox"
                     checked={presetIncludeFormat}
                     onChange={(e) => setPresetIncludeFormat(e.target.checked)}
-                    className="rounded-[2px] border-white/25 bg-[#0C0C0B] text-white focus:ring-0 focus:ring-offset-0"
+                    className="editorial-checkbox"
                   />
                   <span>Also save format and clip duration</span>
                 </label>
-
-                <p className="text-[11px] text-[#8C8C86] leading-relaxed">
-                  Tip: Save art medium, palette, and lighting so presets work across any story, or include character wardrobe for a recurring series.
-                </p>
 
                 <div className="flex items-center justify-end gap-2">
                   <button
@@ -1143,80 +1110,27 @@ export default function GeneratorForm({
             )}
           </div>
 
-          {/* Action Row: Compact API Status + Generate CTA */}
-          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-white/10">
-            <button
-              type="button"
-              onClick={() => {
-                setShowAdvanced(true);
-                scheduleTimer(() => {
-                  const el = document.getElementById('model-options-section');
-                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }, 60);
-              }}
-              className="inline-flex items-center gap-2 text-xs font-mono text-[#9C9C96] hover:text-white transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer py-1"
-              title="Review or update your AI provider and API key"
-            >
-              <span
-                className={`w-2 h-2 rounded-[1px] shrink-0 ${
-                  hasCustomKey ? 'bg-emerald-400' : 'bg-amber-400'
-                }`}
-              />
-              <span className="truncate">
-                {hasCustomKey ? activeModelSummary : 'API key needed'}
-              </span>
-            </button>
-
+          {/* Primary Generate CTA */}
+          <div className="pt-2 flex justify-end border-t border-white/10">
             <button
               type="submit"
               id="generate-scenes-button"
               disabled={isLoading || !story.trim()}
-              className={`relative w-full sm:w-auto min-w-[240px] min-h-[46px] font-display text-sm sm:text-base font-medium rounded-[3px] transition-colors flex items-center justify-center overflow-hidden shadow-lg cursor-pointer ${
-                isLoading
-                  ? 'p-0 bg-[#141413] border border-white/25 cursor-wait'
-                  : 'px-6 py-3 bg-white text-black hover:bg-[#EAEAE6] active:bg-[#D4D4D0] font-semibold disabled:opacity-40 disabled:cursor-not-allowed'
-              }`}
+              className="relative w-full sm:w-auto min-w-[240px] min-h-[46px] px-6 py-3 bg-white text-black hover:bg-[#EAEAE6] active:bg-[#D4D4D0] font-display text-sm sm:text-base font-semibold rounded-[3px] transition-colors flex items-center justify-center shadow-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {isLoading ? (
-                <>
-                  <div className="w-full min-h-[46px] px-6 py-3 flex items-center justify-center gap-2 text-white select-none">
-                    <RefreshCw size={15} className="animate-spin text-white/80 shrink-0" />
-                    <span className="font-display text-sm font-medium text-white">
-                      {`Generating ${generationMode === 'video' ? 'Video' : 'Storyboard'}...`}
-                    </span>
-                  </div>
-                  <div
-                    className="absolute inset-0 flex items-center justify-center gap-2 px-6 py-3 select-none pointer-events-none z-10 bg-white text-black"
-                    style={{ clipPath: `inset(0 ${Math.max(0, 100 - progress)}% 0 0)` }}
-                  >
-                    <RefreshCw size={15} className="animate-spin text-black shrink-0" />
-                    <span className="font-display text-sm font-bold text-black">
-                      {`Generating ${generationMode === 'video' ? 'Video' : 'Storyboard'}...`}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <span className="flex items-center gap-2">
-                  <span>
-                    {generationMode === 'video'
-                      ? 'Generate Video Breakdown'
-                      : 'Generate Breakdown'}
-                  </span>
+              <span className="flex items-center gap-2">
+                <span>
+                  {generationMode === 'video'
+                    ? 'Generate Video Breakdown'
+                    : 'Generate Breakdown'}
                 </span>
-              )}
+              </span>
             </button>
           </div>
-
-          {isLoading && (
-            <div className="flex items-center gap-2 text-xs font-mono text-[#A0A09A]">
-              <span className="w-2 h-2 rounded-[1px] animate-pulse shrink-0 bg-white" />
-              <span>{progressPhase}</span>
-            </div>
-          )}
         </div>
 
-        {/* RIGHT COLUMN (5/12): Collapsible Director Controls Card + Model & API Key Settings */}
-        <div className="lg:col-span-5 space-y-4">
+        {/* RIGHT COLUMN (5/12): Collapsible Director Controls Card + Model & API Settings */}
+        <div className="lg:col-span-5 space-y-5">
           <div
             id="director-controls-section"
             className="bg-[#121211] border border-white/15 rounded-[3px]"
@@ -1375,7 +1289,7 @@ export default function GeneratorForm({
                     checked={openingHookPriority}
                     onChange={(e) => setOpeningHookPriority(e.target.checked)}
                     disabled={isLoading}
-                    className="rounded-[2px] border-white/25 bg-[#0C0C0B] text-white focus:ring-0 focus:ring-offset-0 shrink-0"
+                    className="editorial-checkbox shrink-0"
                   />
                 </label>
 
@@ -1394,7 +1308,7 @@ export default function GeneratorForm({
                       checked={videoVoiceoverAudio}
                       onChange={(e) => setVideoVoiceoverAudio(e.target.checked)}
                       disabled={isLoading}
-                      className="rounded-[2px] border-white/25 bg-[#0C0C0B] text-white focus:ring-0 focus:ring-offset-0 shrink-0"
+                      className="editorial-checkbox shrink-0"
                     />
                   </label>
                 )}
@@ -1407,13 +1321,15 @@ export default function GeneratorForm({
           {/* Model & API Settings Collapsible Card */}
           <div
             id="model-options-section"
-            className="bg-[#121211] border border-white/15 rounded-[3px] scroll-mt-24 overflow-hidden"
+            className="bg-[#121211] border border-white/15 rounded-[3px] scroll-mt-24"
           >
             <button
               type="button"
               id="toggle-advanced-btn"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#171715] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer"
+              className={`w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#171715] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white cursor-pointer ${
+                showAdvanced ? 'rounded-t-[3px]' : 'rounded-[3px]'
+              }`}
               aria-expanded={showAdvanced}
             >
               <div className="min-w-0">
@@ -1463,18 +1379,10 @@ export default function GeneratorForm({
                       id="groq-model"
                       label="Groq Model"
                       options={GROQ_MODEL_OPTIONS}
-                      selectedValue={
-                        isCustomGroqMode ||
-                        groqModel === 'custom' ||
-                        !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel)
-                          ? 'custom'
-                          : groqModel
-                      }
+                      selectedValue={isCustomGroqSelected ? 'custom' : groqModel}
                       onSelect={handleSelectGroqModel}
                       headerBadge={
-                        isCustomGroqMode ||
-                        groqModel === 'custom' ||
-                        !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel)
+                        isCustomGroqSelected
                           ? 'CUSTOM MODEL'
                           : groqModel === 'openai/gpt-oss-120b'
                             ? '120B REASONING'
@@ -1485,9 +1393,7 @@ export default function GeneratorForm({
                                 : 'FREE TIER LPU'
                       }
                     />
-                    {(isCustomGroqMode ||
-                      groqModel === 'custom' ||
-                      !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel)) && (
+                    {isCustomGroqSelected && (
                       <div className="space-y-1.5">
                         <label
                           htmlFor="custom-groq-model-input"
@@ -1565,7 +1471,7 @@ export default function GeneratorForm({
                         id="remember-key-checkbox"
                         checked={rememberOptIn}
                         onChange={(e) => setRememberOptIn(e.target.checked)}
-                        className="rounded-[2px] border-white/25 bg-[#0C0C0B] text-white focus:ring-0 focus:ring-offset-0"
+                        className="editorial-checkbox"
                       />
                       <span>Remember for this session</span>
                     </label>
@@ -1599,16 +1505,19 @@ export default function GeneratorForm({
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#8C8C86]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#8E8E88]">
                     <a
                       href={aiProvider === 'groq' ? 'https://console.groq.com/keys' : 'https://aistudio.google.com/app/apikey'}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-white hover:underline underline-offset-2 font-display"
+                      className="inline-flex items-center gap-1 text-white hover:underline underline-offset-2 font-display"
                     >
-                      {aiProvider === 'groq'
-                        ? 'Get a free Groq key ->'
-                        : 'Get a free Gemini key ->'}
+                      <span>
+                        {aiProvider === 'groq'
+                          ? 'Get a free Groq key'
+                          : 'Get a free Gemini key'}
+                      </span>
+                      <ExternalLink size={11} />
                     </a>
                     {onNavigate && (
                       <button
@@ -1627,6 +1536,22 @@ export default function GeneratorForm({
               </div>
             )}
           </div>
+
+          {/* Mobile Sticky Generate Action Bar when scrolling right-column settings */}
+          {story.trim().length > 0 && (
+            <div className="lg:hidden sticky bottom-3 z-20 p-2.5 bg-[#121211]/95 backdrop-blur-md border border-white/20 rounded-[3px] shadow-2xl flex items-center justify-between gap-3">
+              <div className="min-w-0 text-xs font-mono text-[#A8A8A2] truncate">
+                {wordCount}w · {directorControlsSummary}
+              </div>
+              <button
+                type="submit"
+                disabled={isLoading || !story.trim()}
+                className="px-4 py-2 bg-white text-black hover:bg-[#EAEAE6] font-display font-semibold text-xs rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
+              >
+                {isLoading ? 'Generating...' : 'Generate'}
+              </button>
+            </div>
+          )}
         </div>
       </form>
     </div>

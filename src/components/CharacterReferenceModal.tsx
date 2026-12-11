@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { motion, AnimatePresence } from 'motion/react';
 import { X, Copy, Check, User, Sparkles, BookOpen, Layers, MapPin } from 'lucide-react';
 import { StyleProfile } from '../types';
 import {
@@ -81,8 +82,6 @@ export default function CharacterReferenceModal({
     }
   }, [locations, selectedLocName, locationSheet]);
 
-  if (!modalActive) return null;
-
   const isLocView = activeSection === 'locations' && locations.length > 0;
   const activeCharName = selectedCharName && characterSheet[selectedCharName] ? selectedCharName : characters[0]?.[0] || '';
   const activeLocName = selectedLocName && locationSheet[selectedLocName] ? selectedLocName : locations[0]?.[0] || '';
@@ -151,48 +150,56 @@ ${packet.midjourneyCrefAdvice}
   };
 
   return createPortal(
-    <div
-      id="character-reference-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="reference-packet-title"
-        className="w-full max-w-3xl max-h-[90vh] bg-[#121210] border border-white/20 rounded-lg shadow-2xl flex flex-col overflow-hidden font-narrative text-[#F5F5F0] focus:outline-none"
-      >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 bg-[#171715] border-b border-white/10 shrink-0">
-          <div className="flex items-center space-x-2.5">
-            {isLocView ? (
-              <MapPin size={18} className="text-amber-300 shrink-0" />
-            ) : (
-              <User size={18} className="text-white shrink-0" />
-            )}
-            <div>
-              <h3 id="reference-packet-title" className="font-display text-sm sm:text-base font-medium text-white">
-                {isLocView ? 'Location Master Plates' : 'Character Reference Packets'}
-              </h3>
-              <p className="text-[10px] sm:text-xs text-[#9C9C96] font-narrative">
-                Style-native reference Ingredient prompts for Google Flow, Nano Banana, Kling, and Runway.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 text-[#9C9C96] hover:text-white hover:bg-white/10 rounded-md transition-colors cursor-pointer"
-            title="Close"
-            aria-label="Close reference modal"
+    <AnimatePresence>
+      {modalActive && (
+        <motion.div
+          key="character-reference-modal-backdrop"
+          id="character-reference-modal-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reference-packet-title"
+            initial={{ scale: 0.98, opacity: 0, y: 8 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.98, opacity: 0, y: 8 }}
+            transition={{ type: 'spring', damping: 26, stiffness: 300 }}
+            className="w-full max-w-3xl max-h-[90vh] bg-[#121210] border border-white/20 rounded-[4px] shadow-2xl flex flex-col overflow-hidden font-narrative text-[#F5F5F0] focus:outline-none"
           >
-            <X size={16} />
-          </button>
-        </div>
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 bg-[#161614] border-b border-white/10 shrink-0">
+              <div className="flex items-center space-x-2.5">
+                {isLocView ? (
+                  <MapPin size={18} className="text-amber-300 shrink-0" />
+                ) : (
+                  <User size={18} className="text-white shrink-0" />
+                )}
+                <div>
+                  <h3 id="reference-packet-title" className="font-display text-sm sm:text-base font-medium text-white">
+                    {isLocView ? 'Location Reference Plates' : 'Character Reference Plates'}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 text-[#9C9C96] hover:text-white hover:bg-white/10 rounded-[3px] transition-colors cursor-pointer"
+                title="Close"
+                aria-label="Close reference modal"
+              >
+                <X size={16} />
+              </button>
+            </div>
 
         {/* Section Switcher: Characters vs Locations */}
         {characters.length > 0 && locations.length > 0 && (
@@ -208,7 +215,7 @@ ${packet.midjourneyCrefAdvice}
               }`}
             >
               <User size={12} />
-              <span>Cast Ingredients ({characters.length})</span>
+              <span>Character Plates ({characters.length})</span>
             </button>
             <button
               type="button"
@@ -221,20 +228,20 @@ ${packet.midjourneyCrefAdvice}
               }`}
             >
               <MapPin size={12} />
-              <span>Location Master Plates ({locations.length})</span>
+              <span>Location Plates ({locations.length})</span>
             </button>
           </div>
         )}
 
         {/* Item Tab Selector */}
         {!isLocView && characters.length > 1 && (
-          <div className="flex items-center gap-1 px-4 sm:px-6 py-2 bg-[#0E0E0D] border-b border-white/5 overflow-x-auto shrink-0 scrollbar-none">
+          <div className="flex items-center gap-1 px-4 sm:px-6 py-2 bg-[#0E0E0D] border-b border-white/5 overflow-x-auto shrink-0 scrollbar-hide">
             {characters.map(([name]) => (
               <button
                 key={name}
                 type="button"
                 onClick={() => setSelectedCharName(name)}
-                className={`px-3 py-1 text-xs font-display font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 py-1 text-xs font-display font-medium rounded-[3px] transition-colors whitespace-nowrap cursor-pointer ${
                   activeCharName === name
                     ? 'bg-white text-black font-semibold'
                     : 'text-[#A0A09A] hover:text-white hover:bg-white/5'
@@ -247,13 +254,13 @@ ${packet.midjourneyCrefAdvice}
         )}
 
         {isLocView && locations.length > 1 && (
-          <div className="flex items-center gap-1 px-4 sm:px-6 py-2 bg-[#0E0E0D] border-b border-white/5 overflow-x-auto shrink-0 scrollbar-none">
+          <div className="flex items-center gap-1 px-4 sm:px-6 py-2 bg-[#0E0E0D] border-b border-white/5 overflow-x-auto shrink-0 scrollbar-hide">
             {locations.map(([name]) => (
               <button
                 key={name}
                 type="button"
                 onClick={() => setSelectedLocName(name)}
-                className={`px-3 py-1 text-xs font-display font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 py-1 text-xs font-display font-medium rounded-[3px] transition-colors whitespace-nowrap cursor-pointer ${
                   activeLocName === name
                     ? 'bg-amber-400 text-black font-semibold'
                     : 'text-[#A0A09A] hover:text-white hover:bg-white/5'
@@ -269,7 +276,7 @@ ${packet.midjourneyCrefAdvice}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5">
           {isLocView && locationPlate ? (
             <>
-              <div className="p-3.5 bg-[#171715] border border-white/10 rounded-md space-y-1">
+              <div className="p-3.5 bg-[#161614] border border-white/10 rounded-[3px] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="font-editorial-meta text-[10px] text-[#8C8C86] uppercase tracking-wider">
                     Location Anchor Blueprint
@@ -283,7 +290,7 @@ ${packet.midjourneyCrefAdvice}
                 </p>
               </div>
 
-              <div className="bg-[#171715] border border-amber-700/40 rounded-md p-3.5 space-y-2">
+              <div className="bg-[#161614] border border-amber-700/40 rounded-[3px] p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-editorial-meta text-[10px] text-amber-300 font-medium uppercase tracking-wider flex items-center gap-1.5">
                     <MapPin size={12} className="text-amber-300" />
@@ -293,7 +300,7 @@ ${packet.midjourneyCrefAdvice}
                     type="button"
                     id="copy-location-master-plate-btn"
                     onClick={() => handleCopy(locationPlate.emptySetPrompt, 'location-empty-plate')}
-                    className="inline-flex items-center text-[10px] font-editorial-meta px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded transition-colors cursor-pointer"
+                    className="inline-flex items-center text-[10px] font-editorial-meta px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-[3px] transition-colors cursor-pointer"
                   >
                     {copiedId === 'location-empty-plate' ? (
                       <>
@@ -308,20 +315,15 @@ ${packet.midjourneyCrefAdvice}
                     )}
                   </button>
                 </div>
-                <p className="p-2.5 bg-[#0A0A09] border border-white/5 rounded font-mono text-xs text-[#D8D8D2] leading-relaxed select-all">
+                <p className="p-2.5 bg-[#0A0A09] border border-white/5 rounded-[3px] font-mono text-xs text-[#D8D8D2] leading-relaxed select-all">
                   {locationPlate.emptySetPrompt}
                 </p>
-              </div>
-
-              <div className="p-3 bg-[#111110] border border-white/10 rounded-md space-y-1 text-xs text-[#A8A8A2] leading-relaxed">
-                <span className="font-medium text-white block">Google Flow Environment Anchor Guide:</span>
-                <span>{locationPlate.workflowAdvice}</span>
               </div>
             </>
           ) : packet ? (
             <>
               {/* Identity Summary Card */}
-              <div className="p-3.5 bg-[#171715] border border-white/10 rounded-md space-y-1">
+              <div className="p-3.5 bg-[#161614] border border-white/10 rounded-[3px] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="font-editorial-meta text-[10px] text-[#8C8C86] uppercase tracking-wider">
                     Character Identity Blueprint
@@ -336,7 +338,7 @@ ${packet.midjourneyCrefAdvice}
               </div>
 
               {/* Reference Angle 1 */}
-              <div className="bg-[#171715] border border-white/10 rounded-md p-3.5 space-y-2">
+              <div className="bg-[#161614] border border-white/10 rounded-[3px] p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-editorial-meta text-[10px] text-white font-medium uppercase tracking-wider flex items-center gap-1.5">
                     <Sparkles size={12} className="text-white" />
@@ -345,7 +347,7 @@ ${packet.midjourneyCrefAdvice}
                   <button
                     type="button"
                     onClick={() => handleCopy(packet.frontPortraitPrompt, 'front-portrait')}
-                    className="inline-flex items-center text-[10px] font-editorial-meta px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded transition-colors cursor-pointer"
+                    className="inline-flex items-center text-[10px] font-editorial-meta px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-[3px] transition-colors cursor-pointer"
                   >
                     {copiedId === 'front-portrait' ? (
                       <>
@@ -360,13 +362,13 @@ ${packet.midjourneyCrefAdvice}
                     )}
                   </button>
                 </div>
-                <p className="p-2.5 bg-[#0A0A09] border border-white/5 rounded font-mono text-xs text-[#D8D8D2] leading-relaxed select-all">
+                <p className="p-2.5 bg-[#0A0A09] border border-white/5 rounded-[3px] font-mono text-xs text-[#D8D8D2] leading-relaxed select-all">
                   {packet.frontPortraitPrompt}
                 </p>
               </div>
 
               {/* Reference Angle 2 */}
-              <div className="bg-[#171715] border border-white/10 rounded-md p-3.5 space-y-2">
+              <div className="bg-[#161614] border border-white/10 rounded-[3px] p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-editorial-meta text-[10px] text-white font-medium uppercase tracking-wider flex items-center gap-1.5">
                     <Layers size={12} className="text-white" />
@@ -375,7 +377,7 @@ ${packet.midjourneyCrefAdvice}
                   <button
                     type="button"
                     onClick={() => handleCopy(packet.threeQuarterPrompt, 'three-quarter')}
-                    className="inline-flex items-center text-[10px] font-editorial-meta px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded transition-colors cursor-pointer"
+                    className="inline-flex items-center text-[10px] font-editorial-meta px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-[3px] transition-colors cursor-pointer"
                   >
                     {copiedId === 'three-quarter' ? (
                       <>
@@ -390,13 +392,13 @@ ${packet.midjourneyCrefAdvice}
                     )}
                   </button>
                 </div>
-                <p className="p-2.5 bg-[#0A0A09] border border-white/5 rounded font-mono text-xs text-[#D8D8D2] leading-relaxed select-all">
+                <p className="p-2.5 bg-[#0A0A09] border border-white/5 rounded-[3px] font-mono text-xs text-[#D8D8D2] leading-relaxed select-all">
                   {packet.threeQuarterPrompt}
                 </p>
               </div>
 
               {/* Reference Angle 3 */}
-              <div className="bg-[#171715] border border-white/10 rounded-md p-3.5 space-y-2">
+              <div className="bg-[#161614] border border-white/10 rounded-[3px] p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-editorial-meta text-[10px] text-white font-medium uppercase tracking-wider flex items-center gap-1.5">
                     <BookOpen size={12} className="text-white" />
@@ -405,7 +407,7 @@ ${packet.midjourneyCrefAdvice}
                   <button
                     type="button"
                     onClick={() => handleCopy(packet.fullBodyActionPrompt, 'full-body')}
-                    className="inline-flex items-center text-[10px] font-editorial-meta px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded transition-colors cursor-pointer"
+                    className="inline-flex items-center text-[10px] font-editorial-meta px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-[3px] transition-colors cursor-pointer"
                   >
                     {copiedId === 'full-body' ? (
                       <>
@@ -420,22 +422,16 @@ ${packet.midjourneyCrefAdvice}
                     )}
                   </button>
                 </div>
-                <p className="p-2.5 bg-[#0A0A09] border border-white/5 rounded font-mono text-xs text-[#D8D8D2] leading-relaxed select-all">
+                <p className="p-2.5 bg-[#0A0A09] border border-white/5 rounded-[3px] font-mono text-xs text-[#D8D8D2] leading-relaxed select-all">
                   {packet.fullBodyActionPrompt}
                 </p>
-              </div>
-
-              {/* Best Practices Note */}
-              <div className="p-3 bg-[#111110] border border-white/10 rounded-md space-y-1 text-xs text-[#A8A8A2] leading-relaxed">
-                <span className="font-medium text-white block">Google Flow Ingredients Best Practice:</span>
-                <span>{packet.midjourneyCrefAdvice}</span>
               </div>
             </>
           ) : null}
         </div>
 
         {/* Modal Footer */}
-        <div className="px-4 sm:px-6 py-3 bg-[#171715] border-t border-white/10 flex items-center justify-between shrink-0">
+        <div className="px-4 sm:px-6 py-3 bg-[#161614] border-t border-white/10 flex items-center justify-between shrink-0">
           <span className="text-[10px] font-editorial-meta text-[#8C8C86]">
             {isLocView ? '1 EMPTY ENVIRONMENT PLATE PREPARED' : '3 REFERENCE ANGLES PREPARED'}
           </span>
@@ -443,7 +439,7 @@ ${packet.midjourneyCrefAdvice}
             <button
               type="button"
               onClick={handleCopyFullPacket}
-              className="px-3.5 py-1.5 bg-white text-black hover:bg-neutral-200 text-xs font-display font-medium rounded-md transition-colors shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-1.5 bg-white text-black hover:bg-neutral-200 text-xs font-display font-medium rounded-[3px] transition-colors shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
             >
               {copiedId === 'full-packet' ? (
                 <>
@@ -460,14 +456,16 @@ ${packet.midjourneyCrefAdvice}
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 bg-[#222220] hover:bg-[#2d2d2a] text-[#E6E6E1] text-xs font-display rounded-md transition-colors cursor-pointer"
+              className="px-3 py-1.5 bg-[#222220] hover:bg-[#2d2d2a] text-[#E6E6E1] text-xs font-display rounded-[3px] transition-colors cursor-pointer"
             >
               Close
             </button>
           </div>
         </div>
-      </div>
-    </div>,
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body
   );
 }

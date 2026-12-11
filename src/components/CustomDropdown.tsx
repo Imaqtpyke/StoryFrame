@@ -8,7 +8,6 @@ export interface DropdownOption {
   sublabel?: string;
   badge?: string;
   badgeColor?: 'default' | 'emerald' | 'amber' | 'blue';
-  description?: string;
   icon?: ReactNode;
 }
 
@@ -20,7 +19,6 @@ interface CustomDropdownProps {
   onSelect: (value: string) => void;
   disabled?: boolean;
   headerBadge?: string;
-  helperText?: string;
 }
 
 export default function CustomDropdown({
@@ -31,7 +29,6 @@ export default function CustomDropdown({
   onSelect,
   disabled = false,
   headerBadge,
-  helperText,
 }: CustomDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -269,11 +266,6 @@ export default function CustomDropdown({
                           </span>
                         )}
                       </div>
-                      {opt.description && (
-                        <p className="text-[11px] text-[#9C9C96] mt-0.5 font-narrative leading-relaxed">
-                          {opt.description}
-                        </p>
-                      )}
                     </div>
                   </div>
                   {isSelected && (
@@ -287,12 +279,6 @@ export default function CustomDropdown({
           </motion.div>
         )}
       </AnimatePresence>
-
-      {helperText && (
-        <p className="text-[10px] sm:text-[11px] text-[#888882] font-narrative mt-1.5 leading-relaxed">
-          {helperText}
-        </p>
-      )}
     </div>
   );
 }

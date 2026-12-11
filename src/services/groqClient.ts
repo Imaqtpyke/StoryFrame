@@ -209,7 +209,7 @@ export async function callGroqChatCompletion(
 ): Promise<string> {
   const trimmedKey = (apiKey || '').trim();
   if (!trimmedKey) {
-    throw new Error('Groq API Key is required. Please add your key in Model & API Options.');
+    throw new Error('Groq API Key is required. Please add your key in Model & API Settings.');
   }
 
   const model = options.model || 'openai/gpt-oss-120b';
@@ -446,10 +446,10 @@ export function formatGroqHttpError(
     return 'Groq API key is invalid or unauthorized (401). Please verify your API key from console.groq.com/keys.';
   }
   if (status === 403) {
-    return `Groq access denied (403) for model${modelLabel}. Verify your Groq organization permissions or switch models under Model & API Options.`;
+    return `Groq access denied (403) for model${modelLabel}. Verify your Groq organization permissions or switch models under Model & API Settings.`;
   }
   if (status === 404) {
-    return `Groq model${modelLabel} was not found or is unsupported (404). Check active model IDs at console.groq.com/docs/models or switch models under Model & API Options.`;
+    return `Groq model${modelLabel} was not found or is unsupported (404). Check active model IDs at console.groq.com/docs/models or switch models under Model & API Settings.`;
   }
   if (status === 413) {
     return `Request payload or token size exceeds Groq limits for${modelLabel || ' this model'} (413). Shorten the story, reduce reference images, or switch to a larger-context model.`;
@@ -461,12 +461,12 @@ export function formatGroqHttpError(
     const isTpm = /tokens?\s*per\s*minute|\bTPM\b|request too large/i.test(cleaned);
     const isDaily = /tokens?\s*per\s*day|\bTPD\b|requests?\s*per\s*day|\bRPD\b/i.test(cleaned);
     if (isDaily) {
-      return `Groq daily free-tier rate limit exhausted${modelLabel} (429). Switch to another Groq model (such as OpenAI GPT-OSS 20B) or Google Gemini under Model & API Options.`;
+      return `Groq daily free-tier rate limit exhausted${modelLabel} (429). Switch to another Groq model (such as OpenAI GPT-OSS 20B) or Google Gemini under Model & API Settings.`;
     }
     if (isTpm) {
       return `Groq tokens-per-minute (TPM) rate limit reached${modelLabel} (429).${waitHint} Try a lighter Groq model (such as OpenAI GPT-OSS 20B) or switch to Google Gemini.`;
     }
-    return `Groq free-tier rate limit reached${modelLabel} (429).${waitHint} Please wait a few seconds or switch models under Model & API Options.`;
+    return `Groq free-tier rate limit reached${modelLabel} (429).${waitHint} Please wait a few seconds or switch models under Model & API Settings.`;
   }
   if (status === 503 || status >= 500) {
     return `Groq Cloud servers are temporarily busy (${status})${modelLabel}. Please wait a moment and try again.`;

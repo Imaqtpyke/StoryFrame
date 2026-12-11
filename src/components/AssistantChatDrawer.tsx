@@ -166,7 +166,6 @@ export default function AssistantChatDrawer({
       ];
     }
     return [
-      { label: 'Who built this project?', query: 'Who built this project?' },
       { label: 'Zack D. Films story idea', query: 'Give me a captivating, curious story idea inspired by Zack D. Films with the complete story narrative from start to finish.' },
       { label: 'Unique character style', query: 'Suggest 3 unique, cinematic character art styles for my story.' },
       { label: 'How does StoryFrame work?', query: 'Explain how StoryFrame converts stories into scenes and visual beats.' },
@@ -274,7 +273,7 @@ export default function AssistantChatDrawer({
 
     if (isGroqTextOnly) {
       setErrorMessage(
-        `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select a vision-capable Groq model (such as Qwen 3.8 27B or Llama 4 Scout) under Model Options before attaching images or videos.`
+        `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID) under Model & API Settings before attaching images or videos.`
       );
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
@@ -354,7 +353,7 @@ export default function AssistantChatDrawer({
       } else if (aiProvider === 'groq') {
         if (!isGroqVisionModel(activeGroqModel)) {
           setErrorMessage(
-            `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select a vision-capable Groq model (such as Qwen 3.8 27B or Llama 4 Scout) under Model Options before sending visual references.`
+            `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID) under Model & API Settings before sending visual references.`
           );
         } else {
           const totalBytes = [...pendingAttachments, ...processed].reduce(
@@ -431,14 +430,14 @@ export default function AssistantChatDrawer({
 
     if (!apiKey || !apiKey.trim()) {
       const providerLabel = aiProvider === 'groq' ? 'Groq' : 'Gemini';
-      setErrorMessage(`A ${providerLabel} API key is required to talk with the assistant. Please add your key under Model Options in the generator.`);
+      setErrorMessage(`A ${providerLabel} API key is required to talk with the assistant. Please add your key under Model & API Settings in the generator.`);
       return;
     }
 
     if (aiProvider === 'groq' && attachmentsToSend.length > 0) {
       const currentGroqModel = resolveDefaultGroqModel(groqModel, modelQuality);
       if (!isGroqVisionModel(currentGroqModel)) {
-        setErrorMessage(`The active Groq model (${currentGroqModel}) only supports text. Switch to Gemini or select a vision-capable Groq model (such as Qwen 3.8 27B or Llama 4 Scout) under Model Options to analyze reference images.`);
+        setErrorMessage(`The active Groq model (${currentGroqModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID) under Model & API Settings to analyze reference images.`);
         return;
       }
       const maxGroqImages = getMaxImagesForProvider('groq', currentGroqModel);
@@ -747,18 +746,11 @@ export default function AssistantChatDrawer({
                   <h2 id="assistant-drawer-title" className="text-sm sm:text-base font-display text-white tracking-tight truncate">
                     StoryFrame Assistant
                   </h2>
-                  {currentResult ? (
+                  {currentResult && (
                     <div className="flex items-center gap-1.5 mt-0.5 truncate">
                       <span className="inline-block w-1.5 h-1.5 rounded-[1px] bg-emerald-400 shrink-0" />
                       <span className="text-[10px] font-mono text-emerald-400 truncate">
-                        Connected: {currentResult.title || 'Current Story'} ({currentResult.scenes?.length || 0}S / {currentResult.scenes?.reduce((acc, s) => acc + (s.beats?.length || 0), 0) || 0}B)
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className="inline-block w-1.5 h-1.5 rounded-[1px] bg-white/40" />
-                      <span className="text-[10px] font-mono text-[#8C8C86]">
-                        Context: General Creative Co-Pilot
+                        {currentResult.title || 'Current Story'} ({currentResult.scenes?.length || 0}S / {currentResult.scenes?.reduce((acc, s) => acc + (s.beats?.length || 0), 0) || 0}B)
                       </span>
                     </div>
                   )}
@@ -794,7 +786,7 @@ export default function AssistantChatDrawer({
                   <Key className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                   <div className="flex-1">
                     <p className="text-[#E6E6DF] leading-relaxed">
-                      To talk with the assistant, please configure your {aiProvider === 'groq' ? 'Groq' : 'Gemini'} API key in Model Options.
+                      To talk with the assistant, please configure your {aiProvider === 'groq' ? 'Groq' : 'Gemini'} API key in Model &amp; API Settings.
                     </p>
                     {onOpenModelOptions && (
                       <button
@@ -805,7 +797,7 @@ export default function AssistantChatDrawer({
                         }}
                         className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-mono text-white underline underline-offset-2 hover:text-[#D4D4D0] cursor-pointer"
                       >
-                        <span>Configure Model Options</span>
+                        <span>Open Model &amp; API Settings</span>
                         <ArrowRight className="w-3 h-3" />
                       </button>
                     )}
@@ -825,11 +817,6 @@ export default function AssistantChatDrawer({
                     <h3 className="text-base font-display text-white">
                       StoryFrame Assistant
                     </h3>
-                    <p className="text-xs text-[#9C9C96] leading-relaxed">
-                      {currentResult 
-                        ? 'Ask to deduplicate beats, attach reference images or a short video (up to 1m 30s) for style matching, or refine your cover thumbnail and CTA outro.' 
-                        : 'Attach reference images or a short video (up to 1m 30s) to extract visual style, request story concepts, or ask questions about StoryFrame.'}
-                    </p>
                   </div>
 
                   {/* Starter Chips */}
@@ -857,6 +844,24 @@ export default function AssistantChatDrawer({
                 messages.map((msg) => {
                   const isUser = msg.role === 'user';
                   const segments = isUser ? [] : parseMessageSegments(msg.content, msg.id);
+                  const plainStoryText = isUser
+                    ? ''
+                    : segments
+                        .filter((seg): seg is Extract<typeof seg, { type: 'text' }> => seg.type === 'text')
+                        .map((seg) => seg.content.trim())
+                        .filter(Boolean)
+                        .join('\n\n')
+                        .trim();
+                  const hasActionTags = segments.some((seg) => seg.type !== 'text');
+                  const plainWordCount = plainStoryText ? plainStoryText.split(/\s+/).filter(Boolean).length : 0;
+                  const isShortClarifyingQuestion =
+                    plainStoryText.length < 140 && /\?\s*$/.test(plainStoryText);
+                  const canUseInGenerator =
+                    Boolean(onApplyStoryIdea) &&
+                    plainStoryText.length >= 45 &&
+                    plainWordCount >= 8 &&
+                    !isShortClarifyingQuestion &&
+                    (!hasActionTags || plainStoryText.length >= 180);
 
                   return (
                     <div
@@ -1265,10 +1270,10 @@ export default function AssistantChatDrawer({
                             )}
                           </button>
 
-                          {onApplyStoryIdea && (
+                          {canUseInGenerator && (
                             <button
                               type="button"
-                              onClick={() => handleApplyToGenerator(msg.id, msg.content)}
+                              onClick={() => handleApplyToGenerator(msg.id, plainStoryText)}
                               className="p-1.5 text-[#8C8C86] hover:text-white hover:bg-white/5 transition-colors rounded-[2px] cursor-pointer"
                               title={appliedId === msg.id ? 'Applied' : 'Use in Generator'}
                               aria-label={appliedId === msg.id ? 'Applied' : 'Use in Generator'}
@@ -1297,7 +1302,7 @@ export default function AssistantChatDrawer({
                     <div className="flex items-center space-x-2 text-xs text-[#8C8C86]">
                       <span className="inline-block w-2 h-2 rounded-[1px] bg-white animate-pulse" />
                       <span className="font-mono text-[11px]">
-                        thinking with {aiProvider === 'groq' ? 'groq' : 'gemini'}...
+                        Thinking with {aiProvider === 'groq' ? 'Groq' : 'Gemini'}...
                       </span>
                     </div>
                     <div className="space-y-1.5 w-48 sm:w-64 pt-1">
@@ -1415,7 +1420,7 @@ export default function AssistantChatDrawer({
                     aria-label="Attach Reference Image or Video"
                     title={
                       isGroqTextOnly
-                        ? `Current Groq model (${activeGroqModel}) is text-only; switch to Gemini or a vision Groq model (Qwen 3.8 27B / Llama 4 Scout)`
+                        ? `Current Groq model (${activeGroqModel}) is text-only; switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID)`
                         : pendingAttachments.length >= effectiveAttachmentSlotLimit
                           ? `Maximum ${effectiveAttachmentSlotLimit} reference slots attached`
                           : 'Attach reference image or video (max 1m 30s, 50MB)'

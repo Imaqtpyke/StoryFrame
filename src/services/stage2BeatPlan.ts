@@ -46,8 +46,6 @@ export const LONG_FORM_PACING: PacingConfig = {
 export const MIN_DWELL = 0.8;
 export const FAST_CUT_BELOW = 1.2;
 export const MAX_DWELL = 3.0;
-export const TARGET_SCENE_AVG_MIN = 1.5;
-export const TARGET_SCENE_AVG_MAX = 2.5;
 
 export interface PlannedBeat {
   beatIndex: number;
