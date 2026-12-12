@@ -1537,21 +1537,6 @@ export default function GeneratorForm({
             )}
           </div>
 
-          {/* Mobile Sticky Generate Action Bar when scrolling right-column settings */}
-          {story.trim().length > 0 && (
-            <div className="lg:hidden sticky bottom-3 z-20 p-2.5 bg-[#121211]/95 backdrop-blur-md border border-white/20 rounded-[3px] shadow-2xl flex items-center justify-between gap-3">
-              <div className="min-w-0 text-xs font-mono text-[#A8A8A2] truncate">
-                {wordCount}w · {directorControlsSummary}
-              </div>
-              <button
-                type="submit"
-                disabled={isLoading || !story.trim()}
-                className="px-4 py-2 bg-white text-black hover:bg-[#EAEAE6] font-display font-semibold text-xs rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
-              >
-                {isLoading ? 'Generating...' : 'Generate'}
-              </button>
-            </div>
-          )}
         </div>
       </form>
     </div>

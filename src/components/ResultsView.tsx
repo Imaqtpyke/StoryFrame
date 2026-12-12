@@ -618,7 +618,6 @@ export default function ResultsView({
   }, [flatBeatRefs, includeVoiceoverAudio, isI2VWorkflow]);
 
   const uncopiedBeatsCount = Math.max(0, totalBeatsCount - copiedBeatsCount);
-  const copiedProgressPercent = totalBeatsCount > 0 ? Math.round((copiedBeatsCount / totalBeatsCount) * 100) : 0;
 
   const currentFlatIndex = flatBeatRefs.findIndex(
     (item) =>
@@ -1238,22 +1237,24 @@ export default function ResultsView({
         </div>
 
         {/* Primary & Secondary Action Controls */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap w-full lg:w-auto">
           <button
             type="button"
             id="batch-copy-prompts-btn"
             onClick={handleCopyAllPrompts}
-            className="inline-flex items-center px-3.5 py-2 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center px-2.5 sm:px-3.5 py-2 bg-white text-black hover:bg-[#EAEAE5] border border-white text-[11px] sm:text-xs font-display font-semibold transition-colors rounded-[3px] whitespace-nowrap cursor-pointer"
           >
             {copiedIndex === 'all-prompts' ? (
               <>
-                <Check size={13} className="mr-1.5 text-black shrink-0" />
-                <span>Copied All Prompts</span>
+                <Check size={12} className="mr-1 sm:mr-1.5 text-black shrink-0" />
+                <span className="sm:hidden">Copied</span>
+                <span className="hidden sm:inline">Copied All Prompts</span>
               </>
             ) : (
               <>
-                <Copy size={13} className="mr-1.5 text-black shrink-0" />
-                <span>Copy All Prompts</span>
+                <Copy size={12} className="mr-1 sm:mr-1.5 text-black shrink-0" />
+                <span className="sm:hidden">Copy All</span>
+                <span className="hidden sm:inline">Copy All Prompts</span>
               </>
             )}
           </button>
@@ -1263,7 +1264,7 @@ export default function ResultsView({
               type="button"
               id="open-style-cast-btn"
               onClick={() => setIsStyleModalOpen(true)}
-              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center px-2.5 sm:px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-[11px] sm:text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap cursor-pointer"
             >
               Style &amp; Cast
             </button>
@@ -1274,7 +1275,7 @@ export default function ResultsView({
               type="button"
               id="open-series-roadmap-header-btn"
               onClick={() => setIsRoadmapModalOpen(true)}
-              className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#D4D4D0] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center px-2.5 sm:px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#D4D4D0] hover:text-white border border-white/15 text-[11px] sm:text-xs font-display transition-colors rounded-[3px] whitespace-nowrap cursor-pointer"
             >
               Series Roadmap ({result.seriesRoadmap.length})
             </button>
@@ -1284,9 +1285,10 @@ export default function ResultsView({
             type="button"
             id="toggle-all-scenes-btn"
             onClick={() => setAllScenesExpanded(!allExpanded)}
-            className="inline-flex items-center px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#A0A09A] hover:text-white border border-white/15 text-xs font-display transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center px-2.5 sm:px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#A0A09A] hover:text-white border border-white/15 text-[11px] sm:text-xs font-display transition-colors rounded-[3px] whitespace-nowrap cursor-pointer"
           >
-            {allExpanded ? 'Collapse Scenes' : 'Expand Scenes'}
+            <span className="sm:hidden">{allExpanded ? 'Collapse All' : 'Expand All'}</span>
+            <span className="hidden sm:inline">{allExpanded ? 'Collapse Scenes' : 'Expand Scenes'}</span>
           </button>
         </div>
       </div>
@@ -1476,67 +1478,47 @@ export default function ResultsView({
           {flatBeatRefs.length > 0 && (
             <div
               id="beat-progress-filter-bar"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 bg-[#121211] border border-white/10 rounded-[3px]"
+              className="flex items-center gap-1.5 flex-wrap px-3.5 py-2.5 bg-[#121211] border border-white/10 rounded-[3px]"
             >
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                id="beat-filter-all-btn"
+                onClick={() => setBeatFilter('all')}
+                className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                  beatFilter === 'all'
+                    ? 'bg-white text-black font-semibold'
+                    : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
+                }`}
+              >
+                All ({totalBeatsCount})
+              </button>
+              <button
+                type="button"
+                id="beat-filter-uncopied-btn"
+                onClick={() => setBeatFilter('uncopied')}
+                className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                  beatFilter === 'uncopied'
+                    ? 'bg-white text-black font-semibold'
+                    : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
+                }`}
+              >
+                Uncopied ({uncopiedBeatsCount})
+              </button>
+              {flaggedBeatKeys.size > 0 && (
                 <button
                   type="button"
-                  id="beat-filter-all-btn"
-                  onClick={() => setBeatFilter('all')}
-                  className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
-                    beatFilter === 'all'
-                      ? 'bg-white text-black font-semibold'
-                      : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
+                  id="beat-filter-flagged-btn"
+                  onClick={() => setBeatFilter('flagged')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                    beatFilter === 'flagged'
+                      ? 'bg-amber-400 text-black font-semibold'
+                      : 'text-amber-300 hover:text-amber-200 bg-[#171715] border border-amber-500/30'
                   }`}
                 >
-                  All ({totalBeatsCount})
+                  <AlertTriangle size={11} />
+                  <span>Tight Pace ({flaggedBeatKeys.size})</span>
                 </button>
-                <button
-                  type="button"
-                  id="beat-filter-uncopied-btn"
-                  onClick={() => setBeatFilter('uncopied')}
-                  className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
-                    beatFilter === 'uncopied'
-                      ? 'bg-white text-black font-semibold'
-                      : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
-                  }`}
-                >
-                  Uncopied ({uncopiedBeatsCount})
-                </button>
-                {flaggedBeatKeys.size > 0 && (
-                  <button
-                    type="button"
-                    id="beat-filter-flagged-btn"
-                    onClick={() => setBeatFilter('flagged')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
-                      beatFilter === 'flagged'
-                        ? 'bg-amber-400 text-black font-semibold'
-                        : 'text-amber-300 hover:text-amber-200 bg-[#171715] border border-amber-500/30'
-                    }`}
-                  >
-                    <AlertTriangle size={11} />
-                    <span>Tight Pace ({flaggedBeatKeys.size})</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2.5">
-                <span className="text-xs font-mono text-[#9C9C96] tabular-nums whitespace-nowrap">
-                  <span className={copiedBeatsCount === totalBeatsCount && totalBeatsCount > 0 ? 'text-emerald-400 font-semibold' : 'text-white'}>
-                    {copiedBeatsCount}
-                  </span>
-                  /{totalBeatsCount} copied
-                </span>
-                <div
-                  className="w-24 sm:w-28 h-1.5 bg-white/10 rounded-[1px] overflow-hidden"
-                  aria-label={`${copiedProgressPercent}% of beats copied`}
-                >
-                  <div
-                    className="h-full bg-emerald-400 transition-all duration-200"
-                    style={{ width: `${copiedProgressPercent}%` }}
-                  />
-                </div>
-              </div>
+              )}
             </div>
           )}
 

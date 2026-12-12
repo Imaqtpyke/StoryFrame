@@ -231,15 +231,15 @@ export default function HistoryModal({
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2.5 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex p-0.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] shrink-0">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-0.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] shrink-0">
             {(['all', 'image', 'video'] as ModeFilter[]).map((mode) => (
               <button
                 key={mode}
                 type="button"
                 onClick={() => setModeFilter(mode)}
-                className={`px-2.5 py-1 text-xs font-display rounded-[2px] transition-colors cursor-pointer ${
+                className={`px-2.5 py-1.5 sm:py-1 text-xs font-display text-center rounded-[2px] transition-colors cursor-pointer whitespace-nowrap ${
                   modeFilter === mode
                     ? 'bg-white text-black font-semibold'
                     : 'text-[#9C9C96] hover:text-white'
@@ -250,13 +250,13 @@ export default function HistoryModal({
             ))}
           </div>
 
-          <div className="inline-flex p-0.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] shrink-0">
+          <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-0.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] shrink-0">
             {(['all', 'short', 'long'] as FormatFilter[]).map((fmt) => (
               <button
                 key={fmt}
                 type="button"
                 onClick={() => setFormatFilter(fmt)}
-                className={`px-2.5 py-1 text-xs font-mono rounded-[2px] transition-colors cursor-pointer ${
+                className={`px-2.5 py-1.5 sm:py-1 text-xs font-display text-center rounded-[2px] transition-colors cursor-pointer whitespace-nowrap ${
                   formatFilter === fmt
                     ? 'bg-white text-black font-semibold'
                     : 'text-[#9C9C96] hover:text-white'
@@ -268,13 +268,13 @@ export default function HistoryModal({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
           {hasActiveFilters && (
             <button
               type="button"
               id="history-reset-filters-inline"
               onClick={resetHistoryFilters}
-              className="px-2.5 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-[3px] transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Reset Filters
             </button>
@@ -283,7 +283,7 @@ export default function HistoryModal({
             aria-label="Sort history breakdowns"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortOrder)}
-            className="px-2.5 py-1.5 bg-[#0C0C0B] border border-white/15 focus:border-white rounded-[3px] text-xs font-display text-[#E5E5DF] focus:outline-none cursor-pointer"
+            className="flex-1 sm:flex-initial px-2.5 py-1.5 bg-[#0C0C0B] border border-white/15 focus:border-white rounded-[3px] text-xs font-display text-[#E5E5DF] focus:outline-none cursor-pointer"
           >
             <option value="newest">Newest First</option>
             <option value="oldest">Oldest First</option>
