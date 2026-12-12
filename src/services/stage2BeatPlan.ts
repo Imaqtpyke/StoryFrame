@@ -515,6 +515,230 @@ export function splitOversizedImageBeats(
   });
 }
 
+const VIDEO_SPLIT_CONNECTORS = new Set([
+  'and', 'but', 'or', 'nor', 'so', 'yet',
+  'while', 'when', 'where', 'as', 'because', 'although', 'though', 'since', 'until',
+  'that', 'which', 'who', 'from', 'into', 'across', 'toward', 'over', 'under',
+  'through', 'behind', 'beside', 'after', 'before', 'during', 'powered', 'repeating', 'reminding',
+]);
+
+const VIDEO_HANGING_TAIL = new Set([
+  'a', 'an', 'the', 'his', 'her', 'their', 'our', 'its', 'this', 'that',
+  'of', 'in', 'on', 'at', 'by', 'for', 'to', 'with', 'from', 'into', 'onto',
+  'and', 'but', 'or', 'installed', 'reported', 'examined', 'discovered', 'explained', 'emitted',
+]);
+
+/**
+ * Splits oversized Text-to-Video scenes cleanly along clause/sentence boundaries so spoken
+ * narration per scene matches targetVideoDuration (e.g., <= ~9 words for 3s clips)
+ * instead of packing 20-29 word sentences into a 3-second clip.
+ */
+export function splitOversizedVideoScenes(
+  scenes: PlannedScene[],
+  words: NumberedWord[],
+  generationMode: GenerationMode = 'image',
+  targetVideoDuration?: number,
+  options?: { preserveBeatBoundaries?: boolean }
+): PlannedScene[] {
+  if (generationMode !== 'video' || options?.preserveBeatBoundaries || !Array.isArray(scenes) || scenes.length === 0 || words.length === 0) {
+    return scenes;
+  }
+
+  const clipSeconds = targetVideoDuration && targetVideoDuration > 0 ? targetVideoDuration : 5;
+  const maxWordsPerClip = Math.max(7, Math.round(clipSeconds * 2.5));
+  const hardWordCeiling = maxWordsPerClip + 2; // e.g., 10w max for 3s clips, 15w for 5s clips
+  const minWordsPerChunk = Math.max(4, Math.floor(maxWordsPerClip * 0.5));
+
+  const splitRangeIntoClipChunks = (rangeStart: number, rangeEnd: number): Array<[number, number]> => {
+    const chunks: Array<[number, number]> = [];
+    let cursor = rangeStart;
+
+    while (cursor <= rangeEnd) {
+      const remaining = rangeEnd - cursor + 1;
+      if (remaining <= hardWordCeiling) {
+        chunks.push([cursor, rangeEnd]);
+        break;
+      }
+
+      const maxIdx = Math.min(rangeEnd, cursor + hardWordCeiling - 1);
+      const targetIdx = Math.min(rangeEnd, cursor + maxWordsPerClip - 1);
+      let chosenEnd = -1;
+
+      // Priority 1: Terminal punctuation (. ! ? ; :) inside [cursor + minWordsPerChunk - 1 .. maxIdx]
+      for (let idx = maxIdx; idx >= cursor + minWordsPerChunk - 1; idx--) {
+        const wText = words[idx]?.word || '';
+        if (/[.!?;:]["”']?$/.test(wText) && rangeEnd - idx >= minWordsPerChunk) {
+          chosenEnd = idx;
+          break;
+        }
+      }
+
+      // Priority 2: Comma boundary inside window
+      if (chosenEnd === -1) {
+        for (let idx = maxIdx; idx >= cursor + minWordsPerChunk - 1; idx--) {
+          const wText = words[idx]?.word || '';
+          if (/[,]["”']?$/.test(wText) && rangeEnd - idx >= minWordsPerChunk) {
+            chosenEnd = idx;
+            break;
+          }
+        }
+      }
+
+      // Priority 3: Split right BEFORE a grammatical connector when left side avoids hanging tails
+      if (chosenEnd === -1) {
+        for (let idx = Math.min(maxIdx, targetIdx + 1); idx >= cursor + minWordsPerChunk; idx--) {
+          const nextClean = (words[idx]?.word || '').toLowerCase().replace(/[^a-z]/g, '');
+          const prevClean = (words[idx - 1]?.word || '').toLowerCase().replace(/[^a-z]/g, '');
+          if (
+            VIDEO_SPLIT_CONNECTORS.has(nextClean) &&
+            !VIDEO_HANGING_TAIL.has(prevClean) &&
+            rangeEnd - idx + 1 >= minWordsPerChunk
+          ) {
+            chosenEnd = idx - 1;
+            break;
+          }
+        }
+      }
+
+      // Priority 4: Balanced clean break avoiding hanging articles/prepositions
+      if (chosenEnd === -1) {
+        let fallback = Math.min(targetIdx, rangeEnd - minWordsPerChunk);
+        while (
+          fallback > cursor + minWordsPerChunk - 1 &&
+          VIDEO_HANGING_TAIL.has((words[fallback]?.word || '').toLowerCase().replace(/[^a-z]/g, ''))
+        ) {
+          fallback--;
+        }
+        chosenEnd = Math.max(cursor + minWordsPerChunk - 1, fallback);
+      }
+
+      chunks.push([cursor, chosenEnd]);
+      cursor = chosenEnd + 1;
+    }
+
+    // Merge tiny final stub if needed
+    if (chunks.length >= 2) {
+      const last = chunks[chunks.length - 1];
+      const prev = chunks[chunks.length - 2];
+      const lastLen = last[1] - last[0] + 1;
+      const prevLen = prev[1] - prev[0] + 1;
+      if (lastLen < 4 && prevLen + lastLen <= hardWordCeiling + 2) {
+        prev[1] = last[1];
+        chunks.pop();
+      }
+    }
+
+    return chunks;
+  };
+
+  const nextScenes: PlannedScene[] = [];
+  const shotRotation = ['wide', 'medium', 'close-up'];
+  const angleRotation = ['eye level', 'low', 'high'];
+
+  for (const scene of scenes) {
+    const beats = scene.beats || [];
+    if (beats.length === 0) {
+      nextScenes.push(scene);
+      continue;
+    }
+
+    const sceneStart = beats[0].wordRange[0];
+    const sceneEnd = beats[beats.length - 1].wordRange[1];
+    const sceneWordCount = sceneEnd - sceneStart + 1;
+
+    if (sceneWordCount <= hardWordCeiling) {
+      nextScenes.push(scene);
+      continue;
+    }
+
+    const chunkRanges = splitRangeIntoClipChunks(sceneStart, sceneEnd);
+    chunkRanges.forEach(([cStart, cEnd], cIdx) => {
+      const overlappingBeats = beats.filter(
+        (b) => b.wordRange[1] >= cStart && b.wordRange[0] <= cEnd
+      );
+      const template = overlappingBeats[0] || beats[0];
+      const sliceWords = words.slice(cStart, cEnd + 1);
+      const chunkText = sliceWords.map((w) => w.word).join(' ');
+      const chunkLen = sliceWords.length;
+
+      // For short clips (<= 3.5s) or <= 9 words, use 1 cohesive clip beat; for longer clips allow 2 beats
+      const makeTwoBeats = clipSeconds >= 4.5 && chunkLen >= 9;
+      const subBeats: PlannedBeat[] = [];
+
+      if (makeTwoBeats) {
+        const mid = cStart + Math.floor(chunkLen / 2) - 1;
+        const pairs: Array<[number, number]> = [
+          [cStart, mid],
+          [mid + 1, cEnd],
+        ];
+        pairs.forEach(([bStart, bEnd], bPos) => {
+          const bw = words.slice(bStart, bEnd + 1);
+          const bText = bw.map((w) => w.word).join(' ');
+          const rawStart = bw[0]?.startSec ?? 0;
+          const rawEnd = bw[bw.length - 1]?.endSec ?? rawStart + 1.5;
+          subBeats.push({
+            ...template,
+            beatIndex: bPos + 1,
+            wordRange: [bStart, bEnd],
+            textSpan: bText,
+            depicts:
+              cIdx === 0 && bPos === 0
+                ? template.depicts
+                : `Story beat visualizing: ${bText.replace(/["']/g, '')}`,
+            shotSize:
+              cIdx === 0 && bPos === 0
+                ? template.shotSize
+                : shotRotation[(nextScenes.length + bPos) % shotRotation.length],
+            angle:
+              cIdx === 0 && bPos === 0
+                ? template.angle
+                : angleRotation[(nextScenes.length + bPos) % angleRotation.length],
+            newInfo:
+              cIdx === 0 && bPos === 0
+                ? template.newInfo
+                : bText.replace(/[.,;!?]+$/, ''),
+            estimatedSeconds: Math.max(0.8, Math.round((rawEnd - rawStart) * 10) / 10),
+          });
+        });
+      } else {
+        const isLandscapeSpan = /\b(?:valley|ridge|mountain|horizon|tower|field|trail|sky|forest|landscape)\b/i.test(chunkText);
+        const preferredShot =
+          cIdx === 0
+            ? template.shotSize
+            : isLandscapeSpan
+              ? (cIdx % 2 === 1 ? 'medium' : 'wide')
+              : shotRotation[(nextScenes.length + cIdx) % shotRotation.length];
+
+        subBeats.push({
+          ...template,
+          beatIndex: 1,
+          wordRange: [cStart, cEnd],
+          textSpan: chunkText,
+          depicts:
+            cIdx === 0
+              ? template.depicts
+              : `Story beat visualizing: ${chunkText.replace(/["']/g, '')}`,
+          shotSize: preferredShot,
+          angle: cIdx === 0 ? template.angle : angleRotation[(nextScenes.length + cIdx) % angleRotation.length],
+          newInfo: cIdx === 0 ? template.newInfo : chunkText.replace(/[.,;!?]+$/, ''),
+          estimatedSeconds: clipSeconds,
+        });
+      }
+
+      nextScenes.push({
+        ...scene,
+        index: nextScenes.length + 1,
+        narratorLine: chunkText,
+        beats: subBeats,
+        estimatedSeconds: clipSeconds,
+        averageBeatSeconds: Math.round((clipSeconds / subBeats.length) * 10) / 10,
+      });
+    });
+  }
+
+  return nextScenes;
+}
+
 /**
  * Stage 2 directive and deterministic framing contrast for Opening 3s Visual Hook Priority.
  */
@@ -688,7 +912,7 @@ ${dynamicRule5}
 8. OVERLAY TEXT & SHOT VOCABULARY: If narration mentions an explicit year/date, put it in "overlayText", never in image prose. shotSize in ['wide', 'medium', 'close-up', 'extreme close-up', 'over-the-shoulder']. Angle in ['eye level', 'high', 'low', 'overhead', 'dutch tilt']. OTS strictly requires two distinct people visible in the shot (never use OTS for a solo character).
 9. ACTIVE ACTOR CARRYOVER & SPATIAL BLOCKING: Always carry active animate characters forward into "subjectIds", "depicts", and "blockingCue" across verb/predicate cuts that omit the noun subject (e.g. Beat 1 "A hooded nomad" -> Beat 2 "guides a caravan..." MUST keep the nomad in "subjectIds" visibly positioned AT THE FRONT guiding the beasts in "blockingCue" and "depicts", never vanishing!). Never swap a named lead character for a generic pronoun or unnamed machine across consecutive beats of the same sentence.
 10. VERB-TARGET SIGHTLINE RULE: Whenever a beat's spoken phrase uses a search, approach, or gaze verb with a visible target/landmark (e.g. "seeking an oasis", "spotting the tower", "approaching the ruin"), NEVER frame an isolated close-up of a face alone that hides the destination! Frame "wide" or "medium" showing the seeker positioned in foreground/midground with clear sightline toward the visible target landmark on the horizon.
-11. CLOSE-UP GUARD, EXACT LOCATION IDS & SHOT VARIETY: NEVER assign shotSize="close-up" or "extreme close-up" to a multi-person interior room or console shot showing two people or floor grating (use "medium" or "wide"). Only keep cast IDs in "subjectIds" that visibly appear in THAT specific beat (never paste secondary cast IDs onto solo beats). Assign the exact depicted location ID (e.g. exterior metropolis vs vehicle interior) and vary shotSize and angle across consecutive beats instead of repeating "wide" twice or repeating "eye level" across every beat.${openingHookPriority ? `\n${buildOpeningHookStage2Guidance(isVideoMode)}` : ''}
+11. CLOSE-UP GUARD, CHRONOLOGICAL CAST & SHOT VARIETY: NEVER assign shotSize="close-up" or "extreme close-up" to a multi-person room, kneeling full-body action, or exterior landscape vista (use "medium" or "wide"). Only include cast IDs in "subjectIds" who have ALREADY entered the story by THAT beat (NEVER place a late-story character into earlier historical scenes before they appear). Assign the exact depicted location ID and vary shotSize and angle across consecutive beats instead of repeating "wide" twice or repeating "eye level" across every beat.${openingHookPriority ? `\n${buildOpeningHookStage2Guidance(isVideoMode)}` : ''}
 
 Output valid JSON matching the schema without em dashes.`;
 
@@ -842,7 +1066,8 @@ EXACT REQUIRED JSON STRUCTURE (use these exact camelCase keys and enum values):
         : [];
 
   const repairedScenes = normalizeAndRepairStage2Scenes(fallbackScenes, words, bible);
-  const pacedScenes = enforceStage2Pacing(repairedScenes, words, format, generationMode, targetVideoDuration);
+  const videoSplitScenes = splitOversizedVideoScenes(repairedScenes, words, generationMode, targetVideoDuration);
+  const pacedScenes = enforceStage2Pacing(videoSplitScenes, words, format, generationMode, targetVideoDuration);
   const splitScenes = splitOversizedImageBeats(pacedScenes, words, generationMode);
   const finalPlanned = normalizeAndRepairStage2Scenes(splitScenes, words, bible);
   return openingHookPriority ? applyOpeningHookContrast(finalPlanned) : finalPlanned;
@@ -999,18 +1224,21 @@ export function normalizeAndRepairStage2Scenes(
         shotSize = bIdx % 2 === 0 ? 'close-up' : 'medium';
       }
 
-      // Guard against Close-Up / Extreme Close-Up on multi-person room interiors or floor-to-ceiling wide setups
+      // Guard against Close-Up / Extreme Close-Up on multi-person room interiors, kneeling full-body actions, or exterior wide landscapes
       if (shotSize === 'close-up' || shotSize === 'extreme close-up') {
         const beatFrameText = `${b.textSpan || ''} ${b.depicts || ''}`;
         const depictsInteriorRoom =
           /\b(?:interior|submersible|cabin|room|chamber|hallway|corridor|floor\s+grating|occupies\s+the\s+frame\s+between|across\s+from\s+each\s+other)\b/i.test(
             beatFrameText
           );
+        const depictsBodyAndLandscape =
+          /\b(?:kneels?|kneeling|standing\s+(?:beside|in|before|behind|on)|walking\s+across)\b/i.test(beatFrameText) &&
+          /\b(?:ridge|valley|tower|mast|mountain|field|trail|sky|forest|horizon|concrete\s+blocks)\b/i.test(beatFrameText);
         const explicitlyTightDetail =
           /\b(?:hand|hands|finger|fingers|palm|eye|eyes|face|goggles|dial|knob|gauge|screen|display|data-pad|wrist|trigger|boot|foot)\b/i.test(
             b.depicts || ''
           );
-        if (personSubCount >= 2 || (depictsInteriorRoom && !explicitlyTightDetail)) {
+        if (personSubCount >= 2 || depictsBodyAndLandscape || (depictsInteriorRoom && !explicitlyTightDetail)) {
           shotSize = 'medium';
         }
       }
@@ -1077,7 +1305,29 @@ export function normalizeAndRepairStage2Scenes(
     /\b(?:seeking|searching\s+for|looking\s+for|spotting|approaching|heading\s+toward|gazing\s+toward|scanning\s+for)\s+(?:an?\s+|the\s+)?([a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)/i;
   const timeShiftCueRegex = /\b(?:sunset|sunrise|dawn|dusk|nightfall|midnight|hours?\s+later|next\s+morning|meanwhile|enters?\s+(?:the|a)|steps?\s+into|inside\s+the)\b/i;
 
-  let activeActorId: string | undefined = primaryAnimateActor;
+  let activeActorId: string | undefined = undefined;
+  const fullNarrationLower = words.map((w) => w.word).join(' ').toLowerCase();
+
+  // Compute earliest narration word index where each named cast member actually enters the story
+  const castFirstMentionIdx = new Map<string, number>();
+  for (const c of bible?.cast || []) {
+    const candidateTerms = [
+      ...c.id.toLowerCase().replace(/_/g, ' ').split(/\s+/),
+      ...(c.role || '').toLowerCase().split(/\s+/),
+    ].filter((t) => t.length >= 4 && !/^(?:local|main|lead|young|old|man|woman|person|figure|cast)$/.test(t));
+    if (candidateTerms.length === 0) continue;
+    let firstIdx = Number.POSITIVE_INFINITY;
+    for (let wi = 0; wi < words.length; wi++) {
+      const cleanW = (words[wi].word || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (candidateTerms.some((term) => cleanW === term || cleanW.startsWith(term))) {
+        firstIdx = wi;
+        break;
+      }
+    }
+    if (Number.isFinite(firstIdx)) {
+      castFirstMentionIdx.set(c.id.toLowerCase(), firstIdx);
+    }
+  }
 
   for (let sIdx = 0; sIdx < repaired.length; sIdx++) {
     const sc = repaired[sIdx];
@@ -1097,26 +1347,45 @@ export function normalizeAndRepairStage2Scenes(
       const b = sc.beats[bIdx];
       const span = (b.textSpan || '').trim();
       const spanLower = span.toLowerCase();
-      const currentSubjects = Array.isArray(b.subjectIds) ? [...b.subjectIds] : [];
+      const hasOtherHumanGroup = /\b(?:town|farmers|hikers|researchers|villagers|workers|crowd|people|listeners)\b/i.test(spanLower);
+      const beatStartWord = b.wordRange?.[0] ?? 0;
 
-      // Track last active animate cast member
+      // Remove cast IDs hallucinated BEFORE their chronological entry when another actor/group or pure location is active
+      let currentSubjects = (Array.isArray(b.subjectIds) ? [...b.subjectIds] : []).filter((id) => {
+        const firstIdx = castFirstMentionIdx.get(id.toLowerCase());
+        if (typeof firstIdx === 'number' && beatStartWord + 4 < firstIdx) {
+          const hasPronounForSelf = /\b(?:he|him|his|she|her|hers)\b/i.test(spanLower);
+          const idSpaced = id.toLowerCase().replace(/_/g, ' ');
+          if (!spanLower.includes(idSpaced) && (!hasPronounForSelf || hasOtherHumanGroup)) {
+            return false;
+          }
+        }
+        return true;
+      });
+      b.subjectIds = currentSubjects;
+
+      // Track last active animate cast member once they have actually entered the story
       const explicitAnimate = currentSubjects.find((id) =>
         animateCastIds.some((aid) => aid.toLowerCase() === id.toLowerCase())
       );
       if (explicitAnimate) {
         activeActorId = explicitAnimate;
       } else if (primaryAnimateActor) {
+        const primaryFirstIdx = castFirstMentionIdx.get(primaryAnimateActor.toLowerCase());
+        const primaryCanAppearHere =
+          typeof primaryFirstIdx !== 'number' || beatStartWord + 4 >= primaryFirstIdx || fullNarrationLower.length < 180;
         const mentionsPrimaryInText =
           new RegExp(`\\b${primaryAnimateActor.replace(/_/g, '[\\s_]?')}\\b`, 'i').test(spanLower) ||
-          /\b(?:he|him|his|she|her|hers|nomad|traveler|wanderer|protagonist)\b/i.test(spanLower);
+          (primaryCanAppearHere && /\b(?:he|him|his|she|her|hers|nomad|traveler|wanderer|protagonist)\b/i.test(spanLower) && !hasOtherHumanGroup);
         if (mentionsPrimaryInText) {
           activeActorId = primaryAnimateActor;
         }
       }
 
-      // Carry active actor forward on verb/predicate continuation or re-entry beats that omit them
+      // Carry active actor forward on verb/predicate continuation or re-entry beats that omit them (never onto distinct crowd/other-group beats)
       const needsActorCarryover =
         activeActorId &&
+        !hasOtherHumanGroup &&
         !currentSubjects.some((id) => id.toLowerCase() === activeActorId!.toLowerCase()) &&
         (leadingVerbRegex.test(span) ||
           /\b(?:he|him|his|she|her|hers|nomad|protagonist)\b/i.test(spanLower) ||
@@ -1234,11 +1503,21 @@ export function normalizeAndRepairStage2Scenes(
           const bCastCount = (b.subjectIds || []).filter((id) =>
             animateCastIds.some((aid) => aid.toLowerCase() === id.toLowerCase())
           ).length;
+          const combinedText = `${b.textSpan || ''} ${b.depicts || ''}`;
           const bIsInteriorOrRoom =
             /\b(?:interior|submersible|cabin|room|chamber|hallway|corridor|floor\s+grating|occupies\s+the\s+frame\s+between|across\s+from\s+each\s+other)\b/i.test(
-              `${b.textSpan || ''} ${b.depicts || ''}`
+              combinedText
             );
-          b.shotSize = bCastCount >= 2 || bIsInteriorOrRoom ? 'wide' : bIdx % 2 === 1 ? 'close-up' : 'wide';
+          const bIsExteriorOrFullBody =
+            /\b(?:ridge|valley|horizon|landscape|tower|mast|mountain|field|trail|sky|silhouette|kneels?|standing\s+(?:beside|before|in)|two\s+hikers|farmers|researchers)\b/i.test(
+              combinedText
+            );
+          b.shotSize =
+            bCastCount >= 2 || bIsInteriorOrRoom || bIsExteriorOrFullBody
+              ? 'wide'
+              : bIdx % 2 === 1
+                ? 'close-up'
+                : 'wide';
         }
       }
 

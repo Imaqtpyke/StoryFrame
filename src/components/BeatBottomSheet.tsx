@@ -45,6 +45,7 @@ interface BeatBottomSheetProps {
   videoVoiceoverAudio?: boolean;
   styleProfile?: StyleProfile;
   format?: StoryFormat;
+  targetVideoDuration?: number;
   // Extra #5: Single-beat Quick Rewrite
   onRewriteBeat?: (sceneIndex: number, beatIndex: number, instruction: string) => Promise<boolean>;
   onCancelRewrite?: () => void;
@@ -82,6 +83,7 @@ export default function BeatBottomSheet({
   videoVoiceoverAudio = false,
   styleProfile,
   format = 'short',
+  targetVideoDuration,
   onRewriteBeat,
   onCancelRewrite,
   onUndoRewrite,
@@ -170,12 +172,18 @@ export default function BeatBottomSheet({
     );
     const isI2VWorkflow = isVideoMode && videoWorkflow === 'i2v';
     i2vPair = isI2VWorkflow
-      ? compileBeatI2VPair(beat, activeScene, styleProfile, format, { includeVoiceoverAudio })
+      ? compileBeatI2VPair(beat, activeScene, styleProfile, format, {
+          includeVoiceoverAudio,
+          targetVideoDuration,
+        })
       : null;
     promptToUse = i2vPair ? i2vPair.motionPrompt : compiled.promptText;
     isCopiedStartFrame = copiedIndex === `start-frame-${beatKey}`;
     voiceoverPaceWarning = includeVoiceoverAudio
-      ? evaluateVideoClipVoiceoverPace(beat.textSpan || '', beat.estimatedSeconds || activeScene.estimatedSeconds || 3)
+      ? evaluateVideoClipVoiceoverPace(
+          beat.textSpan || '',
+          beat.estimatedSeconds || targetVideoDuration || activeScene.estimatedSeconds || 3
+        )
       : null;
     countLabel =
       typeof globalBeatIndex === 'number' && typeof totalGlobalBeats === 'number' && totalGlobalBeats > 0

@@ -855,7 +855,12 @@ export function buildCompactCharacterAnchor(fullDesc: string, maxWords: number =
   const phrases = clean
     .split(/[.;,]+/)
     .map((c) => c.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((c, idx) =>
+      idx > 0 && /^(?:All|Solid|Sharp|Durable|Heavy|Thick|Flat|Blocky|Boxy|Wearing|With|Plus)\b/.test(c)
+        ? c.charAt(0).toLowerCase() + c.slice(1)
+        : c
+    );
 
   const selectedPhrases: string[] = [];
   let runningWords = 0;
@@ -874,7 +879,11 @@ export function buildCompactCharacterAnchor(fullDesc: string, maxWords: number =
     }
   }
 
-  let summary = selectedPhrases.join(', ').replace(/[,:;.\s]+$/, '').trim();
+  let summary = selectedPhrases
+    .join(', ')
+    .replace(/,\s*(?:wearing|with|in|plus|a|an|the|durable|stiff|heavy|thick)$/i, '')
+    .replace(/[,:;.\s]+$/, '')
+    .trim();
   if (!summary) {
     summary = clean.split(/\s+/).slice(0, maxWords).join(' ').replace(/[,:;.\s]+$/, '').trim();
   }
@@ -1489,17 +1498,17 @@ export function injectCompactCharacterLocks(
     const isHandDetailCloseUp =
       isCloseUpOrEcu &&
       /\b(?:hand|hands|finger|fingers|palm|knuckles|wrist|cuff|cuffs|sleeve|sleeves|thumb)\b/i.test(bodyLower) &&
-      !/\b(?:face|head|hair|eyes|shoulders|torso|chest|standing|stands|sits|sitting|looms)\b/i.test(bodyLower);
+      !/\b(?:face|head|hair|eyes|eyelids?|squinting|grimacing|frowning|staring|peering|shoulders|torso|chest|standing|stands|sits|sitting|looms)\b/i.test(bodyLower);
     const isFootDetailCloseUp =
       isCloseUpOrEcu &&
       /\b(?:foot|feet|shoe|shoes|boot|boots|heel|sole|ankle|ankles)\b/i.test(bodyLower) &&
-      !/\b(?:face|head|hair|eyes|shoulders|torso|chest|hand|hands|fingers|standing|stands|sits|sitting|looms)\b/i.test(bodyLower);
+      !/\b(?:face|head|hair|eyes|eyelids?|squinting|grimacing|frowning|staring|peering|parka|jacket|coat|sweater|glasses|spectacles|shoulders|torso|chest|hand|hands|fingers|standing|stands|sits|sitting|looms)\b/i.test(bodyLower);
     const isPortraitHeadCloseUp =
       isTightMacroScale &&
       !isHandDetailCloseUp &&
       !isFootDetailCloseUp &&
-      /\b(?:face|facial|eyes|eyelids?|head|hood|helmet|visor|mask|profile|jaw|cheek|expression|gaze)\b/i.test(bodyLower) &&
-      !/\b(?:full[- ]body|head[- ]to[- ]toe|boots?|sandals?|shoes?|ankles?|legs?|walking\s+across)\b/i.test(bodyLower);
+      /\b(?:face|facial|eyes|eyelids?|squinting|grimacing|frowning|staring|peering|head|hood|helmet|visor|mask|profile|jaw|cheek|expression|gaze)\b/i.test(bodyLower) &&
+      !/\b(?:full[- ]body|head[- ]to[- ]toe|walking\s+across)\b/i.test(bodyLower);
 
     const bodyHasUpperGarmentOrCuff =
       /\b(?:suit|sweater|cardigan|jacket|coat|trench|blazer|shirt|blouse|hoodie|cloak|robe|sleeve|sleeves|cuff|cuffs|collar)\b/i.test(
@@ -1608,7 +1617,30 @@ export function injectCompactCharacterLocks(
       if (/\b(?:translucent|semi-transparent)\b/i.test(pruned) && /\bsoft glowing edges\b/i.test(pruned)) {
         pruned = pruned.replace(/\s*They appear semi-transparent with glowing edges\.?/gi, '');
       }
-      return pruned;
+      // Strip a redundant follow-up sentence ("The meteorologist has a medium-height, sturdy build...") duplicating traits already inside the parenthetical lock
+      const charCoreTerms = charName
+        .toLowerCase()
+        .replace(/_/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !/^(?:local|the|young|old)$/.test(w));
+      if (charCoreTerms.length > 0 && new RegExp(`\\b${activeNamePattern}\\s*\\(`, 'i').test(pruned)) {
+        const corePattern = charCoreTerms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        const redundantDescSentenceRegex = new RegExp(
+          `(?<=\\.\\s|^)(?:(?:The\\s+)?(?:${corePattern})|He|She|They)\\s+(?:has\\s+(?:a|an)\\s+|wears?\\s+|is\\s+(?:dressed\\s+in\\s+|a\\s+(?:medium|tall|short|sturdy)))([^.]+)\\.\\s*`,
+          'gi'
+        );
+        pruned = pruned.replace(redundantDescSentenceRegex, (fullSent, sentBody: string) => {
+          if (actionVerbCheck.test(sentBody)) return fullSent;
+          const sentTokens = sentBody
+            .toLowerCase()
+            .replace(/[^a-z0-9\s-]/g, ' ')
+            .split(/[\s-]+/)
+            .filter((w: string) => w.length > 2 && !traitStopWords.has(w));
+          const overlap = sentTokens.filter((w: string) => anchorTokenSet.has(w) || GENERIC_VISUAL_TRAIT_WORDS.has(w)).length;
+          return sentTokens.length >= 4 && overlap / sentTokens.length >= 0.45 ? '' : fullSent;
+        });
+      }
+      return pruned.replace(/\s{2,}/g, ' ').trim();
     };
 
     // Skip duplicate lock only when inline prompt already preserves the character AND all signature eyewear/garments
@@ -1666,11 +1698,34 @@ export function injectCompactCharacterLocks(
         scopedAnchor = footClauses.join(', ').trim();
       }
     } else if (isPortraitHeadCloseUp || (isTightMacroScale && !isHandDetailCloseUp && !isFootDetailCloseUp)) {
-      const portraitClauses = compactAnchor
+      const cleanedLowerBody = compactAnchor
+        .replace(
+          /(?:,|\band\b|\bwith\b|\bwearing\b)?\s*(?:(?:durable|stiff|heavy|thick|rugged|boxy|angular|weathered|worn)\s*,?\s*){0,3}\b(?:trousers|pants|jeans|skirt|leggings)\b(?:\s+tucked\s+into\s+[^.;]+|\s*(?:,|and)\s*[^.;]*?\b(?:boots?|shoes?|sandals?|sneakers?|footwear)\b[^.;]*)?/gi,
+          ''
+        )
+        .replace(
+          /,?\s*\b(?:wearing|in|with|plus)?\s*(?:[a-z0-9-]+\s*,\s*){0,2}[^,.;]*?\b(?:boots?|shoes?|sandals?|sneakers?|heels?|loafers?|ankles?|knees?|greaves|spurs|footwear|soles?)\b[^,.;]*/gi,
+          ''
+        );
+      const portraitClauses = cleanedLowerBody
         .split(/,\s*/)
-        .filter((c) => !/\b(?:boots?|shoes?|sandals?|sneakers?|heels?|loafers?|trousers|pants|jeans|skirt|ankles?|knees?|greaves|spurs|leggings|footwear|soles?)\b/i.test(c));
+        .map((c) =>
+          c
+            .replace(/\s+(?:and|or|with|wearing)\s+(?:durable|stiff|heavy|thick|rugged|boxy|angular|weathered|worn)\s*$/i, '')
+            .replace(/\s+(?:and|or|with|wearing)$/i, '')
+            .trim()
+        )
+        .filter(
+          (c) =>
+            Boolean(c) &&
+            !/^(?:wearing|in|with|plus|and|or|a|an|the|durable|stiff|heavy|thick|rugged)$/i.test(c) &&
+            !/\b(?:boots?|shoes?|sandals?|sneakers?|heels?|loafers?|trousers|pants|jeans|skirt|ankles?|knees?|greaves|spurs|leggings|footwear|soles?)\b/i.test(c)
+        );
       if (portraitClauses.length > 0) {
-        scopedAnchor = portraitClauses.join(', ').trim();
+        scopedAnchor = portraitClauses
+          .join(', ')
+          .replace(/(?:,|\s+)\s*(?:and|or|wearing|in|with|plus|a|an|the|durable|stiff|heavy|thick|rugged)$/i, '')
+          .trim();
       }
     }
 
@@ -2061,8 +2116,14 @@ export function formatFinalBeatPrompt(
     }).length;
     const isTightSingleFocus =
       /\b(?:pupils?|eyelids?|fingertips?|macro\s+detail|wrist|ring|knocker|dial|trigger|latch)\b/i.test(body.slice(0, 95));
+    const isKneelingOrWideExteriorMismatch =
+      (/\b(?:kneels?|kneeling|standing\s+(?:before|beside|in)|setting\s+details\s+across)\b/i.test(body) &&
+        /\b(?:ridge|valley|tower|mast|horizon|concrete\s+blocks?|mountains?|forest)\b/i.test(body)) ||
+      (/\b(?:boots?|shoes?|footwear)\b/i.test(body) &&
+        !/\b(?:boots?|shoes?|feet|footsteps)\b/i.test(body.slice(0, 95)) &&
+        /\b(?:partially\s+visible\s+at\s+the\s+edge|standing\s+beside|kneeling)\b/i.test(body));
 
-    if (isInteriorScene && castMatchesCount >= 2 && !isTightSingleFocus) {
+    if ((isInteriorScene && castMatchesCount >= 2 && !isTightSingleFocus) || isKneelingOrWideExteriorMismatch) {
       synced.shotType = 'Medium Shot';
       body = body.replace(/^(?:Extreme\s+)?Close[-\s]*Up\b/i, 'Medium Shot');
     } else {

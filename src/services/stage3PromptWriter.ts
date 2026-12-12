@@ -226,7 +226,7 @@ export async function stage3WriteScenePrompts(
     ? `
 7. KINETIC STANDALONE VIDEO BEATS (~${clipSeconds}s clip pacing):
    - Every per-beat "imagePrompt" MUST be a standalone, progressive T2V shot using active motion verbs and a single smooth camera vector settling cleanly into a steady hold (NEVER stack 2 conflicting moves).
-   - ${includeVoiceoverAudio ? 'End every beat prompt with concrete ambient foley in "Audio: [concrete ambient foley]." (spoken voiceover narration is appended separately, so NEVER quote speech or dialogue inside the visual description).' : 'End every beat prompt with "Audio: [concrete ambient foley], no dialogue."'}`
+   - ${includeVoiceoverAudio ? 'End every beat prompt with concrete ambient foley without square brackets, e.g. "Audio: cold ridge wind and distant radio static." (spoken voiceover narration is appended separately, so NEVER quote speech or dialogue inside the visual description and NEVER output literal [brackets]).' : 'End every beat prompt with plain unbracketed ambient foley ending in ", no dialogue." (for example: "Audio: cold ridge wind and subtle static, no dialogue.") and NEVER output literal [brackets].'}`
     : `
 7. FROZEN STILL-FRAME DISCIPLINE:
    - Use crisp frozen peak-action moments (never video tracking/panning prose).
@@ -486,7 +486,7 @@ export async function stage3WriteScenePromptsBatch(
     .join('\n\n');
 
   const videoBatchRule = isVideoMode
-    ? `6. STANDALONE VIDEO BEATS: Keep every beat "imagePrompt" standalone and kinetic with progressive motion, a single smooth camera vector settling cleanly, style-native craft, and ${includeVoiceoverAudio ? '"Audio: [ambient foley]." (voiceover narration is added separately).' : '"Audio: [ambient foley], no dialogue."'}`
+    ? `6. STANDALONE VIDEO BEATS: Keep every beat "imagePrompt" standalone and kinetic with progressive motion, a single smooth camera vector settling cleanly, style-native craft, and ${includeVoiceoverAudio ? 'plain unbracketed ambient foley such as "Audio: cold wind and distant static." (NEVER use square brackets; voiceover narration is added separately).' : 'plain unbracketed ambient foley ending with ", no dialogue." such as "Audio: cold wind and subtle static, no dialogue." (NEVER use square brackets).'}`
     : `6. STRICT STILL-IMAGE ISOLATION: Crisp frozen peak-action moments only. Strictly FORBID audio, foley, sound, or music words.`;
 
   const sceneOneInBatch = openingHookPriority ? sceneBatch.find((sc) => sc.sceneIndex === 1) : undefined;

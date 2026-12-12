@@ -174,7 +174,11 @@ function mergeNonDuplicateClauses(segments: Array<string | undefined>, maxWords:
         continue;
       }
       tokens.forEach((t) => seen.add(t));
-      kept.push(part);
+      if (kept.length > 0 && /^(?:He|She|They|His|Her|Their|Its|All|The|Solid|Sharp|Thick|Sparse)\b/.test(part)) {
+        kept.push(part.charAt(0).toLowerCase() + part.slice(1));
+      } else {
+        kept.push(part);
+      }
     }
   }
 

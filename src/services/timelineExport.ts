@@ -117,6 +117,7 @@ export function generateCMX3600EDL(
     styleProfile?: StyleProfile;
     format?: StoryFormat;
     includeVoiceoverAudio?: boolean;
+    targetVideoDuration?: number;
   }
 ): string {
   const lines: string[] = [];
@@ -148,7 +149,7 @@ export function generateCMX3600EDL(
     } else {
       beats.forEach((beat) => {
         const duration = i2vOptions?.enabled
-          ? resolveI2VClipSeconds(beat, scene)
+          ? resolveI2VClipSeconds(beat, scene, i2vOptions.targetVideoDuration)
           : Math.max(1, beat.estimatedSeconds || 2);
         const srcIn = 0;
         const srcOut = duration;
@@ -164,13 +165,16 @@ export function generateCMX3600EDL(
         lines.push(`* DIALOGUE: ${(beat.textSpan || '').replace(/[\r\n]+/g, ' ').slice(0, 90)}`);
         let startFrameText = beat.startFramePrompt;
         let motionText = beat.i2vMotionPrompt;
-        if (i2vOptions?.enabled && (!startFrameText || !motionText || beat.userRewritten)) {
+        if (i2vOptions?.enabled) {
           const pair = compileBeatI2VPair(
             beat,
             scene,
             i2vOptions.styleProfile,
             i2vOptions.format || 'short',
-            { includeVoiceoverAudio: Boolean(i2vOptions.includeVoiceoverAudio) }
+            {
+              includeVoiceoverAudio: Boolean(i2vOptions.includeVoiceoverAudio),
+              targetVideoDuration: i2vOptions.targetVideoDuration,
+            }
           );
           startFrameText = pair.startFramePrompt;
           motionText = pair.motionPrompt;

@@ -125,6 +125,9 @@ export function verifyTextLeaks(beat: WrittenPromptBeat, bible?: StoryBible): Be
       issues.push(`Contains banned text-inducing keyword: "${banned}"`);
     }
   }
+  if (/\[(?:ambient|paper|metallic|foley|sound|audio)[^\]]*\]|\bAudio\s*:\s*\[[^\]]+\]/i.test(prompt)) {
+    issues.push('Contains literal square-bracket Audio placeholder template');
+  }
 
   // Spoken narration leak check: flag 5+ consecutive copied words OR 3+ word abstract/meta narrator clauses,
   // while exempting concrete cast/prop/location noun phrases like "solar-powered mechanical beasts".
@@ -479,9 +482,17 @@ export function verifyShotLabelMatch(
   if (
     shotSize.includes('close-up') &&
     /\b(?:boots?|shoes?|sandals?|sneakers?|footwear)\b/.test(lowerPrompt) &&
-    /\b(?:face|eyes|stares?|wide-eyed|expression|brow|chin|lips)\b/.test(lowerPrompt)
+    (/\b(?:face|eyes|stares?|wide-eyed|expression|brow|chin|lips)\b/.test(lowerPrompt) ||
+      !/\b(?:boot|boots|shoe|shoes|foot|feet|stepping)\b/.test(lowerPrompt.slice(0, 85)))
   ) {
-    issues.push('Close-Up facial shot leaks full-body footwear (boots/shoes)');
+    issues.push('Close-Up facial/object shot leaks full-body footwear (boots/shoes)');
+  }
+  if (
+    (shotSize.includes('close-up') || shotSize.includes('extreme close-up')) &&
+    /\b(?:kneels?|kneeling)\b/.test(lowerPrompt) &&
+    /\b(?:ridge|valley|tower|mast|horizon|concrete\s+blocks?|setting\s+details)\b/.test(lowerPrompt)
+  ) {
+    issues.push('Shot label "close-up" contradicts full-body kneeling action across exterior landscape');
   }
 
   // Conflicting simultaneous camera vectors in Text-to-Video mode

@@ -155,7 +155,34 @@ export function sanitizeKineticMotionForImage(prompt: string): string {
       ? replacement.charAt(0).toUpperCase() + replacement.slice(1)
       : replacement;
 
-  // Replace process verbs with frozen static states
+  // Replace process verbs & residual motion-blur/camera-motion cues with frozen static states
+  cleaned = cleaned.replace(
+    /(?<!\bzero\s+|\bno\s+)(?:,?\s*\bwith\s+(?:smooth\s+directional|directional|cinematic|subtle)?\s*motion\s+blur\b|,?\s*\b(?:smooth\s+directional|directional|cinematic|subtle)\s+motion\s+blur\b)/gi,
+    ''
+  );
+  cleaned = cleaned.replace(
+    /\bthe\s+camera\s+pans\s+(?:slowly|slightly|smoothly)\s+(upward|downward|up|down|left|right)\s+(?:(to\s+capture\s+|to\s+|toward\s+|across\s+)|(?=from\b))?([^.;!?]+)[.]?/gi,
+    (fullMatch, dir: string, prep: string | undefined, target: string) => {
+      const t = (target || '').trim();
+      if (!t) return '';
+      const isUp = /^up/i.test(dir);
+      const viewLabel = isUp ? 'low-angle view' : 'high-angle view';
+      const capitalized = /^[T]/.test(fullMatch) ? viewLabel.charAt(0).toUpperCase() + viewLabel.slice(1) : viewLabel;
+      const body = prep === undefined && /^from\b/i.test(t) ? `${dir.toLowerCase()} ${t}` : `directed toward ${t}`;
+      return `${capitalized} ${body}${fullMatch.endsWith('.') ? '.' : ''}`;
+    }
+  );
+  cleaned = cleaned.replace(/\bThe\s+camera\s+tracks\s+(?:slowly|smoothly)\s+(?:along|across|past|through|beside)\s+([^.;!?]+?)(?:\s+as\s+the\s+scene\s+settles\s+on\s+([^.;!?]+))?[.]?/gi, (_m, pathPart: string, settlePart?: string) => {
+    const s = settlePart?.trim();
+    const p = pathPart.trim();
+    return s ? `Wide fixed view stretching along ${p} toward ${s}.` : `Fixed view stretching along ${p}.`;
+  });
+  cleaned = cleaned.replace(/\bpanning\s+(?:down|up|left|right|across)\s+(?:from\s+([^.;,!?]+?)\s+(?:to\s+reveal|to|over)\s+([^.;!?]+)|across\s+([^.;!?]+))/gi, (_m, fromPart?: string, revealPart?: string, acrossPart?: string) => {
+    if (fromPart && revealPart) return `framing ${fromPart.trim()} high above ${revealPart.trim()}`;
+    return acrossPart ? `extending across ${acrossPart.trim()}` : '';
+  });
+  cleaned = cleaned.replace(/\band\s+cuts\s+to\s+(?:absolute\s+darkness|pitch\s+black|black)\b/gi, 'amid deep enclosing darkness');
+  cleaned = cleaned.replace(/\bcuts\s+to\s+(?:absolute\s+darkness|pitch\s+black|black)\b/gi, 'submerged in pitch darkness');
   cleaned = cleaned.replace(/\bswirling\s+vortex\s+of\b/gi, (m) => preserveCase(m, 'radiant spiral pattern of'));
   cleaned = cleaned.replace(/\b(?:clouds?\s+)?swirls?\s+above\b/gi, (m) => preserveCase(m, 'dense curved storm-cloud formations hang frozen above'));
   cleaned = cleaned.replace(/\b(particles|dust|ash|smoke|mist|embers|sparks|leaves)\s+swirls?(?:\s+violently|\s+rapidly|\s+wildly)?\b/gi, '$1 hang frozen in curved spiral patterns');
@@ -173,10 +200,16 @@ export function sanitizeKineticMotionForImage(prompt: string): string {
   cleaned = cleaned.replace(/\blashing\s+against\b/gi, 'pressed mid-splash against');
   cleaned = cleaned.replace(/\bsweeping\s+out\s+over\b/gi, (m) => preserveCase(m, 'stretching across'));
   cleaned = cleaned.replace(/\bslicing\s+through\b/gi, (m) => preserveCase(m, 'cutting sharply through'));
-  cleaned = cleaned.replace(/\bflickers?\b/gi, 'captured in a single frozen lightning strike');
+  cleaned = cleaned.replace(/\blightning\s+flickers?\b/gi, (m) => preserveCase(m, 'lightning captured in a single frozen lightning strike'));
+  cleaned = cleaned.replace(/\bflickers?\b/gi, 'glints dimly');
+  cleaned = cleaned.replace(/\bflickered\b/gi, 'glinted briefly');
   cleaned = cleaned.replace(
     /\bflickering\s+((?:[a-z0-9-]+\s+){0,3}?(?:bulbs?|lamps?|lights?|lighting|illumination|glows?|candles?|lanterns?|flames?|signs?|screens?|monitors?|neons?|tubes?|indicators?|gauges?|displays?|panels?|beams?|textures?|radiance))\b/gi,
     (m, noun: string) => preserveCase(m, `still-lit ${noun}`)
+  );
+  cleaned = cleaned.replace(
+    /\bflickering\s+((?:[a-z0-9-]+\s+){0,2}?(?:frequency|waveform|readings?|signals?|static))\b/gi,
+    (m, noun: string) => preserveCase(m, `jagged static-laced ${noun}`)
   );
   cleaned = cleaned.replace(/\bflickering(?=\s+(?:and\s+)?[a-z0-9-]{2,})/gi, (m) => preserveCase(m, 'uneven still-lit'));
   cleaned = cleaned.replace(/\bflickering\b/gi, (m) => preserveCase(m, 'frozen in mid-glow'));
@@ -212,7 +245,7 @@ export function sanitizeKineticMotionForImage(prompt: string): string {
     preserveCase(m, `poised mid-stride ${prep.toLowerCase()}`)
   );
 
-  return cleaned;
+  return cleaned.replace(/\s{2,}/g, ' ').replace(/,\s*\./g, '.').trim();
 }
 
 /**
@@ -258,6 +291,7 @@ export function resolveStyleAndCastingCompatibility(prompt: string, artStyle: st
 
 export function formatVoiceoverAudioCue(spokenText?: string, ambientFoley?: string): string {
   const cleanAmbient = (ambientFoley || '')
+    .replace(/[\[\]]/g, '')
     .replace(/\b(?:no|zero)\s+spoken\s+dialogue\b/gi, '')
     .replace(/\bno\s+dialogue\b/gi, '')
     .replace(/[,\s;]+$/g, '')
@@ -1097,11 +1131,18 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
   const hasStorybookFableCue =
     /\b(?:paper-cut|storybook|handcrafted|clay\s+creature|woodland\s+creature|drawing\s+.*child|save\s+the\s+forest)\b/i.test(text) &&
     !/\b(?:horror|murder|killer|nightmare|haunt|mimic|warden|doppelganger|blood|scream)\b/i.test(text);
+  const isEerieSignalOrGhostMystery =
+    !hasStorybookFableCue &&
+    /\b(?:eerie|static-filled|ghostly|haunting|never\s+truly\s+die|unexplained|supernatural|chilling|ominous|creepy|spectral|phantom|cursed|weird\s+signal)\b/i.test(
+      text
+    );
+
   if (
     !hasStorybookFableCue &&
-    /\b(?:horror|creature|monster|shadow|dark|fear|haunt|escape|trap|mirror|reflection|entity|mimic|warden|unblinking|smiling|never smiled|parallel universe|staring back|half-second late|nightmare|doppelganger|creep|whisper|grin)\b/i.test(
+    (/\b(?:horror|creature|monster|shadow|dark|fear|haunt|escape|trap|mirror|reflection|entity|mimic|warden|unblinking|smiling|never smiled|parallel universe|staring back|half-second late|nightmare|doppelganger|creep|whisper|grin)\b/i.test(
       text
-    )
+    ) ||
+      isEerieSignalOrGhostMystery)
   ) {
     const isMirrorHorror = /\b(?:mirror|reflection|mimic|doppelganger|staring back|half-second late)\b/i.test(text);
     if (isMirrorHorror) {
@@ -1112,6 +1153,18 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
           'What would you do if your own reflection stayed behind smiling after you stepped away?',
           'Do you believe mirrors reflect this world, or trap something watching from the other side?',
           'Would you smash the glass right away, or freeze in place?',
+        ],
+      };
+    }
+
+    if (isEerieSignalOrGhostMystery) {
+      return {
+        primaryQuestion: 'If you heard a repeating voice out of nowhere on a quiet night, would you investigate the source or walk away?',
+        alternateQuestions: [
+          'Do you think this was just a failing transmitter loop, or something else lingering on that ridge?',
+          'Would you climb up toward the tower after dark to trace that signal?',
+          'What chills you more—an unexplained signal, or a logical explanation that still leaves one echo behind?',
+          'Should signals like this be shut down forever, or preserved as a warning?',
         ],
       };
     }
@@ -1173,6 +1226,7 @@ export function inferStoryAdaptiveCtaQuestion(storyPremise?: string, characterNa
     !isFuturisticSciFi &&
     !isFictionalArchiveOrCosmic &&
     !isNostalgicOrMagicalFiction &&
+    !isEerieSignalOrGhostMystery &&
     /\b(?:19\d\d|18\d\d|17\d\d|16\d\d|nasa|apollo|moon landing|lunar|astronaut|history|historic|historical|historian|pioneer|invented|invention|discovered|scientist|swedish|mission|century|archival|true story|real-life|world war)\b/i.test(
       text
     )
@@ -1851,14 +1905,31 @@ export interface CompiledI2VPair {
  */
 export function resolveI2VClipSeconds(
   beat?: Pick<Beat, 'estimatedSeconds'>,
-  scene?: Pick<Scene, 'estimatedSeconds' | 'beats'>
+  scene?: Pick<Scene, 'estimatedSeconds' | 'beats'>,
+  explicitTargetDuration?: number
 ): number {
   const beatCount = scene?.beats?.length || 1;
   const rawSec =
-    beatCount > 1
-      ? beat?.estimatedSeconds || (scene?.estimatedSeconds ? scene.estimatedSeconds / beatCount : 4)
-      : beat?.estimatedSeconds || scene?.estimatedSeconds || 4;
+    explicitTargetDuration && explicitTargetDuration > 0 && beatCount <= 1
+      ? explicitTargetDuration
+      : beatCount > 1
+        ? beat?.estimatedSeconds || (scene?.estimatedSeconds ? scene.estimatedSeconds / beatCount : 4)
+        : beat?.estimatedSeconds || scene?.estimatedSeconds || 4;
   return Math.max(3, Math.min(15, Math.round(rawSec)));
+}
+
+function stripStaticVisualLocksFromMotion(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\s*\(([^)]{28,})\)/g, (full, inner: string) => {
+      if (/\b(?:build|silhouette|wearing|hair|eyes|jacket|coat|trousers|boots|shoes|dithering|polygon|clay|textures|head|geometry|beard|glasses|spectacles|scar|sleeves)\b/i.test(inner)) {
+        return '';
+      }
+      return full;
+    })
+    .replace(/\[([^\]]+)\]/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 /**
@@ -1873,7 +1944,7 @@ export function compileBeatI2VPair(
   scene: Scene,
   styleProfile: StyleProfile | undefined,
   format: StoryFormat = 'short',
-  options?: { includeVoiceoverAudio?: boolean }
+  options?: { includeVoiceoverAudio?: boolean; targetVideoDuration?: number }
 ): CompiledI2VPair {
   const isWidescreen = format === 'long';
   const aspectRatio: '16:9' | '9:16' = isWidescreen ? '16:9' : '9:16';
@@ -1889,10 +1960,14 @@ export function compileBeatI2VPair(
     rawArtStyle
   );
   const styleFamily = styleProfile?.styleFamily || classifyVisualStyleFamily(artStyle);
+  const frozenArtStyle = sanitizeKineticMotionForImage(artStyle).replace(/[.!?]+$/, '').trim();
 
   // Build frozen Start Frame body
   const sanitizedFrozenBody = sanitizeKineticMotionForImage(promptWithoutStyleConflict)
     .replace(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*[^.;\n]+[.;]?/gi, '')
+    .replace(/\bThe\s+scene\s+uses\s+(?:low[- ]polygon|pixelated|stylized|3d|2d)[^.]*\./gi, '')
+    .replace(/\bStyle\s*:\s*[^.;\n]+[.;]?/gi, '')
+    .replace(/\[([^\]]+)\]/g, '$1')
     .replace(/\s*--ar\s+[0-9:]+/gi, '')
     .trim();
   let baseStartFrameBody = normalizeUnicodeAndDashes(
@@ -1906,7 +1981,6 @@ export function compileBeatI2VPair(
   );
 
   // Drop pure trailing style-echo sentence if it just repeats artStyle opener right before "Visual Style:"
-  const frozenArtStyle = sanitizeKineticMotionForImage(artStyle).replace(/[.!?]+$/, '').trim();
   const styleLeadTokens = frozenArtStyle
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -1953,7 +2027,7 @@ export function compileBeatI2VPair(
   const lowerBase = baseStartFrameBody.toLowerCase();
   const alreadyOpensWithFraming =
     lowerBase.startsWith(shotType.toLowerCase()) ||
-    /^(?:extreme\s+wide|wide(?:\s+establishing)?|medium\s+close-up|medium|extreme\s+close-up|close-up|macro|over-the-shoulder|point-of-view|whip[-\s]*pan)\b/i.test(
+    /^(?:extreme\s+wide|wide(?:\s+establishing|\s+angle)?|medium\s+close-up|medium|extreme\s+close-up|close-up|macro|over-the-shoulder|point-of-view|whip[-\s]*pan)\b/i.test(
       baseStartFrameBody
     );
   if (!alreadyOpensWithFraming) {
@@ -1985,33 +2059,43 @@ export function compileBeatI2VPair(
 
   startParts.push(`--ar ${aspectRatio}`);
   const startFramePrompt = hasCompiledStart
-    ? normalizeUnicodeAndDashes(rawExistingStart)
+    ? normalizeUnicodeAndDashes(sanitizeKineticMotionForImage(rawExistingStart))
     : normalizeUnicodeAndDashes(startParts.join(' '));
+
+  const clipSec = resolveI2VClipSeconds(beat, scene, options?.targetVideoDuration);
 
   // Build concise Motion Prompt for Flow Frames-to-Video / Kling I2V
   const explicitMotion = beat.userRewritten ? '' : (beat.i2vMotionPrompt || '').trim();
   if (explicitMotion) {
+    const syncedExplicit = stripStaticVisualLocksFromMotion(explicitMotion)
+      .replace(/(?:[;,.]\s*)?\bSetting\s+details\s+across\s+[^.;\n]+[.;]?/gi, '')
+      .replace(/(Animate from the Start Frame\s*\()\d+(s clip\):)/i, `$1${clipSec}$2`)
+      .replace(/\s*--ar\s+[0-9:]+/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\s+([.;,])/g, '$1')
+      .replace(/;\s*(?=Audio:)/gi, '. ')
+      .trim();
     return {
       startFramePrompt,
-      motionPrompt: normalizeUnicodeAndDashes(
-        explicitMotion.replace(/\s*--ar\s+[0-9:]+/gi, '').trim()
-      ),
+      motionPrompt: normalizeUnicodeAndDashes(syncedExplicit),
       aspectRatio,
     };
   }
 
   const motionDirective = buildVideoMotionDirective(cameraMovement);
-  const clipSec = resolveI2VClipSeconds(beat, scene);
-  const strippedActionSource = stripLeadingOrientationPrefixes(rawBasePrompt)
-    .replace(/\b(?:Visual\s+Style|Render\s+Craft|Optics|Atmospheric\s+Lighting)\s*:\s*[^.;\n]+[.;]?/gi, '')
-    .replace(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*[^.;\n]+[.;]?/gi, '')
-    .replace(/\s*--ar\s+[0-9:]+/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  const strippedActionSource = stripStaticVisualLocksFromMotion(
+    stripLeadingOrientationPrefixes(rawBasePrompt)
+      .replace(/\b(?:Visual\s+Style|Render\s+Craft|Optics|Atmospheric\s+Lighting)\s*:\s*[^.;\n]+[.;]?/gi, '')
+      .replace(/\bSetting\s+details\s+across\s+[^.;\n]+[.;]?/gi, '')
+      .replace(/\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*[^.;\n]+[.;]?/gi, '')
+      .replace(/\s*--ar\s+[0-9:]+/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+  );
 
   // Extract complete action sentence(s) without chopping mid-clause or repeating static framing/wardrobe prose
   const framingOpenerRegex =
-    /^(?:Extreme\s+Wide\s+Shot|Wide\s+Establishing\s+Shot|Wide\s+Shot|Medium\s+Close-Up|Medium\s+Shot|Extreme\s+Close-Up|Close-Up|Over-the-Shoulder(?:\s*\(OTS\))?|Point-of-View(?:\s*\(POV\))?|Macro)(?:\s*,\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt))?(?:\s+of\b|\s*[,.:])?\s*/i;
+    /^(?:Extreme\s+Wide\s+Shot|Wide\s+Establishing\s+Shot|Wide\s+angle\s+eye\s+level\s+shot(?:\s+captures)?|Wide\s+Shot|Medium\s+Close-Up|Medium\s+Shot|Extreme\s+Close-Up|Close-Up|Over-the-Shoulder(?:\s*\(OTS\))?|Point-of-View(?:\s*\(POV\))?|Macro)(?:\s*,\s*(?:eye[-\s]*level|low[-\s]*angle|high[-\s]*angle|birds?[-\s]*eye|worms?[-\s]*eye|dutch[-\s]*tilt))?(?:\s+of\b|\s*[,.:])?\s*/i;
   const cleanFlowMotionOpener = (clause: string): string => {
     let cleaned = clause.trim();
     // Strip leading locative/prepositional fragments ("across dune sea as Desert Nomad strides..." -> "Desert Nomad strides...")
@@ -2046,7 +2130,10 @@ export function compileBeatI2VPair(
     const firstSentence = rawSentences[0];
     const firstStartsWithFraming = framingOpenerRegex.test(firstSentence);
     const tailSentences = rawSentences.slice(1).filter((s) => !isStyleSummarySentence(s));
-    if (firstStartsWithFraming && tailSentences.length > 0) {
+    const tailDependsOnSentence1Object =
+      tailSentences.length > 0 &&
+      /\b(?:behind|beside|around|with|toward)\s+(?:them|those)\b/i.test(tailSentences[0]);
+    if (firstStartsWithFraming && tailSentences.length > 0 && !tailDependsOnSentence1Object) {
       candidateSentences = tailSentences;
     } else {
       candidateSentences = rawSentences
@@ -2089,10 +2176,13 @@ export function compileBeatI2VPair(
   const extractedMotionAudio = rawBasePrompt.match(
     /\b(?:Audio|Sound|Foley|Soundtrack|Dialogue|Ambient sound)\s*:\s*([^.;\n]+)[.;]?/i
   );
-  const rawFoley =
+  const rawFoley = (
     beat.soundCue && beat.soundCue.trim()
       ? beat.soundCue.trim().replace(/[.;]+$/, '')
-      : extractedMotionAudio?.[1]?.trim().replace(/[.;]+$/, '') || '';
+      : extractedMotionAudio?.[1]?.trim().replace(/[.;]+$/, '') || ''
+  )
+    .replace(/[\[\]]/g, '')
+    .trim();
 
   const soundCue =
     options?.includeVoiceoverAudio && (beat.textSpan || '').trim()

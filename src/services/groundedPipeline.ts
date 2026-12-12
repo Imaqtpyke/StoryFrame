@@ -39,6 +39,7 @@ import {
   injectCompactCharacterLocks,
   synchronizeCharacterSheetWithFirstAppearances,
   buildCompactCharacterAnchor,
+  scaleBeatsToTargetDuration,
 } from './beatProgressionEngine';
 import { composeDenseCharacterLock, composeDenseLocationLock } from './pipelineSchemas';
 import { paceGeminiStep } from './unifiedAiService';
@@ -618,7 +619,7 @@ export async function executeGroundedPipeline(
   ): string => {
     if (!promptText || !locSheet || Object.keys(locSheet).length === 0) return promptText;
     const shotLower = (shotType || '').toLowerCase();
-    if (shotLower.includes('extreme close')) return promptText;
+    if (shotLower.includes('extreme close') || shotLower.includes('close-up') || shotLower.includes('close up')) return promptText;
 
     const lowerBody = promptText.replace(/\bVisual Style:[^.]*\.?/gi, '').toLowerCase();
     const spanLower = (textSpan || '').toLowerCase();
@@ -693,8 +694,8 @@ export async function executeGroundedPipeline(
     writtenList: WrittenPromptBeat[],
     finalizeFormat = false,
     sceneContext?: { sceneIndex?: number; narratorLine?: string; lightingState?: string; estimatedSeconds?: number }
-  ): Beat[] =>
-    writtenList.map((vb) => {
+  ): Beat[] => {
+    const mapped = writtenList.map((vb) => {
       const lowerShot = (vb.shotSize || '').toLowerCase();
       const motionOffset = Math.max(0, (sceneContext?.sceneIndex || 1) - 1 + (vb.beatIndex - 1));
       const videoMotion =
@@ -740,7 +741,7 @@ export async function executeGroundedPipeline(
         rawBeat.textSpan || ''
       );
 
-      const formattedBeat = formatFinalBeatPrompt(
+      return formatFinalBeatPrompt(
         {
           ...rawBeat,
           imagePrompt: withLocLocks,
@@ -753,30 +754,47 @@ export async function executeGroundedPipeline(
           locationSheet: pipelineLocationSheet,
         }
       );
+    });
 
-      if (isVideo && req.videoWorkflow === 'i2v') {
+    if (!finalizeFormat) return mapped;
+
+    const effectiveSceneSec =
+      isVideo && targetVideoDuration && targetVideoDuration > 0
+        ? targetVideoDuration
+        : sceneContext?.estimatedSeconds;
+    const scaledBeats =
+      isVideo && effectiveSceneSec && effectiveSceneSec > 0
+        ? scaleBeatsToTargetDuration(mapped, effectiveSceneSec)
+        : mapped;
+
+    if (isVideo && req.videoWorkflow === 'i2v') {
+      return scaledBeats.map((formattedBeat) => {
         const pair = compileBeatI2VPair(
           formattedBeat,
           {
             index: sceneContext?.sceneIndex || 1,
-            narratorLine: formattedBeat.textSpan || '',
-            estimatedSeconds: targetVideoDuration || sceneContext?.estimatedSeconds || formattedBeat.estimatedSeconds || 4,
+            narratorLine: sceneContext?.narratorLine || formattedBeat.textSpan || '',
+            estimatedSeconds: effectiveSceneSec || formattedBeat.estimatedSeconds || 4,
             lightingState: sceneContext?.lightingState || pipelineStyleProfile.lighting,
-            beats: [formattedBeat],
+            beats: scaledBeats,
           },
           pipelineStyleProfile,
           format,
-          { includeVoiceoverAudio: Boolean(req.videoVoiceoverAudio) }
+          {
+            includeVoiceoverAudio: Boolean(req.videoVoiceoverAudio),
+            targetVideoDuration,
+          }
         );
         return {
           ...formattedBeat,
           startFramePrompt: pair.startFramePrompt,
           i2vMotionPrompt: pair.motionPrompt,
         };
-      }
+      });
+    }
 
-      return formattedBeat;
-    });
+    return scaledBeats;
+  };
 
   const batchSize = format === 'short' || plannedScenes.length <= 8 ? 4 : 2;
   const cursor = finalScenes.length;
@@ -935,7 +953,10 @@ export async function executeGroundedPipeline(
       finalScenes.push({
         index: sceneNum,
         narratorLine: plannedScene.narratorLine,
-        estimatedSeconds: plannedScene.estimatedSeconds,
+        estimatedSeconds:
+          isVideo && targetVideoDuration && targetVideoDuration > 0
+            ? targetVideoDuration
+            : plannedScene.estimatedSeconds,
         beats: finalizedBeats,
         timeOfDay: plannedScene.timeOfDay,
         lightingState: plannedScene.lightingState,

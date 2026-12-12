@@ -170,6 +170,7 @@ import {
   buildOpeningHookStage2Guidance,
   applyOpeningHookContrast,
   splitOversizedImageBeats,
+  splitOversizedVideoScenes,
   normalizeAndRepairStage2Scenes,
   stage2GenerateBeatPlan,
 } from '../services/stage2BeatPlan';
@@ -9198,6 +9199,354 @@ async function runTestSuite59() {
   );
 }
 
+// ============================================================================
+// 60. WILLOW CREEK / FLASH-LITE AUDIT REGRESSION FIXES
+// ============================================================================
+function runTestSuite60() {
+  console.log('\n--- Running Test Suite 60: Willow Creek / Flash-Lite Audit Regression Fixes ---');
+
+  // 60.1 Deterministic video clip word splitting + explicit targetVideoDuration Flow I2V sync
+  const longNarration =
+    'In 1978 the small mountain town of Willow Creek installed an emergency weather broadcast tower on the rocky ridge above pine woods, and local farmers first heard an eerie voice.';
+  const rawTokens = longNarration.split(/\s+/);
+  const words60: NumberedWord[] = rawTokens.map((w, idx) => ({
+    index: idx,
+    word: w,
+    cleanWord: w.toLowerCase().replace(/[^a-z0-9]/g, ''),
+    startSec: idx * 0.4,
+    endSec: (idx + 1) * 0.4,
+    isEstimated: true,
+  }));
+  const oversizedVideoScenes: any[] = [
+    {
+      index: 1,
+      narratorLine: longNarration,
+      timeOfDay: 'Midnight',
+      lightingState: 'Cold silver moonlight',
+      beats: [
+        {
+          beatIndex: 1,
+          wordRange: [0, words60.length - 1],
+          textSpan: longNarration,
+          depicts: 'Emergency weather tower above pine ridge and farmers listening.',
+          kind: 'literal',
+          intensity: 'medium',
+          subjectIds: ['farmers'],
+          shotSize: 'wide',
+          angle: 'low',
+          newInfo: 'Mountain tower installed',
+          estimatedSeconds: 3,
+        },
+      ],
+      estimatedSeconds: 3,
+    },
+  ];
+  const splitScenes = splitOversizedVideoScenes(oversizedVideoScenes, words60, 'video', 3);
+  const preservedScenes = splitOversizedVideoScenes(oversizedVideoScenes, words60, 'video', 3, {
+    preserveBeatBoundaries: true,
+  });
+  const allUnderWordCeiling = splitScenes.every((sc) => {
+    const wc = sc.narratorLine.split(/\s+/).filter(Boolean).length;
+    return wc >= 4 && wc <= 10 && sc.estimatedSeconds === 3;
+  });
+
+  const staleBeat: Beat = {
+    beatIndex: 1,
+    textSpan: 'The steel mast hummed against pine fog.',
+    imagePrompt:
+      'Vertical 9:16 portrait composition, Wide Establishing Shot, low-angle of the broadcast tower silhouette in cold pine fog. Style: low poly 3D.',
+    estimatedSeconds: 6,
+    shotType: 'Wide Establishing Shot',
+    cameraAngle: 'low-angle',
+    cameraMovement: 'Slow Push-In',
+    i2vMotionPrompt:
+      'Animate from the Start Frame (8s clip): Single continuous micro-action: Local Meteorologist (wearing weathered wool scarf, scuffed leather field coat, rectangular glasses, heavy canvas satchel, dark trousers, thick gloves, steel thermos flask) tilts his head up as mist drifts; setting details across distant valley. Audio: [ambient pine wind] [static hum] Camera: Slow Push-In.',
+  };
+  const staleScene: Scene = {
+    index: 1,
+    narratorLine: 'The steel mast hummed against pine fog.',
+    estimatedSeconds: 6,
+    beats: [staleBeat],
+  };
+  const resyncedPair = compileBeatI2VPair(
+    staleBeat,
+    staleScene,
+    {
+      artStyle: 'Low polygon pixelated 3D stylized aesthetic',
+      colorPalette: 'Deep slate twilight and rusted amber',
+      lighting: 'Cold moonlight',
+      eraAndSetting: '1978 mountain ridge',
+      styleFamily: 'stylized_3d',
+    },
+    'short',
+    { includeVoiceoverAudio: true, targetVideoDuration: 3 }
+  );
+
+  assert(
+    splitScenes.length >= 3 &&
+      allUnderWordCeiling &&
+      preservedScenes.length === 1 &&
+      resyncedPair.motionPrompt.includes('(3s clip)') &&
+      !resyncedPair.motionPrompt.includes('(8s clip)') &&
+      !resyncedPair.motionPrompt.includes('(6s clip)') &&
+      !resyncedPair.motionPrompt.includes('[ambient pine wind]') &&
+      !resyncedPair.motionPrompt.includes('heavy canvas satchel') &&
+      !resyncedPair.motionPrompt.includes('setting details across'),
+    'Suite 60: Willow Creek / Flash-Lite Audit Regression Fixes',
+    '60.1 Splits Oversized 3s Video Scenes Into Cohesive Clips and Resyncs Cached I2V Duration, Brackets & Bloat',
+    `splitCount=${splitScenes.length} | allOk=${allUnderWordCeiling} | motion=${resyncedPair.motionPrompt}`
+  );
+
+  // 60.2 Motion blur / camera pan / darkness cut / flicker grammar, bracket audio stripping & "behind them" Context Guard
+  const blurCleaned = sanitizeKineticMotionForImage(
+    'The car passes with smooth directional motion blur while the camera pans slowly upward from concrete blocks and cuts to absolute darkness.'
+  );
+  const nonLightningFlicker = sanitizeKineticMotionForImage(
+    'The old monitor screen flickers beside flickering frequency waveforms while distant lightning flickers.'
+  );
+  const cleanAudioCue = formatVoiceoverAudioCue('', '[ambient static hiss] low pine wind');
+  const behindThemPair = compileBeatI2VPair(
+    {
+      beatIndex: 2,
+      textSpan: 'The pale figure waited.',
+      imagePrompt:
+        'Vertical 9:16 portrait composition, Medium Shot, eye-level inside a dark pine clearing as two hikers freeze beside glowing beacons. A pale figure stands silently behind them in thick mist.',
+      estimatedSeconds: 3,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      cameraMovement: 'Slow Push-In',
+    },
+    {
+      index: 2,
+      narratorLine: 'The pale figure waited.',
+      estimatedSeconds: 3,
+      beats: [],
+    },
+    {
+      artStyle: 'Low polygon 3D style',
+      colorPalette: 'Slate indigo and mist grey',
+      lighting: 'Moonlight',
+      eraAndSetting: 'Mountain pine clearing',
+      styleFamily: 'stylized_3d',
+    },
+    'short',
+    { targetVideoDuration: 3 }
+  );
+
+  assert(
+    !/motion blur/i.test(blurCleaned) &&
+      !/camera pans/i.test(blurCleaned) &&
+      !/cuts to absolute darkness/i.test(blurCleaned) &&
+      nonLightningFlicker.includes('glints dimly') &&
+      nonLightningFlicker.includes('jagged static-laced frequency waveforms') &&
+      nonLightningFlicker.includes('captured in a single frozen lightning strike') &&
+      cleanAudioCue === 'ambient static hiss low pine wind' &&
+      !cleanAudioCue.includes('[') &&
+      /two hikers freeze beside glowing beacons/i.test(behindThemPair.motionPrompt),
+    'Suite 60: Willow Creek / Flash-Lite Audit Regression Fixes',
+    '60.2 Sanitizes Motion Blur/Camera Pan/Flicker Grammar, Strips Audio Brackets & Preserves "behind them" Subject Context',
+    `blur=${blurCleaned} | flicker=${nonLightningFlicker} | cue=${cleanAudioCue} | behind=${behindThemPair.motionPrompt}`
+  );
+
+  // 60.3 Close-Up truncation & trait dedupe, premature cast gating, exterior Fourth-Pass wide flip, Stage 4 checks
+  const willowCastSheet = {
+    'Local Meteorologist':
+      'angular male meteorologist wearing faded orange parka and durable, boxy canvas trousers tucked into stiff, angular hiking boots, thick dark hair.',
+    Hikers: 'Two hikers wearing flannel shirts and wool caps.',
+  };
+  const meteorologistStoryBible: StoryBible = {
+    worldStyle: 'Low polygon pixelated 3D aesthetic.',
+    styleFamily: 'stylized_3d',
+    lightingArc: [
+      {
+        phase: 'Act 1',
+        timeOfDay: 'Midnight',
+        lightingDescription: 'Silver moonlight across frozen pine ridge',
+      },
+    ],
+    motifs: [],
+    events: ['Signal broadcast', 'Meteorologist climbs slope'],
+    withheld: ['Origin of the voice'],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'local_meteorologist',
+        role: 'Local Meteorologist',
+        visualLock:
+          'angular male meteorologist wearing faded orange parka and durable, boxy canvas trousers tucked into stiff, angular hiking boots',
+        permanentAnatomy: 'short blocky hair',
+        eraWardrobe: 'faded orange parka',
+      },
+      {
+        id: 'hikers',
+        role: 'Hikers',
+        visualLock: 'two hikers in wool caps and flannel',
+        permanentAnatomy: 'weathered faces',
+        eraWardrobe: 'flannel shirts',
+      },
+    ],
+    locations: [
+      {
+        id: 'pine_ridge',
+        visualLock: 'Steep rocky mountain ridge above dark pine canopy',
+        surfacePatterns: 'Faceted granite boulders and low-poly snow patches',
+        spatialPlacement: 'Tower mast centered on ridge crest',
+      },
+    ],
+    threat: {
+      canonicalLook: 'faint ghostly amber static waves drifting from steel speakers',
+      allowedVariants: [],
+    },
+    spatialMap: 'Tower stands on rocky crest above valley road',
+    referents: [],
+  };
+
+  const cuPrompt = injectCompactCharacterLocks(
+    'Close-Up, eye-level of Local Meteorologist squinting at cracked gauges. He wears a faded orange parka and durable trousers tucked into boots.',
+    'He squinted at cracked gauges.',
+    'He squinted at cracked gauges.',
+    willowCastSheet,
+    { subjectIds: ['Local Meteorologist'], shotType: 'Close-Up' }
+  );
+  const cuKneelPromoted = formatFinalBeatPrompt(
+    {
+      beatIndex: 1,
+      textSpan: 'He knelt before the ruined tower.',
+      imagePrompt:
+        'Close-Up, eye-level of Local Meteorologist kneeling beside concrete blocks across the mountain valley below a ruined tower.',
+      estimatedSeconds: 3,
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      cameraMovement: 'Static Frame',
+    },
+    false,
+    false,
+    { characterSheet: willowCastSheet }
+  );
+
+  const stage2WordsText =
+    'Farmers heard static in the valley. Hikers saw red sparks on the ridge. Then the local meteorologist finally climbed the frozen slope.';
+  const stage2Words: NumberedWord[] = stage2WordsText.split(/\s+/).map((w, i) => ({
+    index: i,
+    word: w,
+    cleanWord: w.toLowerCase().replace(/[^a-z0-9]/g, ''),
+    startSec: i * 0.4,
+    endSec: (i + 1) * 0.4,
+    isEstimated: true,
+  }));
+  const stage2RawScenes: any[] = [
+    {
+      index: 1,
+      narratorLine: 'Farmers heard static in the valley. Hikers saw red sparks on the ridge.',
+      beats: [
+        {
+          beatIndex: 1,
+          wordRange: [0, 5],
+          textSpan: 'Farmers heard static in the valley.',
+          depicts: 'Farmers standing outdoors beside a wooden porch looking toward the pine valley.',
+          kind: 'literal',
+          intensity: 'medium',
+          subjectIds: ['local_meteorologist'],
+          shotSize: 'medium',
+          angle: 'eye level',
+          newInfo: 'Farmers react outdoors',
+        },
+        {
+          beatIndex: 2,
+          wordRange: [6, 12],
+          textSpan: 'Hikers saw red sparks on the ridge.',
+          depicts: 'Two hikers hiking across rocky valley slopes beneath a tall steel tower.',
+          kind: 'literal',
+          intensity: 'medium',
+          subjectIds: ['hikers'],
+          shotSize: 'medium',
+          angle: 'high',
+          newInfo: 'Hikers look up at sparks',
+        },
+        {
+          beatIndex: 3,
+          wordRange: [13, stage2Words.length - 1],
+          textSpan: 'Then the local meteorologist finally climbed the frozen slope.',
+          depicts: 'Local meteorologist walking steadily uphill through frost.',
+          kind: 'literal',
+          intensity: 'high',
+          subjectIds: ['local_meteorologist'],
+          shotSize: 'medium',
+          angle: 'low',
+          newInfo: 'Meteorologist climbs slope',
+        },
+      ],
+    },
+  ];
+  const repairedStage2 = normalizeAndRepairStage2Scenes(stage2RawScenes, stage2Words, meteorologistStoryBible);
+  const b1 = repairedStage2[0].beats[0];
+  const b2 = repairedStage2[0].beats[1];
+
+  const leakWithBrackets = verifyTextLeaks(
+    {
+      beatIndex: 1,
+      wordRange: [0, 3],
+      textSpan: 'Static filled the air.',
+      depicts: 'Tower speaker in mist.',
+      kind: 'literal',
+      intensity: 'medium',
+      subjectIds: [],
+      shotSize: 'wide',
+      angle: 'eye level',
+      newInfo: 'Speaker hums',
+      estimatedSeconds: 3,
+      imagePrompt: 'Wide Establishing Shot, low-angle of the speaker tower. Audio: [ambient wind].',
+    },
+    meteorologistStoryBible
+  );
+  const cuBootsFail = verifyShotLabelMatch(
+    {
+      beatIndex: 1,
+      wordRange: [0, 3],
+      textSpan: 'He stood still.',
+      depicts: 'Man standing in mud.',
+      kind: 'literal',
+      intensity: 'low',
+      subjectIds: ['local_meteorologist'],
+      shotSize: 'close-up',
+      angle: 'eye level',
+      newInfo: 'Boots on slope',
+      estimatedSeconds: 3,
+      imagePrompt: 'Close-Up, eye-level of Local Meteorologist squinting through fog while scuffed angular hiking boots stand planted on muddy rocks.',
+    },
+    'image'
+  );
+
+  assert(
+    !/wearing durable,\s*\)/i.test(cuPrompt) &&
+      !/hiking boots|canvas trousers/i.test(cuPrompt) &&
+      !/wears a faded orange parka/i.test(cuPrompt) &&
+      cuKneelPromoted.shotType === 'Medium Shot' &&
+      !b1.subjectIds.includes('local_meteorologist') &&
+      b2.shotSize !== 'close-up' &&
+      !leakWithBrackets.passed &&
+      !cuBootsFail.passed,
+    'Suite 60: Willow Creek / Flash-Lite Audit Regression Fixes',
+    '60.3 Fixes Close-Up Truncation/Duplication, Gates Unintroduced Cast, Prevents Exterior Close-Up Flip & Catches Stage 4 Leaks',
+    `cu=${cuPrompt} | kneelShot=${cuKneelPromoted.shotType} | b1Subs=${b1.subjectIds.join(',')} | b2Shot=${b2.shotSize} | leak=${leakWithBrackets.passed} | bootsFail=${cuBootsFail.passed}`
+  );
+
+  // 60.4 Eerie broadcast / haunting signal CTA stays supernatural mystery instead of documentary historic moment
+  const willowCta = inferStoryAdaptiveCtaQuestion(
+    'In 1978, Willow Creek heard an eerie static-filled voice from an unpowered broadcast tower, a ghostly warning whispering that old mysteries never truly die.',
+    'Local Meteorologist'
+  );
+
+  assert(
+    !/historic moment/i.test(willowCta.primaryQuestion) &&
+      /\b(?:investigate|mystery|signal|listen|voice|tower|broadcast)\b/i.test(willowCta.primaryQuestion),
+    'Suite 60: Willow Creek / Flash-Lite Audit Regression Fixes',
+    '60.4 Routes Eerie Ghostly Broadcast Stories to Supernatural Mystery CTA Instead of Historic Moment',
+    `willowCta=${willowCta.primaryQuestion}`
+  );
+}
+
 runTestSuite21().then(async () => {
   runTestSuite23();
   runTestSuite24();
@@ -9236,6 +9585,7 @@ runTestSuite21().then(async () => {
   runTestSuite57();
   runTestSuite58();
   await runTestSuite59();
+  runTestSuite60();
   console.log('\n====================================================================');
   console.log('                  FULL-SYSTEM VERIFICATION REPORT                  ');
   console.log('====================================================================');

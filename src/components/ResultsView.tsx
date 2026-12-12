@@ -570,7 +570,10 @@ export default function ResultsView({
     const map = new Map<string, string>();
     flatBeatRefs.forEach(({ scene, beat }) => {
       if (isI2VWorkflow) {
-        const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format, { includeVoiceoverAudio });
+        const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format, {
+          includeVoiceoverAudio,
+          targetVideoDuration: result.targetVideoDuration,
+        });
         map.set(buildBeatCopyKey(scene.index, beat.beatIndex), pair.motionPrompt);
       } else {
         const compiled = compileBeatPrompt(
@@ -586,7 +589,7 @@ export default function ResultsView({
       }
     });
     return map;
-  }, [flatBeatRefs, result.styleProfile, format, result.generationMode, isI2VWorkflow, includeVoiceoverAudio]);
+  }, [flatBeatRefs, result.styleProfile, format, result.generationMode, result.targetVideoDuration, isI2VWorkflow, includeVoiceoverAudio]);
 
   const copiedBeatsCount = useMemo(() => {
     return countCopiedBeats(
@@ -606,7 +609,7 @@ export default function ResultsView({
         ? evaluateVideoClipVoiceoverPace(
             beat.textSpan || '',
             isI2VWorkflow
-              ? resolveI2VClipSeconds(beat, scene)
+              ? resolveI2VClipSeconds(beat, scene, result.targetVideoDuration)
               : beat.estimatedSeconds || scene.estimatedSeconds || 3
           )
         : null;
@@ -933,7 +936,10 @@ export default function ResultsView({
       (scene.beats || []).forEach((b) => {
         const shotTag = b.shotType ? `[${b.shotType}] ` : '';
         if (isI2VWorkflow) {
-          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format, { includeVoiceoverAudio });
+          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format, {
+            includeVoiceoverAudio,
+            targetVideoDuration: result.targetVideoDuration,
+          });
           lines.push(
             `SCENE ${toRomanNumeral(scene.index)} - BEAT ${b.beatIndex} ${shotTag}:\n[START FRAME]: ${pair.startFramePrompt}\n[FLOW MOTION]: ${pair.motionPrompt}`
           );
@@ -1002,6 +1008,7 @@ export default function ResultsView({
       styleProfile: result.styleProfile,
       format,
       includeVoiceoverAudio,
+      targetVideoDuration: result.targetVideoDuration,
     });
     downloadTextFile(
       buildExportFilename('timeline', 'edl'),
@@ -1067,7 +1074,10 @@ export default function ResultsView({
     normalizedScenes.forEach((scene) => {
       (scene.beats || []).forEach((beat) => {
         if (isI2VWorkflow) {
-          const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format, { includeVoiceoverAudio });
+          const pair = compileBeatI2VPair(beat, scene, result.styleProfile, format, {
+            includeVoiceoverAudio,
+            targetVideoDuration: result.targetVideoDuration,
+          });
           rows.push([
             csvCell(`Scene ${scene.index}`),
             csvCell(`SCENE ${toRomanNumeral(scene.index)}`),
@@ -1170,7 +1180,10 @@ export default function ResultsView({
         md += `| Beat | Duration | Shot Size | Angle | Movement | Spoken Words | Start Frame Prompt | Flow Motion Prompt |\n`;
         md += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
         (scene.beats || []).forEach((b) => {
-          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format, { includeVoiceoverAudio });
+          const pair = compileBeatI2VPair(b, scene, result.styleProfile, format, {
+            includeVoiceoverAudio,
+            targetVideoDuration: result.targetVideoDuration,
+          });
           const cleanStart = pair.startFramePrompt.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
           const cleanMotion = pair.motionPrompt.replace(/\|/g, '-').replace(/\s{2,}/g, ' ').trim();
           md += `| Beat ${b.beatIndex} | ~${b.estimatedSeconds}s | ${b.shotType || 'Medium Shot'} | ${b.cameraAngle || 'Eye-level'} | ${b.cameraMovement || 'Static'} | "${b.textSpan.replace(/\|/g, '-')}" | ${cleanStart} | ${cleanMotion} |\n`;
@@ -2461,14 +2474,17 @@ export default function ResultsView({
                 { includeVoiceoverAudio }
               );
               const i2vPair = isI2VWorkflow
-                ? compileBeatI2VPair(inspBeat, inspScene, result.styleProfile, format, { includeVoiceoverAudio })
+                ? compileBeatI2VPair(inspBeat, inspScene, result.styleProfile, format, {
+                    includeVoiceoverAudio,
+                    targetVideoDuration: result.targetVideoDuration,
+                  })
                 : null;
               const activePromptText = i2vPair ? i2vPair.motionPrompt : compiled.promptText;
               const inspPaceWarning = includeVoiceoverAudio
                 ? evaluateVideoClipVoiceoverPace(
                     inspBeat.textSpan || '',
                     isI2VWorkflow
-                      ? resolveI2VClipSeconds(inspBeat, inspScene)
+                      ? resolveI2VClipSeconds(inspBeat, inspScene, result.targetVideoDuration)
                       : inspBeat.estimatedSeconds || inspScene.estimatedSeconds || 3
                   )
                 : null;
@@ -2986,6 +3002,7 @@ export default function ResultsView({
             videoVoiceoverAudio={includeVoiceoverAudio}
             styleProfile={result.styleProfile}
             format={format}
+            targetVideoDuration={result.targetVideoDuration}
             onRewriteBeat={handleRewriteBeat}
             onCancelRewrite={handleCancelRewrite}
             onUndoRewrite={handleUndoRewrite}
