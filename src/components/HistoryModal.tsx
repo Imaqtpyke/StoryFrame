@@ -5,11 +5,11 @@ import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 import {
   buildWorkspaceBackup,
   getStorageEngineLabel,
-  restoreWorkspaceBackup,
 } from '../services/workspaceStorage';
-import { importHistoryItems } from '../services/historyStorage';
-import { markIndexedDbHydrated } from '../services/indexedDbStore';
-import { parseMarkdownFileToHistoryItem } from '../services/markdownImport';
+import {
+  ALLOWED_STORYFRAME_EXPORT_EXTENSIONS,
+  importAnyStoryFrameFile,
+} from '../services/universalImport';
 import {
   X,
   History,
@@ -24,6 +24,7 @@ import {
   Download,
   Upload,
   CopyPlus,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 interface HistoryModalProps {
@@ -57,6 +58,7 @@ export default function HistoryModal({
   const [sortBy, setSortBy] = useState<SortOrder>('newest');
   const [backupFeedback, setBackupFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [isImportingBackup, setIsImportingBackup] = useState<boolean>(false);
+  const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState<boolean>(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const revokeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -86,6 +88,7 @@ export default function HistoryModal({
     if (!isOpen) {
       setShowClearConfirm(false);
       setBackupFeedback(null);
+      setIsMobileFiltersOpen(false);
     }
   }, [isOpen]);
 
@@ -129,34 +132,15 @@ export default function HistoryModal({
     setBackupFeedback(null);
     try {
       const text = await file.text();
-      const trimmed = text.replace(/^\uFEFF/, '').trimStart();
-      const isJsonInput =
-        file.name.toLowerCase().endsWith('.json') ||
-        trimmed.startsWith('{') ||
-        trimmed.startsWith('[');
-
-      if (isJsonInput) {
-        const parsed = JSON.parse(trimmed);
-        const summary = await restoreWorkspaceBackup(parsed, 'merge');
-        setBackupFeedback({
-          type: 'success',
-          message: `Restored workspace (${summary.historyCount} stories, ${summary.presetsCount} presets, ${summary.seriesCount} series).`,
-        });
-      } else {
-        const importedItem = parseMarkdownFileToHistoryItem(text);
-        await importHistoryItems([importedItem], 'merge');
-        markIndexedDbHydrated();
-        const sceneCount = importedItem.result.scenes.length;
-        const beatCount = importedItem.result.scenes.reduce((acc, s) => acc + (s.beats?.length || 0), 0);
-        setBackupFeedback({
-          type: 'success',
-          message: `Imported "${importedItem.storyTitle}" (${sceneCount} ${sceneCount === 1 ? 'scene' : 'scenes'}, ${beatCount} ${beatCount === 1 ? 'beat' : 'beats'}) into Story History.`,
-        });
-      }
+      const outcome = await importAnyStoryFrameFile(file.name, text);
+      setBackupFeedback({
+        type: 'success',
+        message: outcome.message,
+      });
     } catch (err: any) {
       setBackupFeedback({
         type: 'error',
-        message: err?.message || 'Invalid backup .json or StoryFrame .md file.',
+        message: err?.message || 'Could not import the selected file.',
       });
     } finally {
       setIsImportingBackup(false);
@@ -218,8 +202,10 @@ export default function HistoryModal({
     }
   };
 
-  const hasActiveFilters =
-    searchQuery.trim() !== '' || modeFilter !== 'all' || formatFilter !== 'all' || sortBy !== 'newest';
+  const activeFilterCount =
+    (modeFilter !== 'all' ? 1 : 0) + (formatFilter !== 'all' ? 1 : 0) + (sortBy !== 'newest' ? 1 : 0);
+
+  const hasActiveFilters = searchQuery.trim() !== '' || activeFilterCount > 0;
 
   const resetHistoryFilters = () => {
     setSearchQuery('');
@@ -228,90 +214,118 @@ export default function HistoryModal({
     setSortBy('newest');
   };
 
-  const renderFilterBar = () => (
-    <div className="px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#141412] space-y-3 shrink-0">
-      <div className="relative">
-        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#7D7D76]" />
-        <input
-          type="text"
-          id="history-search-input"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search titles, styles, or platforms..."
-          className="w-full pl-9 pr-8 py-2 bg-[#0C0C0B] border border-white/15 focus:border-white rounded-[3px] text-xs sm:text-sm text-white placeholder:text-[#666660] focus:outline-none"
-        />
-        {searchQuery && (
+  const renderFilterControlsBody = () => (
+    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-2.5">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-0.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] shrink-0">
+          {(['all', 'image', 'video'] as ModeFilter[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setModeFilter(mode)}
+              className={`px-2.5 min-h-[40px] sm:min-h-0 sm:py-1 text-xs font-display text-center rounded-[2px] transition-colors cursor-pointer whitespace-nowrap ${
+                modeFilter === mode
+                  ? 'bg-white text-black font-semibold'
+                  : 'text-[#9C9C96] hover:text-white'
+              }`}
+            >
+              {mode === 'all' ? 'All' : mode === 'image' ? 'Image' : 'Video'}
+            </button>
+          ))}
+        </div>
+
+        <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-0.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] shrink-0">
+          {(['all', 'short', 'long'] as FormatFilter[]).map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              onClick={() => setFormatFilter(fmt)}
+              className={`px-2.5 min-h-[40px] sm:min-h-0 sm:py-1 text-xs font-display text-center rounded-[2px] transition-colors cursor-pointer whitespace-nowrap ${
+                formatFilter === fmt
+                  ? 'bg-white text-black font-semibold'
+                  : 'text-[#9C9C96] hover:text-white'
+              }`}
+            >
+              {fmt === 'all' ? 'Any Ratio' : fmt === 'short' ? '9:16' : '16:9'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 w-full sm:w-auto">
+        {hasActiveFilters && (
           <button
             type="button"
-            onClick={() => setSearchQuery('')}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8C8C86] hover:text-white cursor-pointer"
-            aria-label="Clear search"
+            id="history-reset-filters-inline"
+            onClick={resetHistoryFilters}
+            className="px-3 min-h-[40px] sm:min-h-0 sm:py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <X size={13} />
+            Reset
+          </button>
+        )}
+        <select
+          aria-label="Sort history breakdowns"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as SortOrder)}
+          className="flex-1 sm:flex-initial px-2.5 min-h-[40px] sm:min-h-0 sm:py-1.5 bg-[#0C0C0B] border border-white/15 focus:border-white rounded-[3px] text-xs font-display text-[#E5E5DF] focus:outline-none cursor-pointer"
+        >
+          <option value="newest">Newest First</option>
+          <option value="oldest">Oldest First</option>
+          <option value="most_beats">Most Beats</option>
+        </select>
+      </div>
+    </div>
+  );
+
+  const renderFilterBar = () => (
+    <div className="px-3.5 py-2.5 sm:px-6 sm:py-3.5 border-b border-white/10 bg-[#141412] space-y-2.5 sm:space-y-3 shrink-0">
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#7D7D76]" />
+          <input
+            type="text"
+            id="history-search-input"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search titles, styles, or platforms..."
+            className="w-full min-h-[44px] sm:min-h-0 pl-9 pr-8 py-2 bg-[#0C0C0B] border border-white/15 focus:border-white rounded-[3px] text-xs sm:text-sm text-white placeholder:text-[#666660] focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8C8C86] hover:text-white cursor-pointer p-1"
+              aria-label="Clear search"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+
+        {isMobile && (
+          <button
+            type="button"
+            id="history-mobile-filters-toggle"
+            onClick={() => setIsMobileFiltersOpen((prev) => !prev)}
+            aria-expanded={isMobileFiltersOpen}
+            className={`min-h-[44px] px-3 rounded-[3px] border text-xs font-display inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              isMobileFiltersOpen || activeFilterCount > 0
+                ? 'bg-white text-black border-white font-semibold'
+                : 'bg-[#0C0C0B] text-[#E5E5DF] border-white/15 hover:border-white/30'
+            }`}
+          >
+            <SlidersHorizontal size={13} />
+            <span>Filters</span>
+            {activeFilterCount > 0 && (
+              <span className="font-mono tabular-nums text-[11px]">({activeFilterCount})</span>
+            )}
           </button>
         )}
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-0.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] shrink-0">
-            {(['all', 'image', 'video'] as ModeFilter[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setModeFilter(mode)}
-                className={`px-2.5 py-1.5 sm:py-1 text-xs font-display text-center rounded-[2px] transition-colors cursor-pointer whitespace-nowrap ${
-                  modeFilter === mode
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-[#9C9C96] hover:text-white'
-                }`}
-              >
-                {mode === 'all' ? 'All' : mode === 'image' ? 'Image' : 'Video'}
-              </button>
-            ))}
-          </div>
-
-          <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-0.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] shrink-0">
-            {(['all', 'short', 'long'] as FormatFilter[]).map((fmt) => (
-              <button
-                key={fmt}
-                type="button"
-                onClick={() => setFormatFilter(fmt)}
-                className={`px-2.5 py-1.5 sm:py-1 text-xs font-display text-center rounded-[2px] transition-colors cursor-pointer whitespace-nowrap ${
-                  formatFilter === fmt
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-[#9C9C96] hover:text-white'
-                }`}
-              >
-                {fmt === 'all' ? 'Any Ratio' : fmt === 'short' ? '9:16' : '16:9'}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          {hasActiveFilters && (
-            <button
-              type="button"
-              id="history-reset-filters-inline"
-              onClick={resetHistoryFilters}
-              className="px-2.5 py-1.5 text-xs font-display text-[#C4C4BE] hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Reset Filters
-            </button>
-          )}
-          <select
-            aria-label="Sort history breakdowns"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOrder)}
-            className="flex-1 sm:flex-initial px-2.5 py-1.5 bg-[#0C0C0B] border border-white/15 focus:border-white rounded-[3px] text-xs font-display text-[#E5E5DF] focus:outline-none cursor-pointer"
-          >
-            <option value="newest">Newest First</option>
-            <option value="oldest">Oldest First</option>
-            <option value="most_beats">Most Beats</option>
-          </select>
-        </div>
-      </div>
+      {(!isMobile || isMobileFiltersOpen) && (
+        <div className={isMobile ? 'pt-0.5' : ''}>{renderFilterControlsBody()}</div>
+      )}
     </div>
   );
 
@@ -514,8 +528,8 @@ export default function HistoryModal({
             type="button"
             id="export-workspace-backup-btn"
             onClick={handleExportWorkspaceBackup}
-            className="flex-1 sm:flex-initial py-1.5 sm:py-1 px-2.5 bg-white/10 hover:bg-white/15 text-white text-xs font-display rounded-[3px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            title="Export all stories, presets, and series continuity as a JSON backup"
+            className="flex-1 sm:flex-initial min-h-[42px] sm:min-h-0 py-1.5 sm:py-1 px-2.5 bg-white/10 hover:bg-white/15 text-white text-xs font-display rounded-[3px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            title="Export all saved stories, presets, and series continuity"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export Backup</span>
@@ -525,11 +539,11 @@ export default function HistoryModal({
             id="import-workspace-backup-btn"
             disabled={isImportingBackup}
             onClick={() => backupFileInputRef.current?.click()}
-            className="flex-1 sm:flex-initial py-1.5 sm:py-1 px-2.5 bg-white/10 hover:bg-white/15 text-white text-xs font-display rounded-[3px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            title="Import a StoryFrame .json backup or an exported .md storyboard"
+            className="flex-1 sm:flex-initial min-h-[42px] sm:min-h-0 py-1.5 sm:py-1 px-2.5 bg-white/10 hover:bg-white/15 text-white text-xs font-display rounded-[3px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            title="Import a saved backup or exported StoryFrame storyboard"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>{isImportingBackup ? 'Importing...' : 'Import Backup / .md'}</span>
+            <span>{isImportingBackup ? 'Importing...' : 'Import'}</span>
           </button>
         </div>
 
@@ -574,7 +588,7 @@ export default function HistoryModal({
           <input
             ref={backupFileInputRef}
             type="file"
-            accept=".json,.md,.markdown,application/json,text/markdown,text/plain"
+            accept={ALLOWED_STORYFRAME_EXPORT_EXTENSIONS.join(',')}
             onChange={handleImportBackupChange}
             className="hidden"
             aria-hidden="true"

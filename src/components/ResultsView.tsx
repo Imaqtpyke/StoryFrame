@@ -978,6 +978,22 @@ export default function ResultsView({
     return `"${str.replace(/"/g, '""')}"`;
   };
 
+  const buildExportFilename = (suffix: string, extension: string): string => {
+    const rawTitle = (result.title || normalizedScenes[0]?.narratorLine || 'storyboard').trim();
+    const titleSlug = rawTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36)
+      .replace(/-+$/g, '');
+    const platformSlug = platform
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const prefix = [titleSlug || 'storyboard', platformSlug || 'storyframe'].join('-');
+    return `${prefix}-${suffix}.${extension}`;
+  };
+
   // Export functions
   const downloadEdlExport = () => {
     setIsExportMenuOpen(false);
@@ -988,7 +1004,7 @@ export default function ResultsView({
       includeVoiceoverAudio,
     });
     downloadTextFile(
-      `timeline-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.edl`,
+      buildExportFilename('timeline', 'edl'),
       edlContent,
       'text/plain;charset=utf-8'
     );
@@ -998,7 +1014,7 @@ export default function ResultsView({
     setIsExportMenuOpen(false);
     const srtContent = generateSRTSubtitles(normalizedScenes, { isI2V: isI2VWorkflow });
     downloadTextFile(
-      `subtitles-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.srt`,
+      buildExportFilename('subtitles', 'srt'),
       srtContent,
       'text/plain;charset=utf-8'
     );
@@ -1013,7 +1029,7 @@ export default function ResultsView({
       ctaPrompt: activeCta || undefined,
     };
     downloadTextFile(
-      `storyboard-production-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.json`,
+      buildExportFilename('production', 'json'),
       JSON.stringify(exportPayload, null, 2),
       'application/json;charset=utf-8'
     );
@@ -1083,7 +1099,7 @@ export default function ResultsView({
     });
 
     downloadTextFile(
-      `shotlist-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.csv`,
+      buildExportFilename('shotlist', 'csv'),
       rows.map((e) => e.join(',')).join('\n'),
       'text/csv;charset=utf-8'
     );
@@ -1192,7 +1208,7 @@ export default function ResultsView({
     }
 
     downloadTextFile(
-      `storyboard-shotlist-${platform.toLowerCase().replace(/[^a-z0-9]/g, '-')}.md`,
+      buildExportFilename('storyboard', 'md'),
       md,
       'text/markdown;charset=utf-8'
     );
