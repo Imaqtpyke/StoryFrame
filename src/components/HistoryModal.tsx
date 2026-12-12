@@ -7,6 +7,9 @@ import {
   getStorageEngineLabel,
   restoreWorkspaceBackup,
 } from '../services/workspaceStorage';
+import { importHistoryItems } from '../services/historyStorage';
+import { markIndexedDbHydrated } from '../services/indexedDbStore';
+import { parseMarkdownFileToHistoryItem } from '../services/markdownImport';
 import {
   X,
   History,
@@ -126,16 +129,34 @@ export default function HistoryModal({
     setBackupFeedback(null);
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      const summary = await restoreWorkspaceBackup(parsed, 'merge');
-      setBackupFeedback({
-        type: 'success',
-        message: `Restored workspace (${summary.historyCount} stories, ${summary.presetsCount} presets, ${summary.seriesCount} series).`,
-      });
+      const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+      const isJsonInput =
+        file.name.toLowerCase().endsWith('.json') ||
+        trimmed.startsWith('{') ||
+        trimmed.startsWith('[');
+
+      if (isJsonInput) {
+        const parsed = JSON.parse(trimmed);
+        const summary = await restoreWorkspaceBackup(parsed, 'merge');
+        setBackupFeedback({
+          type: 'success',
+          message: `Restored workspace (${summary.historyCount} stories, ${summary.presetsCount} presets, ${summary.seriesCount} series).`,
+        });
+      } else {
+        const importedItem = parseMarkdownFileToHistoryItem(text);
+        await importHistoryItems([importedItem], 'merge');
+        markIndexedDbHydrated();
+        const sceneCount = importedItem.result.scenes.length;
+        const beatCount = importedItem.result.scenes.reduce((acc, s) => acc + (s.beats?.length || 0), 0);
+        setBackupFeedback({
+          type: 'success',
+          message: `Imported "${importedItem.storyTitle}" (${sceneCount} ${sceneCount === 1 ? 'scene' : 'scenes'}, ${beatCount} ${beatCount === 1 ? 'beat' : 'beats'}) into Story History.`,
+        });
+      }
     } catch (err: any) {
       setBackupFeedback({
         type: 'error',
-        message: err?.message || 'Invalid backup .json file.',
+        message: err?.message || 'Invalid backup .json or StoryFrame .md file.',
       });
     } finally {
       setIsImportingBackup(false);
@@ -505,10 +526,10 @@ export default function HistoryModal({
             disabled={isImportingBackup}
             onClick={() => backupFileInputRef.current?.click()}
             className="flex-1 sm:flex-initial py-1.5 sm:py-1 px-2.5 bg-white/10 hover:bg-white/15 text-white text-xs font-display rounded-[3px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            title="Merge stories, presets, and series continuity from a StoryFrame JSON backup"
+            title="Import a StoryFrame .json backup or an exported .md storyboard"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>{isImportingBackup ? 'Importing...' : 'Import Backup'}</span>
+            <span>{isImportingBackup ? 'Importing...' : 'Import Backup / .md'}</span>
           </button>
         </div>
 
@@ -553,7 +574,7 @@ export default function HistoryModal({
           <input
             ref={backupFileInputRef}
             type="file"
-            accept=".json,application/json"
+            accept=".json,.md,.markdown,application/json,text/markdown,text/plain"
             onChange={handleImportBackupChange}
             className="hidden"
             aria-hidden="true"
