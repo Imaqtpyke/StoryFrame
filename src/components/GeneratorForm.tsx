@@ -8,9 +8,7 @@ import {
   VideoWorkflowMode,
   CustomSceneDefinition,
   ActivePage,
-  AiProvider,
   GeminiModelQuality,
-  StoryGenerationResult,
 } from '../types';
 import { stripInlineBeatMarkers } from '../services/stage0Prepare';
 import {
@@ -19,9 +17,6 @@ import {
   EyeOff,
   Trash2,
   CheckCircle2,
-  Sparkles,
-  Zap,
-  Film,
   ChevronDown,
   ChevronUp,
   Bookmark,
@@ -29,7 +24,6 @@ import {
   Dices,
   ExternalLink,
 } from 'lucide-react';
-import { parseManuscriptMarkdown } from '../services/scriptParser';
 import {
   StylePreset,
   loadStylePresets,
@@ -46,7 +40,6 @@ interface GeneratorFormProps {
   onNavigate?: (page: ActivePage) => void;
   initialValues?: GenerateStoryRequest | null;
   openModelOptionsTrigger?: number;
-  onDirectResult?: (result: StoryGenerationResult, request: GenerateStoryRequest) => void;
   externalCharacterStyle?: { style: string; nonce: number } | null;
 }
 
@@ -100,23 +93,6 @@ const VIDEO_DURATIONS: DropdownOption[] = [
   { value: 'custom', label: 'Custom seconds' },
 ];
 
-const AI_PROVIDER_OPTIONS: DropdownOption[] = [
-  {
-    value: 'gemini',
-    label: 'Google Gemini',
-    badge: 'Standard & Pro',
-    badgeColor: 'amber',
-    icon: <Sparkles size={14} className="text-amber-400 shrink-0" />,
-  },
-  {
-    value: 'groq',
-    label: 'Groq Cloud',
-    badge: 'Free Tier LPU',
-    badgeColor: 'emerald',
-    icon: <Zap size={14} className="text-emerald-400 shrink-0" />,
-  },
-];
-
 const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
   {
     value: 'lite',
@@ -138,33 +114,6 @@ const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
   },
 ];
 
-const GROQ_MODEL_OPTIONS: DropdownOption[] = [
-  {
-    value: 'openai/gpt-oss-120b',
-    label: 'OpenAI GPT-OSS 120B',
-    badge: 'Recommended',
-    badgeColor: 'emerald',
-  },
-  {
-    value: 'qwen/qwen3.8-27b',
-    label: 'Qwen 3.8 27B',
-    badge: 'Vision + Text',
-    badgeColor: 'blue',
-  },
-  {
-    value: 'openai/gpt-oss-20b',
-    label: 'OpenAI GPT-OSS 20B',
-    badge: 'Fastest',
-    badgeColor: 'default',
-  },
-  {
-    value: 'custom',
-    label: 'Custom Model ID...',
-    badge: 'Custom',
-    badgeColor: 'default',
-  },
-];
-
 export default function GeneratorForm({
   onSubmit,
   isLoading,
@@ -172,7 +121,6 @@ export default function GeneratorForm({
   onNavigate,
   initialValues,
   openModelOptionsTrigger,
-  onDirectResult,
   externalCharacterStyle,
 }: GeneratorFormProps) {
   const {
@@ -183,20 +131,20 @@ export default function GeneratorForm({
     clearCustomApiKey,
     modelQuality,
     setModelQuality,
-    aiProvider,
-    setAiProvider,
-    geminiApiKey,
-    groqApiKey,
-    groqModel,
-    setGroqModel,
   } = useApiKey();
 
-  const [generationMode, setGenerationMode] = useState<GenerationMode>(initialValues?.generationMode || 'image');
-  const [videoWorkflow, setVideoWorkflow] = useState<VideoWorkflowMode>(initialValues?.videoWorkflow || 'standard');
-  const [beatMode, setBeatMode] = useState<'automatic' | 'custom'>(initialValues?.beatMode || 'automatic');
+  const [generationMode, setGenerationMode] = useState<GenerationMode>(
+    initialValues?.generationMode || 'image'
+  );
+  const [videoWorkflow, setVideoWorkflow] = useState<VideoWorkflowMode>(
+    initialValues?.videoWorkflow || 'standard'
+  );
+  const [beatMode, setBeatMode] = useState<'automatic' | 'custom'>(
+    initialValues?.beatMode || 'automatic'
+  );
   const [story, setStory] = useState(initialValues?.story || '');
   const [characterStyle, setCharacterStyle] = useState(
-    externalCharacterStyle ? externalCharacterStyle.style : (initialValues?.characterStyle || '')
+    externalCharacterStyle ? externalCharacterStyle.style : initialValues?.characterStyle || ''
   );
   const appliedExternalStyleNonceRef = useRef<number>(externalCharacterStyle?.nonce || 0);
   const [format, setFormat] = useState<StoryFormat>(initialValues?.format || 'short');
@@ -213,7 +161,9 @@ export default function GeneratorForm({
   const [customVideoSeconds, setCustomVideoSeconds] = useState(
     initialVideoDurationIsPreset ? '' : initialVideoDurationStr
   );
-  const [openingHookPriority, setOpeningHookPriority] = useState<boolean>(Boolean(initialValues?.openingHookPriority));
+  const [openingHookPriority, setOpeningHookPriority] = useState<boolean>(
+    Boolean(initialValues?.openingHookPriority)
+  );
   const [videoVoiceoverAudio, setVideoVoiceoverAudio] = useState<boolean>(
     initialValues?.videoVoiceoverAudio !== undefined ? Boolean(initialValues.videoVoiceoverAudio) : true
   );
@@ -239,7 +189,10 @@ export default function GeneratorForm({
   }, []);
 
   useEffect(() => {
-    if (externalCharacterStyle && externalCharacterStyle.nonce > appliedExternalStyleNonceRef.current) {
+    if (
+      externalCharacterStyle &&
+      externalCharacterStyle.nonce > appliedExternalStyleNonceRef.current
+    ) {
       setCharacterStyle(externalCharacterStyle.style);
       appliedExternalStyleNonceRef.current = externalCharacterStyle.nonce;
     }
@@ -279,22 +232,18 @@ export default function GeneratorForm({
         setVideoDurationValue('5');
         setCustomVideoSeconds('');
       }
-      setAiProvider(initialValues.aiProvider ?? 'gemini');
       setModelQuality(initialValues.modelQuality ?? 'standard');
-      if (initialValues.groqModel !== undefined) setGroqModel(initialValues.groqModel);
       setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
       setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
     }
-  }, [initialValues]);
+  }, [initialValues, setModelQuality]);
 
-  // Bring Your Own Key (BYOK) State
   const [keyInput, setKeyInput] = useState(apiKey);
   const [showKeyText, setShowKeyText] = useState(false);
   const [rememberOptIn, setRememberOptIn] = useState(rememberInSession);
   const [keyFeedback, setKeyFeedback] = useState<string | null>(null);
   const [formValidationNotice, setFormValidationNotice] = useState<string | null>(null);
 
-  // Channel Style DNA Presets (Extra #2)
   const [stylePresets, setStylePresets] = useState<StylePreset[]>(() => loadStylePresets());
   const [showAllPresets, setShowAllPresets] = useState(false);
   const [isPresetSaveOpen, setIsPresetSaveOpen] = useState(false);
@@ -314,55 +263,9 @@ export default function GeneratorForm({
   }, []);
 
   useEffect(() => {
-    setKeyInput(aiProvider === 'groq' ? groqApiKey : geminiApiKey);
+    setKeyInput(apiKey);
     setRememberOptIn(rememberInSession);
-  }, [aiProvider, geminiApiKey, groqApiKey, rememberInSession]);
-
-  const isKnownGroqModel = GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel && o.value !== 'custom');
-  const [customGroqInput, setCustomGroqInput] = useState(
-    groqModel === 'custom' || isKnownGroqModel ? '' : groqModel
-  );
-  const [isCustomGroqMode, setIsCustomGroqMode] = useState(!isKnownGroqModel || groqModel === 'custom');
-  const isCustomGroqSelected =
-    isCustomGroqMode ||
-    groqModel === 'custom' ||
-    !GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel);
-
-  useEffect(() => {
-    const known = GROQ_MODEL_OPTIONS.some((o) => o.value === groqModel && o.value !== 'custom');
-    if (groqModel === 'custom') {
-      setIsCustomGroqMode(true);
-    } else if (!known && groqModel.trim()) {
-      setIsCustomGroqMode(true);
-      setCustomGroqInput(groqModel);
-    } else if (known) {
-      setIsCustomGroqMode(false);
-      setCustomGroqInput('');
-    }
-  }, [groqModel]);
-
-  const handleSelectGroqModel = (val: string) => {
-    if (val === 'custom') {
-      setIsCustomGroqMode(true);
-      setGroqModel(customGroqInput.trim());
-    } else {
-      setIsCustomGroqMode(false);
-      setCustomGroqInput('');
-      setGroqModel(val);
-    }
-  };
-
-  const handleCustomGroqInputChange = (text: string) => {
-    setCustomGroqInput(text);
-    setIsCustomGroqMode(true);
-    setGroqModel(text.trim());
-  };
-
-  const handleSwitchProvider = (newProvider: AiProvider) => {
-    setAiProvider(newProvider);
-    setKeyInput(newProvider === 'groq' ? groqApiKey : geminiApiKey);
-    setKeyFeedback(null);
-  };
+  }, [apiKey, rememberInSession]);
 
   const handleApplyKey = (e: MouseEvent) => {
     e.preventDefault();
@@ -371,23 +274,19 @@ export default function GeneratorForm({
       scheduleTimer(() => setKeyFeedback(null), 3000);
       return;
     }
-    setCustomApiKey(keyInput.trim(), rememberOptIn, aiProvider);
-    setKeyFeedback(
-      aiProvider === 'groq'
-        ? 'Groq API key applied for this session.'
-        : 'Gemini API key applied for this session.'
-    );
+    setCustomApiKey(keyInput.trim(), rememberOptIn);
+    setKeyFeedback('Gemini API key applied for this session.');
     setFormValidationNotice(null);
     scheduleTimer(() => setKeyFeedback(null), 4000);
   };
 
   const handleClearKey = (e: MouseEvent) => {
     e.preventDefault();
-    clearCustomApiKey(aiProvider);
+    clearCustomApiKey();
     setKeyInput('');
     setRememberOptIn(false);
     setShowKeyText(false);
-    setKeyFeedback(aiProvider === 'groq' ? 'Groq key removed from session.' : 'Gemini key removed from session.');
+    setKeyFeedback('Gemini key removed from session.');
     scheduleTimer(() => setKeyFeedback(null), 3000);
   };
 
@@ -517,7 +416,10 @@ export default function GeneratorForm({
   };
 
   const handleAutoInsertBeatMarkers = () => {
-    const clean = story.replace(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi, '').replace(/\s+/g, ' ').trim();
+    const clean = story
+      .replace(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!clean) return;
     const rawClauses = clean
       .split(/(?<=[.!?;,])\s+/)
@@ -539,71 +441,14 @@ export default function GeneratorForm({
     setFormValidationNotice(null);
   };
 
-  const isManuscriptFormat =
-    /^(?:###\s+Clip\s+\d+|Clip\s+\d+\s*[:—–(-])/im.test(story) &&
-    /^(?:\*\*)?Voice-?over:(?:\*\*)?/im.test(story) &&
-    /^(?:\*\*)?Visual:(?:\*\*)?/im.test(story);
-  const detectedClipsCount = isManuscriptFormat
-    ? (story.match(/^(?:###\s+Clip\s+\d+|Clip\s+\d+\s*[:—–(-])/gim) || []).length
-    : 0;
-
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!story.trim() || isLoading) return;
 
-    if (isManuscriptFormat) {
-      try {
-        const parsed = parseManuscriptMarkdown(story);
-        if (onDirectResult) {
-          const resolvedWorkflow: VideoWorkflowMode | undefined =
-            parsed.generationMode === 'video' ? videoWorkflow : undefined;
-          const resolvedVoiceover = parsed.generationMode === 'video' ? videoVoiceoverAudio : undefined;
-          let resolvedPlatform = platform;
-          if (parsed.format === 'long' && !LONG_PLATFORMS.some((p) => p.value === platform)) {
-            resolvedPlatform = platform === 'General/Any (9:16)' ? 'General/Any (16:9)' : 'YouTube';
-          } else if (parsed.format === 'short' && !SHORT_PLATFORMS.some((p) => p.value === platform)) {
-            resolvedPlatform =
-              platform === 'General/Any (16:9)'
-                ? 'General/Any (9:16)'
-                : platform === 'YouTube'
-                  ? 'YouTube Shorts'
-                  : 'TikTok';
-          }
-          setFormat(parsed.format);
-          setPlatform(resolvedPlatform);
-          const directRequest: GenerateStoryRequest = {
-            story: story.trim(),
-            characterStyle: characterStyle.trim() || parsed.storyResult.styleProfile.artStyle,
-            format: parsed.format,
-            platform: resolvedPlatform,
-            durationMode: 'preset',
-            durationSeconds: parsed.totalDurationSeconds,
-            generationMode: parsed.generationMode,
-            videoWorkflow: resolvedWorkflow,
-            videoVoiceoverAudio: resolvedVoiceover,
-            targetVideoDuration: parsed.clips[0]?.durationSeconds || 4,
-            beatMode: 'automatic',
-          };
-          const resultWithWorkflow: StoryGenerationResult = {
-            ...parsed.storyResult,
-            videoWorkflow: resolvedWorkflow,
-            videoVoiceoverAudio: resolvedVoiceover,
-          };
-          onDirectResult(resultWithWorkflow, directRequest);
-          return;
-        }
-      } catch (err: any) {
-        setFormValidationNotice(err?.message || 'Failed to parse structured manuscript.');
-        return;
-      }
-    }
-
     if (!apiKey || !apiKey.trim()) {
       setShowAdvanced(true);
       setFormValidationNotice(
-        aiProvider === 'groq'
-          ? 'Please enter and apply your Groq API key in the Model & API Settings panel before generating.'
-          : 'Please enter and apply your Gemini API key in the Model & API Settings panel before generating.'
+        'Please enter and apply your Gemini API key in the Model & API Settings panel before generating.'
       );
       scheduleTimer(() => {
         const el = document.getElementById('model-options-section');
@@ -623,7 +468,9 @@ export default function GeneratorForm({
         const num = parseFloat(customVideoSeconds);
         if (videoWorkflow === 'i2v') {
           if (!num || isNaN(num) || num < 3 || num > 15) {
-            setFormValidationNotice('Flow I2V clip duration must be between 3 and 15 seconds for Google Flow.');
+            setFormValidationNotice(
+              'Flow I2V clip duration must be between 3 and 15 seconds for Google Flow.'
+            );
             return;
           }
         } else if (!num || isNaN(num) || num < 1 || num > 60) {
@@ -685,7 +532,11 @@ export default function GeneratorForm({
 
         let globalBeatOffset = 0;
         parsedCustomScenes = sceneBuckets.map((bucket, sIdx) => {
-          const narratorLine = bucket.map((b) => b.text).join(' ').replace(/\s+/g, ' ').trim();
+          const narratorLine = bucket
+            .map((b) => b.text)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
           const beats = bucket.map((pb) => {
             const idx = globalBeatOffset++;
             return {
@@ -730,9 +581,7 @@ export default function GeneratorForm({
       platform,
       durationMode,
       durationSeconds,
-      aiProvider,
       modelQuality,
-      groqModel,
       generationMode,
       videoWorkflow: generationMode === 'video' ? videoWorkflow : undefined,
       videoVoiceoverAudio: generationMode === 'video' ? videoVoiceoverAudio : undefined,
@@ -754,25 +603,19 @@ export default function GeneratorForm({
       ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s ${videoWorkflow === 'i2v' ? 'Flow I2V' : 'Standard'}`
       : `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
   const activeModelSummary =
-    aiProvider === 'groq'
-      ? `Groq: ${groqModel.trim() || 'Custom model...'}`
-      : modelQuality === 'high'
-        ? 'Gemini 3.1 Pro Preview'
-        : modelQuality === 'lite'
-          ? 'Gemini 3.1 Flash Lite'
-          : 'Gemini 4 Hydrogen';
+    modelQuality === 'high'
+      ? 'Gemini 3.1 Pro Preview'
+      : modelQuality === 'lite'
+        ? 'Gemini 3.1 Flash Lite'
+        : 'Gemini 4 Hydrogen';
 
   return (
     <div className="w-full space-y-5 lg:space-y-6">
-      {/* Compact Editorial Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/10">
         <h1 className="text-xl sm:text-2xl lg:text-3xl font-normal font-display tracking-tight text-white leading-tight">
-          {generationMode === 'video'
-            ? 'Story to Video Generator'
-            : 'Story to Image Generator'}
+          {generationMode === 'video' ? 'Story to Video Generator' : 'Story to Image Generator'}
         </h1>
 
-        {/* Generation Mode Segmented Switcher */}
         <div
           id="mode-toggle-group"
           className="inline-flex p-1 bg-[#121211] border border-white/15 rounded-[4px] w-full sm:w-auto sm:min-w-[260px] shrink-0"
@@ -844,9 +687,7 @@ export default function GeneratorForm({
         id="story-generator-form"
         className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start font-narrative"
       >
-        {/* LEFT COLUMN (7/12): Story Input, Style, Key Status & Primary Generate CTA */}
         <div className="lg:col-span-7 space-y-5">
-          {/* Story Textarea */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label
@@ -860,16 +701,6 @@ export default function GeneratorForm({
                 <span className="font-mono tabular-nums text-[11px] text-[#8E8E88]">
                   {wordCount} {wordCount === 1 ? 'word' : 'words'}
                 </span>
-                {isManuscriptFormat && (
-                  <span
-                    id="manuscript-detected-badge"
-                    className="inline-flex items-center gap-1 font-mono text-[10px] text-amber-300 bg-amber-950/60 border border-amber-700/60 px-2 py-0.5 rounded-[2px]"
-                    title="Structured manuscript detected. Clicking Generate will ingest clips directly."
-                  >
-                    <Film size={11} className="text-amber-400 shrink-0" />
-                    <span>Script Detected ({detectedClipsCount})</span>
-                  </span>
-                )}
                 <button
                   type="button"
                   id="random-story-dice-btn"
@@ -942,7 +773,6 @@ export default function GeneratorForm({
             )}
           </div>
 
-          {/* Character & Visual Style Input + Saveable Channel Style DNA Presets */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <label
@@ -971,7 +801,7 @@ export default function GeneratorForm({
                 if (presetFeedback) setPresetFeedback(null);
               }}
               disabled={isLoading}
-              placeholder="e.g. cinematic hyperrealism, 90s anime cel animation, stop-motion felt, textured oil painting..."
+              placeholder="e.g. minimalist stickman with expressive faces, 90s anime cel animation, stop-motion clay..."
               className="w-full px-4 py-2.5 bg-[#121211] hover:bg-[#151513] focus:bg-[#121211] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 rounded-[3px] transition-colors focus:outline-none focus:border-white text-sm sm:text-base"
             />
 
@@ -1010,7 +840,10 @@ export default function GeneratorForm({
                           title={preset.characterStyle}
                           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-display text-left cursor-pointer disabled:opacity-40"
                         >
-                          <Bookmark size={11} className={isActive ? 'text-amber-300 shrink-0' : 'text-[#8C8C86] shrink-0'} />
+                          <Bookmark
+                            size={11}
+                            className={isActive ? 'text-amber-300 shrink-0' : 'text-[#8C8C86] shrink-0'}
+                          />
                           <span className="max-w-[180px] truncate">{preset.name}</span>
                           {preset.includeFormatAndDuration && preset.format && (
                             <span className="font-mono text-[10px] text-[#8E8E88]">
@@ -1055,7 +888,7 @@ export default function GeneratorForm({
                     id="style-preset-name-input"
                     value={presetNameInput}
                     onChange={(e) => setPresetNameInput(e.target.value)}
-                    placeholder="e.g. Dark Clay Diorama, Neo-Seoul Noir Ink"
+                    placeholder="e.g. Stickman Expressive, Dark Clay Diorama"
                     className="w-full px-3 py-2 bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 rounded-[3px] text-xs sm:text-sm focus:outline-none focus:border-white"
                   />
                 </div>
@@ -1089,7 +922,9 @@ export default function GeneratorForm({
                     className="px-3.5 py-1.5 text-xs font-display font-semibold bg-white text-black hover:bg-[#EAEAE6] rounded-[3px] transition-colors cursor-pointer"
                   >
                     {stylePresets.some(
-                      (p) => p.name.trim().toLowerCase() === presetNameInput.trim().toLowerCase() && presetNameInput.trim().length > 0
+                      (p) =>
+                        p.name.trim().toLowerCase() === presetNameInput.trim().toLowerCase() &&
+                        presetNameInput.trim().length > 0
                     )
                       ? 'Update Preset'
                       : 'Save Preset'}
@@ -1110,7 +945,6 @@ export default function GeneratorForm({
             )}
           </div>
 
-          {/* Primary Generate CTA */}
           <div className="pt-2 flex justify-end border-t border-white/10">
             <button
               type="submit"
@@ -1120,16 +954,13 @@ export default function GeneratorForm({
             >
               <span className="flex items-center gap-2">
                 <span>
-                  {generationMode === 'video'
-                    ? 'Generate Video Breakdown'
-                    : 'Generate Breakdown'}
+                  {generationMode === 'video' ? 'Generate Video Breakdown' : 'Generate Breakdown'}
                 </span>
               </span>
             </button>
           </div>
         </div>
 
-        {/* RIGHT COLUMN (5/12): Collapsible Director Controls Card + Model & API Settings */}
         <div className="lg:col-span-5 space-y-5">
           <div
             id="director-controls-section"
@@ -1145,9 +976,7 @@ export default function GeneratorForm({
               aria-expanded={showDirectorControls}
             >
               <div className="min-w-0 pr-2">
-                <div className="text-sm font-display font-medium text-white">
-                  Director Controls
-                </div>
+                <div className="text-sm font-display font-medium text-white">Director Controls</div>
                 <div className="text-xs font-mono text-[#8C8C86] truncate">
                   {directorControlsSummary}
                 </div>
@@ -1161,164 +990,165 @@ export default function GeneratorForm({
 
             {showDirectorControls && (
               <div className="px-4 pb-4 pt-3.5 border-t border-white/10 space-y-4">
-            {/* Beat Pacing & Aspect Ratio paired cleanly as side-by-side dropdowns */}
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-              <CustomDropdown
-                id="beat-pacing-select"
-                label="Beat Pacing"
-                options={BEAT_PACING_OPTIONS}
-                selectedValue={beatMode}
-                onSelect={(val) => handleToggleBeatMode(val as 'automatic' | 'custom')}
-                disabled={isLoading}
-              />
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                  <CustomDropdown
+                    id="beat-pacing-select"
+                    label="Beat Pacing"
+                    options={BEAT_PACING_OPTIONS}
+                    selectedValue={beatMode}
+                    onSelect={(val: string) => handleToggleBeatMode(val as 'automatic' | 'custom')}
+                    disabled={isLoading}
+                  />
 
-              <CustomDropdown
-                id="aspect-ratio-select"
-                label="Aspect Ratio"
-                options={ASPECT_RATIO_OPTIONS}
-                selectedValue={format}
-                onSelect={(val) => handleFormatChange(val as StoryFormat)}
-                disabled={isLoading}
-              />
-            </div>
+                  <CustomDropdown
+                    id="aspect-ratio-select"
+                    label="Aspect Ratio"
+                    options={ASPECT_RATIO_OPTIONS}
+                    selectedValue={format}
+                    onSelect={(val: string) => handleFormatChange(val as StoryFormat)}
+                    disabled={isLoading}
+                  />
+                </div>
 
-            {/* Platform & Video Controls */}
-            <div className="space-y-3.5">
-              <CustomDropdown
-                id="platform-select"
-                label="Distribution Platform"
-                options={format === 'short' ? SHORT_PLATFORMS : LONG_PLATFORMS}
-                selectedValue={platform}
-                onSelect={setPlatform}
-                disabled={isLoading}
-              />
-
-              {generationMode === 'video' ? (
                 <div className="space-y-3.5">
-                  <div className="space-y-2">
-                    <CustomDropdown
-                      id="video-duration-select"
-                      label="Clip Duration"
-                      options={VIDEO_DURATIONS}
-                      selectedValue={videoDurationValue}
-                      onSelect={setVideoDurationValue}
-                      disabled={isLoading}
-                    />
-                    {videoDurationValue === 'custom' && (
-                      <div className="pt-1 space-y-1.5">
-                        <label
-                          htmlFor="custom-video-numeric-input"
-                          className="block font-editorial-meta text-[10px] text-[#9C9C96]"
-                        >
-                          {videoWorkflow === 'i2v'
-                            ? 'CUSTOM CLIP DURATION (3 - 15 SECONDS FOR FLOW I2V)'
-                            : 'CUSTOM CLIP DURATION (1 - 60 SECONDS)'}
-                        </label>
-                        <input
-                          type="number"
-                          min={videoWorkflow === 'i2v' ? 3 : 1}
-                          max={videoWorkflow === 'i2v' ? 15 : 60}
-                          id="custom-video-numeric-input"
-                          value={customVideoSeconds}
-                          onChange={(e) => setCustomVideoSeconds(e.target.value)}
+                  <CustomDropdown
+                    id="platform-select"
+                    label="Distribution Platform"
+                    options={format === 'short' ? SHORT_PLATFORMS : LONG_PLATFORMS}
+                    selectedValue={platform}
+                    onSelect={setPlatform}
+                    disabled={isLoading}
+                  />
+
+                  {generationMode === 'video' ? (
+                    <div className="space-y-3.5">
+                      <div className="space-y-2">
+                        <CustomDropdown
+                          id="video-duration-select"
+                          label="Clip Duration"
+                          options={VIDEO_DURATIONS}
+                          selectedValue={videoDurationValue}
+                          onSelect={setVideoDurationValue}
                           disabled={isLoading}
-                          placeholder={videoWorkflow === 'i2v' ? 'e.g. 3' : 'e.g. 4'}
-                          className="w-full px-3.5 h-[40px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
-                          required
                         />
+                        {resolvedClipSeconds <= 3 && (
+                          <p className="text-[11px] text-[#9C9C96] leading-relaxed">
+                            3s clips split narration into ~6 to 8 spoken words per cut so voiceover fits comfortably.
+                          </p>
+                        )}
+                        {videoDurationValue === 'custom' && (
+                          <div className="pt-1 space-y-1.5">
+                            <label
+                              htmlFor="custom-video-numeric-input"
+                              className="block font-editorial-meta text-[10px] text-[#9C9C96]"
+                            >
+                              {videoWorkflow === 'i2v'
+                                ? 'CUSTOM CLIP DURATION (3 - 15 SECONDS FOR FLOW I2V)'
+                                : 'CUSTOM CLIP DURATION (1 - 60 SECONDS)'}
+                            </label>
+                            <input
+                              type="number"
+                              min={videoWorkflow === 'i2v' ? 3 : 1}
+                              max={videoWorkflow === 'i2v' ? 15 : 60}
+                              id="custom-video-numeric-input"
+                              value={customVideoSeconds}
+                              onChange={(e) => setCustomVideoSeconds(e.target.value)}
+                              disabled={isLoading}
+                              placeholder={videoWorkflow === 'i2v' ? 'e.g. 3' : 'e.g. 4'}
+                              className="w-full px-3.5 h-[40px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
+                              required
+                            />
+                          </div>
+                        )}
                       </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block font-editorial-meta text-[10px] text-[#9C9C96]">
+                          VIDEO WORKFLOW
+                        </label>
+                        <div
+                          id="video-workflow-toggle-group"
+                          className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[40px] items-center rounded-[3px]"
+                          role="group"
+                          aria-label="Video prompt workflow selection"
+                        >
+                          <button
+                            type="button"
+                            id="video-workflow-standard-btn"
+                            disabled={isLoading}
+                            onClick={() => setVideoWorkflow('standard')}
+                            title="Standalone single-prompt video beats"
+                            className={`flex-1 h-full px-3 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                              videoWorkflow === 'standard'
+                                ? 'bg-white text-black font-semibold'
+                                : 'text-[#9C9C96] hover:text-white'
+                            }`}
+                          >
+                            Standard Video
+                          </button>
+                          <button
+                            type="button"
+                            id="video-workflow-i2v-btn"
+                            disabled={isLoading}
+                            onClick={() => setVideoWorkflow('i2v')}
+                            title="Pairs a frozen Start Frame prompt with a Flow Motion prompt"
+                            className={`flex-1 h-full px-3 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
+                              videoWorkflow === 'i2v'
+                                ? 'bg-amber-400 text-black font-semibold'
+                                : 'text-[#9C9C96] hover:text-white'
+                            }`}
+                          >
+                            Flow I2V (Start + Motion)
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="pt-2.5 border-t border-white/10 space-y-2">
+                    <label
+                      htmlFor="opening-hook-priority-checkbox"
+                      title="Sharpens Scene 1 Beat 1 framing contrast and focal intrigue for stronger cold opens."
+                      className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
+                    >
+                      <span className="text-xs font-display font-medium text-white">
+                        Opening 3s Visual Hook Priority
+                      </span>
+                      <input
+                        type="checkbox"
+                        id="opening-hook-priority-checkbox"
+                        checked={openingHookPriority}
+                        onChange={(e) => setOpeningHookPriority(e.target.checked)}
+                        disabled={isLoading}
+                        className="editorial-checkbox shrink-0"
+                      />
+                    </label>
+
+                    {generationMode === 'video' && (
+                      <label
+                        htmlFor="video-voiceover-audio-checkbox"
+                        title="Includes spoken narration inside Motion Audio cues while keeping Start Frames frozen and silent."
+                        className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
+                      >
+                        <span className="text-xs font-display font-medium text-white">
+                          Narrator Voiceover in Audio
+                        </span>
+                        <input
+                          type="checkbox"
+                          id="video-voiceover-audio-checkbox"
+                          checked={videoVoiceoverAudio}
+                          onChange={(e) => setVideoVoiceoverAudio(e.target.checked)}
+                          disabled={isLoading}
+                          className="editorial-checkbox shrink-0"
+                        />
+                      </label>
                     )}
                   </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block font-editorial-meta text-[10px] text-[#9C9C96]">
-                      VIDEO WORKFLOW
-                    </label>
-                    <div
-                      id="video-workflow-toggle-group"
-                      className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[40px] items-center rounded-[3px]"
-                      role="group"
-                      aria-label="Video prompt workflow selection"
-                    >
-                      <button
-                        type="button"
-                        id="video-workflow-standard-btn"
-                        disabled={isLoading}
-                        onClick={() => setVideoWorkflow('standard')}
-                        title="Standalone single-prompt video beats"
-                        className={`flex-1 h-full px-3 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                          videoWorkflow === 'standard'
-                            ? 'bg-white text-black font-semibold'
-                            : 'text-[#9C9C96] hover:text-white'
-                        }`}
-                      >
-                        Standard Video
-                      </button>
-                      <button
-                        type="button"
-                        id="video-workflow-i2v-btn"
-                        disabled={isLoading}
-                        onClick={() => setVideoWorkflow('i2v')}
-                        title="Pairs a frozen Start Frame prompt with a Flow Motion prompt"
-                        className={`flex-1 h-full px-3 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                          videoWorkflow === 'i2v'
-                            ? 'bg-amber-400 text-black font-semibold'
-                            : 'text-[#9C9C96] hover:text-white'
-                        }`}
-                      >
-                        Flow I2V (Start + Motion)
-                      </button>
-                    </div>
-                  </div>
                 </div>
-              ) : null}
-
-              {/* Slim Toggle Strip */}
-              <div className="pt-2.5 border-t border-white/10 space-y-2">
-                <label
-                  htmlFor="opening-hook-priority-checkbox"
-                  title="Sharpens Scene 1 Beat 1 to Beat 3 framing contrast and focal intrigue for stronger cold opens."
-                  className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
-                >
-                  <span className="text-xs font-display font-medium text-white">
-                    Opening 3s Visual Hook Priority
-                  </span>
-                  <input
-                    type="checkbox"
-                    id="opening-hook-priority-checkbox"
-                    checked={openingHookPriority}
-                    onChange={(e) => setOpeningHookPriority(e.target.checked)}
-                    disabled={isLoading}
-                    className="editorial-checkbox shrink-0"
-                  />
-                </label>
-
-                {generationMode === 'video' && (
-                  <label
-                    htmlFor="video-voiceover-audio-checkbox"
-                    title="Includes each beat's spoken narration inside Motion Audio cues while keeping Start Frames frozen and silent."
-                    className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
-                  >
-                    <span className="text-xs font-display font-medium text-white">
-                      Narrator Voiceover in Audio
-                    </span>
-                    <input
-                      type="checkbox"
-                      id="video-voiceover-audio-checkbox"
-                      checked={videoVoiceoverAudio}
-                      onChange={(e) => setVideoVoiceoverAudio(e.target.checked)}
-                      disabled={isLoading}
-                      className="editorial-checkbox shrink-0"
-                    />
-                  </label>
-                )}
-              </div>
-            </div>
               </div>
             )}
           </div>
 
-          {/* Model & API Settings Collapsible Card */}
           <div
             id="model-options-section"
             className="bg-[#121211] border border-white/15 rounded-[3px] scroll-mt-24"
@@ -1350,78 +1180,27 @@ export default function GeneratorForm({
             {showAdvanced && (
               <div className="px-4 sm:px-5 pb-5 pt-4 border-t border-white/10 space-y-4">
                 <CustomDropdown
-                  id="ai-provider"
-                  label="AI Provider"
-                  options={AI_PROVIDER_OPTIONS}
-                  selectedValue={aiProvider}
-                  onSelect={(val) => handleSwitchProvider(val as AiProvider)}
-                  headerBadge={aiProvider === 'groq' ? 'LPU ACCELERATED' : 'GOOGLE AI'}
+                  id="gemini-model"
+                  label="Gemini Model"
+                  options={GEMINI_MODEL_OPTIONS}
+                  selectedValue={modelQuality}
+                  onSelect={(val: string) => setModelQuality(val as GeminiModelQuality)}
+                  headerBadge={
+                    modelQuality === 'high'
+                      ? 'PRO REASONING'
+                      : modelQuality === 'lite'
+                        ? 'FREE TIER LITE'
+                        : 'HIGH SPEED'
+                  }
                 />
 
-                {aiProvider === 'gemini' ? (
-                  <CustomDropdown
-                    id="gemini-model"
-                    label="Gemini Model"
-                    options={GEMINI_MODEL_OPTIONS}
-                    selectedValue={modelQuality}
-                    onSelect={(val) => setModelQuality(val as GeminiModelQuality)}
-                    headerBadge={
-                      modelQuality === 'high'
-                        ? 'PRO REASONING'
-                        : modelQuality === 'lite'
-                          ? 'FREE TIER LITE'
-                          : 'HIGH SPEED'
-                    }
-                  />
-                ) : (
-                  <div className="space-y-2">
-                    <CustomDropdown
-                      id="groq-model"
-                      label="Groq Model"
-                      options={GROQ_MODEL_OPTIONS}
-                      selectedValue={isCustomGroqSelected ? 'custom' : groqModel}
-                      onSelect={handleSelectGroqModel}
-                      headerBadge={
-                        isCustomGroqSelected
-                          ? 'CUSTOM MODEL'
-                          : groqModel === 'openai/gpt-oss-120b'
-                            ? '120B REASONING'
-                            : groqModel === 'qwen/qwen3.8-27b'
-                              ? '27B + VISION'
-                              : groqModel === 'openai/gpt-oss-20b'
-                                ? 'ULTRA FAST 20B'
-                                : 'FREE TIER LPU'
-                      }
-                    />
-                    {isCustomGroqSelected && (
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="custom-groq-model-input"
-                          className="block font-editorial-meta text-[10px] text-[#9C9C96]"
-                        >
-                          CUSTOM GROQ MODEL ID
-                        </label>
-                        <input
-                          type="text"
-                          id="custom-groq-model-input"
-                          value={customGroqInput}
-                          onChange={(e) => handleCustomGroqInputChange(e.target.value)}
-                          placeholder="e.g. meta-llama/llama-4-scout-17b-16e-instruct"
-                          className="w-full px-3 py-2 bg-[#0C0C0B] text-white border border-white/20 rounded-[3px] text-xs font-mono focus:outline-none focus:border-white placeholder:text-[#555550]"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Bring Your Own Key (BYOK) Input */}
                 <div className="space-y-3 pt-3 border-t border-white/10">
                   <div className="flex items-center justify-between">
                     <label
-                      htmlFor={aiProvider === 'groq' ? 'groq-api-key-input' : 'gemini-api-key-input'}
+                      htmlFor="gemini-api-key-input"
                       className="font-display text-xs font-medium text-white"
                     >
-                      {aiProvider === 'groq' ? 'Groq API Key' : 'Gemini API Key'}
+                      Gemini API Key
                     </label>
                     {hasCustomKey && (
                       <span className="inline-flex items-center text-[11px] text-emerald-400 font-mono">
@@ -1434,10 +1213,10 @@ export default function GeneratorForm({
                   <div className="relative">
                     <input
                       type={showKeyText ? 'text' : 'password'}
-                      id={aiProvider === 'groq' ? 'groq-api-key-input' : 'gemini-api-key-input'}
+                      id="gemini-api-key-input"
                       value={keyInput}
                       onChange={(e) => setKeyInput(e.target.value)}
-                      placeholder={aiProvider === 'groq' ? 'gsk_...' : 'AIzaSy...'}
+                      placeholder="AIzaSy..."
                       className="w-full pl-3.5 pr-10 py-2.5 bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#555550] border border-white/15 rounded-[3px] focus:outline-none focus:border-white text-xs sm:text-sm font-mono"
                     />
                     <button
@@ -1451,18 +1230,6 @@ export default function GeneratorForm({
                       {showKeyText ? <EyeOff size={14} /> : <Eye size={14} />}
                     </button>
                   </div>
-
-                  {((aiProvider === 'gemini' && keyInput.trim().startsWith('gsk_')) ||
-                    (aiProvider === 'groq' && keyInput.trim().startsWith('AIza'))) && (
-                    <p
-                      role="status"
-                      className="text-xs text-amber-300 font-narrative"
-                    >
-                      {aiProvider === 'gemini'
-                        ? 'This looks like a Groq API key (gsk_...). Switch AI Provider to Groq Cloud or enter a Gemini key.'
-                        : 'This looks like a Google Gemini key (AIza...). Switch AI Provider to Google Gemini or enter a Groq key.'}
-                    </p>
-                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <label className="flex items-center gap-2 text-xs text-[#9C9C96] cursor-pointer select-none">
@@ -1500,23 +1267,17 @@ export default function GeneratorForm({
                   </div>
 
                   {keyFeedback && (
-                    <p className="text-xs text-emerald-400 font-narrative">
-                      {keyFeedback}
-                    </p>
+                    <p className="text-xs text-emerald-400 font-narrative">{keyFeedback}</p>
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#8E8E88]">
                     <a
-                      href={aiProvider === 'groq' ? 'https://console.groq.com/keys' : 'https://aistudio.google.com/app/apikey'}
+                      href="https://aistudio.google.com/app/apikey"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-white hover:underline underline-offset-2 font-display"
                     >
-                      <span>
-                        {aiProvider === 'groq'
-                          ? 'Get a free Groq key'
-                          : 'Get a free Gemini key'}
-                      </span>
+                      <span>Get a free Gemini key</span>
                       <ExternalLink size={11} />
                     </a>
                     {onNavigate && (
@@ -1536,7 +1297,6 @@ export default function GeneratorForm({
               </div>
             )}
           </div>
-
         </div>
       </form>
     </div>

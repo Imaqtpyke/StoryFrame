@@ -50,9 +50,6 @@ export default function StyleAndCharactersSection({
                   `Lighting: ${styleProfile.lighting}`,
                   `Era and Setting: ${styleProfile.eraAndSetting}`,
                 ];
-                if (styleProfile.lensAndFilmStock) {
-                  styleLines.push(`Lens and Film Stock: ${styleProfile.lensAndFilmStock}`);
-                }
                 onCopy(styleLines.join('\n'), 'modal-style-profile');
               }}
               className="inline-flex items-center font-display text-xs px-3 py-1.5 text-[#D4D4D0] hover:text-white bg-[#1a1a18] hover:bg-[#262624] border border-white/15 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
@@ -107,17 +104,6 @@ export default function StyleAndCharactersSection({
                 {styleProfile.eraAndSetting}
               </p>
             </div>
-
-            {styleProfile.lensAndFilmStock && (
-              <div className="sm:col-span-2 bg-[#0C0C0B] border border-white/10 rounded-[3px] p-3.5 space-y-1">
-                <span className="font-editorial-meta text-[10px] text-[#8C8C86] block">
-                  LENS &amp; FILM STOCK
-                </span>
-                <p className="text-xs sm:text-sm text-[#F5F5F0] font-narrative leading-relaxed">
-                  {styleProfile.lensAndFilmStock}
-                </p>
-              </div>
-            )}
           </div>
         </div>
       )}

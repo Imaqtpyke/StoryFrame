@@ -1,0 +1,104 @@
+import { VisualStyleFamily } from '../types';
+
+/**
+ * Normalizes unicode dashes and smart quotes without corrupting CLI-style aspect flags (--ar 9:16).
+ */
+export function normalizeUnicodeAndDashes(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/[\u2014\u2013]/g, ', ')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\s+--(?![a-z0-9])\s*/gi, ', ')
+    .replace(/\s+--$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Converts internal snake_case or camelCase identifiers into clean human-readable names.
+ */
+export function formatEntityDisplayName(rawId: string): string {
+  const cleaned = (rawId || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned
+    .split(' ')
+    .map((word) => (word.length > 0 ? word[0].toUpperCase() + word.slice(1) : ''))
+    .join(' ');
+}
+
+/**
+ * Classifies a requested visual style string into its native visual family
+ * so Stickman / 2D / Stop-Motion / 3D styles never get unwanted photoreal camera lens jargon.
+ */
+export function classifyVisualStyleFamily(styleText = ''): VisualStyleFamily {
+  const low = styleText.toLowerCase();
+  if (
+    /\b(?:stick\s*man|stick\s*figure|stickman|minimalist\s*flat|line\s*art|simple\s*vector|doodle|whiteboard)\b/.test(
+      low
+    )
+  ) {
+    return 'minimalist_flat';
+  }
+  if (
+    /\b(?:clay|claymation|stop[\s-]*motion|diorama|felt|puppet|miniature\s*set|papercraft|origami)\b/.test(low)
+  ) {
+    return 'stop_motion';
+  }
+  if (
+    /\b(?:stylized\s*3d|ps1|low[\s-]*poly|pixelated\s*3d|blender|unreal|cgi|pixar|voxel|3d\s*animation|3d\s*render)\b/.test(
+      low
+    )
+  ) {
+    return 'stylized_3d';
+  }
+  if (
+    /\b(?:anime|manga|2d|illustration|cartoon|rubber[\s-]*hose|watercolor|gouache|sketch|charcoal|ink\s*wash|comic|graphic\s*novel|oil\s*painting|woodcut|risograph|cel[\s-]*shaded)\b/.test(
+      low
+    )
+  ) {
+    return 'illustration_2d';
+  }
+  return 'photoreal';
+}
+
+/**
+ * Returns positive craft wording native to each style family.
+ */
+export function getStyleNativeRenderCue(styleFamily: VisualStyleFamily, artStyle = ''): string {
+  switch (styleFamily) {
+    case 'minimalist_flat':
+      return 'Clean expressive ink-line drawing with bold silhouettes and crisp readable facial expressions.';
+    case 'stop_motion':
+      return 'Handcrafted tactile miniature surfaces, physical armature lighting, and tangible material textures.';
+    case 'stylized_3d':
+      return 'Cohesive stylized 3D shading and sculpted geometry faithful to the requested rendering aesthetic.';
+    case 'illustration_2d':
+      return 'Hand-drawn 2D linework and cohesive artistic brushwork faithful to the requested illustration medium.';
+    case 'photoreal':
+    default:
+      return artStyle ? `Faithful to ${artStyle}.` : 'Grounded natural optics and tactile realism.';
+  }
+}
+
+/**
+ * Strips any stray video camera movement or audio directives from still Start Frames / Image prompts
+ * without chopping or mangling surrounding character/scene prose.
+ */
+export function sanitizeMotionForStillFrame(text: string): string {
+  if (!text) return '';
+  return normalizeUnicodeAndDashes(
+    text
+      .replace(/\b(?:Audio|Sound\s*Design|SFX|Dialogue)\s*:\s*[^.\n]+(?:[.?!]|$)/gi, ' ')
+      .replace(/\bcamera\s+(?:[a-z]+ly\s+)?(?:pans?|tilts?|tracks?|dollies|pushes?\s*in|pulls?\s*back|zooms?|glides?|rotates?|sweeps?)[^.,;]*[.,;]?\s*/gi, '')
+      .replace(/\b(?:slow|smooth|subtle|dramatic)\s+(?:push[\s-]*in|pull[\s-]*back|pan|tilt|zoom|tracking\s+shot|dolly\s+shot)\b[.,;]?\s*/gi, '')
+      .replace(/\b(?:motion\s+blur|directional\s+blur|cuts?\s+to\s+black|cuts?\s+to\s+absolute\s+darkness)\b[.,;]?\s*/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\s+([.,;!?])/g, '$1')
+      .trim()
+  );
+}

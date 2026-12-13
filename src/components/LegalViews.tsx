@@ -58,7 +58,7 @@ export default function LegalView({
         icon: <KeyRound size={15} className="text-amber-400" />,
         eyebrow: 'Security & API Keys',
         title: 'BYOK Security',
-        subtitle: 'Your API keys stay in this browser and talk directly to your selected AI provider.',
+        subtitle: 'Your Gemini API key stays in this browser and talks directly to Google Gemini.',
       }
     : isGuide
       ? {
@@ -129,7 +129,6 @@ export default function LegalView({
       transition={{ duration: 0.18, ease: 'easeOut' }}
       className="w-full space-y-6 font-narrative text-[#F5F5F0]"
     >
-      {/* Top Bar */}
       <div className="flex items-center pb-4 border-b border-white/10">
         <button
           type="button"
@@ -142,9 +141,7 @@ export default function LegalView({
         </button>
       </div>
 
-      {/* Desktop 2-Column Layout: Sticky Left Sidebar (4/12) + Reading Workspace (8/12) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        {/* LEFT NAVIGATION COLUMN */}
         <aside className="lg:col-span-4 lg:sticky lg:top-20">
           <div className="bg-[#121211] border border-white/15 rounded-[3px] p-3 lg:p-4 space-y-3">
             <span className="font-editorial-meta text-[10px] text-[#8E8E88] block">
@@ -247,9 +244,7 @@ export default function LegalView({
           </div>
         </aside>
 
-        {/* RIGHT CONTENT COLUMN */}
         <div className="lg:col-span-8 space-y-6">
-          {/* Header Block */}
           <div className="space-y-1.5 pb-3 border-b border-white/10">
             <div className="flex items-center gap-2 text-xs font-mono text-[#9C9C96]">
               {pageMeta.icon}
@@ -258,12 +253,9 @@ export default function LegalView({
             <h1 className="text-2xl sm:text-3xl font-normal text-white font-display tracking-tight">
               {pageMeta.title}
             </h1>
-            <p className="text-sm text-[#A0A09A] leading-relaxed">
-              {pageMeta.subtitle}
-            </p>
+            <p className="text-sm text-[#A0A09A] leading-relaxed">{pageMeta.subtitle}</p>
           </div>
 
-          {/* Main Content Panel */}
           <div className="bg-[#121211] border border-white/15 rounded-[3px] p-5 sm:p-7 space-y-6 text-[#D4D4D0] text-sm sm:text-base leading-relaxed font-narrative">
             {isSecurity ? (
               <>
@@ -274,7 +266,7 @@ export default function LegalView({
                       <span>Configure or Update Your API Key</span>
                     </span>
                     <p className="text-xs text-[#9C9C96]">
-                      Add, switch, or remove your Google Gemini or Groq Cloud key inside Model &amp; API Settings.
+                      Add, switch, or remove your Google Gemini key inside Model &amp; API Settings.
                     </p>
                   </div>
                   <button
@@ -297,10 +289,10 @@ export default function LegalView({
                 <section className="space-y-2.5">
                   <h2 className="text-base font-medium font-display text-white flex items-center gap-2">
                     <Lock size={15} className="text-amber-400" />
-                    <span>1. Direct Browser-to-Provider Execution</span>
+                    <span>1. Direct Browser-to-Gemini Execution</span>
                   </h2>
                   <p className="text-sm text-[#C4C4BE] leading-relaxed">
-                    Your API key and story scripts never pass through a StoryFrame backend server. Every generation call travels directly over HTTPS from your browser to Google Gemini or Groq Cloud.
+                    Your API key and story scripts never pass through a StoryFrame backend server. Every generation call travels directly over HTTPS from your browser to Google Gemini.
                   </p>
                 </section>
 
@@ -344,15 +336,6 @@ export default function LegalView({
                       <span>Google AI Studio Keys</span>
                       <ExternalLink size={12} className="ml-1" />
                     </a>
-                    <a
-                      href="https://console.groq.com/keys"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center text-emerald-300 hover:text-emerald-200 underline underline-offset-2"
-                    >
-                      <span>Groq Cloud Keys</span>
-                      <ExternalLink size={12} className="ml-1" />
-                    </a>
                   </div>
                 </section>
               </>
@@ -364,27 +347,27 @@ export default function LegalView({
                       {
                         num: '01',
                         title: 'Write or Paste Your Story',
-                        body: 'Enter a premise, full script, or structured outline. Switch Beat Pacing to Manual Beats if you want exact cut boundaries marked with tags such as (beat 1) and (beat 2).',
+                        body: 'Enter a premise or full script. Switch Beat Pacing to Manual Beats if you want exact cut boundaries marked with tags such as (beat 1) and (beat 2).',
                       },
                       {
                         num: '02',
                         title: 'Choose Text to Image or Text to Video',
-                        body: 'Pick Text to Image for still storyboard frames or Text to Video for motion clips. Setting a clip window such as 4s or 5s keeps narration pacing aligned to each clip.',
+                        body: 'Pick Text to Image for still storyboard frames or Text to Video for motion clips. Setting a clip window such as 3s or 5s splits spoken narration cleanly to fit each clip.',
                       },
                       {
                         num: '03',
-                        title: 'Select AI Provider & Model',
-                        body: 'Choose Google Gemini or Groq Cloud under Model & API Settings based on whether you prefer deeper reasoning or fast turnaround.',
+                        title: 'Select Gemini Model',
+                        body: 'Choose Gemini 3.1 Flash Lite for fast free-tier runs, Gemini 4 Hydrogen for balanced speed and detail, or Gemini 3.1 Pro Preview under Model & API Settings.',
                       },
                       {
                         num: '04',
                         title: 'Character & Location Continuity',
-                        body: 'StoryFrame generates a locked Style Profile, Character Sheet, and Location Sheet once and carries those details across every scene and beat.',
+                        body: 'StoryFrame locks a Story Bible with cast, locations, and your exact requested visual style once and carries those details across every beat.',
                       },
                       {
                         num: '05',
-                        title: 'Inspect Beats & Export',
-                        body: 'Click any beat card to inspect framing, dialogue, and prompts, or export your timeline as EDL, SRT subtitles, CSV shot lists, Markdown, or JSON.',
+                        title: 'Copy Beats, Download Markdown, or Ask Assistant',
+                        body: 'Click any beat to copy or rewrite it, download the full Markdown storyboard (.md), or open the AI Assistant for one-click Cover Thumbnail and CTA Outro prompts.',
                       },
                     ].map((step, idx) => (
                       <div key={step.num}>
@@ -397,9 +380,7 @@ export default function LegalView({
                             <h2 className="text-base font-medium font-display text-white">
                               {step.title}
                             </h2>
-                            <p className="text-sm text-[#C4C4BE] leading-relaxed">
-                              {step.body}
-                            </p>
+                            <p className="text-sm text-[#C4C4BE] leading-relaxed">{step.body}</p>
                           </div>
                         </div>
                       </div>
@@ -411,37 +392,37 @@ export default function LegalView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="p-4 bg-[#0C0C0B] border border-white/10 rounded-[3px] space-y-2">
                       <span className="font-display font-medium text-white text-sm block">
-                        1. Story Framing
+                        1. Narration &amp; Clip Split
                       </span>
                       <p className="text-xs sm:text-sm text-[#B0B0A8] leading-relaxed">
-                        Break your script into timed scenes, camera beats, and narration lines.
+                        Deterministically splits your exact story words to match your selected clip duration without clipping sentences awkwardly.
                       </p>
                     </div>
 
                     <div className="p-4 bg-[#0C0C0B] border border-white/10 rounded-[3px] space-y-2">
                       <span className="font-display font-medium text-white text-sm block">
-                        2. Visual Plates
+                        2. Story Bible Lock
                       </span>
                       <p className="text-xs sm:text-sm text-[#B0B0A8] leading-relaxed">
-                        Render still frames or Start Frame plates using locked character and setting descriptions.
+                        Locks plain-English character traits, locations, chronological plot order, and your requested art style once per story.
                       </p>
                     </div>
 
                     <div className="p-4 bg-[#0C0C0B] border border-white/10 rounded-[3px] space-y-2">
                       <span className="font-display font-medium text-white text-sm block">
-                        3. Motion Synthesis
+                        3. Direct Shot Prompts
                       </span>
                       <p className="text-xs sm:text-sm text-[#B0B0A8] leading-relaxed">
-                        Generate clips from Text to Video prompts or pair Start Frames with Image-to-Video motion prompts.
+                        Writes clean, copy-ready Text to Image, Standard Video, or Google Flow Start Frame + Motion prompts directly from the Story Bible.
                       </p>
                     </div>
 
                     <div className="p-4 bg-[#0C0C0B] border border-white/10 rounded-[3px] space-y-2">
                       <span className="font-display font-medium text-white text-sm block">
-                        4. Audio &amp; Edit
+                        4. Thumbnail, CTA &amp; Quick Rewrites
                       </span>
                       <p className="text-xs sm:text-sm text-[#B0B0A8] leading-relaxed">
-                        Generate voiceovers from the Narrator Script and import SRT or EDL timing files into your editor.
+                        Use Quick Rewrite on any single beat or open the Assistant drawer for one-click Thumbnail and CTA Outro prompts.
                       </p>
                     </div>
                   </div>
@@ -473,23 +454,28 @@ export default function LegalView({
                     {[
                       {
                         q: 'How do I keep characters consistent across every clip?',
-                        a: 'StoryFrame injects locked facial, hair, and wardrobe descriptions into each prompt. For Image-to-Video tools, generate Reference Plates and Start Frame images first before animating motion.',
+                        a: 'StoryFrame locks character faces, outfits, and style cues in a single Story Bible. For Image-to-Video tools such as Google Flow, generate Reference Plates and Start Frame images first before animating motion.',
                       },
                       {
                         q: 'How does Clip Duration work in Text to Video mode?',
-                        a: 'When you select a 4s or 5s clip window, spoken words and visual actions are paced to fit inside each clip without cramped timing.',
+                        a: 'When you select a 3s, 4s, or 5s clip window, spoken words are split to fit comfortably inside each clip without cramped voiceover timing.',
+                      },
+                      {
+                        q: 'Where can I get Thumbnail and CTA Outro prompts?',
+                        a: 'Open the AI Assistant drawer from the top bar or the Results page and click Write Thumbnail Prompt or Write CTA Outro Prompt.',
                       },
                       {
                         q: 'Why did I hit a rate limit error?',
-                        a: 'Provider free tiers enforce requests-per-minute quotas. Wait briefly and retry, or switch models or providers under Model & API Settings.',
-                      },
-                      {
-                        q: 'How is narration duration calculated?',
-                        a: 'Narration timing uses a conversational pace of 130 to 150 words per minute so spoken lines match planned scene and beat durations.',
+                        a: 'Gemini free tiers enforce requests-per-minute quotas. Wait briefly and retry, or switch to Gemini 3.1 Flash Lite under Model & API Settings.',
                       },
                     ].map((item) => (
-                      <div key={item.q} className="p-4 bg-[#0C0C0B] border border-white/10 rounded-[3px] space-y-1.5">
-                        <h3 className="font-display text-white text-sm sm:text-base font-medium">{item.q}</h3>
+                      <div
+                        key={item.q}
+                        className="p-4 bg-[#0C0C0B] border border-white/10 rounded-[3px] space-y-1.5"
+                      >
+                        <h3 className="font-display text-white text-sm sm:text-base font-medium">
+                          {item.q}
+                        </h3>
                         <p className="text-xs sm:text-sm text-[#B0B0A8] leading-relaxed">{item.a}</p>
                       </div>
                     ))}
@@ -512,12 +498,12 @@ export default function LegalView({
                   {
                     num: '03',
                     title: 'Acceptable Use',
-                    body: 'You agree not to generate unlawful, abusive, non-consensual, or deceptive material, or to misuse third-party AI APIs.',
+                    body: 'You agree not to generate unlawful, abusive, non-consensual, or deceptive material, or to misuse Google Gemini APIs.',
                   },
                   {
                     num: '04',
                     title: 'As-Is Service & Liability',
-                    body: 'StoryFrame is provided as-is. You are responsible for reviewing generated prompts, dialogue, and timings before publishing. Third-party AI requests are governed by your selected provider’s terms.',
+                    body: 'StoryFrame is provided as-is. You are responsible for reviewing generated prompts, dialogue, and timings before publishing. Third-party AI requests are governed by Google Gemini terms.',
                   },
                 ].map((sec, idx) => (
                   <section key={sec.num}>
@@ -545,12 +531,12 @@ export default function LegalView({
                   {
                     num: '02',
                     title: 'Local Browser Storage (IndexedDB & Session Keys)',
-                    body: 'Saved storyboards, style presets, checkpoints, and series continuity live in IndexedDB inside your browser, while API keys stay in memory or session storage until cleared.',
+                    body: 'Saved storyboards, style presets, and checkpoints live in IndexedDB inside your browser, while API keys stay in memory or session storage until cleared.',
                   },
                   {
                     num: '03',
-                    title: 'Direct AI Provider Requests',
-                    body: 'When you generate a storyboard or open the Assistant, your browser sends requests directly to Google Gemini or Groq Cloud with no intermediary relay.',
+                    title: 'Direct Gemini API Requests',
+                    body: 'When you generate a storyboard or open the Assistant, your browser sends requests directly to Google Gemini with no intermediary relay.',
                   },
                   {
                     num: '04',

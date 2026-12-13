@@ -10,12 +10,6 @@ import {
   loadStylePresets,
   StylePreset,
 } from './stylePresetStorage';
-import {
-  hydrateSeriesContinuityFromIndexedDB,
-  importSeriesContinuityStates,
-  listAllSeriesContinuity,
-  SeriesContinuityState,
-} from './seriesContinuityStorage';
 import { hydrateCheckpointsFromIndexedDB } from './groundedCheckpoint';
 import {
   CopiedBeatsRecord,
@@ -31,7 +25,6 @@ export interface StoryFrameWorkspaceBackup {
   exportedAt: string;
   history: HistoryItem[];
   stylePresets: StylePreset[];
-  seriesContinuity: SeriesContinuityState[];
   copiedBeats: CopiedBeatsRecord[];
 }
 
@@ -47,7 +40,6 @@ export function hydrateAllIndexedDbStorage(): Promise<void> {
       await Promise.all([
         hydrateHistoryFromIndexedDB(),
         hydrateStylePresetsFromIndexedDB(),
-        hydrateSeriesContinuityFromIndexedDB(),
         hydrateCheckpointsFromIndexedDB(),
         hydrateCopiedBeatsFromIndexedDB(),
       ]);
@@ -70,7 +62,6 @@ export function buildWorkspaceBackup(): StoryFrameWorkspaceBackup {
     exportedAt: new Date().toISOString(),
     history: getHistoryItems(),
     stylePresets: loadStylePresets(),
-    seriesContinuity: listAllSeriesContinuity(),
     copiedBeats: exportCopiedBeatsRecords(),
   };
 }
@@ -81,7 +72,6 @@ export async function restoreWorkspaceBackup(
 ): Promise<{
   historyCount: number;
   presetsCount: number;
-  seriesCount: number;
 }> {
   if (!rawInput || typeof rawInput !== 'object') {
     throw new Error('Invalid backup file: expected a JSON object.');
@@ -94,13 +84,11 @@ export async function restoreWorkspaceBackup(
 
   const incomingHistory = Array.isArray(parsed.history) ? parsed.history : [];
   const incomingPresets = Array.isArray(parsed.stylePresets) ? parsed.stylePresets : [];
-  const incomingSeries = Array.isArray(parsed.seriesContinuity) ? parsed.seriesContinuity : [];
   const incomingCopied = Array.isArray(parsed.copiedBeats) ? parsed.copiedBeats : [];
 
   const [nextHistory, nextPresets] = await Promise.all([
     importHistoryItems(incomingHistory, mode),
     importStylePresets(incomingPresets, mode),
-    importSeriesContinuityStates(incomingSeries, mode),
     importCopiedBeatsRecords(incomingCopied, mode),
   ]);
 
@@ -109,6 +97,5 @@ export async function restoreWorkspaceBackup(
   return {
     historyCount: nextHistory.length,
     presetsCount: nextPresets.length,
-    seriesCount: listAllSeriesContinuity().length,
   };
 }

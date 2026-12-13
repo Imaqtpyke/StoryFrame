@@ -1,26 +1,26 @@
 import {
   Beat,
-  CtaEngagementType,
-  CtaPlatform,
-  CtaPromptData,
   GenerateStoryRequest,
   HistoryItem,
   Scene,
   StoryFormat,
   StoryGenerationResult,
   StyleProfile,
-  ThumbnailData,
 } from '../types';
 import { extractStoryTitle } from './historyStorage';
-import { parseManuscriptMarkdown } from './scriptParser';
 
-function stripQuotes(value: string): string {
-  const trimmed = value.trim();
+function stripWrappingQuotesAndTicks(value: string): string {
+  let trimmed = (value || '').trim();
+  if (
+    (trimmed.startsWith('`') && trimmed.endsWith('`') && trimmed.length >= 2)
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
   if (
     (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
     (trimmed.startsWith('“') && trimmed.endsWith('”'))
   ) {
-    return trimmed.slice(1, -1).trim();
+    trimmed = trimmed.slice(1, -1).trim();
   }
   return trimmed;
 }
@@ -74,26 +74,6 @@ function parseDurationText(raw: string): number {
   return 0;
 }
 
-function extractFencedBlock(lines: string[], startIndex: number): { content: string; nextIndex: number } {
-  let i = startIndex;
-  while (i < lines.length && !lines[i].trim().startsWith('```')) {
-    if (lines[i].trim().startsWith('## ') || lines[i].trim().startsWith('### ')) {
-      return { content: '', nextIndex: i - 1 };
-    }
-    i++;
-  }
-  if (i >= lines.length) {
-    return { content: '', nextIndex: i };
-  }
-  const collected: string[] = [];
-  i++; // move past opening ```
-  while (i < lines.length && !lines[i].trim().startsWith('```')) {
-    collected.push(lines[i]);
-    i++;
-  }
-  return { content: collected.join('\n').trim(), nextIndex: i };
-}
-
 function parsePlatformAndFormat(rawValue: string): { platform: string; format: StoryFormat } {
   const trimmed = rawValue.trim();
   const lower = trimmed.toLowerCase();
@@ -126,14 +106,6 @@ export function isProductionStoryboardMarkdown(rawText: string): boolean {
   );
 }
 
-export function isClipManuscriptMarkdown(rawText: string): boolean {
-  const normalized = rawText.replace(/^\uFEFF/, '');
-  return (
-    /^(?:###\s+)?Clip\s+\d+(?:\s*[:—–(-])/im.test(normalized) &&
-    /\*\*Voice-?over:\*\*/im.test(normalized)
-  );
-}
-
 export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryItem {
   const normalized = rawMarkdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
@@ -153,55 +125,44 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
   };
   const characterSheet: Record<string, string> = {};
   const locationSheet: Record<string, string> = {};
-  const assumptions: string[] = [];
   const narratorScriptLines: string[] = [];
   const scenes: Scene[] = [];
-
-  let hasThumbnail = false;
-  const thumbnailDraft: Partial<ThumbnailData> = {
-    heroMoment: 'Key story turning point',
-    expression: 'intense, emotionally charged expression',
-    bgDescription: 'atmospheric story environment with strong depth contrast',
-    accentColor: 'amber',
-    hookText: 'THE UNSEEN TRUTH',
-    fontStyle: 'bold editorial sans-serif',
-    compiledPrompt: '',
-    cleanPlatePrompt: '',
-  };
-
-  let hasCta = false;
-  const ctaDraft: Partial<CtaPromptData> = {
-    platform: 'tiktok',
-    modality: 'image',
-    questionText: 'What would you do in this situation?',
-    engagementType: 'question',
-    compiledPrompt: '',
-    cleanPlatePrompt: '',
-  };
 
   type TopSection =
     | 'header'
     | 'style'
     | 'characters'
     | 'locations'
-    | 'assumptions'
     | 'script'
     | 'breakdown'
-    | 'thumbnail'
-    | 'cta';
+    | 'other';
 
   let section: TopSection = 'header';
   let currentScene: Scene | null = null;
+  let currentBeat: Beat | null = null;
   let readingNarratorLine = false;
   let tableHeaders: string[] = [];
 
+  const flushBeat = () => {
+    if (currentScene && currentBeat) {
+      if (!currentBeat.imagePrompt && currentBeat.i2vMotionPrompt) {
+        currentBeat.imagePrompt = currentBeat.i2vMotionPrompt;
+      } else if (!currentBeat.imagePrompt && currentBeat.startFramePrompt) {
+        currentBeat.imagePrompt = currentBeat.startFramePrompt;
+      }
+      currentScene.beats.push(currentBeat);
+      currentBeat = null;
+    }
+  };
+
   const flushScene = () => {
+    flushBeat();
     if (!currentScene) return;
     if (currentScene.beats.length === 0 && currentScene.narratorLine) {
       currentScene.beats.push({
         beatIndex: 1,
         textSpan: currentScene.narratorLine,
-        imagePrompt: currentScene.videoPrompt || currentScene.startFramePrompt || currentScene.narratorLine,
+        imagePrompt: currentScene.narratorLine,
         estimatedSeconds: currentScene.estimatedSeconds || 3,
       });
     }
@@ -216,16 +177,14 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
   };
 
   for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    const line = rawLine.trim();
+    const line = lines[i].trim();
 
-    // Major ## sections
     if (/^##\s+Visual Style Profile\b/i.test(line)) {
       flushScene();
       section = 'style';
       continue;
     }
-    if (/^##\s+Character Continuity Sheet\b/i.test(line)) {
+    if (/^##\s+(?:Cast|Character)\s+Continuity Sheet\b/i.test(line)) {
       flushScene();
       section = 'characters';
       continue;
@@ -233,11 +192,6 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
     if (/^##\s+Location Continuity Sheet\b/i.test(line)) {
       flushScene();
       section = 'locations';
-      continue;
-    }
-    if (/^##\s+Story Bible Assumptions\b/i.test(line)) {
-      flushScene();
-      section = 'assumptions';
       continue;
     }
     if (/^##\s+Complete Narrator Script\b/i.test(line)) {
@@ -250,33 +204,26 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
       section = 'breakdown';
       continue;
     }
-    if (/^##\s+Production Cover\s*&\s*Hero Thumbnail\b/i.test(line)) {
+    if (/^##\s+/.test(line)) {
       flushScene();
-      section = 'thumbnail';
-      hasThumbnail = true;
-      continue;
-    }
-    if (/^##\s+Story-Adaptive Call-to-Action Outro Prompt\b/i.test(line)) {
-      flushScene();
-      section = 'cta';
-      hasCta = true;
+      section = 'other';
       continue;
     }
 
     if (section === 'header') {
-      const platMatch = line.match(/^\*\*Platform\*\*:\s*(.+)$/i);
+      const platMatch = line.match(/^(?:-\s+)?\*\*Platform:?\*\*:?\s*(.+)$/i);
       if (platMatch) {
         const parsed = parsePlatformAndFormat(platMatch[1]);
         platform = parsed.platform;
         format = parsed.format;
         continue;
       }
-      const modeMatch = line.match(/^\*\*Generation Mode\*\*:\s*(.+)$/i);
+      const modeMatch = line.match(/^(?:-\s+)?\*\*(?:Generation\s+)?Mode:?\*\*:?\s*(.+)$/i);
       if (modeMatch) {
         const modeVal = modeMatch[1];
         if (/text to video/i.test(modeVal)) {
           generationMode = 'video';
-          videoWorkflow = /flow i2v/i.test(modeVal) ? 'i2v' : 'standard';
+          videoWorkflow = /flow i2v|start frame \+ motion/i.test(modeVal) ? 'i2v' : 'standard';
           const clipSecMatch = modeVal.match(/~?(\d+)\s*s\s*clips?/i);
           if (clipSecMatch) {
             targetVideoDuration = parseInt(clipSecMatch[1], 10);
@@ -286,7 +233,12 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
         }
         continue;
       }
-      const durMatch = line.match(/^\*\*Estimated Duration\*\*:\s*(.+)$/i);
+      const clipDurMatch = line.match(/^(?:-\s+)?\*\*Clip Duration:?\*\*:?\s*(\d+)\s*s/i);
+      if (clipDurMatch) {
+        targetVideoDuration = parseInt(clipDurMatch[1], 10);
+        continue;
+      }
+      const durMatch = line.match(/^(?:-\s+)?\*\*(?:Estimated|Total) Duration:?\*\*:?\s*(.+)$/i);
       if (durMatch) {
         estimatedTotalDuration = parseDurationText(durMatch[1]);
         continue;
@@ -295,39 +247,30 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
     }
 
     if (section === 'style') {
-      const kv = line.match(/^-\s+\*\*(.+?)\*\*:\s*(.+)$/);
+      const kv = line.match(/^-\s+\*\*(.+?):?\*\*:?\s*(.+)$/);
       if (kv) {
-        const key = kv[1].trim().toLowerCase();
+        const key = kv[1].replace(/:$/, '').trim().toLowerCase();
         const val = kv[2].trim();
         if (key === 'art style') styleProfile.artStyle = val;
         else if (key === 'color palette') styleProfile.colorPalette = val;
         else if (key === 'lighting') styleProfile.lighting = val;
         else if (key === 'era & setting') styleProfile.eraAndSetting = val;
-        else if (key === 'lens & film stock') styleProfile.lensAndFilmStock = val;
       }
       continue;
     }
 
     if (section === 'characters') {
-      const kv = line.match(/^-\s+\*\*(.+?)\*\*:\s*(.+)$/);
+      const kv = line.match(/^-\s+\*\*(.+?):?\*\*:?\s*(.+)$/);
       if (kv) {
-        characterSheet[kv[1].trim()] = kv[2].trim();
+        characterSheet[kv[1].replace(/:$/, '').trim()] = kv[2].trim();
       }
       continue;
     }
 
     if (section === 'locations') {
-      const kv = line.match(/^-\s+\*\*(.+?)\*\*:\s*(.+)$/);
+      const kv = line.match(/^-\s+\*\*(.+?):?\*\*:?\s*(.+)$/);
       if (kv) {
-        locationSheet[kv[1].trim()] = kv[2].trim();
-      }
-      continue;
-    }
-
-    if (section === 'assumptions') {
-      const item = line.match(/^-\s+(.+)$/);
-      if (item) {
-        assumptions.push(item[1].trim());
+        locationSheet[kv[1].replace(/:$/, '').trim()] = kv[2].trim();
       }
       continue;
     }
@@ -362,10 +305,51 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
 
       if (!currentScene) continue;
 
-      if (/^\*\*Narrator Line\*\*:/i.test(line)) {
-        const inlineRest = line.replace(/^\*\*Narrator Line\*\*:\s*/i, '').trim();
+      // New Beat heading format: #### Beat 1 (Medium Shot · eye-level · Smooth Push-In)
+      const beatHeaderMatch = line.match(/^####\s+Beat\s+(\d+)(?:\s*\(([^)]+)\))?/i);
+      if (beatHeaderMatch) {
+        flushBeat();
+        readingNarratorLine = false;
+        const beatIndex = parseInt(beatHeaderMatch[1], 10) || currentScene.beats.length + 1;
+        const metaParts = (beatHeaderMatch[2] || '')
+          .split('·')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        currentBeat = {
+          beatIndex,
+          textSpan: currentScene.narratorLine || '',
+          imagePrompt: '',
+          estimatedSeconds: currentScene.estimatedSeconds || targetVideoDuration || 3,
+          shotType: metaParts[0] || undefined,
+          cameraAngle: metaParts[1] || undefined,
+          cameraMovement: metaParts[2] || undefined,
+        };
+        continue;
+      }
+
+      if (currentBeat) {
+        const kv = line.match(/^-\s+\*\*(.+?):?\*\*:?\s*(.+)$/);
+        if (kv) {
+          const key = kv[1].replace(/:$/, '').trim().toLowerCase();
+          const val = stripWrappingQuotesAndTicks(kv[2]);
+          if (key.includes('voiceover')) {
+            currentBeat.textSpan = val;
+          } else if (key.includes('start frame')) {
+            currentBeat.startFramePrompt = val;
+          } else if (key.includes('flow motion')) {
+            currentBeat.i2vMotionPrompt = val;
+            currentBeat.imagePrompt = val;
+          } else if (key === 'prompt') {
+            currentBeat.imagePrompt = val;
+          }
+          continue;
+        }
+      }
+
+      if (/^(?:>\s*)?\*\*(?:Narrator Line|Narration):?\*\*:?/i.test(line)) {
+        const inlineRest = line.replace(/^(?:>\s*)?\*\*(?:Narrator Line|Narration):?\*\*:?\s*/i, '').trim();
         if (inlineRest) {
-          currentScene.narratorLine = stripQuotes(inlineRest);
+          currentScene.narratorLine = stripWrappingQuotesAndTicks(inlineRest);
           readingNarratorLine = false;
         } else {
           readingNarratorLine = true;
@@ -373,26 +357,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
         continue;
       }
 
-      if (/^####\s+AI Video Generation Prompt/i.test(line)) {
-        readingNarratorLine = false;
-        const { content, nextIndex } = extractFencedBlock(lines, i + 1);
-        if (content) {
-          currentScene.videoPrompt = content;
-        }
-        i = nextIndex;
-        continue;
-      }
-
-      if (/^####\s+Start Frame Keyframe Prompt/i.test(line)) {
-        readingNarratorLine = false;
-        const { content, nextIndex } = extractFencedBlock(lines, i + 1);
-        if (content) {
-          currentScene.startFramePrompt = content;
-        }
-        i = nextIndex;
-        continue;
-      }
-
+      // Legacy Markdown table format fallback
       if (line.startsWith('|')) {
         readingNarratorLine = false;
         const cells = line
@@ -401,35 +366,30 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
           .split('|')
           .map((c) => c.trim());
 
-        // Separator row e.g. | :--- | :--- |
         if (cells.every((c) => /^:?-{2,}:?$/.test(c))) {
           continue;
         }
-
-        // Table header row
         if (cells[0] && /^beat$/i.test(cells[0])) {
           tableHeaders = cells.map((h) => h.toLowerCase());
           continue;
         }
-
         if (tableHeaders.length > 0 && cells.length >= 2) {
           const getCol = (prefixes: string[]): string => {
             const idx = tableHeaders.findIndex((h) => prefixes.some((p) => h.includes(p)));
             return idx >= 0 && idx < cells.length ? cells[idx] : '';
           };
-
           const beatNumMatch = (getCol(['beat']) || '').match(/(\d+)/);
           const beatIndex = beatNumMatch ? parseInt(beatNumMatch[1], 10) : currentScene.beats.length + 1;
-          const durationVal = parseDurationText(getCol(['duration'])) || 2;
+          const durationVal = parseDurationText(getCol(['duration'])) || 3;
           const shotType = getCol(['shot size', 'shot']) || undefined;
           const cameraAngle = getCol(['angle']) || undefined;
           const cameraMovement = getCol(['movement']) || undefined;
-          const textSpan = stripQuotes(getCol(['spoken words', 'spoken', 'narration']));
+          const textSpan = stripWrappingQuotesAndTicks(getCol(['spoken words', 'spoken', 'narration']));
           const startFramePrompt = getCol(['start frame']) || undefined;
           const flowMotionPrompt = getCol(['flow motion', 'motion prompt']) || undefined;
           const visualPrompt = getCol(['visual image prompt', 'visual video prompt', 'visual prompt', 'prompt']);
 
-          const beat: Beat = {
+          currentScene.beats.push({
             beatIndex,
             textSpan,
             imagePrompt: flowMotionPrompt || visualPrompt || startFramePrompt || '',
@@ -439,91 +399,19 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
             cameraMovement,
             ...(startFramePrompt ? { startFramePrompt } : {}),
             ...(flowMotionPrompt ? { i2vMotionPrompt: flowMotionPrompt } : {}),
-          };
-          currentScene.beats.push(beat);
+          });
         }
         continue;
       }
 
       if (readingNarratorLine) {
         if (!line) {
-          if (currentScene.narratorLine) {
-            readingNarratorLine = false;
-          }
+          if (currentScene.narratorLine) readingNarratorLine = false;
         } else {
           currentScene.narratorLine = currentScene.narratorLine
-            ? `${currentScene.narratorLine} ${stripQuotes(line)}`.trim()
-            : stripQuotes(line);
+            ? `${currentScene.narratorLine} ${stripWrappingQuotesAndTicks(line)}`.trim()
+            : stripWrappingQuotesAndTicks(line);
         }
-      }
-      continue;
-    }
-
-    if (section === 'thumbnail') {
-      const kv = line.match(/^-\s+\*\*(.+?)\*\*:\s*(.+)$/);
-      if (kv) {
-        const key = kv[1].trim().toLowerCase();
-        const val = kv[2].trim();
-        if (key === 'aspect ratio') {
-          thumbnailDraft.aspectRatio = val.includes('16:9') ? '16:9' : '9:16';
-        } else if (key === 'curiosity hook') {
-          thumbnailDraft.hookText = stripQuotes(val);
-        } else if (key === 'typography style') {
-          thumbnailDraft.fontStyle = val;
-        }
-        continue;
-      }
-      if (/^###\s+Production Thumbnail Prompt/i.test(line)) {
-        const { content, nextIndex } = extractFencedBlock(lines, i + 1);
-        if (content) thumbnailDraft.compiledPrompt = content;
-        i = nextIndex;
-        continue;
-      }
-      if (/^###\s+Clean Plate Prompt/i.test(line)) {
-        const { content, nextIndex } = extractFencedBlock(lines, i + 1);
-        if (content) thumbnailDraft.cleanPlatePrompt = content;
-        i = nextIndex;
-        continue;
-      }
-      continue;
-    }
-
-    if (section === 'cta') {
-      const kv = line.match(/^-\s+\*\*(.+?)\*\*:\s*(.+)$/);
-      if (kv) {
-        const key = kv[1].trim().toLowerCase();
-        const val = kv[2].trim();
-        if (key === 'platform') {
-          const lowerP = val.toLowerCase();
-          const ctaPlat: CtaPlatform = lowerP.includes('youtube')
-            ? 'youtube_shorts'
-            : lowerP.includes('tiktok')
-              ? 'tiktok'
-              : 'general';
-          ctaDraft.platform = ctaPlat;
-        } else if (key === 'modality') {
-          ctaDraft.modality = /video/i.test(val) ? 'video' : 'image';
-        } else if (key === 'intrigue question') {
-          ctaDraft.questionText = stripQuotes(val);
-        } else if (key === 'engagement focus') {
-          const lowerE = val.toLowerCase();
-          const focus: CtaEngagementType =
-            lowerE === 'follow_subscribe' || lowerE === 'dilemma' ? lowerE : 'question';
-          ctaDraft.engagementType = focus;
-        }
-        continue;
-      }
-      if (/^###\s+Production CTA Prompt/i.test(line)) {
-        const { content, nextIndex } = extractFencedBlock(lines, i + 1);
-        if (content) ctaDraft.compiledPrompt = content;
-        i = nextIndex;
-        continue;
-      }
-      if (/^###\s+Clean Plate CTA Prompt/i.test(line)) {
-        const { content, nextIndex } = extractFencedBlock(lines, i + 1);
-        if (content) ctaDraft.cleanPlatePrompt = content;
-        i = nextIndex;
-        continue;
       }
     }
   }
@@ -531,12 +419,11 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
   flushScene();
 
   if (scenes.length === 0) {
-    throw new Error('Could not find any scenes or shot tables in this Markdown storyboard.');
+    throw new Error('Could not find any scenes or beats in this Markdown storyboard.');
   }
 
-  const computedTotalDuration = Math.round(
-    scenes.reduce((sum, s) => sum + (s.estimatedSeconds || 0), 0) * 10
-  ) / 10;
+  const computedTotalDuration =
+    Math.round(scenes.reduce((sum, s) => sum + (s.estimatedSeconds || 0), 0) * 10) / 10;
   const totalDurationSeconds = estimatedTotalDuration > 0 ? estimatedTotalDuration : computedTotalDuration;
 
   const fullStoryText = (
@@ -546,35 +433,6 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
 
   const storyTitle = extractStoryTitle(fullStoryText || 'Imported Storyboard');
 
-  const thumbnail: ThumbnailData | undefined =
-    hasThumbnail && (thumbnailDraft.compiledPrompt || thumbnailDraft.cleanPlatePrompt)
-      ? {
-          heroMoment: thumbnailDraft.heroMoment || 'Key story turning point',
-          expression: thumbnailDraft.expression || 'intense, emotionally charged expression',
-          bgDescription: thumbnailDraft.bgDescription || 'atmospheric story environment',
-          accentColor: thumbnailDraft.accentColor || 'amber',
-          hookText: thumbnailDraft.hookText || 'THE UNSEEN TRUTH',
-          fontStyle: thumbnailDraft.fontStyle || 'bold editorial sans-serif',
-          compiledPrompt: thumbnailDraft.compiledPrompt || thumbnailDraft.cleanPlatePrompt || '',
-          cleanPlatePrompt: thumbnailDraft.cleanPlatePrompt || thumbnailDraft.compiledPrompt || '',
-          aspectRatio: thumbnailDraft.aspectRatio || (format === 'long' ? '16:9' : '9:16'),
-          targetPlatform: platform,
-        }
-      : undefined;
-
-  const ctaPrompt: CtaPromptData | undefined =
-    hasCta && (ctaDraft.compiledPrompt || ctaDraft.cleanPlatePrompt)
-      ? {
-          questionText: ctaDraft.questionText || 'What do you think happened next?',
-          engagementType: ctaDraft.engagementType || 'question',
-          platform: ctaDraft.platform || 'tiktok',
-          modality: ctaDraft.modality || 'image',
-          aspectRatio: format === 'long' ? '16:9' : '9:16',
-          compiledPrompt: ctaDraft.compiledPrompt || ctaDraft.cleanPlatePrompt || '',
-          cleanPlatePrompt: ctaDraft.cleanPlatePrompt || ctaDraft.compiledPrompt || '',
-        }
-      : undefined;
-
   const result: StoryGenerationResult = {
     title: storyTitle,
     totalDurationSeconds,
@@ -583,7 +441,6 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
       colorPalette: styleProfile.colorPalette || 'Balanced cinematic contrast',
       lighting: styleProfile.lighting || 'Atmospheric directional lighting',
       eraAndSetting: styleProfile.eraAndSetting || 'Grounded narrative setting',
-      ...(styleProfile.lensAndFilmStock ? { lensAndFilmStock: styleProfile.lensAndFilmStock } : {}),
     },
     characterSheet,
     locationSheet,
@@ -591,9 +448,6 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
     generationMode,
     ...(videoWorkflow ? { videoWorkflow } : {}),
     ...(targetVideoDuration ? { targetVideoDuration } : {}),
-    ...(thumbnail ? { thumbnail } : {}),
-    ...(ctaPrompt ? { ctaPrompt } : {}),
-    ...(assumptions.length > 0 ? { assumptions } : {}),
     timingSource: 'actual',
   };
 
@@ -622,28 +476,6 @@ export function parseMarkdownFileToHistoryItem(rawText: string): HistoryItem {
   const cleaned = rawText.replace(/^\uFEFF/, '');
   if (isProductionStoryboardMarkdown(cleaned)) {
     return parseProductionStoryboardMarkdown(cleaned);
-  }
-  if (isClipManuscriptMarkdown(cleaned)) {
-    const parsedScript = parseManuscriptMarkdown(cleaned);
-    const fullStory = parsedScript.clips.map((c) => c.voiceOver).join(' ').trim() || parsedScript.title;
-    const request: GenerateStoryRequest = {
-      story: cleaned,
-      characterStyle: parsedScript.storyResult.styleProfile.artStyle,
-      format: parsedScript.format,
-      platform: parsedScript.format === 'long' ? 'YouTube' : 'TikTok',
-      durationMode: 'preset',
-      durationSeconds: parsedScript.totalDurationSeconds || 48,
-      generationMode: parsedScript.generationMode,
-      targetVideoDuration: parsedScript.storyResult.targetVideoDuration || 4,
-      beatMode: 'automatic',
-    };
-    return {
-      id: `story_md_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      timestamp: Date.now(),
-      storyTitle: parsedScript.title || extractStoryTitle(fullStory),
-      request,
-      result: parsedScript.storyResult,
-    };
   }
   throw new Error(
     'Unrecognized Markdown format. Please select a StoryFrame .json backup or an exported StoryFrame .md storyboard file.'

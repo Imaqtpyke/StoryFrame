@@ -114,7 +114,7 @@ export default function HistoryModal({
       }, 1000);
       setBackupFeedback({
         type: 'success',
-        message: `Exported ${payload.history.length} stories, ${payload.stylePresets.length} presets, and ${payload.seriesContinuity.length} series.`,
+        message: `Exported ${payload.history.length} stories and ${payload.stylePresets.length} presets.`,
       });
     } catch {
       setBackupFeedback({
@@ -529,7 +529,7 @@ export default function HistoryModal({
             id="export-workspace-backup-btn"
             onClick={handleExportWorkspaceBackup}
             className="flex-1 sm:flex-initial min-h-[42px] sm:min-h-0 py-1.5 sm:py-1 px-2.5 bg-white/10 hover:bg-white/15 text-white text-xs font-display rounded-[3px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            title="Export all saved stories, presets, and series continuity"
+            title="Export all saved stories and style presets"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export Backup</span>

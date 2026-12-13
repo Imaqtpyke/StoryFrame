@@ -2,12 +2,10 @@ import { useState, useRef, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { AlertCircle, ArrowLeft, RefreshCw, RotateCcw, Sliders, Copy, Check } from 'lucide-react';
 import { GroundedCheckpointProgress } from '../services/groundedCheckpoint';
-import { AiProvider } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 
 interface ResultsErrorViewProps {
   errorMessage: string;
-  aiProvider?: AiProvider;
   onBackToEdit: () => void;
   onRetry: () => void;
   onStartFresh?: () => void;
@@ -17,7 +15,6 @@ interface ResultsErrorViewProps {
 
 export default function ResultsErrorView({
   errorMessage,
-  aiProvider = 'gemini',
   onBackToEdit,
   onRetry,
   onStartFresh,
@@ -33,7 +30,6 @@ export default function ResultsErrorView({
     };
   }, []);
 
-  const isGroq = aiProvider === 'groq';
   const isKeyError =
     errorMessage.toLowerCase().includes('api key') ||
     errorMessage.toLowerCase().includes('quota') ||
@@ -42,7 +38,8 @@ export default function ResultsErrorView({
     errorMessage.toLowerCase().includes('permission');
 
   const hasSavedProgress = Boolean(
-    resumeProgress && (resumeProgress.completedScenes > 0 || resumeProgress.totalScenes > 0 || resumeProgress.hasBible)
+    resumeProgress &&
+      (resumeProgress.completedScenes > 0 || resumeProgress.totalScenes > 0 || resumeProgress.hasBible)
   );
 
   const handleCopyError = async () => {
@@ -63,7 +60,6 @@ export default function ResultsErrorView({
       transition={{ duration: 0.18, ease: 'easeOut' }}
       className="w-full max-w-3xl mx-auto space-y-6 font-narrative text-[#F5F5F0] py-6 sm:py-10"
     >
-      {/* Top Navigation */}
       <div className="flex items-center justify-between pb-4 border-b border-white/10">
         <button
           type="button"
@@ -94,7 +90,6 @@ export default function ResultsErrorView({
         </button>
       </div>
 
-      {/* Error Box */}
       <div className="p-6 sm:p-8 bg-[#121211] border border-red-500/30 rounded-[3px] corner-bracket-container shadow-2xl space-y-5">
         <div className="flex items-start space-x-3.5">
           <div className="p-2 bg-red-950/40 border border-red-500/40 rounded-[3px] shrink-0 text-red-400 mt-0.5">
@@ -110,32 +105,24 @@ export default function ResultsErrorView({
           </div>
         </div>
 
-        {/* Saved Checkpoint Notice */}
         {hasSavedProgress && resumeProgress && (
           <div className="p-3.5 bg-emerald-950/25 border border-emerald-500/35 rounded-[3px] text-xs text-emerald-200 leading-relaxed">
             {resumeProgress.totalScenes > 0 && resumeProgress.completedScenes > 0 ? (
               <p>
-                Saved checkpoint: {resumeProgress.completedScenes} of {resumeProgress.totalScenes} scenes completed. Click Resume Breakdown to resume from Scene {resumeProgress.completedScenes + 1} without re-running finished scenes.
-              </p>
-            ) : resumeProgress.totalScenes > 0 ? (
-              <p>
-                Saved checkpoint: Story Bible and Beat Plan ({resumeProgress.totalScenes} scenes) are saved. Click Resume Breakdown to start at Scene 1.
+                Saved checkpoint: {resumeProgress.completedScenes} of {resumeProgress.totalScenes} scenes completed. Click Resume Breakdown to continue from Scene {resumeProgress.completedScenes + 1} without re-running finished scenes.
               </p>
             ) : (
               <p>
-                Saved checkpoint: Stage 1 Story Bible is saved. Click Resume Breakdown to start Stage 2.
+                Saved checkpoint: Story Bible is saved. Click Resume Breakdown to continue writing visual prompts.
               </p>
             )}
           </div>
         )}
 
-        {/* Concise Next Step */}
         <div className="p-3.5 bg-[#171715] border border-white/10 rounded-[3px] text-xs text-[#9C9C96] leading-relaxed">
           {isKeyError ? (
             <p>
-              {isGroq
-                ? 'Verify your Groq API key and quota at console.groq.com/keys. Your story and settings are preserved.'
-                : 'Verify your Google Gemini API key and quota. Your story and settings are preserved.'}
+              Verify your Google Gemini API key and quota. Your story and settings are preserved.
             </p>
           ) : (
             <p>
@@ -144,7 +131,6 @@ export default function ResultsErrorView({
           )}
         </div>
 
-        {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-3 pt-2">
           <button
             type="button"

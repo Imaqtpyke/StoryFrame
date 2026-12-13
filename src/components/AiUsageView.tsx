@@ -112,7 +112,7 @@ export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewP
     tokenBreakdownSum > 0 ? Math.max(0, 100 - inputPct - outputPct) : 0;
 
   const activeEngineLabel = usage.lastModel
-    ? `${usage.lastProvider === 'groq' ? 'Groq' : 'Gemini'}: ${usage.lastModel}`
+    ? `Gemini: ${usage.lastModel}`
     : 'No active model recorded yet';
 
   const handleReset = () => {
@@ -280,7 +280,7 @@ export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewP
               Usage by Model
             </h2>
             <p className="text-xs text-[#8C8C86] mt-0.5">
-              Breakdown across Gemini and Groq models called from this browser.
+              Breakdown across Gemini models called from this browser.
             </p>
           </div>
           <span className="text-xs font-mono tabular-nums text-[#8C8C86]">
@@ -316,7 +316,7 @@ export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewP
                         {entry.model}
                       </div>
                       <div className="text-[11px] font-display text-[#9C9C96]">
-                        {entry.provider === 'groq' ? 'Groq Cloud' : 'Google Gemini'}
+                        Google Gemini
                       </div>
                     </div>
                     <span className="text-xs font-mono tabular-nums text-white font-medium shrink-0">
@@ -367,7 +367,7 @@ export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewP
                     >
                       <td className="py-3 px-5 text-white font-medium">{entry.model}</td>
                       <td className="py-3 px-4 text-[#B5B5AE] font-display">
-                        {entry.provider === 'groq' ? 'Groq Cloud' : 'Google Gemini'}
+                        Google Gemini
                       </td>
                       <td className="py-3 px-4 text-right text-[#D5D5CF]">
                         {entry.requests.toLocaleString()}
@@ -395,7 +395,7 @@ export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewP
 
       {/* Local Storage Privacy Notice */}
       <section className="bg-[#111110] border border-white/10 rounded-[3px] px-5 py-4 text-xs text-[#9C9C96] leading-relaxed">
-        Calculated directly from API responses and stored locally in your browser. Story history, presets, checkpoints, and series continuity stay on this device and are never sent to external servers.
+        Calculated directly from API responses and stored locally in your browser. Story history, presets, and checkpoints stay on this device and are never sent to external servers.
       </section>
     </div>
   );

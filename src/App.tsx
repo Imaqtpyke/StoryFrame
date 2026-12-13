@@ -13,14 +13,28 @@ import ScrollToTopButton from './components/ScrollToTopButton';
 import HistoryModal from './components/HistoryModal';
 import AssistantChatDrawer from './components/AssistantChatDrawer';
 import { ApiKeyProvider, useApiKey } from './context/ApiKeyContext';
-import { assembleCleanPrompt } from './services/geminiClient';
-import { executeGroundedPipeline, getGroundedProgressForRequest, clearGroundedProgressForRequest } from './services/groundedPipeline';
-import { getHistoryItems, addHistoryItem, deleteHistoryItem, clearAllHistory, updateHistoryResult } from './services/historyStorage';
+import {
+  executeDirectPipeline,
+  getGroundedProgressForRequest,
+  clearGroundedProgressForRequest,
+} from './services/directPipeline';
+import {
+  getHistoryItems,
+  addHistoryItem,
+  deleteHistoryItem,
+  clearAllHistory,
+  updateHistoryResult,
+} from './services/historyStorage';
 import { hydrateAllIndexedDbStorage } from './services/workspaceStorage';
 import { IDB_HYDRATED_EVENT } from './services/indexedDbStore';
-import { formatFinalBeatPrompt, normalizeUnicodeAndDashes, synchronizeBeatMetadataWithPrompt } from './services/beatProgressionEngine';
-import { compileCtaPrompt, compileThumbnailPrompt } from './services/promptCompiler';
-import { ActivePage, Beat, CtaPlatform, GenerateStoryRequest, HistoryItem, StoryGenerationResult } from './types';
+import { normalizeUnicodeAndDashes, sanitizeMotionForStillFrame } from './services/textSanitizers';
+import {
+  ActivePage,
+  Beat,
+  GenerateStoryRequest,
+  HistoryItem,
+  StoryGenerationResult,
+} from './types';
 
 function isForbiddenError(msg: string | null): boolean {
   if (!msg) return false;
@@ -35,7 +49,7 @@ function isForbiddenError(msg: string | null): boolean {
 }
 
 function StoryFrameMain() {
-  const { apiKey, aiProvider, modelQuality, groqModel } = useApiKey();
+  const { apiKey, modelQuality } = useApiKey();
   const [activePage, setActivePage] = useState<ActivePage>('generator');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -46,7 +60,10 @@ function StoryFrameMain() {
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [openModelOptionsTrigger, setOpenModelOptionsTrigger] = useState(0);
   const [generationStatusMessage, setGenerationStatusMessage] = useState<string | null>(null);
-  const [assistantCharacterStyleOverride, setAssistantCharacterStyleOverride] = useState<{ style: string; nonce: number } | null>(null);
+  const [assistantCharacterStyleOverride, setAssistantCharacterStyleOverride] = useState<{
+    style: string;
+    nonce: number;
+  } | null>(null);
   const activeAbortControllerRef = useRef<AbortController | null>(null);
   const resultRef = useRef<StoryGenerationResult | null>(null);
   const activeHistoryIdRef = useRef<string | null>(null);
@@ -57,7 +74,6 @@ function StoryFrameMain() {
     setResult(next);
   };
 
-  // Load history on initial mount, hydrate IndexedDB, & clean up pending timers on unmount
   useEffect(() => {
     setHistoryItems(getHistoryItems());
     const handleHydrated = () => {
@@ -104,19 +120,14 @@ function StoryFrameMain() {
     activeHistoryIdRef.current = null;
     window.scrollTo({ top: 0, behavior: 'instant' });
 
-    const selectedProvider = data.aiProvider || aiProvider || 'gemini';
-
     try {
       if (!apiKey || !apiKey.trim()) {
         throw new Error(
-          selectedProvider === 'groq'
-            ? 'Groq API key is required. Please apply your key under Model & API Settings (console.groq.com/keys) before generating a breakdown.'
-            : 'Gemini API key is required. Please apply your key under Model & API Settings before generating a breakdown.'
+          'Gemini API key is required. Please apply your key under Model & API Settings before generating a breakdown.'
         );
       }
 
-      // Direct client-side generation using BYOK with user signal support and live Story Bible + beat streaming updates
-      const responseData = await executeGroundedPipeline(
+      const responseData = await executeDirectPipeline(
         data,
         apiKey.trim(),
         controller.signal,
@@ -145,7 +156,6 @@ function StoryFrameMain() {
 
       setResultAndSync(responseData);
 
-      // Save to local history
       const updatedHistory = addHistoryItem(data, responseData);
       activeHistoryIdRef.current = updatedHistory[0]?.id || null;
       setHistoryItems(updatedHistory);
@@ -162,12 +172,9 @@ function StoryFrameMain() {
         return;
       }
       const errorMsg =
-        err?.message ||
-        (selectedProvider === 'groq'
-          ? 'An unexpected failure occurred while connecting to Groq Cloud API.'
-          : 'An unexpected failure occurred while connecting to Google Gemini.');
-      // Ensure API keys are never exposed in error states
-      const safeErrorMsg = apiKey && apiKey.length > 6 ? errorMsg.replaceAll(apiKey, '[REDACTED]') : errorMsg;
+        err?.message || 'An unexpected failure occurred while connecting to Google Gemini.';
+      const safeErrorMsg =
+        apiKey && apiKey.length > 6 ? errorMsg.replaceAll(apiKey, '[REDACTED]') : errorMsg;
       setErrorMessage(safeErrorMsg);
     } finally {
       if (activeAbortControllerRef.current === controller) {
@@ -267,66 +274,6 @@ function StoryFrameMain() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDirectResult = (resultData: StoryGenerationResult, requestData: GenerateStoryRequest) => {
-    if (activeAbortControllerRef.current) {
-      activeAbortControllerRef.current.abort();
-      activeAbortControllerRef.current = null;
-    }
-    setIsLoading(false);
-    setGenerationStatusMessage(null);
-    setErrorMessage(null);
-    setLastRequest(requestData);
-    setResultAndSync(resultData);
-    const updatedHistory = addHistoryItem(requestData, resultData);
-    activeHistoryIdRef.current = updatedHistory[0]?.id || null;
-    setHistoryItems(updatedHistory);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleStartEpisodeDraft = (draftPayload: {
-    story: string;
-    characterStyle: string;
-    format: 'short' | 'long';
-    generationMode: 'video' | 'image';
-    targetVideoDuration: number;
-    durationSeconds?: number;
-    platform: string;
-    characterSheet?: Record<string, string>;
-  }) => {
-    if (activeAbortControllerRef.current) {
-      activeAbortControllerRef.current.abort();
-      activeAbortControllerRef.current = null;
-    }
-    const prevWorkflow = resultRef.current?.videoWorkflow;
-    const prevVoiceover = resultRef.current?.videoVoiceoverAudio;
-    setIsLoading(false);
-    setGenerationStatusMessage(null);
-    setResultAndSync(null);
-    activeHistoryIdRef.current = null;
-    setErrorMessage(null);
-    setLastRequest({
-      story: draftPayload.story,
-      characterStyle: draftPayload.characterStyle,
-      format: draftPayload.format,
-      platform: draftPayload.platform,
-      durationMode: 'preset',
-      durationSeconds: draftPayload.durationSeconds || 48,
-      aiProvider,
-      modelQuality,
-      groqModel,
-      generationMode: draftPayload.generationMode,
-      videoWorkflow: draftPayload.generationMode === 'video' ? (prevWorkflow || 'standard') : undefined,
-      videoVoiceoverAudio:
-        draftPayload.generationMode === 'video'
-          ? (prevVoiceover ?? true)
-          : undefined,
-      targetVideoDuration: draftPayload.targetVideoDuration,
-      beatMode: 'automatic',
-    });
-    setActivePage('generator');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
   const persistUpdatedResult = (updatedResult: StoryGenerationResult, titleHint?: string) => {
     setResultAndSync(updatedResult);
     const updatedHistory = updateHistoryResult(
@@ -337,7 +284,6 @@ function StoryFrameMain() {
     setHistoryItems(updatedHistory);
   };
 
-  // Live prompt revision handlers for assistant and storyboard
   const handleUpdateBeatPrompt = (
     sceneIndex: number,
     beatIndex: number,
@@ -364,46 +310,37 @@ function StoryFrameMain() {
 
     const isLongForm = lastRequest?.format === 'long';
     const isVideoMode = current.generationMode === 'video';
+    const isI2V = isVideoMode && current.videoWorkflow === 'i2v';
+    const arFlag = isLongForm ? '--ar 16:9' : '--ar 9:16';
+
     let cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
     if (isVideoMode) {
       cleanPrompt = cleanPrompt
         .replace(/\s*--ar\s+[0-9:]+/gi, '')
         .replace(/\s{2,}/g, ' ')
         .trim();
+    } else {
+      cleanPrompt = sanitizeMotionForStillFrame(cleanPrompt);
+      if (cleanPrompt && !/--ar\s+(?:9:16|16:9)\b/i.test(cleanPrompt)) {
+        cleanPrompt = `${cleanPrompt} ${arFlag}`.trim();
+      }
     }
 
     const updatedScenes = current.scenes.map((scene) => {
-      if (scene.index === sceneIndex) {
-        const updatedBeats = scene.beats.map((beat) => {
-          if (beat.beatIndex === beatIndex) {
-            const candidate: Beat = {
-              ...beat,
-              imagePrompt: cleanPrompt,
-              userRewritten: !options?.isUndo,
-              flaggedIssue: undefined,
-            };
-            const formatted = formatFinalBeatPrompt(candidate, isLongForm, isVideoMode, {
-              styleProfile: current.styleProfile,
-              characterSheet: current.characterSheet,
-              locationSheet: current.locationSheet,
-            });
-            const assembled = assembleCleanPrompt(formatted.imagePrompt, isLongForm, isVideoMode);
-            const synced = synchronizeBeatMetadataWithPrompt({
-              ...formatted,
-              imagePrompt: isVideoMode ? assembled.replace(/\s*--ar\s+[0-9:]+/gi, '').trim() : assembled,
-            });
-            return {
-              ...synced,
-              userRewritten: !options?.isUndo,
-              flaggedIssue: undefined,
-            };
-          }
-          return beat;
-        });
-        return { ...scene, beats: updatedBeats };
-      }
-      return scene;
+      if (scene.index !== sceneIndex) return scene;
+      const updatedBeats = scene.beats.map((beat) => {
+        if (beat.beatIndex !== beatIndex) return beat;
+        return {
+          ...beat,
+          imagePrompt: cleanPrompt,
+          ...(isI2V ? { i2vMotionPrompt: cleanPrompt } : {}),
+          userRewritten: !options?.isUndo,
+          flaggedIssue: undefined,
+        };
+      });
+      return { ...scene, beats: updatedBeats };
     });
+
     persistUpdatedResult({ ...current, scenes: updatedScenes }, current.title);
   };
 
@@ -422,74 +359,17 @@ function StoryFrameMain() {
     persistUpdatedResult({ ...current, scenes: updatedScenes }, current.title);
   };
 
-  const handleUpdateThumbnailPrompt = (newPrompt: string) => {
-    const current = resultRef.current;
-    if (!current) return;
-    const cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
-    const baseThumbnail =
-      current.thumbnail ||
-      compileThumbnailPrompt({
-        styleProfile: current.styleProfile,
-        characterSheet: current.characterSheet,
-        storyPremise: current.scenes.map((s) => s.narratorLine).join(' '),
-        format: lastRequest?.format || 'short',
-        platform: lastRequest?.platform || 'TikTok',
-      });
-    persistUpdatedResult(
-      {
-        ...current,
-        thumbnail: {
-          ...baseThumbnail,
-          compiledPrompt: cleanPrompt,
-        },
-      },
-      current.title
-    );
-  };
-
-  const handleUpdateCtaPrompt = (newPrompt: string) => {
-    const current = resultRef.current;
-    if (!current) return;
-    const cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
-    const rawPlatformLower = (lastRequest?.platform || '').toLowerCase();
-    const ctaPlatform: CtaPlatform = rawPlatformLower.includes('youtube')
-      ? 'youtube_shorts'
-      : rawPlatformLower.includes('tiktok')
-        ? 'tiktok'
-        : 'general';
-    const baseCta =
-      current.ctaPrompt ||
-      compileCtaPrompt({
-        storyPremise: current.scenes.map((s) => s.narratorLine).join(' '),
-        styleProfile: current.styleProfile,
-        characterSheet: current.characterSheet,
-        format: lastRequest?.format || 'short',
-        platform: ctaPlatform,
-        modality: current.generationMode === 'video' ? 'video' : 'image',
-      });
-    persistUpdatedResult(
-      {
-        ...current,
-        ctaPrompt: {
-          ...baseCta,
-          compiledPrompt: cleanPrompt,
-          isAssistantRevised: Boolean(cleanPrompt),
-        },
-      },
-      current.title
-    );
-  };
-
-  const isForbidden = activePage === 'error-403' || (activePage === 'generator' && errorMessage && isForbiddenError(errorMessage));
+  const isForbidden =
+    activePage === 'error-403' ||
+    (activePage === 'generator' && errorMessage && isForbiddenError(errorMessage));
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0C0C0B] text-[#F5F5F0] selection:bg-white selection:text-black relative font-narrative">
-      {/* Subtle monochrome motion background layer */}
       <BackgroundEffect />
 
-      <Header 
-        activePage={activePage} 
-        onNavigate={setActivePage} 
+      <Header
+        activePage={activePage}
+        onNavigate={setActivePage}
         onOpenHistory={() => setIsHistoryOpen(true)}
         onOpenAssistant={() => setIsAssistantOpen(true)}
         historyCount={historyItems.length}
@@ -501,7 +381,6 @@ function StoryFrameMain() {
         {isForbidden ? (
           <Forbidden403View
             errorMessage={errorMessage || undefined}
-            aiProvider={lastRequest?.aiProvider || aiProvider}
             onBackToEdit={handleBackToEdit}
             onOpenModelOptions={() => {
               handleBackToEdit();
@@ -519,7 +398,6 @@ function StoryFrameMain() {
           ) : !isLoading && errorMessage && lastRequest ? (
             <ResultsErrorView
               errorMessage={errorMessage}
-              aiProvider={lastRequest?.aiProvider || aiProvider}
               onBackToEdit={handleBackToEdit}
               resumeProgress={getGroundedProgressForRequest(lastRequest)}
               onRetry={() => {
@@ -543,12 +421,12 @@ function StoryFrameMain() {
               platform={lastRequest.platform}
               onBackToEdit={handleBackToEdit}
               onReset={handleReset}
-              onStartEpisodeDraft={handleStartEpisodeDraft}
               isGeneratingMore={isLoading}
               totalPlannedScenes={result.progress?.totalPlannedScenes}
               generationStatusMessage={generationStatusMessage}
               onCancelGeneration={handleCancelRequest}
               onUpdateBeat={handleUpdateBeat}
+              onOpenAssistant={() => setIsAssistantOpen(true)}
             />
           ) : (
             <GeneratorForm
@@ -558,7 +436,6 @@ function StoryFrameMain() {
               onNavigate={setActivePage}
               initialValues={lastRequest}
               openModelOptionsTrigger={openModelOptionsTrigger}
-              onDirectResult={handleDirectResult}
               externalCharacterStyle={assistantCharacterStyleOverride}
             />
           )
@@ -583,11 +460,8 @@ function StoryFrameMain() {
         )}
       </main>
 
-      <Footer
-        onNavigate={setActivePage}
-      />
+      <Footer onNavigate={setActivePage} />
 
-      {/* Story History Modal (Web) / Drawer (Mobile) */}
       <HistoryModal
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
@@ -598,7 +472,6 @@ function StoryFrameMain() {
         onClearAll={handleClearAllHistory}
       />
 
-      {/* Dedicated Project Assistant Drawer */}
       <AssistantChatDrawer
         isOpen={isAssistantOpen}
         onClose={() => setIsAssistantOpen(false)}
@@ -618,8 +491,6 @@ function StoryFrameMain() {
           scheduleFocusElement('character-prompt-input');
         }}
         onUpdateBeatPrompt={handleUpdateBeatPrompt}
-        onUpdateThumbnailPrompt={handleUpdateThumbnailPrompt}
-        onUpdateCtaPrompt={handleUpdateCtaPrompt}
         onApplyStoryIdea={(idea) => {
           setIsAssistantOpen(false);
           setActivePage('generator');
@@ -631,9 +502,7 @@ function StoryFrameMain() {
             format: prev?.format || 'short',
             platform: prev?.platform || 'TikTok',
             durationMode: prev?.durationMode || 'automatic',
-            aiProvider: prev?.aiProvider || aiProvider,
             modelQuality: prev?.modelQuality || modelQuality,
-            groqModel: prev?.groqModel ?? groqModel,
             generationMode: prev?.generationMode || 'image',
             videoWorkflow: prev?.generationMode === 'video' ? prev.videoWorkflow : undefined,
             videoVoiceoverAudio: prev?.generationMode === 'video' ? prev.videoVoiceoverAudio : undefined,
@@ -647,7 +516,6 @@ function StoryFrameMain() {
         }}
       />
 
-      {/* Up button when scrolled down */}
       <ScrollToTopButton />
     </div>
   );

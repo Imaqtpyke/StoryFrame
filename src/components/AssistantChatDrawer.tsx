@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  X, 
-  Send, 
-  Trash2, 
-  Sparkles, 
-  Check, 
-  Copy, 
-  Key, 
+import {
+  X,
+  Send,
+  Trash2,
+  Sparkles,
+  Check,
+  Copy,
+  Key,
   MessageSquare,
   ArrowRight,
   Pencil,
@@ -17,37 +17,33 @@ import {
   ImagePlus,
   Palette,
   AlertCircle,
-  Film
+  Film,
+  Megaphone,
 } from 'lucide-react';
 import {
   AssistantChatMessage,
   AssistantImageAttachment,
   Beat,
+  StoryFormat,
   StoryGenerationResult,
-  StoryFormat
 } from '../types';
 import {
-  getStoredChatHistory,
-  saveStoredChatHistory,
-  clearStoredChatHistory,
-  sendChatMessage,
   buildDefaultImagePrompt,
-  isGroqVisionModel,
-  getMaxImagesForProvider,
+  buildStoryContextSummary,
+  clearStoredChatHistory,
+  getStoredChatHistory,
+  MAX_ACTIVE_IMAGES_GEMINI,
   parseMessageSegments,
-  buildStoryContextSummary
+  saveStoredChatHistory,
+  sendChatMessage,
 } from '../services/assistantChatService';
-import {
-  MAX_ASSISTANT_IMAGES,
-  processReferenceImageFile
-} from '../utils/imageAttachment';
+import { MAX_ASSISTANT_IMAGES, processReferenceImageFile } from '../utils/imageAttachment';
 import {
   formatVideoDurationShort,
   isVideoReferenceFile,
-  processReferenceVideoFile
+  processReferenceVideoFile,
 } from '../utils/videoAttachment';
 import { useApiKey } from '../context/ApiKeyContext';
-import { resolveDefaultGroqModel } from '../services/groqClient';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 
@@ -66,9 +62,13 @@ interface AssistantChatDrawerProps {
     newPrompt: string,
     options?: { isUndo?: boolean; previousBeat?: Beat }
   ) => void;
-  onUpdateThumbnailPrompt?: (newPrompt: string) => void;
-  onUpdateCtaPrompt?: (newPrompt: string) => void;
 }
+
+const THUMBNAIL_QUICK_QUERY =
+  'Write one high-curiosity Cover Thumbnail visual prompt tailored to the active story, its locked cast appearance, visual style, and aspect ratio. Do not spoil ending twists. Wrap the final prompt inside [COPYABLE_PROMPT title="Cover Thumbnail Prompt"]...[/COPYABLE_PROMPT].';
+
+const CTA_QUICK_QUERY =
+  'Write one engaging Call-to-Action Outro prompt tailored to the active story, its tone, locked visual style, and aspect ratio so viewers want to comment or subscribe. Wrap the final prompt inside [COPYABLE_PROMPT title="CTA Outro Prompt"]...[/COPYABLE_PROMPT].';
 
 export default function AssistantChatDrawer({
   isOpen,
@@ -80,10 +80,8 @@ export default function AssistantChatDrawer({
   currentResult,
   format,
   onUpdateBeatPrompt,
-  onUpdateThumbnailPrompt,
-  onUpdateCtaPrompt,
 }: AssistantChatDrawerProps) {
-  const { apiKey, modelQuality, aiProvider, groqModel } = useApiKey();
+  const { apiKey, modelQuality } = useApiKey();
   const [messages, setMessages] = useState<AssistantChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<AssistantImageAttachment[]>([]);
@@ -100,7 +98,9 @@ export default function AssistantChatDrawer({
   const [appliedRevisions, setAppliedRevisions] = useState<
     Record<string, { previousPrompt: string; previousBeat?: Beat; label: string }>
   >({});
-  const [appliedStyleRevisions, setAppliedStyleRevisions] = useState<Record<string, { previousStyle: string }>>({});
+  const [appliedStyleRevisions, setAppliedStyleRevisions] = useState<
+    Record<string, { previousStyle: string }>
+  >({});
 
   const prevStorySignatureRef = useRef<string>('');
   useEffect(() => {
@@ -112,10 +112,7 @@ export default function AssistantChatDrawer({
     }
   }, [currentResult]);
 
-  const activeGroqModel = resolveDefaultGroqModel(groqModel, modelQuality);
-  const providerAttachmentCap = getMaxImagesForProvider(aiProvider, activeGroqModel);
-  const isGroqTextOnly = aiProvider === 'groq' && providerAttachmentCap === 0;
-  const effectiveAttachmentSlotLimit = providerAttachmentCap > 0 ? providerAttachmentCap : MAX_ASSISTANT_IMAGES;
+  const effectiveAttachmentSlotLimit = Math.min(MAX_ACTIVE_IMAGES_GEMINI, MAX_ASSISTANT_IMAGES);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -133,46 +130,51 @@ export default function AssistantChatDrawer({
     onClose,
   });
 
-  // Build live context string from currentResult
   const storyContext = useMemo(() => {
     if (!currentResult) return '';
     return buildStoryContextSummary(currentResult, format);
   }, [currentResult, format]);
 
-  // Dynamic starter queries based on whether a story is active
+  const hasLoadedStory = Boolean(currentResult && currentResult.scenes && currentResult.scenes.length > 0);
+
   const starterPrompts = useMemo(() => {
-    if (currentResult && currentResult.scenes && currentResult.scenes.length > 0) {
+    if (hasLoadedStory && currentResult) {
       const firstScene = currentResult.scenes[0];
       const hasTwoBeats = firstScene?.beats && firstScene.beats.length >= 2;
       return [
         {
+          label: 'Write Thumbnail Prompt',
+          query: THUMBNAIL_QUICK_QUERY,
+        },
+        {
+          label: 'Write CTA Outro Prompt',
+          query: CTA_QUICK_QUERY,
+        },
+        {
           label: hasTwoBeats ? 'Deduplicate Scene 1 Beat 2' : 'Revise Scene 1 Beat 1',
-          query: hasTwoBeats 
-            ? 'In S1 B2 I want to change the visual prompt since it is slightly identical to S1 B1. Keep the exact character style, settings, and camera continuity, but provide a distinct angle and action.'
-            : 'In S1 B1 I want to revise the visual prompt with a stronger dynamic pose and dramatic lighting.',
-        },
-        {
-          label: 'Revise Cover Thumbnail',
-          query: 'I want to revise the cover thumbnail visual prompt with a high-contrast cinematic hero shot and dramatic facial expression.',
-        },
-        {
-          label: 'Revise CTA Outro Prompt',
-          query: 'Please revise the CTA outro prompt to make the closing question visually striking with dramatic lighting.',
-        },
-        {
-          label: 'Explain Story Continuity Rules',
-          query: 'Explain how StoryFrame maintains locked character outfits and biomechanical weight across all visual beats.',
+          query: hasTwoBeats
+            ? 'In S1 B2 I want to change the visual prompt since it is slightly identical to S1 B1. Keep the exact character style and continuity, but provide a distinct angle and action.'
+            : 'In S1 B1 I want to revise the visual prompt with a stronger dynamic pose and lighting.',
         },
       ];
     }
     return [
-      { label: 'Zack D. Films story idea', query: 'Give me a captivating, curious story idea inspired by Zack D. Films with the complete story narrative from start to finish.' },
-      { label: 'Unique character style', query: 'Suggest 3 unique, cinematic character art styles for my story.' },
-      { label: 'How does StoryFrame work?', query: 'Explain how StoryFrame converts stories into scenes and visual beats.' },
+      {
+        label: 'Write Short-Form Story Script',
+        query:
+          'Write a captivating 45-second short-form story script from start to finish with a strong visual hook and clear ending.',
+      },
+      {
+        label: 'Suggest Visual Style Ideas',
+        query: 'Suggest 4 distinct visual styles (such as expressive stickman, retro anime, or tactile claymation) for short-form storytelling.',
+      },
+      {
+        label: 'How StoryFrame Works',
+        query: 'Explain how StoryFrame converts stories into timed scenes and prompts.',
+      },
     ];
-  }, [currentResult]);
+  }, [hasLoadedStory, currentResult]);
 
-  // Load chat history from session on mount
   useEffect(() => {
     const saved = getStoredChatHistory();
     if (saved && saved.length > 0) {
@@ -180,14 +182,12 @@ export default function AssistantChatDrawer({
     }
   }, []);
 
-  // Save history on changes
   useEffect(() => {
     if (messages.length > 0) {
       saveStoredChatHistory(messages);
     }
   }, [messages]);
 
-  // Scroll to bottom when messages update
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
@@ -271,14 +271,6 @@ export default function AssistantChatDrawer({
     if (!files || files.length === 0 || isSending || isProcessingImage) return;
     setErrorMessage(null);
 
-    if (isGroqTextOnly) {
-      setErrorMessage(
-        `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID) under Model & API Settings before attaching images or videos.`
-      );
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-
     const fileArray = Array.from(files);
     const initialRemaining = effectiveAttachmentSlotLimit - pendingAttachments.length;
     if (initialRemaining <= 0) {
@@ -305,7 +297,7 @@ export default function AssistantChatDrawer({
         }
         const remainingSlots = effectiveAttachmentSlotLimit - currentUsedSlots;
         if (remainingSlots <= 0) {
-          skippedNotice = `Attachment limit reached (${effectiveAttachmentSlotLimit} slots max for the active model). Extra files were skipped.`;
+          skippedNotice = `Attachment limit reached (${effectiveAttachmentSlotLimit} slots max). Extra files were skipped.`;
           break;
         }
 
@@ -350,23 +342,6 @@ export default function AssistantChatDrawer({
 
       if (skippedNotice) {
         setErrorMessage(skippedNotice);
-      } else if (aiProvider === 'groq') {
-        if (!isGroqVisionModel(activeGroqModel)) {
-          setErrorMessage(
-            `The active Groq model (${activeGroqModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID) under Model & API Settings before sending visual references.`
-          );
-        } else {
-          const totalBytes = [...pendingAttachments, ...processed].reduce(
-            (sum, att) => sum + (att.dataUrl?.length || att.base64Data?.length || 0),
-            0
-          );
-          if (totalBytes > 3_400_000) {
-            const sizeMb = (totalBytes / (1024 * 1024)).toFixed(1);
-            setErrorMessage(
-              `Attached media (${sizeMb} MB) exceeds Groq's ~4 MB request limit. Remove an attachment or switch to Google Gemini.`
-            );
-          }
-        }
       }
     } catch (err: any) {
       if (
@@ -429,22 +404,10 @@ export default function AssistantChatDrawer({
     if (!messageContent || isSending || isProcessingImage) return;
 
     if (!apiKey || !apiKey.trim()) {
-      const providerLabel = aiProvider === 'groq' ? 'Groq' : 'Gemini';
-      setErrorMessage(`A ${providerLabel} API key is required to talk with the assistant. Please add your key under Model & API Settings in the generator.`);
+      setErrorMessage(
+        'A Gemini API key is required to talk with the assistant. Add your key under Model & API Settings.'
+      );
       return;
-    }
-
-    if (aiProvider === 'groq' && attachmentsToSend.length > 0) {
-      const currentGroqModel = resolveDefaultGroqModel(groqModel, modelQuality);
-      if (!isGroqVisionModel(currentGroqModel)) {
-        setErrorMessage(`The active Groq model (${currentGroqModel}) only supports text. Switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID) under Model & API Settings to analyze reference images.`);
-        return;
-      }
-      const maxGroqImages = getMaxImagesForProvider('groq', currentGroqModel);
-      if (attachmentsToSend.length > maxGroqImages) {
-        setErrorMessage(`The active Groq model (${currentGroqModel}) accepts up to ${maxGroqImages} reference images per message. Remove extra images or switch to Gemini for up to ${MAX_ASSISTANT_IMAGES} images.`);
-        return;
-      }
     }
 
     setErrorMessage(null);
@@ -481,8 +444,6 @@ export default function AssistantChatDrawer({
         messageContent,
         apiKey,
         modelQuality,
-        aiProvider,
-        groqModel,
         storyContext,
         attachmentsToSend,
         controller.signal
@@ -505,7 +466,6 @@ export default function AssistantChatDrawer({
       const wasClearedOrSuperseded =
         clearNonceAtStart !== clearedNonceRef.current || sendId !== activeSendNonceRef.current;
       if (!wasClearedOrSuperseded) {
-        // Preserve the user's draft and attached images on error or drawer close
         setMessages(previousMessages);
         if (textToSend === undefined) {
           setInputText(rawText);
@@ -596,8 +556,12 @@ export default function AssistantChatDrawer({
     }
   };
 
-  // Revision action handlers
-  const handleApplyBeatRevision = (tagId: string, sceneIndex: number, beatIndex: number, newPrompt: string) => {
+  const handleApplyBeatRevision = (
+    tagId: string,
+    sceneIndex: number,
+    beatIndex: number,
+    newPrompt: string
+  ) => {
     if (!currentResult || !onUpdateBeatPrompt) return;
     const targetScene = currentResult.scenes.find((s) => s.index === sceneIndex);
     const targetBeat = targetScene?.beats.find((b) => b.beatIndex === beatIndex);
@@ -621,54 +585,6 @@ export default function AssistantChatDrawer({
       isUndo: true,
       previousBeat: revision.previousBeat,
     });
-    setAppliedRevisions((prev) => {
-      const next = { ...prev };
-      delete next[tagId];
-      return next;
-    });
-  };
-
-  const handleApplyThumbnailRevision = (tagId: string, newPrompt: string) => {
-    if (!currentResult || !onUpdateThumbnailPrompt) return;
-    const originalPrompt = currentResult.thumbnail?.compiledPrompt || '';
-    onUpdateThumbnailPrompt(newPrompt);
-    setAppliedRevisions((prev) => ({
-      ...prev,
-      [tagId]: {
-        previousPrompt: originalPrompt,
-        label: 'Cover Thumbnail',
-      },
-    }));
-  };
-
-  const handleUndoThumbnailRevision = (tagId: string) => {
-    const revision = appliedRevisions[tagId];
-    if (!revision || !onUpdateThumbnailPrompt) return;
-    onUpdateThumbnailPrompt(revision.previousPrompt);
-    setAppliedRevisions((prev) => {
-      const next = { ...prev };
-      delete next[tagId];
-      return next;
-    });
-  };
-
-  const handleApplyCtaRevision = (tagId: string, newPrompt: string) => {
-    if (!currentResult || !onUpdateCtaPrompt) return;
-    const originalPrompt = currentResult.ctaPrompt?.compiledPrompt || '';
-    onUpdateCtaPrompt(newPrompt);
-    setAppliedRevisions((prev) => ({
-      ...prev,
-      [tagId]: {
-        previousPrompt: originalPrompt,
-        label: 'CTA Outro',
-      },
-    }));
-  };
-
-  const handleUndoCtaRevision = (tagId: string) => {
-    const revision = appliedRevisions[tagId];
-    if (!revision || !onUpdateCtaPrompt) return;
-    onUpdateCtaPrompt(revision.previousPrompt);
     setAppliedRevisions((prev) => {
       const next = { ...prev };
       delete next[tagId];
@@ -711,7 +627,6 @@ export default function AssistantChatDrawer({
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          {/* Backdrop overlay */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -722,7 +637,6 @@ export default function AssistantChatDrawer({
             aria-hidden="true"
           />
 
-          {/* Drawer panel */}
           <motion.div
             ref={drawerRef}
             tabIndex={-1}
@@ -743,14 +657,18 @@ export default function AssistantChatDrawer({
                   <Sparkles className="w-4 h-4 text-white" />
                 </div>
                 <div className="min-w-0">
-                  <h2 id="assistant-drawer-title" className="text-sm sm:text-base font-display text-white tracking-tight truncate">
+                  <h2
+                    id="assistant-drawer-title"
+                    className="text-sm sm:text-base font-display text-white tracking-tight truncate"
+                  >
                     StoryFrame Assistant
                   </h2>
                   {currentResult && (
                     <div className="flex items-center gap-1.5 mt-0.5 truncate">
                       <span className="inline-block w-1.5 h-1.5 rounded-[1px] bg-emerald-400 shrink-0" />
                       <span className="text-[10px] font-mono text-emerald-400 truncate">
-                        {currentResult.title || 'Current Story'} ({currentResult.scenes?.length || 0}S / {currentResult.scenes?.reduce((acc, s) => acc + (s.beats?.length || 0), 0) || 0}B)
+                        {currentResult.title || 'Current Story'} ({currentResult.scenes?.length || 0}S /{' '}
+                        {currentResult.scenes?.reduce((acc, s) => acc + (s.beats?.length || 0), 0) || 0}B)
                       </span>
                     </div>
                   )}
@@ -764,6 +682,7 @@ export default function AssistantChatDrawer({
                     onClick={handleClearHistory}
                     className="p-2 text-[#8C8C86] hover:text-white hover:bg-white/5 rounded-[2px] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
                     title="Clear Chat History"
+                    aria-label="Clear Chat History"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -773,6 +692,7 @@ export default function AssistantChatDrawer({
                   onClick={onClose}
                   className="p-2 text-[#8C8C86] hover:text-white hover:bg-white/5 rounded-[2px] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
                   title="Close Assistant"
+                  aria-label="Close Assistant"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -786,7 +706,7 @@ export default function AssistantChatDrawer({
                   <Key className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                   <div className="flex-1">
                     <p className="text-[#E6E6DF] leading-relaxed">
-                      To talk with the assistant, please configure your {aiProvider === 'groq' ? 'Groq' : 'Gemini'} API key in Model &amp; API Settings.
+                      Add your Gemini API key in Model &amp; API Settings to chat with the assistant.
                     </p>
                     {onOpenModelOptions && (
                       <button
@@ -806,6 +726,30 @@ export default function AssistantChatDrawer({
               </div>
             )}
 
+            {/* Quick Story Actions Strip when a storyboard is loaded */}
+            {hasLoadedStory && (
+              <div className="px-4 sm:px-6 py-2.5 border-b border-white/10 bg-[#10100F] flex items-center flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSend(THUMBNAIL_QUICK_QUERY)}
+                  disabled={isSending || !apiKey}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#181816] hover:bg-[#222220] border border-white/15 hover:border-white/40 text-xs text-white rounded-[4px] transition-colors disabled:opacity-40 cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Write Thumbnail Prompt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSend(CTA_QUICK_QUERY)}
+                  disabled={isSending || !apiKey}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#181816] hover:bg-[#222220] border border-white/15 hover:border-white/40 text-xs text-white rounded-[4px] transition-colors disabled:opacity-40 cursor-pointer"
+                >
+                  <Megaphone className="w-3.5 h-3.5" />
+                  <span>Write CTA Outro Prompt</span>
+                </button>
+              </div>
+            )}
+
             {/* Messages Body */}
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
               {messages.length === 0 ? (
@@ -814,15 +758,15 @@ export default function AssistantChatDrawer({
                     <MessageSquare className="w-6 h-6 text-[#A0A09A]" />
                   </div>
                   <div className="space-y-1 max-w-sm">
-                    <h3 className="text-base font-display text-white">
-                      StoryFrame Assistant
-                    </h3>
+                    <h3 className="text-base font-display text-white">StoryFrame Assistant</h3>
+                    <p className="text-xs text-[#9C9C96]">
+                      Ask for story scripts, reference style extraction, beat tweaks, or custom Thumbnail &amp; CTA prompts.
+                    </p>
                   </div>
 
-                  {/* Starter Chips */}
                   <div className="w-full pt-3 text-left space-y-2">
                     <span className="font-editorial-meta text-[10px] text-[#7A7A74] tracking-widest block uppercase">
-                      Suggested Inquiries
+                      Quick Actions
                     </span>
                     <div className="flex flex-col gap-2">
                       {starterPrompts.map((starter) => (
@@ -853,7 +797,9 @@ export default function AssistantChatDrawer({
                         .join('\n\n')
                         .trim();
                   const hasActionTags = segments.some((seg) => seg.type !== 'text');
-                  const plainWordCount = plainStoryText ? plainStoryText.split(/\s+/).filter(Boolean).length : 0;
+                  const plainWordCount = plainStoryText
+                    ? plainStoryText.split(/\s+/).filter(Boolean).length
+                    : 0;
                   const isShortClarifyingQuestion =
                     plainStoryText.length < 140 && /\?\s*$/.test(plainStoryText);
                   const canUseInGenerator =
@@ -930,9 +876,53 @@ export default function AssistantChatDrawer({
                               );
                             }
 
+                            if (seg.type === 'copyable_prompt') {
+                              return (
+                                <div
+                                  key={seg.tagId}
+                                  className="p-3.5 bg-[#161614] border border-white/20 rounded-[2px] space-y-2.5 shadow-md"
+                                >
+                                  <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
+                                    <div className="flex items-center gap-1.5">
+                                      <Sparkles size={13} className="text-white shrink-0" />
+                                      <span className="font-editorial-meta text-[10px] text-white uppercase tracking-wider font-semibold">
+                                        {seg.title}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="p-2.5 bg-[#0C0C0B] border border-white/10 rounded-[2px] text-xs font-mono text-[#D4D4CE] leading-relaxed select-all max-h-56 overflow-y-auto">
+                                    {seg.prompt}
+                                  </div>
+
+                                  <div className="flex items-center flex-wrap gap-2 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyText(seg.tagId, seg.prompt)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[2px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"
+                                    >
+                                      {copiedId === seg.tagId ? (
+                                        <>
+                                          <Check size={12} className="text-emerald-700" />
+                                          <span>Copied</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy size={12} />
+                                          <span>Copy Prompt</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
+
                             if (seg.type === 'revise_beat') {
                               const isApplied = Boolean(appliedRevisions[seg.tagId]);
-                              const isTargetAvailable = Boolean(currentResult?.scenes?.some((s) => s.index === seg.scene));
+                              const isTargetAvailable = Boolean(
+                                currentResult?.scenes?.some((s) => s.index === seg.scene)
+                              );
 
                               return (
                                 <div
@@ -964,7 +954,14 @@ export default function AssistantChatDrawer({
                                         {!isApplied ? (
                                           <button
                                             type="button"
-                                            onClick={() => handleApplyBeatRevision(seg.tagId, seg.scene, seg.beat, seg.prompt)}
+                                            onClick={() =>
+                                              handleApplyBeatRevision(
+                                                seg.tagId,
+                                                seg.scene,
+                                                seg.beat,
+                                                seg.prompt
+                                              )
+                                            }
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[2px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"
                                           >
                                             <Check size={12} />
@@ -973,159 +970,9 @@ export default function AssistantChatDrawer({
                                         ) : (
                                           <button
                                             type="button"
-                                            onClick={() => handleUndoBeatRevision(seg.tagId, seg.scene, seg.beat)}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#222220] text-[#D4D4CE] border border-white/20 text-xs rounded-[2px] hover:text-white hover:border-white transition-colors cursor-pointer"
-                                          >
-                                            <RotateCcw size={12} />
-                                            <span>Undo Change</span>
-                                          </button>
-                                        )}
-                                      </>
-                                    )}
-
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyText(seg.tagId, seg.prompt)}
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#1C1C1A] text-[#B0B0A8] hover:text-white border border-white/10 text-xs rounded-[2px] transition-colors cursor-pointer"
-                                      title="Copy revised prompt"
-                                    >
-                                      {copiedId === seg.tagId ? (
-                                        <>
-                                          <Check size={12} className="text-emerald-400" />
-                                          <span className="text-emerald-400">Copied</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Copy size={12} />
-                                          <span>Copy Prompt</span>
-                                        </>
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            }
-
-                            if (seg.type === 'revise_thumbnail') {
-                              const isApplied = Boolean(appliedRevisions[seg.tagId]);
-                              const isTargetAvailable = Boolean(currentResult?.thumbnail);
-
-                              return (
-                                <div
-                                  key={seg.tagId}
-                                  className="p-3.5 bg-[#161614] border border-white/20 rounded-[2px] space-y-2.5 shadow-md"
-                                >
-                                  <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
-                                    <div className="flex items-center gap-1.5">
-                                      <ImageIcon size={13} className="text-white shrink-0" />
-                                      <span className="font-editorial-meta text-[10px] text-white uppercase tracking-wider font-semibold">
-                                        Cover Thumbnail Revision
-                                      </span>
-                                    </div>
-                                    {isApplied && (
-                                      <span className="inline-flex items-center gap-1 text-[9px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-1.5 py-0.5 rounded-[1px]">
-                                        <Check size={10} />
-                                        <span>Applied</span>
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  <div className="p-2.5 bg-[#0C0C0B] border border-white/10 rounded-[2px] text-xs font-mono text-[#D4D4CE] leading-relaxed select-all max-h-48 overflow-y-auto">
-                                    {seg.prompt}
-                                  </div>
-
-                                  <div className="flex items-center flex-wrap gap-2 pt-1">
-                                    {isTargetAvailable && (
-                                      <>
-                                        {!isApplied ? (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleApplyThumbnailRevision(seg.tagId, seg.prompt)}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[2px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"
-                                          >
-                                            <Check size={12} />
-                                            <span>Apply to Storyboard</span>
-                                          </button>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleUndoThumbnailRevision(seg.tagId)}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#222220] text-[#D4D4CE] border border-white/20 text-xs rounded-[2px] hover:text-white hover:border-white transition-colors cursor-pointer"
-                                          >
-                                            <RotateCcw size={12} />
-                                            <span>Undo Change</span>
-                                          </button>
-                                        )}
-                                      </>
-                                    )}
-
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyText(seg.tagId, seg.prompt)}
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#1C1C1A] text-[#B0B0A8] hover:text-white border border-white/10 text-xs rounded-[2px] transition-colors cursor-pointer"
-                                      title="Copy revised prompt"
-                                    >
-                                      {copiedId === seg.tagId ? (
-                                        <>
-                                          <Check size={12} className="text-emerald-400" />
-                                          <span className="text-emerald-400">Copied</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Copy size={12} />
-                                          <span>Copy Prompt</span>
-                                        </>
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            }
-
-                            if (seg.type === 'revise_cta') {
-                              const isApplied = Boolean(appliedRevisions[seg.tagId]);
-                              const isTargetAvailable = Boolean(currentResult);
-
-                              return (
-                                <div
-                                  key={seg.tagId}
-                                  className="p-3.5 bg-[#161614] border border-white/20 rounded-[2px] space-y-2.5 shadow-md"
-                                >
-                                  <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
-                                    <div className="flex items-center gap-1.5">
-                                      <Sparkles size={13} className="text-white shrink-0" />
-                                      <span className="font-editorial-meta text-[10px] text-white uppercase tracking-wider font-semibold">
-                                        Call-to-Action Outro Revision
-                                      </span>
-                                    </div>
-                                    {isApplied && (
-                                      <span className="inline-flex items-center gap-1 text-[9px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-1.5 py-0.5 rounded-[1px]">
-                                        <Check size={10} />
-                                        <span>Applied</span>
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  <div className="p-2.5 bg-[#0C0C0B] border border-white/10 rounded-[2px] text-xs font-mono text-[#D4D4CE] leading-relaxed select-all max-h-48 overflow-y-auto">
-                                    {seg.prompt}
-                                  </div>
-
-                                  <div className="flex items-center flex-wrap gap-2 pt-1">
-                                    {isTargetAvailable && (
-                                      <>
-                                        {!isApplied ? (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleApplyCtaRevision(seg.tagId, seg.prompt)}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[2px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"
-                                          >
-                                            <Check size={12} />
-                                            <span>Apply to Storyboard</span>
-                                          </button>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleUndoCtaRevision(seg.tagId)}
+                                            onClick={() =>
+                                              handleUndoBeatRevision(seg.tagId, seg.scene, seg.beat)
+                                            }
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#222220] text-[#D4D4CE] border border-white/20 text-xs rounded-[2px] hover:text-white hover:border-white transition-colors cursor-pointer"
                                           >
                                             <RotateCcw size={12} />
@@ -1191,7 +1038,9 @@ export default function AssistantChatDrawer({
                                         {!isApplied ? (
                                           <button
                                             type="button"
-                                            onClick={() => handleApplyCharacterStyleRevision(seg.tagId, seg.style)}
+                                            onClick={() =>
+                                              handleApplyCharacterStyleRevision(seg.tagId, seg.style)
+                                            }
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[2px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"
                                           >
                                             <Check size={12} />
@@ -1238,7 +1087,6 @@ export default function AssistantChatDrawer({
                         </div>
                       )}
 
-                      {/* User message edit button */}
                       {isUser && !isSending && (
                         <div className="mt-1 flex items-center justify-end">
                           <button
@@ -1253,7 +1101,6 @@ export default function AssistantChatDrawer({
                         </div>
                       )}
 
-                      {/* Assistant message action buttons */}
                       {!isUser && (
                         <div className="mt-1 flex items-center space-x-1">
                           <button
@@ -1292,7 +1139,6 @@ export default function AssistantChatDrawer({
                 })
               )}
 
-              {/* Streaming / Loading Skeleton */}
               {isSending && (
                 <div className="flex flex-col items-start space-y-1">
                   <span className="font-editorial-meta text-[9px] text-[#7A7A74] tracking-widest">
@@ -1301,9 +1147,7 @@ export default function AssistantChatDrawer({
                   <div className="p-3.5 bg-[#131312] border border-white/10 rounded-[2px] max-w-[85%] space-y-2">
                     <div className="flex items-center space-x-2 text-xs text-[#8C8C86]">
                       <span className="inline-block w-2 h-2 rounded-[1px] bg-white animate-pulse" />
-                      <span className="font-mono text-[11px]">
-                        Thinking with {aiProvider === 'groq' ? 'Groq' : 'Gemini'}...
-                      </span>
+                      <span className="font-mono text-[11px]">Thinking with Gemini...</span>
                     </div>
                     <div className="space-y-1.5 w-48 sm:w-64 pt-1">
                       <div className="h-2 bg-white/10 rounded-[1px] animate-pulse" />
@@ -1318,7 +1162,6 @@ export default function AssistantChatDrawer({
 
             {/* Footer Input Composer */}
             <div className="p-3 sm:p-4 border-t border-white/10 bg-[#111110] shrink-0 space-y-2.5">
-              {/* Error Banner */}
               {errorMessage && (
                 <div
                   role="alert"
@@ -1339,7 +1182,6 @@ export default function AssistantChatDrawer({
                 </div>
               )}
 
-              {/* Attached Reference Images / Video Extraction Preview Bar */}
               {(pendingDisplayGroups.length > 0 || isProcessingImage) && (
                 <div className="flex flex-wrap items-center gap-2">
                   {pendingDisplayGroups.map((item) => (
@@ -1354,11 +1196,7 @@ export default function AssistantChatDrawer({
                           : item.name
                       }
                     >
-                      <img
-                        src={item.dataUrl}
-                        alt={item.name}
-                        className="w-full h-full object-cover block"
-                      />
+                      <img src={item.dataUrl} alt={item.name} className="w-full h-full object-cover block" />
                       {item.isVideo && item.durationLabel && (
                         <span className="absolute bottom-1 left-1 z-10 inline-flex items-center gap-1 px-1 py-0.5 bg-black/85 text-[#F5F5F0] text-[9px] font-mono rounded-[2px] border border-white/15 leading-none pointer-events-none">
                           <Film className="w-2.5 h-2.5 text-amber-300" />
@@ -1419,11 +1257,9 @@ export default function AssistantChatDrawer({
                     }
                     aria-label="Attach Reference Image or Video"
                     title={
-                      isGroqTextOnly
-                        ? `Current Groq model (${activeGroqModel}) is text-only; switch to Gemini or select Qwen 3.8 27B (or a custom vision model ID)`
-                        : pendingAttachments.length >= effectiveAttachmentSlotLimit
-                          ? `Maximum ${effectiveAttachmentSlotLimit} reference slots attached`
-                          : 'Attach reference image or video (max 1m 30s, 50MB)'
+                      pendingAttachments.length >= effectiveAttachmentSlotLimit
+                        ? `Maximum ${effectiveAttachmentSlotLimit} reference slots attached`
+                        : 'Attach reference image or video (max 1m 30s, 50MB)'
                     }
                     className="shrink-0 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#121211] hover:bg-[#222220] text-[#D4D4CE] hover:text-white rounded-[4px] border border-white/15 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus:ring-1 focus:ring-white"
                   >
@@ -1444,11 +1280,11 @@ export default function AssistantChatDrawer({
                     disabled={isSending || !apiKey}
                     placeholder={
                       !apiKey
-                        ? 'Configure API key in generator...'
+                        ? 'Configure Gemini API key in generator...'
                         : pendingAttachments.length > 0
                           ? 'Describe how to use this reference, or press Send to analyze...'
-                          : currentResult 
-                            ? 'e.g. In S1 B2 change prompt, or attach a style image/video...'
+                          : currentResult
+                            ? 'Ask for a Thumbnail/CTA prompt, beat revision, or attach style media...'
                             : 'Ask a question, request a story, or attach a style image or video...'
                     }
                     className="flex-1 min-w-0 bg-transparent border-0 text-white placeholder-[#6E6E68] text-sm sm:text-xs px-1 py-1 focus:outline-none resize-none leading-relaxed font-narrative disabled:opacity-50 disabled:cursor-not-allowed max-h-28 overflow-y-auto"
@@ -1456,7 +1292,12 @@ export default function AssistantChatDrawer({
 
                   <button
                     type="submit"
-                    disabled={(!inputText.trim() && pendingAttachments.length === 0) || isSending || isProcessingImage || !apiKey}
+                    disabled={
+                      (!inputText.trim() && pendingAttachments.length === 0) ||
+                      isSending ||
+                      isProcessingImage ||
+                      !apiKey
+                    }
                     aria-label="Send Message"
                     title="Send message (Enter)"
                     className="shrink-0 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-white hover:bg-[#EAEAE5] active:bg-[#D4D4CE] text-black rounded-[2px] border border-white transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus:outline-none focus:ring-1 focus:ring-white"

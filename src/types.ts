@@ -1,90 +1,47 @@
 export type StoryFormat = 'short' | 'long';
 export type GenerationMode = 'image' | 'video';
 export type VideoWorkflowMode = 'standard' | 'i2v';
-export type VisualStyleFamily = 'photoreal' | 'stylized_3d' | 'stop_motion' | 'illustration_2d' | 'minimalist_flat';
-export type ShotRole = 'story_action' | 'dialogue_acting' | 'explainer_cutaway' | 'visual_simile' | 'match_cut_pair';
+export type VisualStyleFamily =
+  | 'photoreal'
+  | 'stylized_3d'
+  | 'stop_motion'
+  | 'illustration_2d'
+  | 'minimalist_flat';
 
 export interface StyleProfile {
   artStyle: string;
   colorPalette: string;
   lighting: string;
   eraAndSetting: string;
-  lensAndFilmStock?: string;
   styleFamily?: VisualStyleFamily;
 }
 
 export interface StoryBibleCastMember {
   id: string;
+  name: string;
   role: string;
   visualLock: string;
-  permanentAnatomy?: string;
-  eraWardrobe?: string;
-  surfacePatterns?: string;
-  blockingDefault?: string;
-}
-
-export interface StoryBibleThreat {
-  canonicalLook: string;
-  allowedVariants: string[];
-}
-
-export interface StoryBibleLocationState {
-  phase: string;
-  stateDescription: string;
+  firstSceneIndex?: number;
 }
 
 export interface StoryBibleLocation {
   id: string;
+  name: string;
   visualLock: string;
-  spatialPlacement?: string;
-  surfacePatterns?: string;
-  stateTimeline?: StoryBibleLocationState[];
-}
-
-export interface StoryBibleMotif {
-  id: string;
-  description: string;
-}
-
-export interface StoryBibleReferent {
-  phrase: string;
-  concreteEntity: string;
-  visualDepiction: string;
-}
-
-export interface StoryBibleLightingPhase {
-  phase: string;
-  timeOfDay: string;
-  lightingDescription: string;
-}
-
-export interface StoryBibleParallelCast {
-  sourceId: string;
-  parallelId: string;
-  continuityBridge: string;
 }
 
 export interface StoryBible {
   cast: StoryBibleCastMember[];
-  threat: StoryBibleThreat;
+  threat?: string;
   locations: StoryBibleLocation[];
-  motifs: StoryBibleMotif[];
   events: string[];
-  referents: StoryBibleReferent[];
   withheld: string[];
   forbidden: string[];
   worldStyle: string;
-  styleFamily?: VisualStyleFamily;
-  spatialMap?: string;
-  lightingArc?: StoryBibleLightingPhase[];
-  parallelCast?: StoryBibleParallelCast[];
+  colorPalette: string;
+  lighting: string;
+  styleFamily: VisualStyleFamily;
   assumptions: string[];
-  thumbnailHook?: {
-    heroMoment?: string;
-    expression?: string;
-    hookText?: string;
-    alternateHooks?: string[];
-  };
 }
 
 export interface Beat {
@@ -95,25 +52,11 @@ export interface Beat {
   shotType?: string;
   cameraAngle?: string;
   cameraMovement?: string;
-  visualSoundEffect?: string;
-  temporalAnchor?: string;
-  transitionHint?: string;
   soundCue?: string;
-  optics?: string;
-  wordRange?: [number, number];
-  depicts?: string;
-  kind?: 'literal' | 'figurative' | 'withheld-effect';
-  referentId?: string;
-  intensity?: 'low' | 'medium' | 'high';
-  subjectIds?: string[];
-  newInfo?: string;
-  overlayText?: string;
-  flaggedIssue?: string;
-  shotRole?: ShotRole;
-  clipIndex?: number;
-  userRewritten?: boolean;
   startFramePrompt?: string;
   i2vMotionPrompt?: string;
+  flaggedIssue?: string;
+  userRewritten?: boolean;
 }
 
 export interface Scene {
@@ -123,42 +66,8 @@ export interface Scene {
   beats: Beat[];
   videoPrompt?: string;
   startFramePrompt?: string;
-  establishedCharacters?: string[];
-  establishedSettings?: string[];
-  isAnchorScene?: boolean;
   timeOfDay?: string;
   lightingState?: string;
-  beatToClipMap?: Record<number, number>;
-}
-
-export interface ThumbnailData {
-  heroMoment: string;
-  expression: string;
-  bgDescription: string;
-  accentColor: string;
-  hookText: string;
-  fontStyle: string;
-  alternateHooks?: string[];
-  compiledPrompt: string;
-  cleanPlatePrompt: string;
-  aspectRatio: '16:9' | '9:16';
-  targetPlatform: string;
-}
-
-export type CtaPlatform = 'tiktok' | 'youtube_shorts' | 'general';
-export type CtaModality = 'image' | 'video';
-export type CtaEngagementType = 'question' | 'follow_subscribe' | 'dilemma';
-
-export interface CtaPromptData {
-  questionText: string;
-  alternateQuestions?: string[];
-  engagementType: CtaEngagementType;
-  platform: CtaPlatform;
-  modality: CtaModality;
-  aspectRatio: '16:9' | '9:16';
-  compiledPrompt: string;
-  cleanPlatePrompt: string;
-  isAssistantRevised?: boolean;
 }
 
 export interface StoryGenerationResult {
@@ -173,19 +82,11 @@ export interface StoryGenerationResult {
   videoVoiceoverAudio?: boolean;
   targetVideoDuration?: number;
   openingHookPriority?: boolean;
-  thumbnail?: ThumbnailData;
-  ctaPrompt?: CtaPromptData;
   storyBible?: StoryBible;
   assumptions?: string[];
   authorNotes?: string;
   timingSource?: 'actual' | 'estimated';
   progress?: PartialGenerationProgress;
-  seriesRoadmap?: {
-    episodeNumber: number;
-    title: string;
-    description: string;
-    status: 'draft' | 'completed' | 'planned';
-  }[];
 }
 
 export interface CustomBeatDefinition {
@@ -193,7 +94,6 @@ export interface CustomBeatDefinition {
   textSpan: string;
   userGuidance?: string;
   shotType?: string;
-  transitionHint?: string;
 }
 
 export interface CustomSceneDefinition {
@@ -203,7 +103,6 @@ export interface CustomSceneDefinition {
   beats: CustomBeatDefinition[];
 }
 
-export type AiProvider = 'gemini' | 'groq';
 export type GeminiModelQuality = 'lite' | 'standard' | 'high';
 
 export interface GenerateStoryRequest {
@@ -213,9 +112,7 @@ export interface GenerateStoryRequest {
   platform: string;
   durationMode: 'preset' | 'custom' | 'automatic';
   durationSeconds?: number;
-  aiProvider?: AiProvider;
   modelQuality?: GeminiModelQuality;
-  groqModel?: string;
   generationMode: GenerationMode;
   videoWorkflow?: VideoWorkflowMode;
   videoVoiceoverAudio?: boolean;
@@ -276,4 +173,11 @@ export interface PartialGenerationProgress {
 
 export type OnPartialStoryCallback = (partialResult: StoryGenerationResult) => void;
 
-export type ActivePage = 'generator' | 'ai-usage' | 'terms' | 'privacy' | 'guide' | 'byok-security' | 'error-403';
+export type ActivePage =
+  | 'generator'
+  | 'ai-usage'
+  | 'terms'
+  | 'privacy'
+  | 'guide'
+  | 'byok-security'
+  | 'error-403';

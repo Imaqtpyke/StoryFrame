@@ -1,13 +1,4 @@
-/**
- * Local Checkpoint Persistence for Long-Form Grounded Pipeline
- * Saves Stage 1 (Story Bible), Stage 2 (Beat Plan), and incremental Stage 3/4 scenes
- * to IndexedDB (with localStorage/in-memory fallback) so failed or busy
- * generations can resume directly from the next incomplete scene without hitting 5MB limits.
- */
-
 import { Scene, StoryBible } from '../types';
-import { PlannedScene } from './stage2BeatPlan';
-import { hashStoryInput } from './bibleCache';
 import { getSafeLocalStorage } from './storageUtils';
 import {
   idbDelete,
@@ -17,12 +8,25 @@ import {
   isIndexedDbAvailable,
 } from './indexedDbStore';
 
+export interface PlannedClipScene {
+  index: number;
+  narratorLine: string;
+  estimatedSeconds: number;
+  beats: Array<{
+    beatIndex: number;
+    textSpan: string;
+    estimatedSeconds: number;
+    userGuidance?: string;
+    shotType?: string;
+  }>;
+}
+
 export interface GroundedPipelineCheckpoint {
   key: string;
   totalWords: number;
   updatedAt: number;
   bible?: StoryBible;
-  plannedScenes?: PlannedScene[];
+  plannedScenes?: PlannedClipScene[];
   completedScenes: Scene[];
   lastDepicts?: string[];
 }
@@ -35,13 +39,18 @@ export interface GroundedCheckpointProgress {
   updatedAt: number;
 }
 
-const STORAGE_PREFIX = 'storyframe_grounded_ckpt_v5_';
-const CHECKPOINT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const STORAGE_PREFIX = 'storyframe_direct_ckpt_v1_';
+const CHECKPOINT_TTL_MS = 24 * 60 * 60 * 1000;
 const memoryFallbackStore = new Map<string, GroundedPipelineCheckpoint>();
 let hasLocalMutationBeforeHydrate = false;
 
-function normalizeStyleForKey(style?: string): string {
-  return (style || '').trim().toLowerCase().slice(0, 120);
+function hashText(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
 }
 
 export function buildCheckpointKey(
@@ -56,26 +65,20 @@ export function buildCheckpointKey(
   videoWorkflow?: string,
   videoVoiceoverAudio?: boolean,
   options?: {
-    aiProvider?: string;
-    groqModel?: string;
     beatMode?: string;
     customScenes?: unknown[];
   }
 ): string {
-  const baseHash = hashStoryInput(cleanNarration, authorNotes, characterStyle);
+  const baseHash = hashText(`${cleanNarration}::${authorNotes || ''}::${characterStyle || ''}`);
   const clipTag = generationMode === 'video' && targetVideoDuration ? `_clip${targetVideoDuration}s` : '';
-  const providerTag =
-    options?.aiProvider && options.aiProvider !== 'gemini'
-      ? `_${options.aiProvider}${options.groqModel ? `_${hashStoryInput(options.groqModel)}` : ''}`
-      : '';
   const customTag =
     options?.beatMode === 'custom'
-      ? `_custom_${hashStoryInput(JSON.stringify(options.customScenes || []))}`
+      ? `_custom_${hashText(JSON.stringify(options.customScenes || []))}`
       : '';
   const hookTag = openingHookPriority ? '_hook3s' : '';
   const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  return `${baseHash}_${format}_${generationMode}_${modelQuality}_${normalizeStyleForKey(characterStyle)}${clipTag}${providerTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
+  return `${baseHash}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {
@@ -109,7 +112,7 @@ export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {
       const legacyKeys: string[] = [];
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i);
-        if (!k || !k.startsWith(STORAGE_PREFIX)) continue;
+        if (!k || (!k.startsWith(STORAGE_PREFIX) && !k.startsWith('storyframe_grounded_ckpt_'))) continue;
         legacyKeys.push(k);
         const raw = storage.getItem(k);
         if (!raw) continue;
@@ -131,28 +134,18 @@ export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {
       }
 
       if (toMigrate.length > 0) {
-        const persisted = await idbPutMany('checkpoints', toMigrate);
-        if (persisted) {
-          legacyKeys.forEach((k) => {
-            try {
-              storage.removeItem(k);
-            } catch {
-              // Ignore cleanup errors
-            }
-          });
-        }
-      } else if (legacyKeys.length > 0) {
-        legacyKeys.forEach((k) => {
-          try {
-            storage.removeItem(k);
-          } catch {
-            // Ignore cleanup errors
-          }
-        });
+        await idbPutMany('checkpoints', toMigrate);
       }
+      legacyKeys.forEach((k) => {
+        try {
+          storage.removeItem(k);
+        } catch {
+          // Ignore cleanup errors
+        }
+      });
     }
   } catch {
-    // Non-fatal: active session fallback remains intact
+    // Non-fatal fallback
   }
 }
 
@@ -213,7 +206,6 @@ export function saveGroundedCheckpoint(checkpoint: GroundedPipelineCheckpoint): 
   try {
     storage.setItem(`${STORAGE_PREFIX}${checkpoint.key}`, JSON.stringify(payload));
   } catch {
-    // Prune older StoryFrame checkpoints if storage quota is tight and retry once
     try {
       const keysToRemove: string[] = [];
       for (let i = 0; i < storage.length; i++) {
@@ -225,7 +217,7 @@ export function saveGroundedCheckpoint(checkpoint: GroundedPipelineCheckpoint): 
       keysToRemove.forEach((k) => storage.removeItem(k));
       storage.setItem(`${STORAGE_PREFIX}${checkpoint.key}`, JSON.stringify(payload));
     } catch {
-      // Non-fatal: in-memory fallback remains intact for active session retry
+      // Non-fatal fallback
     }
   }
 }

@@ -202,9 +202,7 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
   const incomingDurationMode = request.durationMode || 'automatic';
   const incomingDurationSeconds =
     incomingDurationMode !== 'automatic' ? request.durationSeconds : undefined;
-  const incomingProvider = request.aiProvider || 'gemini';
   const incomingModelQuality = request.modelQuality || 'standard';
-  const incomingGroqModel = request.groqModel || '';
   const incomingCustomScenesStr = JSON.stringify(request.customScenes || []);
 
   const itemStory = (item.request?.story || '').trim();
@@ -219,9 +217,7 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
   const itemDurationMode = item.request?.durationMode || 'automatic';
   const itemDurationSeconds =
     itemDurationMode !== 'automatic' ? item.request?.durationSeconds : undefined;
-  const itemProvider = item.request?.aiProvider || 'gemini';
   const itemModelQuality = item.request?.modelQuality || 'standard';
-  const itemGroqModel = item.request?.groqModel || '';
   const itemCustomScenesStr = JSON.stringify(item.request?.customScenes || []);
 
   return (
@@ -237,9 +233,7 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
     itemHookPriority === incomingHookPriority &&
     itemDurationMode === incomingDurationMode &&
     itemDurationSeconds === incomingDurationSeconds &&
-    itemProvider === incomingProvider &&
     itemModelQuality === incomingModelQuality &&
-    itemGroqModel === incomingGroqModel &&
     itemCustomScenesStr === incomingCustomScenesStr
   );
 }

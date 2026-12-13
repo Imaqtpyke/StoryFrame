@@ -1,5 +1,4 @@
 import {
-  AiProvider,
   Beat,
   GeminiModelQuality,
   GenerationMode,
@@ -9,27 +8,19 @@ import {
   StoryGenerationResult,
   VisualStyleFamily,
 } from '../types';
-import { WrittenPromptBeat } from './stage3PromptWriter';
+import { validateAndSanitizeBeat } from './directPipeline';
+import {
+  executeGeminiSchemaCall,
+  formatGemini429Error,
+  resolveGeminiModelId,
+  sanitizeGeminiErrorMessage,
+} from './geminiApi';
 import {
   classifyVisualStyleFamily,
   getStyleNativeRenderCue,
-  sanitizeKineticMotionForImage,
-} from './promptCompiler';
-import {
-  formatFinalBeatPrompt,
   normalizeUnicodeAndDashes,
-  sanitizeFakePrecisionMath,
-  synchronizeBeatMetadataWithPrompt,
-} from './beatProgressionEngine';
-import { assembleCleanPrompt, cleanAndDeduplicatePrompt } from './geminiClient';
-import { repairFailingBeat, verifyBeatCodeChecks } from './stage4VerifyRepair';
-import {
-  executeGeminiSchemaCall,
-  executeJsonLlmCall,
-  formatGemini429Error,
-  resolveGeminiModelId,
-  sanitizeGenericErrorMessage,
-} from './unifiedAiService';
+  sanitizeMotionForStillFrame,
+} from './textSanitizers';
 
 export interface SingleBeatRewriteParams {
   result: StoryGenerationResult;
@@ -40,9 +31,7 @@ export interface SingleBeatRewriteParams {
   format: StoryFormat;
   instruction: string;
   apiKey: string;
-  aiProvider: AiProvider;
   modelQuality?: GeminiModelQuality;
-  groqModel?: string;
   userSignal?: AbortSignal;
 }
 
@@ -57,7 +46,15 @@ const REWRITE_RESPONSE_SCHEMA = {
     imagePrompt: {
       type: 'STRING',
       description:
-        'Rewritten self-contained visual prompt honoring locked Story Bible continuity, style family craft, and neighbor non-duplication.',
+        'Rewritten self-contained visual prompt honoring locked Story Bible continuity, visual style, and neighbor differentiation.',
+    },
+    startFramePrompt: {
+      type: 'STRING',
+      description: 'When Video I2V workflow is active: frozen still Start Frame ending with --ar flag.',
+    },
+    i2vMotionPrompt: {
+      type: 'STRING',
+      description: 'When Video I2V workflow is active: (~Xs clip) continuous motion + camera move + audio without --ar flag.',
     },
     shotType: {
       type: 'STRING',
@@ -79,50 +76,30 @@ function buildFallbackBibleFromResult(result: StoryGenerationResult): StoryBible
   if (result.storyBible) {
     return result.storyBible;
   }
-  const cast = Object.entries(result.characterSheet || {}).map(([id, visualLock]) => ({
-    id,
+  const cast = Object.entries(result.characterSheet || {}).map(([name, visualLock], idx) => ({
+    id: `char_${idx + 1}`,
+    name,
     role: 'Cast',
     visualLock,
   }));
-  const locations = Object.entries(result.locationSheet || {}).map(([id, visualLock]) => ({
-    id,
+  const locations = Object.entries(result.locationSheet || {}).map(([name, visualLock], idx) => ({
+    id: `loc_${idx + 1}`,
+    name,
     visualLock,
   }));
+  const artStyle = result.styleProfile?.artStyle || 'Cinematic visual storytelling';
   return {
     cast,
-    threat: { canonicalLook: '', allowedVariants: [] },
+    threat: '',
     locations,
-    motifs: [],
     events: [],
-    referents: [],
     withheld: [],
     forbidden: [],
-    worldStyle: result.styleProfile?.artStyle || 'Cinematic visual storytelling',
-    styleFamily: result.styleProfile?.styleFamily || classifyVisualStyleFamily(result.styleProfile?.artStyle),
+    worldStyle: artStyle,
+    colorPalette: result.styleProfile?.colorPalette || 'Consistent with story mood',
+    lighting: result.styleProfile?.lighting || 'Directional natural lighting',
+    styleFamily: result.styleProfile?.styleFamily || classifyVisualStyleFamily(artStyle),
     assumptions: [],
-  };
-}
-
-function toWrittenPromptBeat(beat: Beat): WrittenPromptBeat {
-  const shotSize = (beat.shotType || 'medium').toLowerCase();
-  return {
-    beatIndex: beat.beatIndex,
-    wordRange: beat.wordRange || [0, 0],
-    textSpan: beat.textSpan || '',
-    depicts: beat.depicts || beat.textSpan || 'Visual beat moment',
-    kind: beat.kind || 'literal',
-    referentId: beat.referentId,
-    intensity: beat.intensity || 'medium',
-    subjectIds: Array.isArray(beat.subjectIds) ? beat.subjectIds : [],
-    shotSize,
-    angle: beat.cameraAngle || 'eye-level',
-    newInfo: beat.newInfo || '',
-    estimatedSeconds: beat.estimatedSeconds || 1.5,
-    overlayText: beat.overlayText,
-    shotRole: beat.shotRole,
-    transitionHint: beat.transitionHint,
-    imagePrompt: beat.imagePrompt || '',
-    flaggedIssue: beat.flaggedIssue,
   };
 }
 
@@ -137,6 +114,9 @@ export function buildSingleBeatRewritePrompt(params: {
 }): string {
   const { result, scene, beat, prevBeat, nextBeat, format, instruction } = params;
   const isVideoMode = result.generationMode === 'video';
+  const isI2V = isVideoMode && result.videoWorkflow === 'i2v';
+  const targetClipSec = result.targetVideoDuration || beat.estimatedSeconds || 5;
+  const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
   const bible = buildFallbackBibleFromResult(result);
   const styleFamily: VisualStyleFamily =
     bible.styleFamily ||
@@ -144,32 +124,23 @@ export function buildSingleBeatRewritePrompt(params: {
     classifyVisualStyleFamily(result.styleProfile?.artStyle || bible.worldStyle);
   const renderCue = getStyleNativeRenderCue(
     styleFamily,
-    isVideoMode,
-    undefined,
     result.styleProfile?.artStyle || bible.worldStyle
   );
 
   const castLines =
     bible.cast.length > 0
       ? bible.cast
-          .map((c) => {
-            const parts = [c.visualLock];
-            if (c.permanentAnatomy) parts.push(`Anatomy: ${c.permanentAnatomy}`);
-            if (c.eraWardrobe) parts.push(`Wardrobe: ${c.eraWardrobe}`);
-            return `- ${c.id}: ${parts.join(' | ')}`;
-          })
+          .map((c) => `- ${c.name} (${c.role}): ${c.visualLock}`)
           .join('\n')
       : Object.entries(result.characterSheet || {})
-          .map(([id, desc]) => `- ${id}: ${desc}`)
+          .map(([name, desc]) => `- ${name}: ${desc}`)
           .join('\n') || 'None locked.';
 
   const locationLines =
     bible.locations.length > 0
-      ? bible.locations
-          .map((l) => `- ${l.id}${l.spatialPlacement ? ` (${l.spatialPlacement})` : ''}: ${l.visualLock}`)
-          .join('\n')
+      ? bible.locations.map((l) => `- ${l.name}: ${l.visualLock}`).join('\n')
       : Object.entries(result.locationSheet || {})
-          .map(([id, desc]) => `- ${id}: ${desc}`)
+          .map(([name, desc]) => `- ${name}: ${desc}`)
           .join('\n') || 'None locked.';
 
   const lightingContext = [
@@ -181,68 +152,63 @@ export function buildSingleBeatRewritePrompt(params: {
     .join(' | ');
 
   const prevNeighbor = prevBeat
-    ? `PREVIOUS BEAT (Beat ${prevBeat.beatIndex} - "${prevBeat.textSpan}"): [${prevBeat.shotType || 'Shot'}, ${prevBeat.cameraAngle || 'eye-level'}] ${prevBeat.imagePrompt}`
+    ? `PREVIOUS BEAT (Beat ${prevBeat.beatIndex} - "${prevBeat.textSpan}"): [${prevBeat.shotType || 'Shot'}, ${prevBeat.cameraAngle || 'eye-level'}] ${prevBeat.startFramePrompt || prevBeat.imagePrompt}`
     : 'PREVIOUS BEAT: None (Opening beat of scene).';
 
   const nextNeighbor = nextBeat
-    ? `NEXT BEAT (Beat ${nextBeat.beatIndex} - "${nextBeat.textSpan}"): [${nextBeat.shotType || 'Shot'}, ${nextBeat.cameraAngle || 'eye-level'}] ${nextBeat.imagePrompt}`
+    ? `NEXT BEAT (Beat ${nextBeat.beatIndex} - "${nextBeat.textSpan}"): [${nextBeat.shotType || 'Shot'}, ${nextBeat.cameraAngle || 'eye-level'}] ${nextBeat.startFramePrompt || nextBeat.imagePrompt}`
     : 'NEXT BEAT: None (Final beat of scene).';
 
-  const modeRules = isVideoMode
-    ? `- TEXT-TO-VIDEO RULES: Use progressive continuous action and ONE smooth camera vector that settles cleanly (never combine push-in and pull-out). ${result.videoVoiceoverAudio ? 'End with "Audio: [brief concrete ambient foley]." (voiceover narration is added automatically).' : 'End with "Audio: [brief concrete ambient foley], no dialogue."'} Never include --ar tags or external video tool names.`
-    : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment with ZERO camera motion verbs (no dolly, pan, zoom, tracking, swaying) and ZERO audio/sound cues.`;
+  const modeRules = isI2V
+    ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (100% frozen still opening keyframe ending with ${arFlag}, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", continuous motion + smooth camera vector, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}, zero --ar flags). Also set imagePrompt equal to i2vMotionPrompt.`
+    : isVideoMode
+      ? `- TEXT-TO-VIDEO RULES (~${targetClipSec}s clip): Start with "(~${targetClipSec}s clip) ", describe continuous action and one smooth camera vector, ${result.videoVoiceoverAudio ? 'end with brief ambient foley + voiceover cue' : 'end with "Audio: [concrete ambient foley], no dialogue."'}, and NEVER include --ar flags.`
+      : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
 
-  return `You are an expert Director of Photography revising ONE single storyboard beat prompt while strictly preserving Story Bible continuity.
+  return `You are a film director revising ONE single storyboard beat prompt while strictly preserving Story Bible continuity.
 
 USER REWRITE REQUEST:
 """${instruction.trim()}"""
 
 TARGET BEAT TO REWRITE (Scene ${scene.index}, Beat ${beat.beatIndex}):
-- Spoken Line (DO NOT QUOTE THIS IN THE PROMPT): "${beat.textSpan || ''}"
-- Visual Event / Depicts: ${beat.depicts || beat.textSpan || 'Current beat visual'}
+- Spoken Line (DO NOT QUOTE THIS IN VISUAL DESCRIPTION): "${beat.textSpan || ''}"
 - Current Shot Type: ${beat.shotType || 'Medium Shot'}
 - Current Camera Angle: ${beat.cameraAngle || 'eye-level'}
-- Current Camera Movement: ${beat.cameraMovement || (isVideoMode ? 'Slow Push-In' : 'Static Crisp Frame')}
+- Current Camera Movement: ${beat.cameraMovement || (isVideoMode ? 'Smooth Push-In' : 'Static Crisp Frame')}
 - Current Prompt: "${beat.imagePrompt}"
+${beat.startFramePrompt ? `- Current Start Frame: "${beat.startFramePrompt}"` : ''}
 
-IMMEDIATE NEIGHBORS (MUST STAY VISUALLY DISTINCT - DO NOT COPY OR CLONE):
+IMMEDIATE NEIGHBORS (MUST STAY VISUALLY DISTINCT):
 - ${prevNeighbor}
 - ${nextNeighbor}
 
 LOCKED STORY BIBLE & VISUAL CONTINUITY:
-- Aspect Ratio & Orientation: ${format === 'short' ? 'Vertical 9:16 portrait composition (keep heads/actions clear of bottom fifth and lateral edges)' : 'Cinematic 16:9 widescreen composition'}
+- Aspect Ratio & Orientation: ${format === 'short' ? 'Vertical 9:16 portrait composition' : 'Cinematic 16:9 widescreen composition'}
 - Visual Style (${styleFamily}): ${result.styleProfile?.artStyle || bible.worldStyle}
-- Color Palette: ${result.styleProfile?.colorPalette || 'Consistent with style profile'}
+- Color Palette: ${result.styleProfile?.colorPalette || bible.colorPalette || 'Consistent with style profile'}
 - Lighting State: ${lightingContext || 'Natural directional lighting'}
-- Style-Native Craft Baseline: ${renderCue}
-- Cast Visual Locks (keep anatomy & wardrobe identical):
+- Style-Native Craft: ${renderCue}
+- Cast Visual Locks:
 ${castLines}
 - Location Locks:
 ${locationLines}
-${bible.spatialMap ? `- Spatial Layout: ${bible.spatialMap}` : ''}
-${bible.withheld.length > 0 ? `- Withheld Secrets (NEVER reveal cause prematurely): ${bible.withheld.join('; ')}` : ''}
-${bible.forbidden.length > 0 ? `- Forbidden Elements / Anachronisms: ${bible.forbidden.join('; ')}` : ''}
+${bible.withheld.length > 0 ? `- Withheld Secrets (NEVER reveal prematurely): ${bible.withheld.join('; ')}` : ''}
+${bible.forbidden.length > 0 ? `- Forbidden Elements: ${bible.forbidden.join('; ')}` : ''}
 
 STRICT REVISION RULES:
-1. Apply the user's rewrite instruction faithfully while keeping the beat aligned to "${beat.textSpan || beat.depicts || 'this moment'}".
-2. Write 35 to 65 crisp words in natural prose starting directly with framing and angle, followed by concrete subject (with locked anatomy/wardrobe if present), action/gaze, setting, lighting, and world style.
-3. ZERO quotation marks, ZERO spoken narration quotes, ZERO subtitles/captions/text overlays, ZERO Kelvin/percentage/degree math, ZERO em dashes.
-4. Honor ${styleFamily} craft natively: never inject live-action 35mm film grain or bokeh onto clay/3D/2D/minimalist styles unless photoreal.
+1. Apply the user's rewrite instruction faithfully while keeping the beat aligned to "${beat.textSpan || 'this moment'}".
+2. Write clear, complete natural sentences starting directly with framing and angle, followed by subject, pose/expression, setting, lighting, and world style.
+3. ZERO captions/text overlays, ZERO Kelvin/percentage math, ZERO square-bracketed templates like [SFX], ZERO em dashes, and ZERO snake_case IDs.
+4. Honor ${styleFamily} craft natively: never inject photoreal lens jargon (no 85mm, bokeh, film grain) onto stickman/2D/minimalist styles unless photoreal.
 5. Make framing/pose clearly distinct from both neighboring beats.
-6. If the rewrite shifts framing or camera angle (for example, changing to Close-Up or low-angle), return matching shotType and cameraAngle fields so metadata stays 1-to-1 synchronized.
-${modeRules}
-
-Output ONLY valid raw JSON matching:
-{
-  "imagePrompt": "...",
-  "shotType": "...",
-  "cameraAngle": "...",
-  "cameraMovement": "..."
-}`;
+6. If the rewrite shifts framing or angle, update shotType and cameraAngle so metadata matches the prompt.
+${modeRules}`;
 }
 
 export function normalizeRewrittenBeat(params: {
   rawPrompt: string;
+  rawStartFramePrompt?: string;
+  rawI2vMotionPrompt?: string;
   rawShotType?: string;
   rawCameraAngle?: string;
   rawCameraMovement?: string;
@@ -252,6 +218,8 @@ export function normalizeRewrittenBeat(params: {
 }): Beat {
   const {
     rawPrompt,
+    rawStartFramePrompt,
+    rawI2vMotionPrompt,
     rawShotType,
     rawCameraAngle,
     rawCameraMovement,
@@ -259,79 +227,59 @@ export function normalizeRewrittenBeat(params: {
     result,
     format,
   } = params;
-  const isVideoMode = result.generationMode === 'video';
-  const isLongForm = format === 'long';
+  const generationMode: GenerationMode = result.generationMode || 'image';
+  const isVideoMode = generationMode === 'video';
+  const isI2V = isVideoMode && result.videoWorkflow === 'i2v';
+  const bible = buildFallbackBibleFromResult(result);
 
-  let prompt = normalizeUnicodeAndDashes((rawPrompt || '').trim()).replace(/^["']|["']$/g, '');
-  prompt = sanitizeFakePrecisionMath(prompt);
-  if (!isVideoMode) {
-    prompt = sanitizeKineticMotionForImage(prompt);
-    prompt = prompt
-      .replace(/,?\s*\bas\s+(?:the\s+)?camera\s+(?:slowly|gently|smoothly)?\s*(?:pans?|tilts?|dollies|tracks?|pushes\s+in|pulls\s+back|zooms?)[^.,;]*/gi, '')
-      .replace(/\s{2,}/g, ' ')
-      .trim();
-  }
-  prompt = cleanAndDeduplicatePrompt(prompt, isVideoMode);
-
-  const candidateBeat: Beat = {
-    ...originalBeat,
-    imagePrompt: prompt,
-    shotType: rawShotType?.trim()
-      ? normalizeUnicodeAndDashes(rawShotType.trim())
-      : originalBeat.shotType,
-    cameraAngle: rawCameraAngle?.trim()
-      ? normalizeUnicodeAndDashes(rawCameraAngle.trim())
-      : originalBeat.cameraAngle,
-    cameraMovement: isVideoMode
-      ? rawCameraMovement?.trim()
-        ? normalizeUnicodeAndDashes(rawCameraMovement.trim())
-        : originalBeat.cameraMovement
-      : 'Static Crisp Frame',
-    userRewritten: true,
-    flaggedIssue: undefined,
-  };
-
-  const formatted = formatFinalBeatPrompt(candidateBeat, isLongForm, isVideoMode, {
-    styleProfile: result.styleProfile,
-    characterSheet: result.characterSheet,
-    locationSheet: result.locationSheet,
-  });
-
-  const assembledPrompt = assembleCleanPrompt(formatted.imagePrompt, isLongForm, isVideoMode);
-  const synced = synchronizeBeatMetadataWithPrompt({
-    ...formatted,
-    imagePrompt: isVideoMode ? assembledPrompt.replace(/\s*--ar\s+[0-9:]+/gi, '').trim() : assembledPrompt,
-  });
+  const sanitized = validateAndSanitizeBeat(
+    {
+      imagePrompt: rawPrompt,
+      startFramePrompt: rawStartFramePrompt,
+      i2vMotionPrompt: rawI2vMotionPrompt,
+      shotType: rawShotType?.trim() || originalBeat.shotType || 'Medium Shot',
+      cameraAngle: rawCameraAngle?.trim() || originalBeat.cameraAngle || 'eye-level',
+      cameraMovement: isVideoMode
+        ? rawCameraMovement?.trim() || originalBeat.cameraMovement || 'Smooth Push-In'
+        : 'Static Crisp Frame',
+      soundCue: originalBeat.soundCue,
+    },
+    {
+      beatIndex: originalBeat.beatIndex,
+      textSpan: originalBeat.textSpan,
+      estimatedSeconds: originalBeat.estimatedSeconds || 3,
+    },
+    bible,
+    {
+      format,
+      generationMode,
+      isI2V,
+      targetVideoDuration: result.targetVideoDuration,
+    }
+  );
 
   return {
-    ...synced,
-    cameraMovement: isVideoMode ? synced.cameraMovement : 'Static Crisp Frame',
+    ...originalBeat,
+    ...sanitized,
+    imagePrompt: normalizeUnicodeAndDashes(sanitized.imagePrompt),
+    ...(sanitized.startFramePrompt
+      ? { startFramePrompt: sanitizeMotionForStillFrame(sanitized.startFramePrompt) }
+      : {}),
+    cameraMovement: isVideoMode ? sanitized.cameraMovement : 'Static Crisp Frame',
     userRewritten: true,
+    flaggedIssue: sanitized.flaggedIssue,
   };
 }
 
-function formatRewriteError(
-  error: unknown,
-  apiKey: string,
-  aiProvider: AiProvider,
-  modelId?: string
-): string {
+function formatRewriteError(error: unknown, apiKey: string, modelId?: string): string {
   const raw = error instanceof Error ? error.message : String(error || '');
   if (raw.includes('429') || /quota|rate limit/i.test(raw)) {
-    if (aiProvider === 'groq') {
-      return (
-        sanitizeGenericErrorMessage(raw, apiKey, 'groq', modelId) ||
-        'Groq rate limit reached. Wait a few seconds before retrying or switch Groq models in Model & API Settings.'
-      );
-    }
     return formatGemini429Error(raw, modelId);
   }
   if (/401|403|api key|permission/i.test(raw)) {
-    return aiProvider === 'groq'
-      ? 'Your Groq API key was rejected or lacks permission. Check Model & API Settings (console.groq.com/keys) and try again.'
-      : 'Your Gemini API key was rejected or lacks permission. Check Model & API Settings and try again.';
+    return 'Your Gemini API key was rejected or lacks permission. Check Model & API Settings and try again.';
   }
-  const friendly = sanitizeGenericErrorMessage(raw, apiKey, aiProvider, modelId);
+  const friendly = sanitizeGeminiErrorMessage(raw, apiKey, modelId);
   return friendly || 'Unable to rewrite this beat right now. Your instruction is preserved so you can try again.';
 }
 
@@ -347,9 +295,7 @@ export async function rewriteSingleBeatPrompt(
     format,
     instruction,
     apiKey,
-    aiProvider,
     modelQuality = 'standard',
-    groqModel,
     userSignal,
   } = params;
 
@@ -358,7 +304,7 @@ export async function rewriteSingleBeatPrompt(
     throw new Error('Enter a rewrite instruction first.');
   }
   if (!apiKey || !apiKey.trim()) {
-    throw new Error('Add an API key in Model & API Settings before rewriting a beat.');
+    throw new Error('Add a Gemini API key in Model & API Settings before rewriting a beat.');
   }
 
   const prompt = buildSingleBeatRewritePrompt({
@@ -373,57 +319,43 @@ export async function rewriteSingleBeatPrompt(
 
   let parsed: {
     imagePrompt?: string;
+    startFramePrompt?: string;
+    i2vMotionPrompt?: string;
     shotType?: string;
     cameraAngle?: string;
     cameraMovement?: string;
   } | null = null;
 
   try {
-    if (aiProvider === 'groq') {
-      parsed = await executeJsonLlmCall<any>({
-        provider: 'groq',
-        apiKey,
-        systemPrompt:
-          'You are a Director of Photography rewriting one visual prompt. Output strictly valid raw JSON with no em dashes.',
-        userPrompt: prompt,
-        modelQuality,
-        groqModel,
-        userSignal,
-        temperature: 0.25,
-      });
-    } else {
-      parsed = await executeGeminiSchemaCall<any>({
-        apiKey,
-        prompt,
-        modelQuality,
-        responseSchema: REWRITE_RESPONSE_SCHEMA,
-        temperature: 0.25,
-        thinkingLevel: 'minimal',
-        errorContext: `Scene ${scene.index} Beat ${beat.beatIndex} rewrite`,
-        userSignal,
-      });
-    }
+    parsed = await executeGeminiSchemaCall<any>({
+      apiKey,
+      prompt,
+      modelQuality,
+      responseSchema: REWRITE_RESPONSE_SCHEMA,
+      temperature: 0.25,
+      thinkingLevel: 'minimal',
+      errorContext: `Scene ${scene.index} Beat ${beat.beatIndex} rewrite`,
+      userSignal,
+    });
   } catch (err: any) {
     if (err?.name === 'AbortError') {
       throw err;
     }
-    throw new Error(
-      formatRewriteError(
-        err,
-        apiKey,
-        aiProvider,
-        aiProvider === 'groq' ? groqModel : resolveGeminiModelId(modelQuality)
-      )
-    );
+    throw new Error(formatRewriteError(err, apiKey, resolveGeminiModelId(modelQuality)));
   }
 
   const rawPrompt = typeof parsed?.imagePrompt === 'string' ? parsed.imagePrompt.trim() : '';
-  if (!rawPrompt) {
-    throw new Error('The AI returned an empty prompt. Try adjusting your instruction and retry.');
+  const rawStart = typeof parsed?.startFramePrompt === 'string' ? parsed.startFramePrompt.trim() : undefined;
+  const rawMotion = typeof parsed?.i2vMotionPrompt === 'string' ? parsed.i2vMotionPrompt.trim() : undefined;
+
+  if (!rawPrompt && !rawStart && !rawMotion) {
+    throw new Error('Gemini returned an empty prompt. Try adjusting your instruction and retry.');
   }
 
-  let finalBeat = normalizeRewrittenBeat({
-    rawPrompt,
+  const finalBeat = normalizeRewrittenBeat({
+    rawPrompt: rawPrompt || rawMotion || rawStart || '',
+    rawStartFramePrompt: rawStart,
+    rawI2vMotionPrompt: rawMotion,
     rawShotType: typeof parsed?.shotType === 'string' ? parsed.shotType : undefined,
     rawCameraAngle: typeof parsed?.cameraAngle === 'string' ? parsed.cameraAngle : undefined,
     rawCameraMovement: typeof parsed?.cameraMovement === 'string' ? parsed.cameraMovement : undefined,
@@ -432,65 +364,9 @@ export async function rewriteSingleBeatPrompt(
     format,
   });
 
-  // Run deterministic Stage 4 verification checks (excluding dwell bounds, since rewrite keeps beat timing)
-  const bible = buildFallbackBibleFromResult(result);
-  const genMode: GenerationMode = result.generationMode || 'image';
-  const siblingWritten = (scene.beats || []).map((b) =>
-    b.beatIndex === finalBeat.beatIndex ? toWrittenPromptBeat(finalBeat) : toWrittenPromptBeat(b)
-  );
-  const targetWritten = toWrittenPromptBeat(finalBeat);
-  const check = verifyBeatCodeChecks(
-    targetWritten,
-    siblingWritten,
-    bible,
-    format,
-    genMode,
-    result.targetVideoDuration
-  );
-  const promptIssues = check.issues.filter((iss) => !iss.includes('violates dwell bounds'));
-
-  let warnings: string[] = [];
-  if (promptIssues.length > 0 && !userSignal?.aborted) {
-    try {
-      const repairedWritten = await repairFailingBeat(
-        targetWritten,
-        promptIssues,
-        bible,
-        apiKey,
-        modelQuality,
-        aiProvider,
-        groqModel,
-        userSignal,
-        genMode
-      );
-      finalBeat = normalizeRewrittenBeat({
-        rawPrompt: repairedWritten.imagePrompt,
-        rawShotType: finalBeat.shotType,
-        rawCameraAngle: finalBeat.cameraAngle,
-        rawCameraMovement: finalBeat.cameraMovement,
-        originalBeat: beat,
-        result,
-        format,
-      });
-      const recheck = verifyBeatCodeChecks(
-        toWrittenPromptBeat(finalBeat),
-        siblingWritten,
-        bible,
-        format,
-        genMode,
-        result.targetVideoDuration
-      );
-      warnings = recheck.issues.filter((iss) => !iss.includes('violates dwell bounds'));
-      if (warnings.length > 0) {
-        finalBeat.flaggedIssue = warnings.join('; ');
-      }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        throw err;
-      }
-      warnings = promptIssues;
-    }
-  }
+  const warnings = finalBeat.flaggedIssue
+    ? finalBeat.flaggedIssue.split(';').map((w) => w.trim()).filter(Boolean)
+    : [];
 
   return {
     beat: finalBeat,

@@ -1,4 +1,3 @@
-import { AiProvider } from '../types';
 import { getSafeLocalStorage, readJsonStorage, writeJsonStorage } from './storageUtils';
 
 export interface AiUsageBucket {
@@ -10,7 +9,7 @@ export interface AiUsageBucket {
 }
 
 export interface ModelUsageEntry extends AiUsageBucket {
-  provider: AiProvider;
+  provider: 'gemini';
   model: string;
   lastUsedAt?: number;
 }
@@ -21,7 +20,7 @@ export interface AiUsageSnapshot {
   today: AiUsageBucket;
   allTime: AiUsageBucket;
   byModel: Record<string, ModelUsageEntry>;
-  lastProvider?: AiProvider;
+  lastProvider?: 'gemini';
   lastModel?: string;
   updatedAt?: number;
 }
@@ -79,12 +78,12 @@ function sanitizeByModel(raw: any): Record<string, ModelUsageEntry> {
   for (const [key, val] of Object.entries(raw)) {
     if (!val || typeof val !== 'object') continue;
     const item = val as Record<string, any>;
-    const provider: AiProvider = item.provider === 'groq' ? 'groq' : 'gemini';
+    if (item.provider === 'groq') continue;
     const modelName = typeof item.model === 'string' && item.model.trim() ? item.model.trim() : key;
     const bucket = sanitizeBucket(item);
     result[key] = {
       ...bucket,
-      provider,
+      provider: 'gemini',
       model: modelName,
       lastUsedAt: typeof item.lastUsedAt === 'number' ? item.lastUsedAt : undefined,
     };
@@ -142,7 +141,7 @@ function loadSnapshotFromStorage(): AiUsageSnapshot {
     today,
     allTime,
     byModel,
-    lastProvider: storedLocal?.lastProvider === 'groq' ? 'groq' : storedLocal?.lastProvider === 'gemini' ? 'gemini' : undefined,
+    lastProvider: 'gemini',
     lastModel: typeof storedLocal?.lastModel === 'string' ? storedLocal.lastModel : undefined,
     updatedAt: typeof storedLocal?.updatedAt === 'number' ? storedLocal.updatedAt : undefined,
   };
@@ -199,7 +198,6 @@ export function getAiUsageSnapshot(): AiUsageSnapshot {
 }
 
 export function recordAiUsage(entry: {
-  provider: AiProvider;
   model: string;
   inputTokens?: number;
   outputTokens?: number;
@@ -216,17 +214,17 @@ export function recordAiUsage(entry: {
   const delta = { inputTokens, outputTokens, thoughtTokens, totalTokens };
   const now = Date.now();
   const cleanModel = entry.model?.trim() || 'unknown';
-  const modelKey = `${entry.provider}:${cleanModel}`;
+  const modelKey = `gemini:${cleanModel}`;
   const prevModelEntry = current.byModel?.[modelKey] || {
     ...emptyBucket(),
-    provider: entry.provider,
+    provider: 'gemini' as const,
     model: cleanModel,
   };
   const updatedByModel: Record<string, ModelUsageEntry> = {
     ...cloneByModel(current.byModel),
     [modelKey]: {
       ...addDelta(prevModelEntry, delta),
-      provider: entry.provider,
+      provider: 'gemini',
       model: cleanModel,
       lastUsedAt: now,
     },
@@ -238,7 +236,7 @@ export function recordAiUsage(entry: {
     today: addDelta(current.today, delta),
     allTime: addDelta(current.allTime, delta),
     byModel: updatedByModel,
-    lastProvider: entry.provider,
+    lastProvider: 'gemini',
     lastModel: cleanModel,
     updatedAt: now,
   };
@@ -251,42 +249,13 @@ export function extractAndRecordGeminiUsage(resJson: any, model: string): AiUsag
   if (!resJson || typeof resJson !== 'object') return null;
   const meta = resJson.usageMetadata;
   if (!meta || typeof meta !== 'object') {
-    return recordAiUsage({ provider: 'gemini', model });
+    return recordAiUsage({ model });
   }
   const inputTokens = Number(meta.promptTokenCount) || 0;
   const outputTokens = Number(meta.candidatesTokenCount) || 0;
   const thoughtTokens = Number(meta.thoughtsTokenCount) || 0;
   const totalTokens = Number(meta.totalTokenCount) || inputTokens + outputTokens + thoughtTokens;
   return recordAiUsage({
-    provider: 'gemini',
-    model,
-    inputTokens,
-    outputTokens,
-    thoughtTokens,
-    totalTokens,
-  });
-}
-
-export function extractAndRecordGroqUsage(resJson: any, model: string): AiUsageSnapshot | null {
-  if (!resJson || typeof resJson !== 'object') return null;
-  const usage = resJson.usage || resJson.x_groq?.usage;
-  if (!usage || typeof usage !== 'object') {
-    return recordAiUsage({ provider: 'groq', model });
-  }
-  const inputTokens = Number(usage.prompt_tokens) || 0;
-  const rawCompletionTokens = Number(usage.completion_tokens) || 0;
-  const thoughtTokens = Math.max(
-    0,
-    Number(usage.completion_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens ?? 0) || 0
-  );
-  // OpenAI/Groq completion_tokens includes reasoning_tokens; separate visible output vs reasoning to match Gemini accounting
-  const outputTokens =
-    thoughtTokens > 0 && rawCompletionTokens >= thoughtTokens
-      ? rawCompletionTokens - thoughtTokens
-      : rawCompletionTokens;
-  const totalTokens = Number(usage.total_tokens) || inputTokens + outputTokens + thoughtTokens;
-  return recordAiUsage({
-    provider: 'groq',
     model,
     inputTokens,
     outputTokens,

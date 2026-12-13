@@ -1,6 +1,10 @@
 import { StyleProfile, VisualStyleFamily } from '../types';
-import { classifyVisualStyleFamily, getStyleNativeRenderCue } from './promptCompiler';
-import { formatEntityDisplayName, normalizeUnicodeAndDashes } from './beatProgressionEngine';
+import {
+  classifyVisualStyleFamily,
+  formatEntityDisplayName,
+  getStyleNativeRenderCue,
+  normalizeUnicodeAndDashes,
+} from './textSanitizers';
 
 export interface CharacterReferencePacket {
   characterName: string;
@@ -25,8 +29,11 @@ function getReferenceFramingAndLighting(
   styleProfile?: StyleProfile
 ): { lightingCue: string; craftCue: string; neutralBackdrop: string } {
   const artStyle = styleProfile?.artStyle || 'Cinematic photorealism';
-  const lightingBase = (styleProfile?.lighting || 'even soft directional studio illumination').replace(/\b\d{4}K\b/gi, '').replace(/\s{2,}/g, ' ').trim();
-  const craftCue = getStyleNativeRenderCue(styleFamily, false, undefined, artStyle);
+  const lightingBase = (styleProfile?.lighting || 'even soft directional studio illumination')
+    .replace(/\b\d{4}K\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const craftCue = getStyleNativeRenderCue(styleFamily, artStyle);
 
   switch (styleFamily) {
     case 'stop_motion':
@@ -63,11 +70,6 @@ function getReferenceFramingAndLighting(
   }
 }
 
-/**
- * Generates an immutable multi-angle character reference packet ("Ingredient Sheet")
- * tailored natively to the active visual style family for Google Flow, Gemini/Nano Banana,
- * Kling Elements, Runway References, and Midjourney.
- */
 export function generateCharacterReferencePacket(
   characterName: string,
   rawDescription: string,
@@ -83,19 +85,19 @@ export function generateCharacterReferencePacket(
   const cleanDesc = normalizeUnicodeAndDashes(rawDescription.replace(/\s+/g, ' ').trim());
 
   const frontPortraitPrompt = normalizeUnicodeAndDashes(
-    `Generate a single still character reference portrait of: ${displayCharacterName} (${cleanDesc}). Front-facing headshot centered against a ${neutralBackdrop}. Neutral resting expression, looking straight forward, unobstructed facial geometry, hair texture, eyes, and collar details clearly visible. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
+    `Generate a single still character reference portrait of ${displayCharacterName} (${cleanDesc}). Front-facing headshot centered against a ${neutralBackdrop}. Neutral resting expression, looking straight forward, clear facial details and collar details visible. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
   );
 
   const threeQuarterPrompt = normalizeUnicodeAndDashes(
-    `Generate a single still character reference sheet of: ${displayCharacterName} (${cleanDesc}). Three-quarter angle medium close-up against a ${neutralBackdrop}. Relaxed standing posture turning 35 degrees to show nose bridge, jawline, hair volume, and shoulder wardrobe details cleanly. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
+    `Generate a single still character reference portrait of ${displayCharacterName} (${cleanDesc}). Three-quarter angle medium close-up against a ${neutralBackdrop}. Relaxed standing posture turned 35 degrees to show profile silhouette, head shape, and upper outfit details cleanly. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
   );
 
   const fullBodyActionPrompt = normalizeUnicodeAndDashes(
-    `Generate a single still full-body character reference of: ${displayCharacterName} (${cleanDesc}). Full-body standing view from head to toe against a ${neutralBackdrop}. Clear silhouette showing outfit layers, belt/accessories, hands, and footwear proportions cleanly. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
+    `Generate a single still full-body character reference of ${displayCharacterName} (${cleanDesc}). Full-body standing view from head to toe against a ${neutralBackdrop}. Clear silhouette showing outfit layers, accessories, hands, and proportions cleanly. ${lightingCue}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
   );
 
   const midjourneyCrefAdvice =
-    `Generate Angle 1 (Front Portrait) first until facial geometry and outfit match your vision. Save that image (and optionally Angle 2 or 3) as your Google Flow Character Ingredient or Nano Banana reference image, or use '--cref <IMAGE_URL> --cw 80' in Midjourney so every story shot preserves identical likeness.`;
+    `Generate Angle 1 (Front Portrait) first until proportions and style match your vision. Upload that image as your Google Flow Character Ingredient so every story shot preserves identical likeness.`;
 
   const words = cleanDesc.split(/[,.\s]+/).filter((w) => w.length > 3);
   const videoModelAnchorTags = Array.from(new Set(words)).slice(0, 8);
@@ -111,10 +113,6 @@ export function generateCharacterReferencePacket(
   };
 }
 
-/**
- * Generates an empty master environment plate ("Location Ingredient") with zero characters,
- * locking key terrain, landmarks, props, and atmospheric lighting before generating story beats.
- */
 export function generateLocationMasterPlate(
   locationName: string,
   rawDescription: string,
@@ -129,14 +127,14 @@ export function generateLocationMasterPlate(
     .replace(/\b\d{4}K\b/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
-  const craftCue = getStyleNativeRenderCue(styleFamily, false, undefined, artStyle);
+  const craftCue = getStyleNativeRenderCue(styleFamily, artStyle);
   const cleanDesc = normalizeUnicodeAndDashes(rawDescription.replace(/\s+/g, ' ').trim());
   const displayLocationName = formatEntityDisplayName(locationName) || locationName.replace(/_/g, ' ');
   const orientationText =
     format === 'long' ? 'Cinematic 16:9 widescreen composition' : 'Vertical 9:16 portrait composition';
 
   const emptySetPrompt = normalizeUnicodeAndDashes(
-    `Generate a single still empty environment master plate of: ${orientationText}. Wide establishing shot of ${displayLocationName} (${cleanDesc}). No characters, no people, no figures, empty set anchor preserving exact spatial layout, background horizon landmarks, foreground textures, and architectural geometry. Atmospheric Lighting: ${lightingBase}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
+    `Generate a single still empty environment master plate of ${orientationText}. Wide establishing shot of ${displayLocationName} (${cleanDesc}). No characters, no people, empty set anchor preserving spatial layout, background landmarks, and surface details. Lighting: ${lightingBase}. ${craftCue} Visual Style: ${artStyle}. ${arFlag}`
   );
 
   const lightingAndAnchorTags = Array.from(
@@ -144,7 +142,7 @@ export function generateLocationMasterPlate(
   ).slice(0, 8);
 
   const workflowAdvice =
-    `Generate this empty Environment Master Plate once and upload it alongside your Character Ingredients in Google Flow or Nano Banana when building beat Start Frames. Because characters are absent here, the background landmarks and lighting stay locked across all camera cuts.`;
+    `Generate this empty Environment Plate once and upload it alongside your Character Ingredients in Google Flow to lock background layout across camera cuts.`;
 
   return {
     locationName: displayLocationName,
