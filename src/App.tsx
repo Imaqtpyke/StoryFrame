@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import BackgroundEffect from './components/BackgroundEffect';
@@ -7,12 +7,13 @@ import ResultsView from './components/ResultsView';
 import ResultsSkeleton from './components/ResultsSkeleton';
 import ResultsErrorView from './components/ResultsErrorView';
 import Forbidden403View from './components/Forbidden403View';
-import LegalView from './components/LegalViews';
-import AiUsageView from './components/AiUsageView';
 import ScrollToTopButton from './components/ScrollToTopButton';
-import HistoryModal from './components/HistoryModal';
-import AssistantChatDrawer from './components/AssistantChatDrawer';
 import { ApiKeyProvider, useApiKey } from './context/ApiKeyContext';
+
+const LegalView = lazy(() => import('./components/LegalViews'));
+const AiUsageView = lazy(() => import('./components/AiUsageView'));
+const HistoryModal = lazy(() => import('./components/HistoryModal'));
+const AssistantChatDrawer = lazy(() => import('./components/AssistantChatDrawer'));
 import {
   executeDirectPipeline,
   getGroundedProgressForRequest,
@@ -49,7 +50,7 @@ function isForbiddenError(msg: string | null): boolean {
 }
 
 function StoryFrameMain() {
-  const { apiKey, modelQuality } = useApiKey();
+  const { apiKey, modelQuality, setModelQuality } = useApiKey();
   const [activePage, setActivePage] = useState<ActivePage>('generator');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -399,9 +400,16 @@ function StoryFrameMain() {
             <ResultsErrorView
               errorMessage={errorMessage}
               onBackToEdit={handleBackToEdit}
+              modelQuality={lastRequest.modelQuality || modelQuality}
               resumeProgress={getGroundedProgressForRequest(lastRequest)}
               onRetry={() => {
                 if (lastRequest) handleGenerateStory(lastRequest);
+              }}
+              onSwitchToFlashLiteRetry={() => {
+                setModelQuality('lite');
+                if (lastRequest) {
+                  handleGenerateStory({ ...lastRequest, modelQuality: 'lite' });
+                }
               }}
               onStartFresh={() => {
                 if (lastRequest) {
@@ -440,81 +448,89 @@ function StoryFrameMain() {
             />
           )
         ) : activePage === 'ai-usage' ? (
-          <AiUsageView
-            onBack={() => setActivePage('generator')}
-            onOpenModelOptions={() => {
-              setActivePage('generator');
-              setOpenModelOptionsTrigger((prev) => prev + 1);
-            }}
-          />
+          <Suspense fallback={null}>
+            <AiUsageView
+              onBack={() => setActivePage('generator')}
+              onOpenModelOptions={() => {
+                setActivePage('generator');
+                setOpenModelOptionsTrigger((prev) => prev + 1);
+              }}
+            />
+          </Suspense>
         ) : (
-          <LegalView
-            page={activePage}
-            onBack={() => setActivePage('generator')}
-            onNavigate={setActivePage}
-            onOpenModelOptions={() => {
-              setActivePage('generator');
-              setOpenModelOptionsTrigger((prev) => prev + 1);
-            }}
-          />
+          <Suspense fallback={null}>
+            <LegalView
+              page={activePage}
+              onBack={() => setActivePage('generator')}
+              onNavigate={setActivePage}
+              onOpenModelOptions={() => {
+                setActivePage('generator');
+                setOpenModelOptionsTrigger((prev) => prev + 1);
+              }}
+            />
+          </Suspense>
         )}
       </main>
 
       <Footer onNavigate={setActivePage} />
 
-      <HistoryModal
-        isOpen={isHistoryOpen}
-        onClose={() => setIsHistoryOpen(false)}
-        items={historyItems}
-        onSelectStory={handleSelectFromHistory}
-        onCloneStory={handleCloneFromHistory}
-        onDeleteItem={handleDeleteHistoryItem}
-        onClearAll={handleClearAllHistory}
-      />
+      <Suspense fallback={null}>
+        <HistoryModal
+          isOpen={isHistoryOpen}
+          onClose={() => setIsHistoryOpen(false)}
+          items={historyItems}
+          onSelectStory={handleSelectFromHistory}
+          onCloneStory={handleCloneFromHistory}
+          onDeleteItem={handleDeleteHistoryItem}
+          onClearAll={handleClearAllHistory}
+        />
+      </Suspense>
 
-      <AssistantChatDrawer
-        isOpen={isAssistantOpen}
-        onClose={() => setIsAssistantOpen(false)}
-        currentResult={result}
-        format={lastRequest?.format}
-        currentCharacterStyle={assistantCharacterStyleOverride?.style ?? lastRequest?.characterStyle ?? ''}
-        onApplyCharacterStyle={(style) => {
-          setIsAssistantOpen(false);
-          const wasAwayFromGeneratorForm = resultRef.current !== null || activePage !== 'generator';
-          setActivePage('generator');
-          setResultAndSync(null);
-          activeHistoryIdRef.current = null;
-          setAssistantCharacterStyleOverride({ style, nonce: Date.now() });
-          if (wasAwayFromGeneratorForm) {
-            setLastRequest((prev) => (prev ? { ...prev, characterStyle: style } : prev));
-          }
-          scheduleFocusElement('character-prompt-input');
-        }}
-        onUpdateBeatPrompt={handleUpdateBeatPrompt}
-        onApplyStoryIdea={(idea) => {
-          setIsAssistantOpen(false);
-          setActivePage('generator');
-          setResultAndSync(null);
-          activeHistoryIdRef.current = null;
-          setLastRequest((prev) => ({
-            story: idea,
-            characterStyle: assistantCharacterStyleOverride?.style ?? prev?.characterStyle ?? '',
-            format: prev?.format || 'short',
-            platform: prev?.platform || 'TikTok',
-            durationMode: prev?.durationMode || 'automatic',
-            modelQuality: prev?.modelQuality || modelQuality,
-            generationMode: prev?.generationMode || 'image',
-            videoWorkflow: prev?.generationMode === 'video' ? prev.videoWorkflow : undefined,
-            videoVoiceoverAudio: prev?.generationMode === 'video' ? prev.videoVoiceoverAudio : undefined,
-            targetVideoDuration: prev?.generationMode === 'video' ? prev.targetVideoDuration : undefined,
-          }));
-          scheduleFocusElement('story-input-box');
-        }}
-        onOpenModelOptions={() => {
-          setActivePage('generator');
-          setOpenModelOptionsTrigger((prev) => prev + 1);
-        }}
-      />
+      <Suspense fallback={null}>
+        <AssistantChatDrawer
+          isOpen={isAssistantOpen}
+          onClose={() => setIsAssistantOpen(false)}
+          currentResult={result}
+          format={lastRequest?.format}
+          currentCharacterStyle={assistantCharacterStyleOverride?.style ?? lastRequest?.characterStyle ?? ''}
+          onApplyCharacterStyle={(style) => {
+            setIsAssistantOpen(false);
+            const wasAwayFromGeneratorForm = resultRef.current !== null || activePage !== 'generator';
+            setActivePage('generator');
+            setResultAndSync(null);
+            activeHistoryIdRef.current = null;
+            setAssistantCharacterStyleOverride({ style, nonce: Date.now() });
+            if (wasAwayFromGeneratorForm) {
+              setLastRequest((prev) => (prev ? { ...prev, characterStyle: style } : prev));
+            }
+            scheduleFocusElement('character-prompt-input');
+          }}
+          onUpdateBeatPrompt={handleUpdateBeatPrompt}
+          onApplyStoryIdea={(idea) => {
+            setIsAssistantOpen(false);
+            setActivePage('generator');
+            setResultAndSync(null);
+            activeHistoryIdRef.current = null;
+            setLastRequest((prev) => ({
+              story: idea,
+              characterStyle: assistantCharacterStyleOverride?.style ?? prev?.characterStyle ?? '',
+              format: prev?.format || 'short',
+              platform: prev?.platform || 'TikTok',
+              durationMode: prev?.durationMode || 'automatic',
+              modelQuality: prev?.modelQuality || modelQuality,
+              generationMode: prev?.generationMode || 'image',
+              videoWorkflow: prev?.generationMode === 'video' ? prev.videoWorkflow : undefined,
+              videoVoiceoverAudio: prev?.generationMode === 'video' ? prev.videoVoiceoverAudio : undefined,
+              targetVideoDuration: prev?.generationMode === 'video' ? prev.targetVideoDuration : undefined,
+            }));
+            scheduleFocusElement('story-input-box');
+          }}
+          onOpenModelOptions={() => {
+            setActivePage('generator');
+            setOpenModelOptionsTrigger((prev) => prev + 1);
+          }}
+        />
+      </Suspense>
 
       <ScrollToTopButton />
     </div>

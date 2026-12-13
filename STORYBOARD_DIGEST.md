@@ -1,39 +1,34 @@
 # StoryFrame: Architecture Digest
 
-> **Document Purpose:** Reference summary of StoryFrame's current client-side architecture, 5-stage grounded storyboard pipeline, Flow I2V workflow, multi-provider AI layer (Google Gemini + Groq Cloud), and browser-local persistence.
+> **Document Purpose:** Reference summary of StoryFrame's lightweight client-side architecture, 3-step Direct Pipeline, Flow I2V workflow, Google Gemini BYOK integration, and browser-local persistence.
 
 ---
 
 ## 1. Product Overview
 
-StoryFrame converts raw scripts, concepts, and structured outlines into production-ready visual storyboards and prompt blueprints for:
+StoryFrame converts raw scripts and stories into production-ready visual storyboards and prompt blueprints for:
 1. **Text-to-Image Generators:** Midjourney, Flux, Ideogram, Leonardo, Imagen, and compatible diffusion/image models.
 2. **Text-to-Video & Image-to-Video Workflows:** Google Flow & Veo (including Start Frame + Flow Motion I2V pairs), Kling AI, Runway, Luma Dream Machine, Hailuo, Pika, and Sora.
-3. **Narration & Editing Pipelines:** Direct exports for Premiere/DaVinci EDL, SRT subtitles, CSV shot lists, Markdown production bibles, and JSON workspace backups.
+3. **Portable Storyboards:** Clean Markdown (`.md`) storyboard export/import and `.json` workspace backups.
 
 ---
 
 ## 2. Core Functional Pillars
 
-### 2.1 Grounded 5-Stage Storyboard Pipeline (`src/services/`)
-- **Stage 0 (`stage0Prepare.ts`):** Normalizes input scripts, preserves author notes, strips manual beat markers for clean spoken word counts, and computes narration pace targets (~130–150 WPM).
-- **Stage 1 (`stage1StoryBible.ts`):** Extracts locked visual identity rules: global `StyleProfile`, biometric/wardrobe `characterSheet`, architectural/lighting `locationSheet`, core threat/prop rules, and spatial layout.
-- **Stage 2 (`stage2BeatPlan.ts`):** Splits narration into timed scenes and beat cuts (`Automatic` pacing or `Manual Beats` via `(beat N)` tags, plus `Opening 3s Visual Hook Priority`).
-- **Stage 3 (`stage3PromptWriter.ts`):** Generates self-contained visual prompts per beat (or batched scenes) with strict entity and style grounding.
-- **Stage 4 (`stage4VerifyRepair.ts`):** Runs deterministic checks (text/quote leaks, shingle overlap, forbidden elements, entity whitelist, grammar, and story flow), repairs failing beats, and executes a scene-level critic pass.
-- **Checkpointing (`groundedCheckpoint.ts`):** Saves completed stages and scenes in IndexedDB/localStorage so interrupted runs can resume without re-running completed scenes.
+### 2.1 Lightweight 3-Step Direct Pipeline (`src/services/directPipeline.ts`)
+- **Step 1 (`planNarrationClips`, `stage0Prepare.ts`):** Normalizes scripts, preserves author `NOTES:`, strips manual `(beat N)` tags before word counting, and splits narration cleanly to match Image beat cadence or exact Video clip durations (`3s` ~8 words max, `4s` ~11 words, `5s` ~14 words, or custom `1s-60s`).
+- **Step 2 (`generateStoryBible`):** Single Gemini schema call locking `styleFamily` (`minimalist_flat`, `illustration_2d`, `stop_motion`, `stylized_3d`, `photoreal`), `worldStyle`, `colorPalette`, `lighting`, `cast` (`visualLock` 30-55 words + `firstSceneIndex`), `locations` (`visualLock` 25-50 words), `events`, `withheld` secrets, and `forbidden` elements.
+- **Step 3 (`generateSceneBatch` + `validateAndSanitizeBeat`):** Batched visual prompt writing with a lightweight 5-rule sanitizer (`textSanitizers.ts`) that swaps snake_case IDs, strips `[template]` placeholders, removes camera motion/audio leaks from frozen still frames, enforces `--ar` on stills vs `(~Xs clip)` on video prompts, and flags Close-Up contradictions.
+- **Checkpointing (`groundedCheckpoint.ts`):** Saves the locked Story Bible and completed scene batches in `localStorage` so interrupted runs can resume cleanly.
 
-### 2.2 Visual & Video Output Compilation (`promptCompiler.ts`, `characterContinuity.ts`)
-- **Text-to-Image & Standard Video:** Compiles universal beat prompts with locked framing, optics, and lighting cues plus platform aspect ratios (`9:16` Short / `16:9` Long).
-- **Flow I2V Mode:** Generates paired frozen **Start Frame** prompts (silent, text-free initial state) and **Flow Motion** prompts (camera movement, action dynamics, and optional narrator voiceover audio cues).
-- **Reference Plates (`CharacterReferenceModal.tsx`):** Produces multi-angle **Character Plates** and empty **Location Plates** for image-to-video reference workflows.
-- **Cover & Engagement Prompts:** Compiles adaptive **Hero Thumbnail** and **Call-to-Action Outro** prompts (Video Loop or Still Frame) with platform safe-zone guidance.
+### 2.2 Visual & Video Output Workflows (`directPipeline.ts`, `characterContinuity.ts`)
+- **Text to Image:** Frozen still-frame prompts ending with `--ar 9:16` or `--ar 16:9` with zero motion or audio cues.
+- **Standard Text to Video:** Single motion prompt per beat starting with `(~Xs clip) ` and trailing `Audio: ...` cues (no `--ar` flag).
+- **Flow I2V (Start + Motion):** Pairs a frozen silent `Start Frame` (`--ar 9:16` / `--ar 16:9`) with a `Flow Motion` prompt (`(~Xs clip) ` + motion + camera move + `Audio: ...`, no `--ar`).
+- **Reference Plates (`CharacterReferenceModal.tsx`):** Generates style-faithful 3-angle **Character Reference Packets** and empty **Location Master Plates** for Google Flow ingredient uploads.
 
-### 2.3 Multi-Provider AI & Workspace Tools
-- **BYOK Dual-Provider Engine (`unifiedAiService.ts`, `geminiClient.ts`, `groqClient.ts`):**
-  - **Google Gemini:** Gemini 3.1 Flash Lite, Gemini 4 Hydrogen, Gemini 3.1 Pro Preview (with automatic fallback chains and client-side `AbortController` cancellation).
-  - **Groq Cloud:** OpenAI GPT-OSS 120B, Qwen 3.8 27B (vision-capable), OpenAI GPT-OSS 20B, or custom Groq model IDs.
-- **Interactive Assistant (`AssistantChatDrawer.tsx`, `assistantChatService.ts`):** Multimodal story brainstormer and prompt editor supporting reference images/videos, character style syncing, and live prompt updates.
-- **Single-Beat Quick Rewrite (`beatRewriteService.ts`):** Rewrites individual beats on demand with instant undo support.
-- **Series Continuity (`SeriesRoadmapModal.tsx`, `seriesContinuityStorage.ts`):** Plans multi-episode arcs and carries locked cast/location/style rules into sequential episode drafts.
-- **Local-First Storage (`indexedDbStore.ts`, `workspaceStorage.ts`):** IndexedDB-backed history, style presets, copied beat tracking, AI token usage stats, and full `.json` workspace export/import.
+### 2.3 Gemini BYOK & Workspace Tools
+- **Google Gemini Only (`geminiApi.ts`):** Supports Gemini 4 Hydrogen (Standard), Gemini 3.1 Flash Lite (Lite / fallback), and Gemini 3.1 Pro Preview (Pro Reasoning) with client-side `AbortController` cancellation and quota-safe pacing.
+- **Interactive Assistant (`AssistantChatDrawer.tsx`, `assistantChatService.ts`):** Multimodal creative co-pilot with reference image/video style extraction, live beat/style edits, and one-click **Write Thumbnail Prompt** / **Write CTA Outro Prompt** cards (`[COPYABLE_PROMPT]`).
+- **Single-Beat Quick Rewrite (`beatRewriteService.ts`):** Rewrites individual beats with locked Story Bible continuity and 1-step Undo.
+- **Local-First Storage (`indexedDbStore.ts`, `workspaceStorage.ts`):** IndexedDB-backed history, style presets, copied beat tracking, AI token usage stats, and `.md` / `.json` export and import.

@@ -10,6 +10,7 @@ export type VisualStyleFamily =
 
 export interface StyleProfile {
   artStyle: string;
+  styleTag?: string;
   colorPalette: string;
   lighting: string;
   eraAndSetting: string;
@@ -38,8 +39,11 @@ export interface StoryBible {
   withheld: string[];
   forbidden: string[];
   worldStyle: string;
+  styleTag?: string;
   colorPalette: string;
   lighting: string;
+  era?: string;
+  payoffImage?: string;
   styleFamily: VisualStyleFamily;
   assumptions: string[];
 }
@@ -52,6 +56,8 @@ export interface Beat {
   shotType?: string;
   cameraAngle?: string;
   cameraMovement?: string;
+  castIds?: string[];
+  locationId?: string;
   soundCue?: string;
   startFramePrompt?: string;
   i2vMotionPrompt?: string;

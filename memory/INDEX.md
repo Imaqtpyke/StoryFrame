@@ -10,8 +10,8 @@ Directory of persistent memory files for StoryFrame.
 - [TASKS.md](./TASKS.md) - Current tasks, priorities, completed milestones, and follow-ups.
 
 ## Current Priorities
-1. Maintain Option B Phrase-Level Visual Segmentation (2-6 word phrase cuts in Image Mode with active actor carryover, spatial blocking, verb-target sightlines, and 100% spoken narration word coverage).
-2. Enforce 60-80 word canonical Character & Environment/Pattern blueprints validated with Zod and injected deterministically per shot scale (plus natural biomechanical posture and gaze descriptions without robotic percentage/degree math).
-3. Preserve tactile atmospheric physics (weather interaction, snow/rain/frost particles, ground contact), surface pattern continuity, cohesive continuous-sentence lighting, and chronological era locks.
-4. Ensure strict isolation between Text to Image and Text to Video pipelines and 1-for-1 metadata alignment.
-5. Dual AI Provider Architecture (Google Gemini + Groq Cloud) with Free-Tier Token & Rate Limit Compliance.
+1. Maintain the lightweight Gemini-only 3-step Direct Pipeline (`directPipeline.ts`: `planNarrationClips` -> single Story Bible JSON lock -> batched prompt writing + 5-rule `validateAndSanitizeBeat`) with zero regex prompt reconstruction loops.
+2. Honor every visual style family natively (`minimalist_flat`, `illustration_2d`, `stop_motion`, `stylized_3d`, `photoreal`) without leaking camera-lens jargon onto stickman or 2D drawn styles (`visualLock` cast 30 to 55 words, locations 25 to 50 words in `STORY_BIBLE_SCHEMA`).
+3. Keep Text to Image (frozen stills with `--ar` flag and zero motion/audio cues) strictly isolated from Text to Video (Standard Video or Flow I2V Start Frame + Motion pairs with `(~Xs clip)` pacing and zero `--ar` on motion prompts).
+4. Keep exports and UX minimal: Clean Markdown (`.md`) storyboard export/import, History `.json` backup/import, Single-Beat Quick Rewrite, Reference Plates, and Assistant one-click Thumbnail & CTA prompt cards (`[COPYABLE_PROMPT]`).
+

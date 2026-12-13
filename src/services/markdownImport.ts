@@ -305,13 +305,29 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
 
       if (!currentScene) continue;
 
-      // New Beat heading format: #### Beat 1 (Medium Shot · eye-level · Smooth Push-In)
-      const beatHeaderMatch = line.match(/^####\s+Beat\s+(\d+)(?:\s*\(([^)]+)\))?/i);
+      // Beat heading formats:
+      // #### Beat 1 (1.7s) (Medium Shot · eye-level · Static)
+      // #### Beat 1 (Medium Shot · eye-level · Smooth Push-In)
+      const beatHeaderMatch = line.match(
+        /^####\s+Beat\s+(\d+)(?:\s*\(([^)]+)\))?(?:\s*\(([^)]+)\))?/i
+      );
       if (beatHeaderMatch) {
         flushBeat();
         readingNarratorLine = false;
         const beatIndex = parseInt(beatHeaderMatch[1], 10) || currentScene.beats.length + 1;
-        const metaParts = (beatHeaderMatch[2] || '')
+        const parenOne = (beatHeaderMatch[2] || '').trim();
+        const parenTwo = (beatHeaderMatch[3] || '').trim();
+        let parsedDuration = 0;
+        let rawMeta = '';
+
+        if (parenOne && /^\d+(?:\.\d+)?\s*s$/i.test(parenOne)) {
+          parsedDuration = parseDurationText(parenOne);
+          rawMeta = parenTwo;
+        } else {
+          rawMeta = [parenOne, parenTwo].filter(Boolean).join(' · ');
+        }
+
+        const metaParts = rawMeta
           .split('·')
           .map((p) => p.trim())
           .filter(Boolean);
@@ -319,7 +335,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
           beatIndex,
           textSpan: currentScene.narratorLine || '',
           imagePrompt: '',
-          estimatedSeconds: currentScene.estimatedSeconds || targetVideoDuration || 3,
+          estimatedSeconds: parsedDuration > 0 ? parsedDuration : currentScene.estimatedSeconds || targetVideoDuration || 3,
           shotType: metaParts[0] || undefined,
           cameraAngle: metaParts[1] || undefined,
           cameraMovement: metaParts[2] || undefined,

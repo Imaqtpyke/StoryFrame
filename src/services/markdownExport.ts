@@ -87,8 +87,11 @@ export function generateProductionMarkdown(
 
     for (const beat of scene.beats || []) {
       const { primaryPrompt, startFramePrompt } = getDisplayPromptForBeat(beat, result);
+      const beatDur = isVideo
+        ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
+        : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
       lines.push(
-        `#### Beat ${beat.beatIndex} (${beat.shotType || 'Medium Shot'} · ${beat.cameraAngle || 'eye-level'} · ${beat.cameraMovement || (isVideo ? 'Smooth Push-In' : 'Static')})`
+        `#### Beat ${beat.beatIndex} (${beatDur}s) (${beat.shotType || 'Medium Shot'} · ${beat.cameraAngle || 'eye-level'} · ${beat.cameraMovement || (isVideo ? 'Smooth Push-In' : 'Static')})`
       );
       if (beat.textSpan) {
         lines.push(`- **Voiceover Line:** "${beat.textSpan}"`);
@@ -107,19 +110,23 @@ export function generateProductionMarkdown(
 }
 
 export function buildCopyAllPromptsText(result: StoryGenerationResult): string {
-  const isI2V = result.generationMode === 'video' && result.videoWorkflow === 'i2v';
+  const isVideo = result.generationMode === 'video';
+  const isI2V = isVideo && result.videoWorkflow === 'i2v';
   const blocks: string[] = [];
 
   for (const scene of result.scenes) {
     for (const beat of scene.beats || []) {
       const { primaryPrompt, startFramePrompt } = getDisplayPromptForBeat(beat, result);
+      const beatDur = isVideo
+        ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
+        : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
       if (isI2V && startFramePrompt) {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex}]\nVoiceover: "${beat.textSpan}"\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
         );
       } else {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex}]\nVoiceover: "${beat.textSpan}"\nPrompt:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"\nPrompt:\n${primaryPrompt}`
         );
       }
     }

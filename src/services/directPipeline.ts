@@ -20,6 +20,11 @@ import {
 } from './groundedCheckpoint';
 import { stage0PrepareNarration } from './stage0Prepare';
 import {
+  splitSentenceIntoPhraseBeats,
+  splitTextIntoSentences,
+  verifySceneBeatsJoinToNarration,
+} from './beatSplitting';
+import {
   classifyVisualStyleFamily,
   formatEntityDisplayName,
   getStyleNativeRenderCue,
@@ -57,6 +62,7 @@ const STORY_BIBLE_SCHEMA = {
     },
     locations: {
       type: 'ARRAY',
+      description: 'Split distinct physical sub-areas into separate locations (e.g. Lighthouse Stone Balcony vs Lighthouse Lantern Room).',
       items: {
         type: 'OBJECT',
         properties: {
@@ -89,6 +95,10 @@ const STORY_BIBLE_SCHEMA = {
       type: 'STRING',
       description: 'Single cohesive visual style description faithfully matching user input (under 35 words).',
     },
+    styleTag: {
+      type: 'STRING',
+      description: 'Compact 6 to 12 word art medium, surface feel, and mood suffix with zero scene-specific props or materials.',
+    },
     colorPalette: {
       type: 'STRING',
       description: 'Cohesive color palette derived from the story tone and requested visual style.',
@@ -96,6 +106,14 @@ const STORY_BIBLE_SCHEMA = {
     lighting: {
       type: 'STRING',
       description: 'Natural lighting direction derived from the story without Kelvin numbers or audio words.',
+    },
+    era: {
+      type: 'STRING',
+      description: 'Concise era, period, or world setting context.',
+    },
+    payoffImage: {
+      type: 'STRING',
+      description: 'Concrete closing climax image whose object scale matches earlier story events consistently.',
     },
     styleFamily: {
       type: 'STRING',
@@ -129,6 +147,15 @@ const SCENE_BATCH_SCHEMA = {
                 shotType: { type: 'STRING', description: 'e.g. Wide Establishing, Medium Shot, Close-Up, Over-the-Shoulder' },
                 cameraAngle: { type: 'STRING', description: 'e.g. eye-level, low-angle, high-angle' },
                 cameraMovement: { type: 'STRING', description: 'Static Crisp Frame for still images, or smooth camera move for video' },
+                castIds: {
+                  type: 'ARRAY',
+                  items: { type: 'STRING' },
+                  description: 'Exact Story Bible cast ids or names physically visible in this beat, or [] if none.',
+                },
+                locationId: {
+                  type: 'STRING',
+                  description: 'Exact Story Bible location id or name where this beat occurs.',
+                },
                 imagePrompt: {
                   type: 'STRING',
                   description: 'Complete self-contained visual prompt (or video prompt in Standard Video mode).',
@@ -180,7 +207,7 @@ export function planNarrationClips(req: GenerateStoryRequest): {
     const plannedScenes: PlannedClipScene[] = req.customScenes.map((cs, sIdx) => {
       const beats = (cs.beats || []).map((cb, bIdx) => {
         const wCount = cb.textSpan.split(/\s+/).filter(Boolean).length;
-        const est = isVideo ? targetClipSec : Math.max(2, Math.round((wCount / 2.33) * 10) / 10);
+        const est = isVideo ? targetClipSec : Math.max(0.8, Math.round((wCount / 2.33) * 10) / 10);
         return {
           beatIndex: bIdx + 1,
           textSpan: cb.textSpan.trim(),
@@ -191,7 +218,7 @@ export function planNarrationClips(req: GenerateStoryRequest): {
       });
       const sceneSec = isVideo
         ? targetClipSec
-        : Math.max(2, Math.round(beats.reduce((sum, b) => sum + b.estimatedSeconds, 0) * 10) / 10);
+        : Math.round(beats.reduce((sum, b) => sum + b.estimatedSeconds, 0) * 10) / 10;
       return {
         index: cs.sceneIndex || sIdx + 1,
         narratorLine: cs.narratorLine.trim(),
@@ -208,11 +235,8 @@ export function planNarrationClips(req: GenerateStoryRequest): {
     };
   }
 
-  // Split text into natural sentences while preserving trailing punctuation
-  const sentences = prepared.cleanNarration
-    .split(/(?<=[.!?]["'”’)\]]*)\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  // Split text into natural sentences while protecting abbreviations, initials, decimals, and ellipses
+  const sentences = splitTextIntoSentences(prepared.cleanNarration);
 
   if (sentences.length === 0 && prepared.cleanNarration.trim()) {
     sentences.push(prepared.cleanNarration.trim());
@@ -302,22 +326,20 @@ export function planNarrationClips(req: GenerateStoryRequest): {
       });
     });
   } else {
-    // Text to Image: each sentence is 1 scene with 1 to 2 distinct visual beats
+    // Text to Image: each sentence is 1 scene split into phrase-level beats (2 to 5 words target, hard max 6)
     sentences.forEach((sentence, idx) => {
-      const words = sentence.split(/\s+/).filter(Boolean);
-      const beatChunks =
-        words.length > 13
-          ? splitClauseByWordBudget(sentence, Math.max(8, Math.ceil(words.length / 2)))
-          : [sentence];
-      const beats = beatChunks.map((chunk, bIdx) => {
+      const phraseChunks = splitSentenceIntoPhraseBeats(sentence);
+      const verified = verifySceneBeatsJoinToNarration(sentence, phraseChunks);
+      const safeChunks = verified.valid ? phraseChunks : [sentence];
+      const beats = safeChunks.map((chunk, bIdx) => {
         const w = chunk.split(/\s+/).filter(Boolean).length;
         return {
           beatIndex: bIdx + 1,
           textSpan: chunk,
-          estimatedSeconds: Math.max(1.5, Math.round((w / 2.33) * 10) / 10),
+          estimatedSeconds: Math.max(0.8, Math.round((w / 2.33) * 10) / 10),
         };
       });
-      const sceneSec = Math.max(2, Math.round(beats.reduce((s, b) => s + b.estimatedSeconds, 0) * 10) / 10);
+      const sceneSec = Math.round(beats.reduce((s, b) => s + b.estimatedSeconds, 0) * 10) / 10;
       plannedScenes.push({
         index: idx + 1,
         narratorLine: sentence,
@@ -334,6 +356,17 @@ export function planNarrationClips(req: GenerateStoryRequest): {
     timingSource: prepared.timingSource,
     plannedScenes,
   };
+}
+
+function clampStyleTag(rawTag: string | undefined, fallbackWorldStyle: string): string {
+  const cleaned = normalizeUnicodeAndDashes(String(rawTag || fallbackWorldStyle || 'Cohesive visual storytelling'))
+    .replace(/\s*--ar\s+[0-9:]+/gi, '')
+    .replace(/\s*\b(?:focusing on|tactile textures of)\b[^.]*/gi, '')
+    .replace(/[.]+$/g, '')
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length <= 12) return words.join(' ');
+  return words.slice(0, 12).join(' ').replace(/[,;:]+$/, '');
 }
 
 /**
@@ -363,6 +396,9 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - If the user asked for stickman / line art / 2D cartoon / anime / clay / low-poly, describe characters and worlds purely in that medium.
 - NEVER force photoreal camera lenses (like 85mm, shallow depth of field, bokeh, skin pores) onto minimalist stickman or 2D drawn styles.
 - Use PLAIN READABLE CHARACTER AND LOCATION NAMES (for example: "Leo", "Researcher Maya", "Old Watch Shop"), NEVER snake_case codes like "biologist_one".
+- Split distinct physical sub-areas into separate locations entries (for example: "Lighthouse Stone Balcony" AND "Lighthouse Lantern Room" instead of lumping distinct spaces together).
+- Write a compact "styleTag" (6 to 12 words) containing ONLY medium, rendering feel, and mood with ZERO scene-specific materials, objects, or places.
+- Write a concrete "payoffImage" for the story's climax/ending whose physical scale matches all earlier scenes cleanly.
 - Complete every visual description cleanly as full sentences. Never end a description mid-phrase or with a dangling comma.
 
 ${authorNotes ? `AUTHOR NOTES:\n${authorNotes}\n` : ''}STORY NARRATION SCENES:
@@ -413,6 +449,9 @@ Produce the JSON Story Bible.`;
         }))
     : [];
 
+  const worldStyle = normalizeUnicodeAndDashes(String(raw?.worldStyle || requestedStyle));
+  const styleTag = clampStyleTag(raw?.styleTag, worldStyle);
+
   return {
     cast,
     threat: raw?.threat ? normalizeUnicodeAndDashes(String(raw.threat)) : '',
@@ -420,16 +459,285 @@ Produce the JSON Story Bible.`;
     events: Array.isArray(raw?.events) ? raw.events.map((e: any) => normalizeUnicodeAndDashes(String(e))) : [],
     withheld: Array.isArray(raw?.withheld) ? raw.withheld.map((w: any) => normalizeUnicodeAndDashes(String(w))) : [],
     forbidden: Array.isArray(raw?.forbidden) ? raw.forbidden.map((f: any) => normalizeUnicodeAndDashes(String(f))) : [],
-    worldStyle: normalizeUnicodeAndDashes(String(raw?.worldStyle || requestedStyle)),
+    worldStyle,
+    styleTag,
     colorPalette: normalizeUnicodeAndDashes(String(raw?.colorPalette || 'Natural cohesive tones matching story mood')),
     lighting: sanitizeMotionForStillFrame(String(raw?.lighting || 'Directional natural lighting matching story atmosphere')),
+    era: raw?.era ? normalizeUnicodeAndDashes(String(raw.era)) : '',
+    payoffImage: raw?.payoffImage ? normalizeUnicodeAndDashes(String(raw.payoffImage)) : '',
     styleFamily,
     assumptions: Array.isArray(raw?.assumptions) ? raw.assumptions.map((a: any) => normalizeUnicodeAndDashes(String(a))) : [],
   };
 }
 
+const PROP_ONLY_ROLE_RE = /\b(?:prop|object|artifact|item|device|relic|beacon|envelope|letter)\b/i;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function getOrientationTail(format: 'short' | 'long'): string {
+  return format === 'long'
+    ? 'Cinematic 16:9 widescreen composition. --ar 16:9'
+    : 'Vertical 9:16 portrait composition. --ar 9:16';
+}
+
+function compactVisualLock(lock: string, maxWords = 38): string {
+  const cleaned = normalizeUnicodeAndDashes(lock || '').replace(/[.]+$/, '').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) return words.join(' ');
+  return words.slice(0, maxWords).join(' ').replace(/[,;:]+$/, '');
+}
+
+function resolveBeatCastIds(
+  rawCastIds: string[] | undefined,
+  bible: StoryBible,
+  promptText: string,
+  sceneIndex: number
+): string[] {
+  const validCast = bible.cast.filter(
+    (c) => (c.firstSceneIndex === undefined || c.firstSceneIndex <= sceneIndex) && !PROP_ONLY_ROLE_RE.test(c.role || '')
+  );
+  if (validCast.length === 0) return [];
+
+  const selected = new Set<string>();
+  if (Array.isArray(rawCastIds) && rawCastIds.length > 0) {
+    for (const rawRef of rawCastIds) {
+      const ref = String(rawRef || '').trim().toLowerCase();
+      if (!ref) continue;
+      const hit = validCast.find(
+        (c) => c.id.toLowerCase() === ref || c.name.toLowerCase() === ref
+      );
+      if (hit) selected.add(hit.id);
+    }
+  }
+
+  for (const c of validCast) {
+    const nameRx = new RegExp(`\\b${escapeRegExp(c.name)}\\b`, 'i');
+    if (nameRx.test(promptText)) {
+      selected.add(c.id);
+    }
+  }
+
+  return Array.from(selected);
+}
+
+function resolveBeatLocationId(
+  rawLocationId: string | undefined,
+  bible: StoryBible,
+  promptText: string
+): string | undefined {
+  if (!bible.locations || bible.locations.length === 0) return undefined;
+  const rawRef = String(rawLocationId || '').trim().toLowerCase();
+  if (rawRef) {
+    const exact = bible.locations.find(
+      (l) => l.id.toLowerCase() === rawRef || l.name.toLowerCase() === rawRef
+    );
+    if (exact) return exact.id;
+  }
+  const byName = bible.locations.find((l) =>
+    new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(promptText)
+  );
+  return byName?.id;
+}
+
+export function injectCastVisualLocks(
+  text: string,
+  castIds: string[],
+  bible: StoryBible,
+  sceneIndex: number
+): string {
+  if (!text || castIds.length === 0) return text;
+  let out = text;
+
+  for (const cid of castIds) {
+    const member = bible.cast.find((c) => c.id === cid || c.name === cid);
+    if (!member) continue;
+    if (member.firstSceneIndex && member.firstSceneIndex > sceneIndex) continue;
+    if (PROP_ONLY_ROLE_RE.test(member.role || '')) continue;
+
+    const compact = compactVisualLock(member.visualLock, 38);
+    if (!compact) continue;
+
+    const lockKeywords = compact
+      .toLowerCase()
+      .split(/\W+/)
+      .filter(
+        (w) =>
+          w.length >= 4 &&
+          w !== member.name.toLowerCase() &&
+          !['with', 'wearing', 'from', 'that', 'this', 'have', 'over'].includes(w)
+      );
+
+    const uniqueKeywords = Array.from(new Set(lockKeywords));
+    const lowerOut = out.toLowerCase();
+    let matchedCount = 0;
+    for (const kw of uniqueKeywords) {
+      if (lowerOut.includes(kw)) matchedCount++;
+    }
+
+    const alreadyHasParenLock = new RegExp(
+      `\\b${escapeRegExp(member.name)}\\s*\\(`,
+      'i'
+    ).test(out);
+
+    if (alreadyHasParenLock || matchedCount >= Math.min(3, Math.max(2, Math.floor(uniqueKeywords.length / 2)))) {
+      continue;
+    }
+
+    const bareNameRx = new RegExp(`\\b(${escapeRegExp(member.name)})\\b`, 'i');
+    if (bareNameRx.test(out)) {
+      out = out.replace(bareNameRx, `$1 (${compact})`);
+    } else {
+      out = `${member.name} (${compact}), ${out}`;
+    }
+  }
+
+  return out;
+}
+
+function stripProseFramingOpeners(text: string): string {
+  let out = text.trim();
+  const proseOpenerRe =
+    /^(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:wide\s+cinematic|wide\s+establishing|wide\s+landscape|atmospheric\s+cinematic\s+realism|extreme\s+wide|establishing|long|medium|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:cinematic\s+|atmospheric\s+|establishing\s+)?(?:shot|view|frame|angle|landscape\s+shot)\s*(?:,\s*)?(?:of\s+|focusing\s+on\s+|showing\s+)?/i;
+  for (let pass = 0; pass < 2; pass++) {
+    out = out.replace(proseOpenerRe, '').trim();
+  }
+  out = out.replace(/^(?:looking\s+(?:down|out|up|across)\s+(?:at|into|toward|from)\s+|from\s+(?:high\s+above|eye[-\s]?level|low[-\s]?angle|high[-\s]?angle)[,\s]+)/i, '');
+  out = out.replace(/^(?:of|showing)\s+/i, '').trim();
+  return out;
+}
+
+function detectFramingContradiction(shotType: string, rawText: string): string | null {
+  if (
+    /\bclose[-\s]?up\b/i.test(shotType) &&
+    /\b(?:wide\s+landscape|horizon|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart)\b/i.test(
+      rawText
+    )
+  ) {
+    return 'Close-Up label conflicts with wide scene description';
+  }
+  if (
+    /\bmedium\b/i.test(shotType) &&
+    /\b(?:a\s+close\s+view|extreme\s+close[-\s]?up|tight\s+close[-\s]?up|wide\s+landscape)\b/i.test(
+      rawText
+    )
+  ) {
+    return `Shot label "${shotType}" conflicts with framing prose`;
+  }
+  if (
+    /\b(?:wide|establishing|long)\b/i.test(shotType) &&
+    /\b(?:tight\s+close[-\s]?up|extreme\s+close[-\s]?up)\b/i.test(rawText)
+  ) {
+    return `Shot label "${shotType}" conflicts with framing prose`;
+  }
+  return null;
+}
+
+function hasNegativeVisualPhrasing(text: string): boolean {
+  const withoutAudioNoDialogue = text.replace(/\bno\s+dialogue\b/gi, '');
+  return /\b(?:there\s+(?:is|are)\s+no\b|no\s+(?!longer\b|doubt\b|matter\b|way\b)[a-z]{2,}(?:\s+visible|\s+present)?|without\s+(?:any\s+)?[a-z]{3,}|not\s+visible|\bnothing\b|\babsent\b)/i.test(
+    withoutAudioNoDialogue
+  );
+}
+
+function hasNarrationOverlap5Plus(promptText: string, narrationSpan: string): boolean {
+  const normalizeTokens = (s: string): string[] =>
+    (s || '')
+      .toLowerCase()
+      .replace(/--ar\s+[0-9:]+/gi, '')
+      .replace(/\b(?:vertical\s+9:16\s+portrait\s+composition|cinematic\s+16:9\s+widescreen\s+composition)\b/gi, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+
+  const spanTokens = normalizeTokens(narrationSpan);
+  if (spanTokens.length < 5) return false;
+  const promptTokens = normalizeTokens(promptText);
+  if (promptTokens.length < 5) return false;
+
+  const promptJoined = ` ${promptTokens.join(' ')} `;
+  for (let i = 0; i <= spanTokens.length - 5; i++) {
+    const seq = ` ${spanTokens.slice(i, i + 5).join(' ')} `;
+    if (promptJoined.includes(seq)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function checkPayoffScaleIssue(promptText: string, payoffImage?: string): string | null {
+  if (!payoffImage || !payoffImage.trim()) return null;
+  const smallRe = /\b(?:fragment|shard|pebble|tiny|small|palm[-\s]?sized|fist[-\s]?sized|locket|watch|coin|seed|ember)\b/i;
+  const massiveRe = /\b(?:massive|colossal|gigantic|enormous|mountainous|towering|planet[-\s]?sized)\b/i;
+
+  if (
+    (smallRe.test(payoffImage) && massiveRe.test(promptText)) ||
+    (massiveRe.test(payoffImage) && smallRe.test(promptText))
+  ) {
+    return 'Final beat scale contradicts Story Bible payoffImage';
+  }
+  return null;
+}
+
+export function buildNeutralFallbackPrompt(
+  bible: StoryBible,
+  sceneIndex: number,
+  options: {
+    format: 'short' | 'long';
+    generationMode: 'image' | 'video';
+    isI2V: boolean;
+    targetVideoDuration?: number;
+    shotType?: string;
+    cameraAngle?: string;
+  }
+): string {
+  const shotType = options.shotType || 'Medium Shot';
+  const cameraAngle = options.cameraAngle || 'eye-level';
+  const activeCast = bible.cast.filter(
+    (c) => (c.firstSceneIndex === undefined || c.firstSceneIndex <= sceneIndex) && !PROP_ONLY_ROLE_RE.test(c.role || '')
+  );
+  const leadCast = activeCast[0]
+    ? `${activeCast[0].name} (${compactVisualLock(activeCast[0].visualLock, 30)})`
+    : 'A solitary story figure';
+  const primaryLoc = bible.locations[0]
+    ? `${bible.locations[0].name}, ${compactVisualLock(bible.locations[0].visualLock, 26)}`
+    : 'anchored in the main story environment';
+  const styleCue = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
+
+  if (options.generationMode === 'video') {
+    const clipSec = options.targetVideoDuration || 5;
+    if (options.isI2V) {
+      return `(~${clipSec}s clip) ${shotType}, ${cameraAngle}, ${leadCast} holds steady tension inside ${primaryLoc} under ${bible.lighting}. Smooth push-in camera move. Audio: Subtle ambient room tone.`;
+    }
+    return `(~${clipSec}s clip) ${shotType}, ${cameraAngle}, ${leadCast} inside ${primaryLoc}, ${bible.lighting}, ${styleCue}. Smooth push-in camera move. Audio: Subtle ambient room tone.`;
+  }
+
+  return `${shotType}, ${cameraAngle}, ${leadCast} positioned within ${primaryLoc}. ${bible.lighting}. ${styleCue}. ${getOrientationTail(options.format)}`;
+}
+
+export function findConsecutiveBeatRepetitions(
+  beats: Beat[]
+): Array<{ index: number; shotType: string; cameraAngle: string }> {
+  const repeats: Array<{ index: number; shotType: string; cameraAngle: string }> = [];
+  for (let i = 1; i < beats.length; i++) {
+    const prevShot = (beats[i - 1].shotType || '').trim().toLowerCase();
+    const currShot = (beats[i].shotType || '').trim().toLowerCase();
+    const prevAngle = (beats[i - 1].cameraAngle || '').trim().toLowerCase();
+    const currAngle = (beats[i].cameraAngle || '').trim().toLowerCase();
+    if (prevShot && currShot && prevShot === currShot && prevAngle === currAngle) {
+      repeats.push({
+        index: i,
+        shotType: beats[i].shotType || 'Medium Shot',
+        cameraAngle: beats[i].cameraAngle || 'eye-level',
+      });
+    }
+  }
+  return repeats;
+}
+
 /**
- * Lightweight 5-rule structural cleanup & issue flagger (never mangles prose mid-word).
+ * Structural cleanup, framing enforcement, continuity grounding, & issue flagger.
  */
 export function validateAndSanitizeBeat(
   rawBeat: Partial<Beat>,
@@ -440,22 +748,26 @@ export function validateAndSanitizeBeat(
     generationMode: 'image' | 'video';
     isI2V: boolean;
     targetVideoDuration?: number;
+    sceneIndex?: number;
+    isFinalStoryBeat?: boolean;
   }
 ): Beat {
   const arFlag = options.format === 'long' ? '--ar 16:9' : '--ar 9:16';
+  const orientationTail = getOrientationTail(options.format);
   const durationSec = options.targetVideoDuration || plannedBeat.estimatedSeconds || 5;
+  const sceneIndex = options.sceneIndex ?? 1;
 
   const replaceSnakeIds = (txt: string): string => {
     let out = txt;
     for (const c of bible.cast) {
       if (c.id && c.id.includes('_')) {
-        const rx = new RegExp(`\\b${c.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
+        const rx = new RegExp(`\\b${escapeRegExp(c.id)}\\b`, 'gi');
         out = out.replace(rx, c.name);
       }
     }
     for (const l of bible.locations) {
       if (l.id && l.id.includes('_')) {
-        const rx = new RegExp(`\\b${l.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
+        const rx = new RegExp(`\\b${escapeRegExp(l.id)}\\b`, 'gi');
         out = out.replace(rx, l.name);
       }
     }
@@ -469,15 +781,98 @@ export function validateAndSanitizeBeat(
   let i2vMotionPrompt = rawBeat.i2vMotionPrompt ? replaceSnakeIds(String(rawBeat.i2vMotionPrompt)) : undefined;
   const soundCue = rawBeat.soundCue ? replaceSnakeIds(String(rawBeat.soundCue)) : undefined;
 
+  const shotType = normalizeUnicodeAndDashes(String(rawBeat.shotType || 'Medium Shot'));
+  const cameraAngle = normalizeUnicodeAndDashes(String(rawBeat.cameraAngle || 'eye-level'));
+
   const issues: string[] = [];
+  if (rawBeat.flaggedIssue) {
+    issues.push(
+      ...String(rawBeat.flaggedIssue)
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
+  }
+
+  let resolvedCastIds = resolveBeatCastIds(
+    Array.isArray(rawBeat.castIds) ? rawBeat.castIds : undefined,
+    bible,
+    options.isI2V ? startFramePrompt || imagePrompt : imagePrompt,
+    sceneIndex
+  );
+  let resolvedLocationId = resolveBeatLocationId(
+    rawBeat.locationId,
+    bible,
+    options.isI2V ? startFramePrompt || imagePrompt : imagePrompt
+  );
 
   if (options.generationMode === 'image') {
-    imagePrompt = sanitizeMotionForStillFrame(imagePrompt);
-    if (imagePrompt && !/--ar\s+(?:9:16|16:9)\b/i.test(imagePrompt)) {
-      imagePrompt = `${imagePrompt} ${arFlag}`.trim();
+    const rawForContradiction = imagePrompt;
+    const framingIssue = detectFramingContradiction(shotType, rawForContradiction);
+    if (framingIssue) {
+      issues.push(framingIssue);
     }
-    if (!imagePrompt) {
+
+    let body = sanitizeMotionForStillFrame(imagePrompt)
+      .replace(/\s*--ar\s+[0-9:]+/gi, '')
+      .replace(/\bVertical\s+9:16\s+portrait\s+composition\.?/gi, '')
+      .replace(/\bCinematic\s+16:9\s+widescreen\s+composition\.?/gi, '')
+      .trim();
+
+    if (!body) {
       issues.push('Visual prompt is empty');
+    } else {
+      // Remove any leading repeated shotType/cameraAngle prefix or conversational framing prose
+      const exactPrefixRe = new RegExp(
+        `^${escapeRegExp(shotType)}\\s*,\\s*${escapeRegExp(cameraAngle)}\\s*,\\s*`,
+        'i'
+      );
+      body = body.replace(exactPrefixRe, '').trim();
+      body = stripProseFramingOpeners(body);
+
+      // Strip redundant full worldStyle paste from end if present
+      if (bible.worldStyle && bible.worldStyle.length > 16) {
+        const wsRe = new RegExp(`[,\\s.]*${escapeRegExp(bible.worldStyle.replace(/[.]+$/, ''))}[.]*$`, 'i');
+        body = body.replace(wsRe, '').trim();
+      }
+
+      // Inject visual locks for present cast whose visual details were omitted
+      body = injectCastVisualLocks(body, resolvedCastIds, bible, sceneIndex);
+
+      // Ground location name cleanly on wide/medium frames when Bible location was selected
+      if (resolvedLocationId && /\b(?:wide|establishing|long|medium)\b/i.test(shotType)) {
+        const loc = bible.locations.find((l) => l.id === resolvedLocationId);
+        if (loc && !new RegExp(`\\b${escapeRegExp(loc.name)}\\b`, 'i').test(body)) {
+          body = `${body.replace(/[.]+$/, '')}, set in ${loc.name}.`;
+        }
+      }
+
+      // Append styleTag cleanly before orientation tail
+      const tag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
+      if (tag) {
+        const tagBase = tag.replace(/[.]+$/, '');
+        const trailingTagRe = new RegExp(`[,\\s.]*${escapeRegExp(tagBase)}[.]*$`, 'i');
+        body = body.replace(trailingTagRe, '').trim();
+        const bodyClean = body.replace(/[.]+$/, '').trim();
+        body = `${bodyClean}. ${tagBase}.`;
+      }
+
+      imagePrompt = `${shotType}, ${cameraAngle}, ${body} ${orientationTail}`
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+
+      if (hasNegativeVisualPhrasing(imagePrompt)) {
+        issues.push('Contains negative phrasing instead of positive visual description');
+      }
+      if (hasNarrationOverlap5Plus(body, plannedBeat.textSpan)) {
+        issues.push('Narration phrase copied verbatim (5+ consecutive words)');
+      }
+      if (options.isFinalStoryBeat) {
+        const payoffIssue = checkPayoffScaleIssue(imagePrompt, bible.payoffImage);
+        if (payoffIssue) {
+          issues.push(payoffIssue);
+        }
+      }
     }
   } else if (options.isI2V) {
     // Start Frame must be frozen still image with --ar
@@ -502,6 +897,15 @@ export function validateAndSanitizeBeat(
     }
     i2vMotionPrompt = cleanMotion;
     imagePrompt = cleanMotion;
+
+    if (
+      /\bclose[-\s]?up\b/i.test(shotType) &&
+      /\b(?:wide\s+landscape|horizon|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart)\b/i.test(
+        startFramePrompt || ''
+      )
+    ) {
+      issues.push('Close-Up label conflicts with wide scene description');
+    }
   } else {
     // Standard single video prompt: exact clip header, no --ar
     imagePrompt = imagePrompt.replace(/\s*--ar\s+[0-9:]+/gi, '').trim();
@@ -515,22 +919,12 @@ export function validateAndSanitizeBeat(
     }
   }
 
-  // Shot contradiction sanity check: Close-Up should not ask for multiple full bodies across wide terrain
-  const shotType = normalizeUnicodeAndDashes(String(rawBeat.shotType || 'Medium Shot'));
   const checkText = options.isI2V ? startFramePrompt || '' : imagePrompt;
-  if (
-    /\bclose[-\s]?up\b/i.test(shotType) &&
-    /\b(?:wide\s+landscape|horizon|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart)\b/i.test(
-      checkText
-    )
-  ) {
-    issues.push('Close-Up label conflicts with wide scene description');
-  }
-
-  // Flag any leftover snake_case token
   if (/\b[a-z]{3,}_[a-z0-9_]{2,}\b/.test(`${checkText} ${i2vMotionPrompt || ''}`)) {
     issues.push('Contains internal snake_case token');
   }
+
+  const uniqueIssues = Array.from(new Set(issues));
 
   return {
     beatIndex: plannedBeat.beatIndex,
@@ -538,15 +932,17 @@ export function validateAndSanitizeBeat(
     imagePrompt,
     estimatedSeconds: options.generationMode === 'video' ? durationSec : plannedBeat.estimatedSeconds,
     shotType,
-    cameraAngle: normalizeUnicodeAndDashes(String(rawBeat.cameraAngle || 'eye-level')),
+    cameraAngle,
     cameraMovement:
       options.generationMode === 'image'
         ? 'Static Crisp Frame'
         : normalizeUnicodeAndDashes(String(rawBeat.cameraMovement || 'Smooth Push-In')),
+    ...(resolvedCastIds.length > 0 ? { castIds: resolvedCastIds } : {}),
+    ...(resolvedLocationId ? { locationId: resolvedLocationId } : {}),
     soundCue,
     ...(startFramePrompt ? { startFramePrompt } : {}),
     ...(i2vMotionPrompt ? { i2vMotionPrompt } : {}),
-    ...(issues.length > 0 ? { flaggedIssue: issues.join('; ') } : {}),
+    ...(uniqueIssues.length > 0 ? { flaggedIssue: uniqueIssues.join('; ') } : {}),
   };
 }
 
@@ -560,7 +956,8 @@ async function generateSceneBatch(
   req: GenerateStoryRequest,
   apiKey: string,
   userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void
+  onStatusMessage?: (msg: string) => void,
+  totalPlannedScenes?: number
 ): Promise<Scene[]> {
   const format = req.format || 'short';
   const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
@@ -570,20 +967,21 @@ async function generateSceneBatch(
   const targetClipSec = resolveTargetVideoDuration(req) || 5;
   const includeVoiceover = isVideo && Boolean(req.videoVoiceoverAudio);
   const craftCue = getStyleNativeRenderCue(bible.styleFamily, bible.worldStyle);
+  const styleTag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
 
   const castSummary =
     bible.cast.length > 0
       ? bible.cast
           .map(
             (c) =>
-              `- ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}): ${c.visualLock}`
+              `- [${c.id}] ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}): ${c.visualLock}`
           )
           .join('\n')
       : 'No named characters; focus on setting, objects, and atmosphere.';
 
   const locationSummary =
     bible.locations.length > 0
-      ? bible.locations.map((l) => `- ${l.name}: ${l.visualLock}`).join('\n')
+      ? bible.locations.map((l) => `- [${l.id}] ${l.name}: ${l.visualLock}`).join('\n')
       : 'Ground environment naturally in the story.';
 
   const scenesRequestBlock = batchScenes
@@ -608,16 +1006,23 @@ For EVERY beat fill BOTH startFramePrompt and i2vMotionPrompt:
       ? `MODE: Text to Video (Standard Clip), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
 For EVERY beat write imagePrompt starting with "(~${targetClipSec}s clip) " describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}). NEVER include ${arFlag} and NEVER use square brackets like [static].`
       : `MODE: Text to Image (Still Frames), ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
-For EVERY beat write imagePrompt as ONE frozen visual still frame (zero camera pan/zoom/motion blur or audio cues). Include shot framing, angle, plain-English character/location details matching the Story Bible, lighting, and style ("${bible.worldStyle}"), ending with ${arFlag}.`;
+For EVERY beat write imagePrompt as ONE frozen visual still frame (zero camera pan/zoom/motion blur or audio cues).
+- DO NOT write framing prose openers like "A wide shot of" or "A medium shot focusing on" inside imagePrompt; put framing in shotType + cameraAngle ONLY, and start imagePrompt directly with concrete visual subjects, visible Story Bible character details, action/pose, visible setting, and lighting.
+- Positive visuals only: NEVER write "no ships", "without people", "nothing", or "not visible". State ONLY what IS visually present.
+- Mention ONLY textures and materials physically visible inside that specific frame.
+- Populate castIds (every visible Bible character id) and locationId (matching one Bible location id).`;
 
   const prompt = `Write complete, copy-paste-ready visual prompts for these scenes while preserving strict continuity and natural flow from shot to shot.
 
 WORLD STYLE & CRAFT RULES:
 - Style Family: ${bible.styleFamily}
 - Art Style: ${bible.worldStyle}
+- Style Tag (for ending cues): ${styleTag}
 - Craft: ${craftCue}
 - Color Palette: ${bible.colorPalette}
 - Base Lighting: ${bible.lighting}
+${bible.era ? `- Era/Setting Context: ${bible.era}` : ''}
+${bible.payoffImage ? `- Climax Payoff Target (for the final beat of the story): ${bible.payoffImage}` : ''}
 ${bible.styleFamily === 'minimalist_flat' || bible.styleFamily === 'illustration_2d' ? '- IMPORTANT: Never inject photoreal camera jargon (no 24mm, 85mm, bokeh, shallow depth of field, skin pores, or Kelvin numbers).' : ''}
 ${req.openingHookPriority ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
 
@@ -642,9 +1047,11 @@ ${previousBeatSummaries.length > 0 ? previousBeatSummaries.join('\n') : 'None (t
 ${modeInstructions}
 
 RULES FOR SHOT COHERENCE & CLEAN OUTPUT:
-- Write full natural sentences, never clipped fragments.
+- Write full natural sentences, never clipped fragments, and NEVER copy 5+ words straight from the spoken narration line.
+- Vary shotType and cameraAngle between adjacent beats in the same scene so no two consecutive beats look identical.
+- Match lighting intensity progressively across beats (e.g. faint glow -> soft glow -> bright beacon) without sudden jumps or drops.
 - If shotType is Close-Up, focus strictly on the face, hands, or small object - never put wide landscape blocking in a Close-Up.
-- Never leak internal IDs with underscores (always write plain English names).
+- Never leak internal IDs with underscores inside imagePrompt prose (write plain English names).
 - Match every sceneIndex and beatIndex below exactly.
 
 SCENES TO WRITE:
@@ -660,28 +1067,113 @@ ${scenesRequestBlock}`;
     errorContext: `Scene prompt writing (${batchScenes[0]?.index}-${batchScenes[batchScenes.length - 1]?.index})`,
     userSignal,
     onStatusMessage,
-    timeoutMs: 65000,
+    timeoutMs: 90000,
   });
 
-  const returnedScenes = Array.isArray(raw?.scenes) ? raw.scenes : [];
+  const returnedScenes = Array.isArray(raw?.scenes) ? [...raw.scenes] : [];
 
-  return batchScenes.map((planned) => {
+  const findExactRawBeat = (sceneIdx: number, beatIdx: number): { matchedScene: any; rawBeat: any } => {
+    const matchedScene = returnedScenes.find((rs: any) => Number(rs?.sceneIndex) === sceneIdx);
+    const rawBeats = Array.isArray(matchedScene?.beats) ? matchedScene.beats : [];
+    const rawBeat = rawBeats.find((item: any) => Number(item?.beatIndex) === beatIdx);
+    return { matchedScene, rawBeat };
+  };
+
+  const missingRequests: Array<{ sceneIndex: number; narratorLine: string; beatIndex: number; textSpan: string }> = [];
+  for (const planned of batchScenes) {
+    for (const pb of planned.beats) {
+      const { rawBeat } = findExactRawBeat(planned.index, pb.beatIndex);
+      if (!rawBeat || typeof rawBeat.imagePrompt !== 'string' || !rawBeat.imagePrompt.trim()) {
+        missingRequests.push({
+          sceneIndex: planned.index,
+          narratorLine: planned.narratorLine,
+          beatIndex: pb.beatIndex,
+          textSpan: pb.textSpan,
+        });
+      }
+    }
+  }
+
+  if (missingRequests.length > 0 && !userSignal?.aborted) {
+    try {
+      const missingBlock = missingRequests
+        .map(
+          (m) =>
+            `- Scene ${m.sceneIndex}, Beat ${m.beatIndex} (Scene narration: "${m.narratorLine}", Moment: "${m.textSpan}")`
+        )
+        .join('\n');
+      const retryRaw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
+        apiKey,
+        prompt: `Write ONLY the missing storyboard beats listed below. Match every sceneIndex and beatIndex strictly.
+
+Art Style: ${bible.worldStyle}
+Cast: ${castSummary}
+Locations: ${locationSummary}
+${modeInstructions}
+
+MISSING BEATS TO FILL:
+${missingBlock}`,
+        modelQuality: req.modelQuality || 'standard',
+        responseSchema: SCENE_BATCH_SCHEMA,
+        temperature: 0.3,
+        thinkingLevel: 'low',
+        errorContext: `Missing beats retry (${missingRequests.length})`,
+        userSignal,
+        onStatusMessage,
+        timeoutMs: 90000,
+      });
+
+      const recoveredScenes = Array.isArray(retryRaw?.scenes) ? retryRaw.scenes : [];
+      for (const rec of recoveredScenes) {
+        const sIdx = Number(rec?.sceneIndex);
+        if (!sIdx) continue;
+        const recBeats = Array.isArray(rec?.beats) ? rec.beats : [];
+        const existingScene = returnedScenes.find((rs: any) => Number(rs?.sceneIndex) === sIdx);
+        if (existingScene) {
+          existingScene.beats = Array.isArray(existingScene.beats) ? existingScene.beats : [];
+          for (const rb of recBeats) {
+            const bIdx = Number(rb?.beatIndex);
+            if (!existingScene.beats.some((eb: any) => Number(eb?.beatIndex) === bIdx && eb?.imagePrompt?.trim())) {
+              existingScene.beats.push(rb);
+            }
+          }
+        } else {
+          returnedScenes.push(rec);
+        }
+      }
+    } catch {
+      // Fall through cleanly to neutral fallback with flaggedIssue per missing beat
+    }
+  }
+
+  const scenesOut: Scene[] = [];
+
+  for (const planned of batchScenes) {
     const matched = returnedScenes.find((rs: any) => Number(rs?.sceneIndex) === planned.index);
     const rawBeats = Array.isArray(matched?.beats) ? matched.beats : [];
 
-    const beats: Beat[] = planned.beats.map((pb, idx) => {
-      const rb =
-        rawBeats.find((item: any) => Number(item?.beatIndex) === pb.beatIndex) ||
-        rawBeats[idx] ||
-        {};
-      const fallbackPrompt = isVideo
-        ? `(~${targetClipSec}s clip) ${bible.worldStyle}. Visual depiction of: ${pb.textSpan}. Smooth push-in camera move. Audio: Subtle natural room tone.`
-        : `Medium shot, eye-level. ${pb.textSpan}. ${bible.worldStyle}. ${arFlag}`;
+    const beats: Beat[] = planned.beats.map((pb, bIdx) => {
+      const rb = rawBeats.find((item: any) => Number(item?.beatIndex) === pb.beatIndex) || {};
+      const hasRawPrompt = Boolean(typeof rb?.imagePrompt === 'string' && rb.imagePrompt.trim());
+      const fallbackPrompt = buildNeutralFallbackPrompt(bible, planned.index, {
+        format,
+        generationMode,
+        isI2V,
+        targetVideoDuration: targetClipSec,
+        shotType: rb?.shotType || pb.shotType,
+        cameraAngle: rb?.cameraAngle,
+      });
+
+      const isFinalStoryBeat =
+        Boolean(totalPlannedScenes) &&
+        planned.index === totalPlannedScenes &&
+        bIdx === planned.beats.length - 1;
 
       return validateAndSanitizeBeat(
         {
           ...rb,
-          imagePrompt: rb.imagePrompt || fallbackPrompt,
+          imagePrompt: hasRawPrompt ? rb.imagePrompt : fallbackPrompt,
+          ...(hasRawPrompt ? {} : { flaggedIssue: 'Fallback prompt used' }),
         },
         pb,
         bible,
@@ -690,12 +1182,78 @@ ${scenesRequestBlock}`;
           generationMode,
           isI2V,
           targetVideoDuration: targetClipSec,
+          sceneIndex: planned.index,
+          isFinalStoryBeat,
         }
       );
     });
 
+    if (!isVideo && beats.length >= 2) {
+      const repeats = findConsecutiveBeatRepetitions(beats);
+      for (const rep of repeats) {
+        const prevBeat = beats[rep.index - 1];
+        const currBeat = beats[rep.index];
+        const plannedBeat = planned.beats[rep.index];
+        try {
+          const repairRaw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
+            apiKey,
+            prompt: `Rewrite ONLY Scene ${planned.index} Beat ${currBeat.beatIndex} so its shotType and cameraAngle differ clearly from the previous beat (${prevBeat.shotType}, ${prevBeat.cameraAngle}).
+
+Narration moment: "${plannedBeat.textSpan}"
+Art style: ${bible.worldStyle}
+Cast available: ${castSummary}
+Locations: ${locationSummary}
+
+Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${currBeat.beatIndex} with a distinct shotType and cameraAngle.`,
+            modelQuality: req.modelQuality || 'standard',
+            responseSchema: SCENE_BATCH_SCHEMA,
+            temperature: 0.4,
+            thinkingLevel: 'low',
+            errorContext: `Variety repair Scene ${planned.index} Beat ${currBeat.beatIndex}`,
+            userSignal,
+            onStatusMessage,
+            timeoutMs: 45000,
+          });
+          const repairedBeatRaw = repairRaw?.scenes?.[0]?.beats?.[0];
+          if (repairedBeatRaw && repairedBeatRaw.imagePrompt) {
+            const repaired = validateAndSanitizeBeat(
+              repairedBeatRaw,
+              plannedBeat,
+              bible,
+              {
+                format,
+                generationMode,
+                isI2V,
+                targetVideoDuration: targetClipSec,
+                sceneIndex: planned.index,
+                isFinalStoryBeat:
+                  Boolean(totalPlannedScenes) &&
+                  planned.index === totalPlannedScenes &&
+                  rep.index === planned.beats.length - 1,
+              }
+            );
+            beats[rep.index] = repaired;
+          }
+        } catch {
+          // Non-fatal: variety flag check below catches lingering duplicates
+        }
+        const stillSame =
+          (beats[rep.index].shotType || '').trim().toLowerCase() ===
+            (prevBeat.shotType || '').trim().toLowerCase() &&
+          (beats[rep.index].cameraAngle || '').trim().toLowerCase() ===
+            (prevBeat.cameraAngle || '').trim().toLowerCase();
+        if (stillSame) {
+          const existing = beats[rep.index].flaggedIssue ? `${beats[rep.index].flaggedIssue}; ` : '';
+          beats[rep.index] = {
+            ...beats[rep.index],
+            flaggedIssue: `${existing}Repeats previous beat shotType and cameraAngle`,
+          };
+        }
+      }
+    }
+
     const firstStartFrame = beats.find((b) => b.startFramePrompt)?.startFramePrompt;
-    return {
+    scenesOut.push({
       index: planned.index,
       narratorLine: planned.narratorLine,
       estimatedSeconds: isVideo ? targetClipSec : planned.estimatedSeconds,
@@ -705,8 +1263,10 @@ ${scenesRequestBlock}`;
       lightingState: matched?.lightingState
         ? sanitizeMotionForStillFrame(String(matched.lightingState))
         : undefined,
-    };
-  });
+    });
+  }
+
+  return scenesOut;
 }
 
 export function assembleStoryResult(params: {
@@ -734,11 +1294,15 @@ export function assembleStoryResult(params: {
     locationSheet[l.name] = l.visualLock;
   }
 
+  const locationNames = bible.locations.map((l) => l.name).join(', ');
+  const eraAndSetting = [bible.era, locationNames].filter(Boolean).join(' - ') || 'Story world';
+
   const styleProfile: StyleProfile = {
     artStyle: bible.worldStyle,
+    ...(bible.styleTag ? { styleTag: bible.styleTag } : {}),
     colorPalette: bible.colorPalette,
     lighting: bible.lighting,
-    eraAndSetting: bible.locations.map((l) => l.name).join(', ') || 'Story world',
+    eraAndSetting,
     styleFamily: bible.styleFamily,
   };
 
@@ -828,6 +1392,60 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
   clearGroundedCheckpoint(key);
 }
 
+export function arePlannedScenesCompatible(
+  cached: PlannedClipScene[] | undefined,
+  fresh: PlannedClipScene[]
+): boolean {
+  if (!Array.isArray(cached) || cached.length !== fresh.length) return false;
+  for (let i = 0; i < fresh.length; i++) {
+    const c = cached[i];
+    const f = fresh[i];
+    if (!c || c.index !== f.index || c.narratorLine !== f.narratorLine) return false;
+    if (Math.abs((c.estimatedSeconds || 0) - (f.estimatedSeconds || 0)) > 0.05) return false;
+    if (!Array.isArray(c.beats) || c.beats.length !== f.beats.length) return false;
+    for (let j = 0; j < f.beats.length; j++) {
+      const cb = c.beats[j];
+      const fb = f.beats[j];
+      if (
+        !cb ||
+        cb.beatIndex !== fb.beatIndex ||
+        cb.textSpan !== fb.textSpan ||
+        Math.abs((cb.estimatedSeconds || 0) - (fb.estimatedSeconds || 0)) > 0.05
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function packSceneBatches(
+  scenes: PlannedClipScene[],
+  maxBeatsPerBatch = 10
+): PlannedClipScene[][] {
+  if (!Array.isArray(scenes) || scenes.length === 0) return [];
+  const cap = Math.max(1, maxBeatsPerBatch);
+  const batches: PlannedClipScene[][] = [];
+  let current: PlannedClipScene[] = [];
+  let currentBeats = 0;
+
+  for (const scene of scenes) {
+    const sceneBeatCount = Math.max(1, scene.beats?.length || 1);
+    if (current.length > 0 && currentBeats + sceneBeatCount > cap) {
+      batches.push(current);
+      current = [];
+      currentBeats = 0;
+    }
+    current.push(scene);
+    currentBeats += sceneBeatCount;
+  }
+
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
+}
+
 export async function executeDirectPipeline(
   req: GenerateStoryRequest,
   apiKey: string,
@@ -864,11 +1482,21 @@ export async function executeDirectPipeline(
   );
 
   const existingCkpt = getGroundedCheckpoint(checkpointKey);
+  const ckptIsValid =
+    Boolean(existingCkpt) &&
+    existingCkpt!.totalWords === plan.totalWords &&
+    Boolean(existingCkpt!.bible) &&
+    arePlannedScenesCompatible(existingCkpt!.plannedScenes, plan.plannedScenes);
+
+  if (existingCkpt && !ckptIsValid) {
+    clearGroundedCheckpoint(checkpointKey);
+  }
+
   let bible: StoryBible;
   let plannedScenes = plan.plannedScenes;
   const completedScenes: Scene[] = [];
 
-  if (existingCkpt && existingCkpt.totalWords === plan.totalWords && existingCkpt.bible) {
+  if (ckptIsValid && existingCkpt?.bible) {
     bible = existingCkpt.bible;
     if (Array.isArray(existingCkpt.plannedScenes) && existingCkpt.plannedScenes.length > 0) {
       plannedScenes = existingCkpt.plannedScenes;
@@ -914,23 +1542,23 @@ export async function executeDirectPipeline(
     );
   }
 
-  const batchSize = req.format === 'long' ? 2 : 4;
+  const remainingBatches = packSceneBatches(plannedScenes.slice(completedScenes.length), 10);
   let previousSummaries: string[] = completedScenes
     .slice(-2)
     .flatMap((s) => s.beats.slice(-1).map((b) => `Scene ${s.index}: [${b.shotType}] ${b.imagePrompt.slice(0, 140)}`));
 
-  for (let i = completedScenes.length; i < plannedScenes.length; i += batchSize) {
+  for (let bIdx = 0; bIdx < remainingBatches.length; bIdx++) {
     if (userSignal?.aborted) {
       throw new DOMException('Cancelled by user', 'AbortError');
     }
 
-    const batch = plannedScenes.slice(i, i + batchSize);
+    const batch = remainingBatches[bIdx];
     const firstNum = batch[0].index;
     const lastNum = batch[batch.length - 1].index;
 
     await paceGeminiStep({
       apiKey,
-      delayMs: i === 0 ? 700 : 1200,
+      delayMs: bIdx === 0 && completedScenes.length === 0 ? 700 : 1200,
       userSignal,
       onStatusMessage,
       nextStepLabel: `Step 3: Writing visual prompts for Scenes ${firstNum}-${lastNum} of ${plannedScenes.length}...`,
@@ -945,7 +1573,8 @@ export async function executeDirectPipeline(
       req,
       apiKey,
       userSignal,
-      onStatusMessage
+      onStatusMessage,
+      plannedScenes.length
     );
 
     completedScenes.push(...writtenBatch);

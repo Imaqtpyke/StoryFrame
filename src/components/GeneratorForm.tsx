@@ -416,8 +416,7 @@ export default function GeneratorForm({
   };
 
   const handleAutoInsertBeatMarkers = () => {
-    const clean = story
-      .replace(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi, '')
+    const clean = stripInlineBeatMarkers(story, beatMode === 'custom')
       .replace(/\s+/g, ' ')
       .trim();
     if (!clean) return;
@@ -489,19 +488,30 @@ export default function GeneratorForm({
     }
 
     let parsedCustomScenes: CustomSceneDefinition[] | undefined = undefined;
-    const inlineMatches = story.match(/\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\]/gi);
+    const isCustomMode = beatMode === 'custom';
+    const markerFindRe = isCustomMode
+      ? /\(\s*(?:beat\s*)?\d+\s*\)|\[\s*(?:beat\s*)?\d+\s*\]/gi
+      : /\(\s*beat\s*\d+\s*\)|\[\s*beat\s*\d+\s*\]/gi;
+    const markerSplitRe = isCustomMode
+      ? /(\(\s*(?:beat\s*)?\d+\s*\)|\[\s*(?:beat\s*)?\d+\s*\])/gi
+      : /(\(\s*beat\s*\d+\s*\)|\[\s*beat\s*\d+\s*\])/gi;
+    const markerTokenRe = isCustomMode
+      ? /\(\s*(?:beat\s*)?(\d+)\s*\)|\[\s*(?:beat\s*)?(\d+)\s*\]/i
+      : /\(\s*beat\s*(\d+)\s*\)|\[\s*beat\s*(\d+)\s*\]/i;
+
+    const inlineMatches = story.match(markerFindRe);
 
     if (inlineMatches && inlineMatches.length > 0) {
-      const tokens = story.split(/(\((?:beat\s*)?\d+\)|\[(?:beat\s*)?\d+\])/gi);
+      const tokens = story.split(markerSplitRe);
       const parsedBeats: { text: string; beatIndex: number }[] = [];
       let currentText = '';
       let markerCount = 1;
 
       for (const token of tokens) {
-        const match = token.match(/\((?:beat\s*)?(\d+)\)|\[(?:beat\s*)?(\d+)\]/i);
+        const match = token.match(markerTokenRe);
         if (match) {
           const beatNum = parseInt(match[1] || match[2] || String(markerCount), 10);
-          const cleanedClause = stripInlineBeatMarkers(currentText, true);
+          const cleanedClause = stripInlineBeatMarkers(currentText, isCustomMode);
           if (cleanedClause) {
             parsedBeats.push({ text: cleanedClause, beatIndex: beatNum });
             currentText = '';
@@ -511,7 +521,7 @@ export default function GeneratorForm({
           currentText += token;
         }
       }
-      const trailingClause = stripInlineBeatMarkers(currentText, true);
+      const trailingClause = stripInlineBeatMarkers(currentText, isCustomMode);
       if (trailingClause) {
         parsedBeats.push({ text: trailingClause, beatIndex: markerCount });
       }

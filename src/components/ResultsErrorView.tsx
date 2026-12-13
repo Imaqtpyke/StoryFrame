@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { AlertCircle, ArrowLeft, RefreshCw, RotateCcw, Sliders, Copy, Check } from 'lucide-react';
+import { AlertCircle, ArrowLeft, RefreshCw, RotateCcw, Sliders, Copy, Check, Zap } from 'lucide-react';
 import { GroundedCheckpointProgress } from '../services/groundedCheckpoint';
+import { GeminiModelQuality } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 
 interface ResultsErrorViewProps {
@@ -9,6 +10,8 @@ interface ResultsErrorViewProps {
   onBackToEdit: () => void;
   onRetry: () => void;
   onStartFresh?: () => void;
+  onSwitchToFlashLiteRetry?: () => void;
+  modelQuality?: GeminiModelQuality;
   resumeProgress?: GroundedCheckpointProgress | null;
   onOpenModelOptions?: () => void;
 }
@@ -18,6 +21,8 @@ export default function ResultsErrorView({
   onBackToEdit,
   onRetry,
   onStartFresh,
+  onSwitchToFlashLiteRetry,
+  modelQuality,
   resumeProgress,
   onOpenModelOptions,
 }: ResultsErrorViewProps) {
@@ -140,6 +145,17 @@ export default function ResultsErrorView({
             <RefreshCw size={13} className="mr-1.5" />
             {hasSavedProgress ? 'Resume Breakdown' : 'Retry Breakdown'}
           </button>
+
+          {onSwitchToFlashLiteRetry && modelQuality !== 'lite' && (
+            <button
+              type="button"
+              onClick={onSwitchToFlashLiteRetry}
+              className="inline-flex items-center px-4 py-2 bg-[#1A1A18] text-white border border-white/20 hover:border-white text-xs font-display rounded-[3px] transition-colors cursor-pointer"
+            >
+              <Zap size={13} className="mr-1.5 text-amber-400" />
+              Switch To Flash Lite And Retry
+            </button>
+          )}
 
           {hasSavedProgress && onStartFresh && (
             <button

@@ -39,7 +39,8 @@ export interface GroundedCheckpointProgress {
   updatedAt: number;
 }
 
-const STORAGE_PREFIX = 'storyframe_direct_ckpt_v1_';
+export const PLANNER_VERSION = 'p2';
+const STORAGE_PREFIX = 'storyframe_direct_ckpt_v2_';
 const CHECKPOINT_TTL_MS = 24 * 60 * 60 * 1000;
 const memoryFallbackStore = new Map<string, GroundedPipelineCheckpoint>();
 let hasLocalMutationBeforeHydrate = false;
@@ -78,7 +79,7 @@ export function buildCheckpointKey(
   const hookTag = openingHookPriority ? '_hook3s' : '';
   const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  return `${baseHash}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
+  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {

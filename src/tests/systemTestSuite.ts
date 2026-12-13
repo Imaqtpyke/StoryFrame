@@ -5,7 +5,20 @@
  * and local workspace persistence.
  */
 
-import { planNarrationClips, validateAndSanitizeBeat, assembleStoryResult } from '../services/directPipeline';
+import {
+  arePlannedScenesCompatible,
+  assembleStoryResult,
+  buildNeutralFallbackPrompt,
+  findConsecutiveBeatRepetitions,
+  packSceneBatches,
+  planNarrationClips,
+  validateAndSanitizeBeat,
+} from '../services/directPipeline';
+import {
+  assertSceneBeatsJoinToNarration,
+  splitSentenceIntoPhraseBeats,
+  splitTextIntoSentences,
+} from '../services/beatSplitting';
 import {
   classifyVisualStyleFamily,
   formatEntityDisplayName,
@@ -14,6 +27,7 @@ import {
   sanitizeMotionForStillFrame,
 } from '../services/textSanitizers';
 import {
+  executeGeminiSchemaCall,
   extractGeminiResponseText,
   formatGemini429Error,
   getGeminiExecutionChain,
@@ -57,6 +71,7 @@ import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
   getGroundedCheckpoint,
+  PLANNER_VERSION,
   saveGroundedCheckpoint,
   summarizeGroundedCheckpoint,
 } from '../services/groundedCheckpoint';
@@ -156,9 +171,135 @@ async function runTests() {
   const planImg = planNarrationClips(imageReq);
   assert(planImg.plannedScenes.length === 2, 'Clip Planning', 'Maps 2 sentences cleanly into 2 Image scenes');
   assert(
-    planImg.plannedScenes.some((s) => s.beats.length >= 2),
+    planImg.plannedScenes.every((s) => s.beats.length >= 2),
     'Clip Planning',
-    'Splits longer image sentence into multiple visual beats'
+    'Splits image sentences into multiple phrase-level visual beats'
+  );
+
+  // (a) Phrase-level beat splitting expected cases + strict join verification
+  const bCase1 = splitSentenceIntoPhraseBeats('The lighthouse keeper watched the horizon for years.');
+  assert(
+    JSON.stringify(bCase1) === JSON.stringify(['The lighthouse keeper', 'watched the horizon', 'for years.']),
+    'Beat Splitting',
+    'Splits lighthouse sentence into exact 3 natural phrases'
+  );
+  assertSceneBeatsJoinToNarration('The lighthouse keeper watched the horizon for years.', bCase1);
+
+  const bCase2 = splitSentenceIntoPhraseBeats('One night, the signal light flickered and died.');
+  assert(
+    JSON.stringify(bCase2) === JSON.stringify(['One night,', 'the signal light flickered', 'and died.']),
+    'Beat Splitting',
+    'Splits signal light sentence at comma and conjunction cleanly'
+  );
+  assertSceneBeatsJoinToNarration('One night, the signal light flickered and died.', bCase2);
+
+  const bCase3 = splitSentenceIntoPhraseBeats(
+    'Then, from the dark water, a soft blue glow emerged, rising to meet him.'
+  );
+  assert(
+    JSON.stringify(bCase3) ===
+      JSON.stringify(['Then, from the dark water,', 'a soft blue glow emerged,', 'rising to meet him.']),
+    'Beat Splitting',
+    'Splits multi-comma glow sentence into 3 balanced phrase beats'
+  );
+  assertSceneBeatsJoinToNarration(
+    'Then, from the dark water, a soft blue glow emerged, rising to meet him.',
+    bCase3
+  );
+
+  const bCase4 = splitSentenceIntoPhraseBeats('Silence swallowed the coast.');
+  assert(
+    JSON.stringify(bCase4) === JSON.stringify(['Silence swallowed the coast.']),
+    'Beat Splitting',
+    'Keeps 4-word sentence as a single beat'
+  );
+  assertSceneBeatsJoinToNarration('Silence swallowed the coast.', bCase4);
+
+  let threwOnMismatch = false;
+  try {
+    assertSceneBeatsJoinToNarration('Silence swallowed the coast.', ['Silence swallowed', 'coast.']);
+  } catch {
+    threwOnMismatch = true;
+  }
+  assert(threwOnMismatch, 'Beat Splitting', 'Throws when joined beat words drop or alter narration');
+
+  // (b) Sentence splitting protects Dr., St., and mid-sentence ellipsis
+  const abbrSentences = splitTextIntoSentences('Dr. Reyes arrived from St. Louis. He waited... then left.');
+  assert(
+    abbrSentences.length === 2 &&
+      abbrSentences[0] === 'Dr. Reyes arrived from St. Louis.' &&
+      abbrSentences[1] === 'He waited... then left.',
+    'Sentence Splitting',
+    'Keeps Dr., St., and lowercase ellipsis continuation inside their 2 sentences'
+  );
+
+  // (c) Numeric years like (1348) survive Automatic mode and strip only in Manual mode
+  const autoYearPrep = stage0PrepareNarration('In Venice (1348), panic spread across the harbor.', undefined, {
+    stripNumericBeatMarkers: false,
+  });
+  assert(
+    autoYearPrep.cleanNarration.includes('(1348)'),
+    'Stage 0 Prep',
+    'Preserves parenthesized historical year (1348) in Automatic mode'
+  );
+  const manualMarkerPrep = stage0PrepareNarration('First shot (1) Second shot (beat 2) done.', undefined, {
+    stripNumericBeatMarkers: true,
+  });
+  assert(
+    !manualMarkerPrep.cleanNarration.includes('(1)') && !manualMarkerPrep.cleanNarration.includes('(beat 2)'),
+    'Stage 0 Prep',
+    'Strips numeric and beat markers in Manual Beats mode'
+  );
+
+  // (d) Image timing cadence: 0.8s floor, exact scene & total sums, no 2.0s/1.5s artificial floors
+  const timingPlan = planNarrationClips({
+    ...imageReq,
+    story: 'Go. Silence swallowed the coast.',
+  });
+  const shortScene = timingPlan.plannedScenes[0];
+  const fourWordScene = timingPlan.plannedScenes[1];
+  const allTimingMatch = timingPlan.plannedScenes.every((sc) => {
+    const sum = Math.round(sc.beats.reduce((acc, b) => acc + b.estimatedSeconds, 0) * 10) / 10;
+    return Math.abs(sc.estimatedSeconds - sum) <= 0.05;
+  });
+  assert(
+    shortScene.beats[0].estimatedSeconds === 0.8 &&
+      shortScene.estimatedSeconds === 0.8 &&
+      fourWordScene.estimatedSeconds === 1.7 &&
+      allTimingMatch,
+    'Clip Planning',
+    'Uses 0.8s floor without artificial 1.5s/2s floors and sums beats cleanly'
+  );
+  const assembledTiming = assembleStoryResult({
+    req: { ...imageReq, story: 'Go. Silence swallowed the coast.' },
+    bible: {
+      cast: [],
+      locations: [],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      worldStyle: 'Minimalist stickman',
+      colorPalette: 'Black and white',
+      lighting: 'Flat studio light',
+      styleFamily: 'minimalist_flat',
+      assumptions: [],
+    },
+    scenes: timingPlan.plannedScenes.map((ps) => ({
+      index: ps.index,
+      narratorLine: ps.narratorLine,
+      estimatedSeconds: ps.estimatedSeconds,
+      beats: ps.beats.map((b) => ({
+        beatIndex: b.beatIndex,
+        textSpan: b.textSpan,
+        imagePrompt: 'Medium Shot, eye-level, figure. Vertical 9:16 portrait composition. --ar 9:16',
+        estimatedSeconds: b.estimatedSeconds,
+      })),
+    })),
+  });
+  assert(
+    Math.abs(assembledTiming.totalDurationSeconds - 2.5) <= 0.05,
+    'Clip Planning',
+    'Sums totalDurationSeconds accurately from scene durations'
   );
 
   // Author NOTES extraction
@@ -308,13 +449,91 @@ async function runTests() {
     { format: 'long', generationMode: 'image', isI2V: false }
   );
   assert(
-    Boolean(contradictoryShot.flaggedIssue?.includes('Close-Up')),
+    Boolean(contradictoryShot.flaggedIssue?.includes('Close-Up')) &&
+      contradictoryShot.imagePrompt.endsWith('Cinematic 16:9 widescreen composition. --ar 16:9'),
     'Beat Validation',
-    'Flags Close-Up label contradicting wide landscape description'
+    'Flags Close-Up label contradiction and appends exact 16:9 orientation tail'
+  );
+
+  // (e) Image mode validation: negative phrasing, narration leak, framing scrub, cast lock injection, --ar dedupe
+  const leakAndNegative = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      castIds: ['stickman_leo'],
+      locationId: 'white_studio',
+      imagePrompt:
+        'A close view of Leo standing there. There is no ship visible. The lighthouse keeper watched the horizon for years. --ar 9:16 --ar 9:16',
+    },
+    {
+      beatIndex: 1,
+      textSpan: 'The lighthouse keeper watched the horizon for years.',
+      estimatedSeconds: 3,
+    },
+    {
+      ...testBible,
+      styleTag: 'Minimalist black ink stickman style',
+      payoffImage: 'A small glowing star fragment rises toward the deck.',
+    },
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, isFinalStoryBeat: true }
+  );
+  assert(
+    Boolean(leakAndNegative.flaggedIssue?.includes('negative phrasing')) &&
+      Boolean(leakAndNegative.flaggedIssue?.includes('Narration phrase copied verbatim')) &&
+      Boolean(leakAndNegative.flaggedIssue?.includes('conflicts')) &&
+      leakAndNegative.imagePrompt.startsWith('Medium Shot, eye-level, ') &&
+      leakAndNegative.imagePrompt.includes('round white head') &&
+      (leakAndNegative.imagePrompt.match(/--ar 9:16/g) || []).length === 1 &&
+      leakAndNegative.imagePrompt.endsWith('Vertical 9:16 portrait composition. --ar 9:16'),
+    'Beat Validation',
+    'Catches negative phrasing, 5-word leaks, framing conflict, injects cast lock, and enforces single opener/tail'
+  );
+
+  // (f) Neutral fallback has zero narration words and flags fallback use
+  const neutralFallback = buildNeutralFallbackPrompt(testBible, 1, {
+    format: 'short',
+    generationMode: 'image',
+    isI2V: false,
+    shotType: 'Medium Shot',
+    cameraAngle: 'eye-level',
+  });
+  const validatedFallback = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      imagePrompt: neutralFallback,
+      flaggedIssue: 'Fallback prompt used',
+    },
+    {
+      beatIndex: 1,
+      textSpan: 'Eerie thunderbolt struck abandoned cobblestone alleyways.',
+      estimatedSeconds: 2.5,
+    },
+    testBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1 }
+  );
+  assert(
+    !neutralFallback.toLowerCase().includes('cobblestone') &&
+      !neutralFallback.toLowerCase().includes('thunderbolt') &&
+      Boolean(validatedFallback.flaggedIssue?.includes('Fallback prompt used')),
+    'Beat Validation',
+    'Neutral fallback avoids copying narration words and sets Fallback prompt used flag'
+  );
+
+  // (g) Consecutive beat repetition detection inside a scene
+  const repeats = findConsecutiveBeatRepetitions([
+    { ...validatedFallback, beatIndex: 1, shotType: 'Medium Shot', cameraAngle: 'eye-level' },
+    { ...validatedFallback, beatIndex: 2, shotType: 'Medium Shot', cameraAngle: 'eye-level' },
+    { ...validatedFallback, beatIndex: 3, shotType: 'Close-Up', cameraAngle: 'low-angle' },
+  ]);
+  assert(
+    repeats.length === 1 && repeats[0].index === 1,
+    'Beat Validation',
+    'Detects repeated consecutive (shotType, cameraAngle) inside a scene'
   );
 
   // ============================================================================
-  // 4. GEMINI API HELPERS & ERROR SANITIZATION
+  // 4. GEMINI API HELPERS, BATCH PACKING & KEY HEADER TRANSPORT
   // ============================================================================
   console.log('--- Running Test Suite 4: Gemini API Helpers & Errors ---');
 
@@ -324,9 +543,60 @@ async function runTests() {
 
   const chain = getGeminiExecutionChain('standard');
   assert(
-    chain[0] === 'gemini-4-hydrogen' && chain[1] === 'gemini-3.1-flash-lite',
+    chain.length === 1 && chain[0] === 'gemini-4-hydrogen',
     'Gemini API',
-    'Falls back cleanly from Gemini 4 Hydrogen to Gemini 3.1 Flash Lite'
+    'Uses single selected Gemini model without silent fallback'
+  );
+
+  // Verify x-goog-api-key header and absence of ?key= query parameter
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedKeyHeader = '';
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl = String(input);
+      const h = (init?.headers || {}) as Record<string, string>;
+      capturedKeyHeader = h['x-goog-api-key'] || '';
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const headerProbe = await executeGeminiSchemaCall<{ ok: boolean }>({
+      apiKey: 'AIzaSyHeaderTest123456',
+      prompt: 'Return ok true',
+      modelQuality: 'lite',
+    });
+    assert(
+      headerProbe.ok === true &&
+        !capturedUrl.includes('?key=') &&
+        capturedKeyHeader === 'AIzaSyHeaderTest123456',
+      'Gemini API',
+      'Sends Gemini API key in x-goog-api-key header instead of URL query params'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Verify packSceneBatches respects 10-beat max cap cleanly
+  const sampleScenesForBatch = Array.from({ length: 6 }, (_, idx) => ({
+    index: idx + 1,
+    narratorLine: `Scene ${idx + 1}.`,
+    estimatedSeconds: 3,
+    beats: Array.from({ length: 4 }, (__, bIdx) => ({
+      beatIndex: bIdx + 1,
+      textSpan: 'beat words',
+      estimatedSeconds: 1,
+    })),
+  }));
+  const packed = packSceneBatches(sampleScenesForBatch, 10);
+  assert(
+    packed.length === 3 && packed.every((batch) => batch.reduce((s, sc) => s + sc.beats.length, 0) <= 10),
+    'Gemini API',
+    'Packs scenes into batches capped at 10 beats max'
   );
 
   assert(
@@ -575,7 +845,7 @@ async function runTests() {
   const wpmStats = calculatePacing('Hello world one two three.', 2);
   assert(wpmStats.wordsPerMinute === 150, 'Pacing', 'Calculates exact WPM speaking cadence');
 
-  // Checkpoints
+  // (h) Checkpoints, planner version key, and stale-plan compatibility invalidation
   const ckKey = buildCheckpointKey(plan3s.cleanNarration, undefined, 'short', 'video', 'standard', 'stickman', 3);
   saveGroundedCheckpoint({
     key: ckKey,
@@ -587,7 +857,29 @@ async function runTests() {
   });
   const loadedCkpt = getGroundedCheckpoint(ckKey);
   const ckptSum = summarizeGroundedCheckpoint(ckKey);
-  assert(Boolean(loadedCkpt?.bible) && ckptSum?.hasBible === true, 'Checkpoint', 'Saves and summarizes checkpoint');
+  assert(
+    PLANNER_VERSION === 'p2' &&
+      ckKey.includes('_p2_') &&
+      Boolean(loadedCkpt?.bible) &&
+      ckptSum?.hasBible === true,
+    'Checkpoint',
+    'Includes planner version p2 in checkpoint key, saves, and summarizes checkpoint'
+  );
+  assert(
+    arePlannedScenesCompatible(planImg.plannedScenes, planImg.plannedScenes) &&
+      !arePlannedScenesCompatible(
+        [
+          {
+            ...planImg.plannedScenes[0],
+            estimatedSeconds: 99,
+          },
+          ...planImg.plannedScenes.slice(1),
+        ],
+        planImg.plannedScenes
+      ),
+    'Checkpoint',
+    'Detects and rejects stale cached plannedScenes when planner timings or splits change'
+  );
   clearGroundedCheckpoint(ckKey);
   assert(getGroundedCheckpoint(ckKey) === null, 'Checkpoint', 'Clears checkpoint cleanly');
 

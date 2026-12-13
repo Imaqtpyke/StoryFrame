@@ -456,11 +456,12 @@ export async function sendChatMessage(
     const targetModel = modelChain[mIdx];
     lastModelAttempted = targetModel;
     const hasFallbackNext = mIdx < modelChain.length - 1;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${trimmedKey}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent`;
 
     try {
       const resp = await fetchGeminiWithThinkingFallback({
         endpoint,
+        apiKey: trimmedKey,
         modelId: targetModel,
         contents,
         systemInstruction: effectiveSystemInstruction,

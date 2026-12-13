@@ -1,7 +1,6 @@
 # User Profile & Preferences
 
 ## User Profile
-- **User Email:** cedrick.ari0@gmail.com
 - **Project Author & Creator:** Imaqtpyke (StoryFrame creator)
 - **Role:** Product Owner & Lead Director
 

@@ -43,11 +43,7 @@ export function getGeminiExecutionChain(modelQuality?: GeminiModelQuality, model
   if (modelOverride && modelOverride.trim()) {
     return [modelOverride.trim()];
   }
-  const primary = resolveGeminiModelId(modelQuality);
-  if (primary === 'gemini-4-hydrogen') {
-    return ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
-  }
-  return [primary];
+  return [resolveGeminiModelId(modelQuality)];
 }
 
 function buildGeminiGeneratePayload(opts: {
@@ -111,6 +107,7 @@ function buildGeminiGeneratePayload(opts: {
 
 export async function fetchGeminiWithThinkingFallback(opts: {
   endpoint: string;
+  apiKey?: string;
   modelId: string;
   promptText?: string;
   contents?: any[];
@@ -130,6 +127,7 @@ export async function fetchGeminiWithThinkingFallback(opts: {
 }): Promise<Response> {
   const {
     endpoint,
+    apiKey,
     modelId,
     promptText,
     contents,
@@ -149,6 +147,10 @@ export async function fetchGeminiWithThinkingFallback(opts: {
   } = opts;
 
   const isThinkingModel = isGeminiThinkingModel(modelId);
+  const requestHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(apiKey && apiKey.trim() ? { 'x-goog-api-key': apiKey.trim() } : {}),
+  };
   const makePayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none') =>
     buildGeminiGeneratePayload({
       modelId,
@@ -167,7 +169,7 @@ export async function fetchGeminiWithThinkingFallback(opts: {
     (attemptSignal) =>
       fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: requestHeaders,
         body: JSON.stringify(makePayload(requestedLevel)),
         signal: attemptSignal || userSignal,
       }),
@@ -188,7 +190,7 @@ export async function fetchGeminiWithThinkingFallback(opts: {
         (attemptSignal) =>
           fetch(endpoint, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: requestHeaders,
             body: JSON.stringify(makePayload(nextLevel)),
             signal: attemptSignal || userSignal,
           }),
@@ -199,7 +201,7 @@ export async function fetchGeminiWithThinkingFallback(opts: {
           (attemptSignal) =>
             fetch(endpoint, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: requestHeaders,
               body: JSON.stringify(makePayload('none')),
               signal: attemptSignal || userSignal,
             }),
@@ -426,12 +428,13 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     const modelName = modelChain[mIdx];
     lastModelName = modelName;
     const hasFallbackNext = mIdx < modelChain.length - 1;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${trimmedKey}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
     const requestedLevel = resolveThinkingLevelForModel(modelName, thinkingLevel);
 
     try {
       const response = await fetchGeminiWithThinkingFallback({
         endpoint: url,
+        apiKey: trimmedKey,
         modelId: modelName,
         promptText: prompt,
         systemInstruction,

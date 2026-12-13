@@ -26,7 +26,9 @@ const ApiKeyContext = createContext<ApiKeyContextType>({
 
 export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const envGeminiKey =
-    typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_GEMINI_API_KEY
+    typeof import.meta !== 'undefined' &&
+    Boolean((import.meta as any).env?.DEV) &&
+    (import.meta as any).env?.VITE_GEMINI_API_KEY
       ? String((import.meta as any).env.VITE_GEMINI_API_KEY).trim()
       : '';
 
