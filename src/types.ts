@@ -159,11 +159,20 @@ export interface Beat {
   showsActors?: boolean;
   showsQuantityProxy?: boolean;
   isAbstractNarration?: boolean;
+  yearStamp?: string;
+  overlayText?: BeatOverlayText;
   soundCue?: string;
   startFramePrompt?: string;
   i2vMotionPrompt?: string;
   flaggedIssue?: string;
   userRewritten?: boolean;
+}
+
+export interface BeatOverlayText {
+  text: string;
+  suggestedFont: string;
+  position: 'upper_third' | 'lower_third' | 'center';
+  duration: number;
 }
 
 export interface Scene {
@@ -196,6 +205,7 @@ export interface StoryGenerationResult {
   videoVoiceoverAudio?: boolean;
   targetVideoDuration?: number;
   openingHookPriority?: boolean;
+  yearStamp?: boolean;
   storyBible?: StoryBible;
   assumptions?: string[];
   authorNotes?: string;
@@ -234,6 +244,7 @@ export interface GenerateStoryRequest {
   beatMode?: 'automatic' | 'custom';
   customScenes?: CustomSceneDefinition[];
   openingHookPriority?: boolean;
+  yearStamp?: boolean;
 }
 
 export interface HistoryItem {

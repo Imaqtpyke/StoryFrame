@@ -116,6 +116,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
   let videoWorkflow: 'standard' | 'i2v' | undefined;
   let targetVideoDuration: number | undefined;
   let estimatedTotalDuration = 0;
+  let yearStampSetting: boolean | undefined;
 
   const styleProfile: StyleProfile = {
     artStyle: '',
@@ -243,6 +244,11 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
         estimatedTotalDuration = parseDurationText(durMatch[1]);
         continue;
       }
+      const ysMatch = line.match(/^(?:-\s+)?\*\*Year Stamp:?\*\*:?\s*(.+)$/i);
+      if (ysMatch) {
+        yearStampSetting = !/^(?:off|false|no)$/i.test(ysMatch[1].trim());
+        continue;
+      }
       continue;
     }
 
@@ -354,6 +360,18 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
           const val = stripWrappingQuotesAndTicks(kv[2]);
           if (key.includes('voiceover')) {
             currentBeat.textSpan = val;
+          } else if (key === 'year stamp') {
+            currentBeat.yearStamp = val;
+          } else if (key === 'overlay text') {
+            const ovMatch = val.match(/^(.+?)\s*\(([^,]+),\s*([^,]+),\s*(\d+(?:\.\d+)?)\s*s?\)$/i);
+            if (ovMatch) {
+              currentBeat.overlayText = {
+                text: ovMatch[1].trim(),
+                suggestedFont: ovMatch[2].trim(),
+                position: ovMatch[3].trim() === 'upper_third' ? 'upper_third' : 'upper_third',
+                duration: parseFloat(ovMatch[4]) || currentBeat.estimatedSeconds || 2,
+              };
+            }
           } else if (key.includes('start frame')) {
             currentBeat.startFramePrompt = val;
           } else if (key.includes('flow motion')) {
@@ -480,6 +498,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
     generationMode,
     ...(videoWorkflow ? { videoWorkflow } : {}),
     ...(targetVideoDuration ? { targetVideoDuration } : {}),
+    ...(yearStampSetting !== undefined ? { yearStamp: yearStampSetting } : {}),
     timingSource: 'actual',
   };
 
@@ -492,6 +511,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
     generationMode,
     ...(videoWorkflow ? { videoWorkflow } : {}),
     ...(targetVideoDuration ? { targetVideoDuration } : {}),
+    ...(yearStampSetting !== undefined ? { yearStamp: yearStampSetting } : {}),
     beatMode: 'automatic',
   };
 

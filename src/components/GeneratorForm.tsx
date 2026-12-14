@@ -164,6 +164,9 @@ export default function GeneratorForm({
   const [openingHookPriority, setOpeningHookPriority] = useState<boolean>(
     Boolean(initialValues?.openingHookPriority)
   );
+  const [yearStamp, setYearStamp] = useState<boolean>(
+    initialValues?.yearStamp !== undefined ? Boolean(initialValues.yearStamp) : true
+  );
   const [videoVoiceoverAudio, setVideoVoiceoverAudio] = useState<boolean>(
     initialValues?.videoVoiceoverAudio !== undefined ? Boolean(initialValues.videoVoiceoverAudio) : true
   );
@@ -234,6 +237,7 @@ export default function GeneratorForm({
       }
       setModelQuality(initialValues.modelQuality ?? 'standard');
       setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
+      setYearStamp(initialValues.yearStamp !== undefined ? Boolean(initialValues.yearStamp) : true);
       setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
     }
   }, [initialValues, setModelQuality]);
@@ -599,6 +603,7 @@ export default function GeneratorForm({
       beatMode: effectiveBeatMode,
       customScenes: parsedCustomScenes,
       openingHookPriority: openingHookPriority || undefined,
+      yearStamp: generationMode === 'video' ? undefined : yearStamp,
     });
   };
 
@@ -1133,6 +1138,26 @@ export default function GeneratorForm({
                         className="editorial-checkbox shrink-0"
                       />
                     </label>
+
+                    {generationMode !== 'video' && (
+                      <label
+                        htmlFor="year-stamp-checkbox"
+                        title="Adds an upper-third title card matching the story style on beats that introduce a new year or date."
+                        className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
+                      >
+                        <span className="text-xs font-display font-medium text-white">
+                          Year Stamp
+                        </span>
+                        <input
+                          type="checkbox"
+                          id="year-stamp-checkbox"
+                          checked={yearStamp}
+                          onChange={(e) => setYearStamp(e.target.checked)}
+                          disabled={isLoading}
+                          className="editorial-checkbox shrink-0"
+                        />
+                      </label>
+                    )}
 
                     {generationMode === 'video' && (
                       <label

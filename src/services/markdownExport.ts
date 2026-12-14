@@ -43,6 +43,8 @@ export function generateProductionMarkdown(
   );
   if (isVideo) {
     lines.push(`- **Clip Duration:** ${result.targetVideoDuration || 5}s per clip`);
+  } else if (result.yearStamp !== undefined) {
+    lines.push(`- **Year Stamp:** ${result.yearStamp ? 'On' : 'Off'}`);
   }
   lines.push(`- **Total Duration:** ${result.totalDurationSeconds}s across ${result.scenes.length} scenes`);
   lines.push('');
@@ -106,6 +108,14 @@ export function generateProductionMarkdown(
       if (beat.textSpan) {
         lines.push(`- **Voiceover Line:** "${beat.textSpan}"`);
       }
+      if (beat.yearStamp) {
+        lines.push(`- **Year Stamp:** ${beat.yearStamp}`);
+      }
+      if (beat.overlayText) {
+        lines.push(
+          `- **Overlay Text:** ${beat.overlayText.text} (${beat.overlayText.suggestedFont}, ${beat.overlayText.position}, ${beat.overlayText.duration}s)`
+        );
+      }
       if (isI2V && startFramePrompt) {
         lines.push(`- **Start Frame (Still):** \`${startFramePrompt}\``);
         lines.push(`- **Flow Motion Prompt:** \`${primaryPrompt}\``);
@@ -130,13 +140,16 @@ export function buildCopyAllPromptsText(result: StoryGenerationResult): string {
       const beatDur = isVideo
         ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
         : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
+      const overlayLine = beat.overlayText
+        ? `\nOverlay Text: ${beat.overlayText.text} (${beat.overlayText.suggestedFont}, ${beat.overlayText.position}, ${beat.overlayText.duration}s)`
+        : '';
       if (isI2V && startFramePrompt) {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${overlayLine}\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
         );
       } else {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"\nPrompt:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${overlayLine}\nPrompt:\n${primaryPrompt}`
         );
       }
     }
