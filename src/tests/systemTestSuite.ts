@@ -9,10 +9,13 @@ import {
   arePlannedScenesCompatible,
   assembleStoryResult,
   buildNeutralFallbackPrompt,
+  ensureMissingBibleLocations,
   executeDirectPipeline,
   findConsecutiveBeatRepetitions,
   injectCastVisualLocks,
   injectPropVisualLocks,
+  normalizeCameraAngle,
+  normalizeShotType,
   packSceneBatches,
   planNarrationClips,
   validateAndSanitizeBeat,
@@ -20,6 +23,7 @@ import {
 } from '../services/directPipeline';
 import {
   assertSceneBeatsJoinToNarration,
+  isFullClauseText,
   splitSentenceIntoPhraseBeats,
   splitTextIntoSentences,
 } from '../services/beatSplitting';
@@ -105,7 +109,7 @@ import {
 } from '../services/aiUsageStorage';
 import { buildWorkspaceBackup, restoreWorkspaceBackup } from '../services/workspaceStorage';
 import { stage0PrepareNarration } from '../services/stage0Prepare';
-import { GenerateStoryRequest, StoryBible, StoryGenerationResult } from '../types';
+import { GenerateStoryRequest, Scene, StoryBible, StoryGenerationResult } from '../types';
 
 interface TestResult {
   suite: string;
@@ -180,20 +184,20 @@ async function runTests() {
     'Splits image sentences into multiple phrase-level visual beats'
   );
 
-  // (a) Phrase-level beat splitting expected cases + strict join verification
+  // (a) Phrase-level beat splitting expected cases + strict join verification + >= 1.0s non-clause merge
   const bCase1 = splitSentenceIntoPhraseBeats('The lighthouse keeper watched the horizon for years.');
   assert(
-    JSON.stringify(bCase1) === JSON.stringify(['The lighthouse keeper', 'watched the horizon', 'for years.']),
+    JSON.stringify(bCase1) === JSON.stringify(['The lighthouse keeper watched', 'the horizon for years.']),
     'Beat Splitting',
-    'Splits lighthouse sentence into exact 3 natural phrases'
+    'Splits lighthouse sentence into natural >= 1.0s phrases without tiny sub-1s tail'
   );
   assertSceneBeatsJoinToNarration('The lighthouse keeper watched the horizon for years.', bCase1);
 
   const bCase2 = splitSentenceIntoPhraseBeats('One night, the signal light flickered and died.');
   assert(
-    JSON.stringify(bCase2) === JSON.stringify(['One night,', 'the signal light flickered', 'and died.']),
+    JSON.stringify(bCase2) === JSON.stringify(['One night, the signal light', 'flickered and died.']),
     'Beat Splitting',
-    'Splits signal light sentence at comma and conjunction cleanly'
+    'Keeps subject noun phrase with modifier and avoids sub-1s non-clause splits'
   );
   assertSceneBeatsJoinToNarration('One night, the signal light flickered and died.', bCase2);
 
@@ -1107,10 +1111,10 @@ async function runTests() {
       !faceCloseUpBeat.imagePrompt.includes(")'s") &&
       !faceCloseUpBeat.imagePrompt.includes('set in ') &&
       !faceCloseUpBeat.imagePrompt.toLowerCase().includes('trousers') &&
-      faceCloseUpBeat.imagePrompt.includes("Maya's face in profile, framed with") &&
+      faceCloseUpBeat.imagePrompt.includes("Maya's face in profile gazes at the bridge. Details: Maya:") &&
       (faceCloseUpBeat.imagePrompt.match(/Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting/gi) || []).length === 1,
     'Story Flow Validation',
-    'Fixes possessives, scopes face close-up traits, drops set-in stub, and emits styleTag once'
+    'Fixes possessives, scopes face close-up Details lock, drops set-in stub, and emits styleTag once'
   );
 
   // Curved prop lock injection & hands close-up check
@@ -1399,6 +1403,528 @@ async function runTests() {
     );
   } finally {
     globalThis.fetch = origFetchForE2E;
+  }
+
+  // ============================================================================
+  // TEST SUITE 10: APOLLO 11 PART 8 (VIEW LOCKS, WHEREABOUTS, VERB PAYOFF, MOTIFS, PALETTE, TIMING)
+  // ============================================================================
+  console.log('--- Running Test Suite 10: Apollo 11 Regression & Part 8 Verification ---');
+
+  const apolloSentences = [
+    'The Apollo 11 mission marked the first time humans stepped onto the lunar surface.',
+    'On July 16, 1969, a Saturn V rocket launched from Kennedy Space Center, carrying astronauts Neil Armstrong, Buzz Aldrin, and Michael Collins.',
+    'After traveling three days to reach the Moon, Armstrong and Aldrin entered the lunar module, the Eagle.',
+    'Collins remained in the command module, Columbia, orbiting above.',
+    'On July 20, the Eagle landed in the Sea of Tranquility.',
+    'Armstrong became the first human to step onto the surface, famously declaring the event a giant leap for mankind.',
+    'The astronauts collected soil samples, deployed experiments, and planted the United States flag.',
+    'They spent roughly 21 hours on the surface before rejoining Collins in orbit.',
+    'The crew splashed down safely in the Pacific Ocean on July 24.',
+    'This achievement fundamentally changed human understanding of exploration and paved the way for future space travel and scientific discovery.',
+  ];
+  const apolloStory = apolloSentences.join(' ');
+
+  // 10.1 Timing + Splitter: zero sub-1.0s non-clause beats on Apollo 11, while single-clause "Go." is preserved
+  const apolloPlan = planNarrationClips({
+    story: apolloStory,
+    characterStyle: 'Low-polygon 1990s retro console 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  });
+  const allApolloSubSecondBad = apolloPlan.plannedScenes
+    .flatMap((sc) => sc.beats)
+    .filter((b) => b.estimatedSeconds < 1.0 && !isFullClauseText(b.textSpan));
+  const goClauseSplit = splitSentenceIntoPhraseBeats('Go.');
+  assert(
+    allApolloSubSecondBad.length === 0 &&
+      goClauseSplit.length === 1 &&
+      isFullClauseText('Go.') &&
+      /\blaunched\b/i.test(apolloPlan.plannedScenes[1].keyAction || '') &&
+      (apolloPlan.plannedScenes[8].keyActors || []).some((a) => /\bcrew\b/i.test(a)) &&
+      !(apolloPlan.plannedScenes[1].keyActors || []).includes('On July'),
+    'Apollo 11 Timing & Plan',
+    'Avoids sub-1.0s non-clause splits across Apollo 11, preserves "Go.", and extracts keyAction/keyActors'
+  );
+
+  // 10.2 Missing locations auto-created before writing beats + Pacific Ocean vs Earth Orbit isolation
+  const incompleteApolloBible: StoryBible = {
+    cast: [
+      {
+        id: 'neil_armstrong',
+        name: 'Neil Armstrong',
+        role: 'Mission Commander',
+        visualLock: 'Low-poly astronaut figure in crisp white pressurized space suit with reflective gold visor and rigid posture.',
+        shortLock: 'astronaut in white pressurized space suit with reflective gold visor',
+        exteriorLock: 'astronaut in crisp white pressurized space suit with reflective gold visor',
+        interiorLock: 'astronaut seated in white pressurized suit with clear open visor inside cabin',
+        detailLock: 'thick white pressurized boots with ribbed grey soles',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'buzz_aldrin',
+        name: 'Buzz Aldrin',
+        role: 'Lunar Module Pilot',
+        visualLock: 'Low-poly astronaut figure in white pressurized space suit with dark chest control pack and crisp stripes.',
+        shortLock: 'astronaut in white pressurized space suit with chest control pack',
+        exteriorLock: 'astronaut in white pressurized space suit with chest control pack',
+        interiorLock: 'astronaut seated in white suit beside toggle switches inside cramped cabin',
+        detailLock: 'white pressurized gloves grasping sample scoop',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'michael_collins',
+        name: 'Michael Collins',
+        role: 'Command Module Pilot',
+        visualLock: 'Low-poly pilot in simple blue flight suit inside command module cabin with unhelmeted face.',
+        shortLock: 'pilot in blue flight suit inside capsule with unhelmeted face',
+        exteriorLock: 'pilot in blue flight suit seen through capsule porthole',
+        interiorLock: 'pilot in blue flight suit with unhelmeted face inside capsule cabin',
+        detailLock: 'unhelmeted pilot face peering across illuminated instrument gauges',
+        firstSceneIndex: 2,
+      },
+    ],
+    props: [
+      {
+        id: 'saturn_v',
+        name: 'Saturn V Rocket',
+        shortLock: 'tall cylindrical white rocket with black paint rings and multi-nozzle engine cluster',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'lunar_module_eagle',
+        name: 'Lunar Module Eagle',
+        shortLock: 'golden foil-wrapped landing craft with four spindly legs and angular metallic struts',
+        exteriorLock: 'golden foil-wrapped landing craft with four spindly legs and angular metallic struts',
+        interiorLock: 'cramped angular metallic cockpit cabin with glowing dial clusters and toggle panels',
+        detailLock: 'textured metallic hatch latch and angular ascent instrument switches',
+        firstSceneIndex: 3,
+      },
+      {
+        id: 'command_module_columbia',
+        name: 'Command Module Columbia',
+        shortLock: 'conical capsule with heat-shielded base and dark grey exterior hull panels',
+        exteriorLock: 'conical capsule with heat-shielded base and dark grey exterior hull panels',
+        interiorLock: 'cramped conical cabin lined with curved grey switchboards and navigation optics',
+        firstSceneIndex: 4,
+      },
+    ],
+    motifs: ['Sea of Tranquility horizon', 'Saturn V launch pad', 'Lunar Module Eagle', 'United States flag'],
+    whereabouts: [
+      { sceneIndex: 2, castId: 'neil_armstrong', place: 'Kennedy Space Center', insideOutside: 'inside', suited: 'suited' },
+      { sceneIndex: 2, castId: 'buzz_aldrin', place: 'Kennedy Space Center', insideOutside: 'inside', suited: 'suited' },
+      { sceneIndex: 2, castId: 'michael_collins', place: 'Kennedy Space Center', insideOutside: 'inside', suited: 'suited' },
+      { sceneIndex: 3, castId: 'neil_armstrong', place: 'Lunar Module Interior', insideOutside: 'inside', suited: 'suited' },
+      { sceneIndex: 3, castId: 'buzz_aldrin', place: 'Lunar Module Interior', insideOutside: 'inside', suited: 'suited' },
+      { sceneIndex: 4, castId: 'michael_collins', place: 'Command Module Interior', insideOutside: 'inside', suited: 'unsuited' },
+      { sceneIndex: 6, castId: 'neil_armstrong', place: 'Sea of Tranquility', insideOutside: 'outside', suited: 'suited' },
+      { sceneIndex: 6, castId: 'buzz_aldrin', place: 'Sea of Tranquility', insideOutside: 'outside', suited: 'suited' },
+      { sceneIndex: 9, castId: 'neil_armstrong', place: 'Pacific Ocean', insideOutside: 'inside', suited: 'unsuited' },
+      { sceneIndex: 9, castId: 'buzz_aldrin', place: 'Pacific Ocean', insideOutside: 'inside', suited: 'unsuited' },
+      { sceneIndex: 9, castId: 'michael_collins', place: 'Pacific Ocean', insideOutside: 'inside', suited: 'unsuited' },
+    ],
+    paletteAccents: [
+      { element: 'Lunar Module Eagle', colors: 'metallic gold' },
+      { element: 'Saturn V Rocket', colors: 'orange exhaust plume, white hull, black markings' },
+      { element: 'Pacific Ocean & sky', colors: 'deep blue ocean, pale blue morning sky' },
+      { element: 'United States flag', colors: 'red, white, blue' },
+    ],
+    locations: [
+      {
+        id: 'kennedy_space_center',
+        name: 'Kennedy Space Center',
+        visualLock: 'Flat concrete launch pad under cloudless blue sky with steel umbilical tower.',
+        exteriorLock: 'Flat concrete launch pad under cloudless blue sky with steel umbilical tower',
+      },
+      {
+        id: 'sea_of_tranquility',
+        name: 'Sea of Tranquility',
+        visualLock: 'Vast grey cratered lunar plain beneath black sky lit by harsh sunlight.',
+        exteriorLock: 'Vast grey cratered lunar plain beneath black sky lit by harsh sunlight',
+      },
+      {
+        id: 'earth_orbit',
+        name: 'Earth Orbit',
+        visualLock: 'Black background void filled with star points and glowing blue Earth sphere.',
+        exteriorLock: 'Black background void filled with star points and glowing blue Earth sphere',
+      },
+    ],
+    events: ['Saturn V launch', 'Eagle entry', 'Moon landing', 'Pacific splashdown'],
+    withheld: ['Lunar dust footprint before Scene 6'],
+    forbidden: ['monochrome'],
+    worldStyle: 'Low-polygon faceted 3D rendering with clean geometric surfaces',
+    styleTag: 'Low-polygon 3D rendering, flat-shaded facets, crisp geometric lighting',
+    colorPalette: 'High-contrast monochrome, lunar grey, metallic gold, deep space black',
+    lighting: 'Hard single-point sunlight casting crisp geometric shadows',
+    era: 'July 1969 Apollo 11 era',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+  };
+
+  const completedApolloBible = await ensureMissingBibleLocations(
+    incompleteApolloBible,
+    apolloPlan.plannedScenes,
+    { story: apolloStory, characterStyle: 'Low-poly 3D', format: 'short', platform: 'TikTok', durationMode: 'automatic', generationMode: 'image' },
+    ''
+  );
+  const locNamesLower = completedApolloBible.locations.map((l) => l.name.toLowerCase());
+  assert(
+    locNamesLower.some((n) => n.includes('pacific ocean')) &&
+      locNamesLower.some((n) => n.includes('lunar module interior')) &&
+      locNamesLower.some((n) => n.includes('command module interior')),
+    'Apollo 11 Missing Locations',
+    'Creates Pacific Ocean, Lunar Module Interior, and Command Module Interior locks before writing beats'
+  );
+
+  // 10.3 View-aware Details injection, two characters each get their own lock, interior omits "four spindly legs", label/style clean
+  const dualInteriorBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Low-angle',
+      cameraAngle: 'Low-Angle',
+      view: 'interior',
+      castIds: ['neil_armstrong', 'buzz_aldrin'],
+      locationId: 'lunar_module_interior',
+      visibleIds: ['lunar_module_eagle'],
+      imagePrompt:
+        'A close perspective on 1990s retro video game style Neil Armstrong and Buzz Aldrin checking dials inside the Lunar Module Eagle, PS1 era graphics.',
+    },
+    { beatIndex: 4, textSpan: 'the lunar module, the Eagle.', estimatedSeconds: 2.1 },
+    completedApolloBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3 }
+  );
+  assert(
+    normalizeShotType('Low-angle') === 'Medium Shot' &&
+      normalizeCameraAngle('Low-Angle') === 'low-angle' &&
+      dualInteriorBeat.shotType === 'Medium Shot' &&
+      dualInteriorBeat.cameraAngle === 'low-angle' &&
+      !dualInteriorBeat.imagePrompt.includes('four spindly legs') &&
+      !dualInteriorBeat.imagePrompt.includes('1990s retro video game') &&
+      !dualInteriorBeat.imagePrompt.includes('PS1 era graphics') &&
+      !dualInteriorBeat.imagePrompt.includes('close perspective on') &&
+      dualInteriorBeat.imagePrompt.includes('Details: Neil Armstrong:') &&
+      dualInteriorBeat.imagePrompt.includes('Buzz Aldrin:'),
+    'Apollo 11 View Locks & Labels',
+    'Normalizes Low-angle label, strips writer style/framing leaks, uses interior Details locks for both crew members without landing legs'
+  );
+
+  // 10.4 Boots detail shot never injects full-body posture/visor locks
+  const bootsDetailBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'low-angle',
+      view: 'detail',
+      castIds: ['neil_armstrong'],
+      locationId: 'sea_of_tranquility',
+      imagePrompt: 'White astronaut boots press into dusty grey regolith beside crisp dark shadows.',
+    },
+    { beatIndex: 3, textSpan: 'stepped onto the lunar surface.', estimatedSeconds: 2.1 },
+    completedApolloBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1 }
+  );
+  assert(
+    !bootsDetailBeat.imagePrompt.toLowerCase().includes('reflective gold visor') &&
+      !bootsDetailBeat.imagePrompt.toLowerCase().includes('rigid posture') &&
+      !bootsDetailBeat.imagePrompt.toLowerCase().includes('vast grey cratered lunar plain'),
+    'Apollo 11 Detail Lock',
+    'Scopes boots-only detail beat away from visor, posture, and wide location locks'
+  );
+
+  // 10.5 Validator detects whereabouts violation, abstract invented props, palette monochrome/out-of-bounds, missing verb payoff
+  const apolloViolationScenes: Scene[] = [
+    {
+      index: 2,
+      narratorLine: apolloSentences[1],
+      estimatedSeconds: 9.4,
+      keyAction: 'launched',
+      keyActors: ['Neil Armstrong', 'Buzz Aldrin', 'Michael Collins'],
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'On July 16, 1969, a Saturn V rocket launched',
+          shotType: 'Wide Establishing',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          castIds: ['buzz_aldrin'],
+          locationId: 'kennedy_space_center',
+          showsKeyAction: false,
+          showsActors: false,
+          imagePrompt:
+            'Wide Establishing, low-angle, Buzz Aldrin standing on the launch pad looking up towards the massive rocket under purple sunset clouds. Low-polygon 3D rendering, flat-shaded facets, crisp geometric lighting. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 2.1,
+        },
+      ],
+    },
+    {
+      index: 10,
+      narratorLine: apolloSentences[9],
+      estimatedSeconds: 8.1,
+      isAbstractNarration: true,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'for future space travel and scientific discovery.',
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'interior',
+          locationId: 'kennedy_space_center',
+          isAbstractNarration: true,
+          imagePrompt:
+            'Medium Shot, eye-level, A lunar map rests beside a compass and pencil under a glowing console display screen. Low-polygon 3D rendering, flat-shaded facets, crisp geometric lighting. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 2.1,
+        },
+      ],
+    },
+  ];
+  const apolloViolationIssues = validateContinuityAndLedger(apolloViolationScenes, completedApolloBible, 'image');
+  const apolloViolationCodes = new Set(apolloViolationIssues.map((i) => i.code));
+  assert(
+    apolloViolationCodes.has('whereabouts_mismatch') &&
+      apolloViolationCodes.has('missing_verb_payoff') &&
+      apolloViolationCodes.has('abstract_unapproved_prop') &&
+      apolloViolationCodes.has('palette_out_of_bounds'),
+    'Apollo 11 Validators',
+    'Flags Buzz Aldrin outside pad when inside capsule, missing liftoff verb payoff, unapproved abstract Scene 10 props, and monochrome/purple/sunset hues'
+  );
+
+  // 10.6 Full mocked Apollo 11 E2E run asserting all 8 Apollo regression guarantees
+  const apolloNormalizedBible: StoryBible = {
+    ...completedApolloBible,
+    colorPalette: 'Lunar grey, metallic gold, industrial tan, deep space black, and blue accents',
+  };
+  const origFetchForApollo = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const bodyStr = String(init?.body || '');
+      let payloadObj: any = {};
+      if (bodyStr.includes('Produce the JSON Story Bible')) {
+        payloadObj = incompleteApolloBible;
+      } else if (bodyStr.includes('Create complete Story Bible location locks')) {
+        payloadObj = {
+          locations: [
+            {
+              id: 'pacific_ocean',
+              name: 'Pacific Ocean',
+              visualLock: 'Deep blue sunlit ocean waves beneath pale morning sky.',
+              exteriorLock: 'Deep blue sunlit ocean waves beneath pale morning sky',
+              interiorLock: 'Bright ocean daylight streaming through capsule porthole',
+              detailLock: 'Crisp blue water spray against conical capsule base',
+            },
+            {
+              id: 'lunar_module_interior',
+              name: 'Lunar Module Interior',
+              visualLock: 'Cramped metallic lunar cockpit filled with geometric toggle switches and amber instrument displays.',
+              exteriorLock: 'Metallic cockpit seen through triangular cabin windows',
+              interiorLock: 'Cramped metallic lunar cockpit filled with geometric toggle switches and amber instrument displays',
+              detailLock: 'Close toggle switch bank and glowing telemetry panel',
+            },
+            {
+              id: 'command_module_interior',
+              name: 'Command Module Interior',
+              visualLock: 'Conical grey capsule interior lined with navigation optics and illuminated dial arrays.',
+              exteriorLock: 'Conical capsule porthole reflecting sunlight',
+              interiorLock: 'Conical grey capsule interior lined with navigation optics and illuminated dial arrays',
+              detailLock: 'Close navigation dial cluster inside cabin bulkhead',
+            },
+          ],
+        };
+      } else {
+        const scenesPayload = apolloPlan.plannedScenes
+          .filter((ps) => bodyStr.includes(`Scene ${ps.index} Narration:`))
+          .map((ps) => ({
+            sceneIndex: ps.index,
+            effectLevel: 1,
+            beats: ps.beats.map((b) => {
+              if (ps.index === 2 && /launched/i.test(b.textSpan)) {
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: 'Low-angle',
+                  cameraAngle: 'Low-Angle',
+                  cameraMovement: 'Static Crisp Frame',
+                  view: 'exterior',
+                  castIds: [],
+                  locationId: 'kennedy_space_center',
+                  visibleIds: ['saturn_v'],
+                  showsKeyAction: true,
+                  showsActors: false,
+                  imagePrompt:
+                    'Saturn V Rocket blasts skyward in dramatic liftoff above the concrete pad as orange exhaust plume clears the launch tower.',
+                };
+              }
+              if (ps.index === 2) {
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: 'Close-Up',
+                  cameraAngle: 'eye-level',
+                  cameraMovement: 'Static Crisp Frame',
+                  view: 'interior',
+                  castIds: ['neil_armstrong', 'buzz_aldrin', 'michael_collins'],
+                  locationId: 'command_module_interior',
+                  visibleIds: [],
+                  showsKeyAction: false,
+                  showsActors: true,
+                  imagePrompt:
+                    'Neil Armstrong, Buzz Aldrin, and Michael Collins sit buckled inside the capsule cockpit during ascent.',
+                };
+              }
+              if (ps.index === 3 && /entered|Eagle/i.test(b.textSpan)) {
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: 'Medium Shot',
+                  cameraAngle: 'eye-level',
+                  cameraMovement: 'Static Crisp Frame',
+                  view: 'interior',
+                  castIds: ['neil_armstrong', 'buzz_aldrin'],
+                  locationId: 'lunar_module_interior',
+                  visibleIds: ['lunar_module_eagle'],
+                  showsKeyAction: true,
+                  showsActors: true,
+                  imagePrompt:
+                    'Neil Armstrong and Buzz Aldrin power up controls inside the Lunar Module Eagle cockpit.',
+                };
+              }
+              if (ps.index === 4 || ps.index === 8) {
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: 'Medium Shot',
+                  cameraAngle: 'eye-level',
+                  cameraMovement: 'Static Crisp Frame',
+                  view: 'interior',
+                  castIds: ['michael_collins'],
+                  locationId: 'command_module_interior',
+                  visibleIds: ['command_module_columbia'],
+                  showsKeyAction: true,
+                  showsActors: true,
+                  imagePrompt:
+                    'Michael Collins monitors navigation dials inside the Command Module Columbia cabin.',
+                };
+              }
+              if (ps.index === 9) {
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: b.beatIndex === 1 ? 'Medium Shot' : 'Wide Establishing',
+                  cameraAngle: b.beatIndex === 1 ? 'eye-level' : 'high-angle',
+                  cameraMovement: 'Static Crisp Frame',
+                  view: b.beatIndex === 1 ? 'interior' : 'exterior',
+                  castIds: b.beatIndex === 1 ? ['neil_armstrong', 'buzz_aldrin', 'michael_collins'] : [],
+                  locationId: 'pacific_ocean',
+                  visibleIds: ['command_module_columbia'],
+                  showsKeyAction: b.beatIndex === 2,
+                  showsActors: b.beatIndex === 1,
+                  imagePrompt:
+                    b.beatIndex === 1
+                      ? 'Neil Armstrong, Buzz Aldrin, and Michael Collins brace inside the capsule cabin as white parachute canopy hits ocean waves.'
+                      : 'Command Module Columbia bobs gently on rolling deep blue Pacific Ocean waves under morning light.',
+                };
+              }
+              if (ps.index === 10) {
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: 'Wide Establishing',
+                  cameraAngle: 'eye-level',
+                  cameraMovement: 'Static Crisp Frame',
+                  view: 'exterior',
+                  castIds: [],
+                  locationId: 'sea_of_tranquility',
+                  visibleIds: [],
+                  imagePrompt:
+                    'United States flag stands motionless against the Sea of Tranquility horizon in hard sunlight.',
+                };
+              }
+              if (ps.index === 1) {
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: b.beatIndex === 3 ? 'Close-Up' : b.beatIndex === 1 ? 'Wide Establishing' : 'Medium Shot',
+                  cameraAngle: b.beatIndex === 1 ? 'eye-level' : 'low-angle',
+                  cameraMovement: 'Static Crisp Frame',
+                  view: b.beatIndex === 3 ? 'detail' : 'exterior',
+                  castIds: [],
+                  locationId: 'sea_of_tranquility',
+                  visibleIds: [],
+                  showsKeyAction: b.beatIndex === 3,
+                  showsActors: b.beatIndex === 3,
+                  imagePrompt:
+                    b.beatIndex === 3
+                      ? 'White pressurized astronaut boots press firmly into dusty grey regolith beside crisp dark shadows.'
+                      : 'Cratered Sea of Tranquility horizon stretches beneath black sky in hard white sunlight.',
+                };
+              }
+              const hasCrew = ps.index === 6 || ps.index === 7;
+              return {
+                beatIndex: b.beatIndex,
+                shotType: b.beatIndex % 2 === 1 ? 'Wide Shot' : 'Medium Shot',
+                cameraAngle: b.beatIndex % 2 === 1 ? 'eye-level' : 'low-angle',
+                cameraMovement: 'Static Crisp Frame',
+                view: 'exterior',
+                castIds: hasCrew ? ['neil_armstrong', 'buzz_aldrin'] : [],
+                locationId: 'sea_of_tranquility',
+                visibleIds: ps.index === 5 ? ['lunar_module_eagle'] : [],
+                showsKeyAction: true,
+                showsActors: true,
+                imagePrompt: hasCrew
+                  ? ps.index === 7
+                    ? 'Neil Armstrong and Buzz Aldrin collect soil samples and plant the United States flag in lunar regolith.'
+                    : 'Neil Armstrong and Buzz Aldrin step across cratered grey regolith in harsh white light.'
+                  : 'Lunar Module Eagle touches down on cratered Sea of Tranquility surface beneath black sky.',
+              };
+            }),
+          }));
+        payloadObj = { scenes: scenesPayload };
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payloadObj) }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const apolloResult = await executeDirectPipeline(
+      {
+        story: apolloStory,
+        characterStyle: 'Low-polygon 1990s retro console 3D',
+        format: 'short',
+        platform: 'TikTok',
+        durationMode: 'automatic',
+        generationMode: 'image',
+        modelQuality: 'lite',
+      },
+      'AIzaSyMockApolloTestKey12345'
+    );
+    const apolloMd = generateProductionMarkdown(apolloResult, 'short', 'TikTok');
+    const interiorBeats = apolloResult.scenes.flatMap((s) => s.beats).filter((b) => b.view === 'interior');
+    const pacificBeats = apolloResult.scenes[8]?.beats || [];
+    const scene2LiftoffOk = (apolloResult.scenes[1]?.beats || []).some(
+      (b) => b.showsKeyAction && /\bliftoff\b/i.test(b.imagePrompt)
+    );
+    const scene9CrewOk = (apolloResult.scenes[8]?.beats || []).some(
+      (b) => b.showsActors && /Neil Armstrong/i.test(b.imagePrompt) && /Buzz Aldrin/i.test(b.imagePrompt)
+    );
+    const scene10Ok = (apolloResult.scenes[9]?.beats || []).every(
+      (b) => !/\b(?:compass|pencil|lunar map|display screen)\b/i.test(b.imagePrompt)
+    );
+    const remainingIssues = validateContinuityAndLedger(
+      apolloResult.scenes,
+      apolloNormalizedBible,
+      'image'
+    );
+
+    assert(
+      interiorBeats.every((b) => !/\bfour spindly legs\b/i.test(b.imagePrompt)) &&
+        pacificBeats.every((b) => !/\b(?:star void|star points|earth sphere|glowing blue earth)\b/i.test(b.imagePrompt)) &&
+        scene2LiftoffOk &&
+        scene9CrewOk &&
+        !apolloMd.includes('Low-angle · low-angle') &&
+        scene10Ok &&
+        !/\bmonochrome\b/i.test(apolloResult.styleProfile.colorPalette || '') &&
+        remainingIssues.length === 0,
+      'Apollo 11 E2E',
+      'Passes all Apollo 11 checks: view locks, Pacific Ocean isolation, Scene 2 liftoff, Scene 9 crew, no Low-angle · low-angle, Scene 10 motifs, clean palette',
+      JSON.stringify(remainingIssues)
+    );
+  } finally {
+    globalThis.fetch = origFetchForApollo;
   }
 
   // ============================================================================

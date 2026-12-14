@@ -19,12 +19,24 @@ export interface StyleProfile {
   styleFamily?: VisualStyleFamily;
 }
 
+export type BeatViewMode = 'exterior' | 'interior' | 'detail';
+
+export type AllowedShotType =
+  | 'Wide Establishing'
+  | 'Wide Shot'
+  | 'Medium Shot'
+  | 'Close-Up'
+  | 'Extreme Close-Up';
+
 export interface StoryBibleCastMember {
   id: string;
   name: string;
   role: string;
   visualLock: string;
   shortLock?: string;
+  exteriorLock?: string;
+  interiorLock?: string;
+  detailLock?: string;
   firstSceneIndex?: number;
 }
 
@@ -32,6 +44,9 @@ export interface StoryBibleProp {
   id: string;
   name: string;
   shortLock: string;
+  exteriorLock?: string;
+  interiorLock?: string;
+  detailLock?: string;
   firstSceneIndex?: number;
 }
 
@@ -39,6 +54,24 @@ export interface StoryBibleLocation {
   id: string;
   name: string;
   visualLock: string;
+  exteriorLock?: string;
+  interiorLock?: string;
+  detailLock?: string;
+}
+
+export interface StoryBibleWhereaboutsEntry {
+  sceneIndex: number;
+  castId: string;
+  castName?: string;
+  locationId?: string;
+  place: string;
+  insideOutside: 'inside' | 'outside';
+  suited: 'suited' | 'unsuited';
+}
+
+export interface StoryBiblePaletteAccent {
+  element: string;
+  colors: string;
 }
 
 export interface StoryBibleEffectLevel {
@@ -61,6 +94,9 @@ export interface StoryBibleColorScriptEntry {
 export interface StoryBible {
   cast: StoryBibleCastMember[];
   props?: StoryBibleProp[];
+  motifs?: string[];
+  whereabouts?: StoryBibleWhereaboutsEntry[];
+  paletteAccents?: StoryBiblePaletteAccent[];
   threat?: string;
   locations: StoryBibleLocation[];
   spatialMap?: string;
@@ -88,11 +124,15 @@ export interface Beat {
   shotType?: string;
   cameraAngle?: string;
   cameraMovement?: string;
+  view?: BeatViewMode;
   castIds?: string[];
   locationId?: string;
   visibleIds?: string[];
   states?: string[];
   actorState?: string;
+  showsKeyAction?: boolean;
+  showsActors?: boolean;
+  isAbstractNarration?: boolean;
   soundCue?: string;
   startFramePrompt?: string;
   i2vMotionPrompt?: string;
@@ -111,6 +151,9 @@ export interface Scene {
   lightingState?: string;
   effectLevel?: number;
   colorScriptCue?: string;
+  keyAction?: string;
+  keyActors?: string[];
+  isAbstractNarration?: boolean;
 }
 
 export interface StoryGenerationResult {

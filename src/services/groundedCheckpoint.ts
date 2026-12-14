@@ -12,6 +12,9 @@ export interface PlannedClipScene {
   index: number;
   narratorLine: string;
   estimatedSeconds: number;
+  keyAction?: string;
+  keyActors?: string[];
+  isAbstractNarration?: boolean;
   beats: Array<{
     beatIndex: number;
     textSpan: string;

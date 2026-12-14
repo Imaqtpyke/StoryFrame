@@ -224,7 +224,6 @@ const TRAILING_ADJECTIVES = new Set([
   'dark',
   'bright',
   'heavy',
-  'light',
   'soft',
   'faint',
   'deep',
@@ -316,6 +315,10 @@ const TRAILING_ADJECTIVES = new Set([
   'concert',
   'violin',
   'dust',
+  'soil',
+  'lunar',
+  'space',
+  'command',
   'signal',
 ]);
 
@@ -445,6 +448,26 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'swallow',
   'swallows',
   'swallowing',
+  'collect',
+  'collects',
+  'collected',
+  'collecting',
+  'deploy',
+  'deploys',
+  'deployed',
+  'deploying',
+  'plant',
+  'plants',
+  'planted',
+  'planting',
+  'carry',
+  'carries',
+  'carried',
+  'carrying',
+  'declare',
+  'declares',
+  'declared',
+  'declaring',
 ]);
 
 function cleanWordToken(token: string): string {
@@ -466,8 +489,32 @@ function isModifierOrPrepToken(cleanWord: string): boolean {
   );
 }
 
+export function isFullClauseText(text: string): boolean {
+  const tokens = (text || '').trim().split(/\s+/).filter(Boolean);
+  return isLikelyFullClause(tokens);
+}
+
 function isLikelyFullClause(sliceTokens: string[]): boolean {
-  if (sliceTokens.length < 3) return false;
+  if (sliceTokens.length === 1) {
+    // Single-word imperative sentence ending in terminal punctuation (e.g. "Go.")
+    return /[.!?]$/.test(sliceTokens[0]);
+  }
+  if (sliceTokens.length < 3) {
+    // 2-word full sentence ending with terminal punctuation (requires pronoun/verb cue, not noun+noun like "States flag.")
+    if (sliceTokens.length === 2 && /[.!?]$/.test(sliceTokens[1])) {
+      const firstClean = cleanWordToken(sliceTokens[0]);
+      const secondClean = cleanWordToken(sliceTokens[1]);
+      const hasSubjectOrVerbCue =
+        /^(?:i|he|she|it|we|they|you)$/.test(firstClean) ||
+        TRAILING_TRANSITIVE_VERBS.has(firstClean) ||
+        TRAILING_TRANSITIVE_VERBS.has(secondClean) ||
+        ['flickered', 'died', 'emerged', 'waited', 'left', 'arrived', 'launched', 'landed', 'stepped', 'splashed', 'rose', 'fell', 'faded'].includes(secondClean);
+      if (hasSubjectOrVerbCue && !STRANDED_FUNCTION_WORDS.has(firstClean) && !TRAILING_ADJECTIVES.has(firstClean)) {
+        return true;
+      }
+    }
+    return false;
+  }
   const firstClean = cleanWordToken(sliceTokens[0]);
   if (STRANDED_FUNCTION_WORDS.has(firstClean) && !['the', 'a', 'an'].includes(firstClean)) {
     return false;
@@ -476,14 +523,74 @@ function isLikelyFullClause(sliceTokens: string[]): boolean {
     const c = cleanWordToken(tok);
     return (
       TRAILING_TRANSITIVE_VERBS.has(c) ||
-      ['is', 'are', 'was', 'were', 'flickered', 'died', 'emerged', 'swallowed', 'transforms', 'echoes', 'dissolve', 'hums', 'stands', 'plays', 'waited', 'left', 'arrived'].includes(c)
+      [
+        'is',
+        'are',
+        'was',
+        'were',
+        'flickered',
+        'died',
+        'emerged',
+        'swallowed',
+        'transforms',
+        'echoes',
+        'dissolve',
+        'hums',
+        'stands',
+        'plays',
+        'waited',
+        'left',
+        'arrived',
+        'launched',
+        'landed',
+        'entered',
+        'remained',
+        'stepped',
+        'planted',
+        'splashed',
+      ].includes(c)
     );
   });
 }
 
+function estimateChunkSeconds(text: string): number {
+  const words = (text || '').trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(0.8, Math.round((words / 2.33) * 10) / 10);
+}
+
+export function mergeSubSecondNonClauseBeats(beats: string[]): string[] {
+  if (!Array.isArray(beats) || beats.length <= 1) return beats;
+  const out = [...beats];
+  let safety = 0;
+  while (out.length > 1 && safety < 20) {
+    safety++;
+    const idx = out.findIndex((b) => estimateChunkSeconds(b) < 1.0 && !isFullClauseText(b));
+    if (idx === -1) break;
+
+    if (idx === 0) {
+      out.splice(0, 2, `${out[0]} ${out[1]}`.trim());
+    } else if (idx === out.length - 1) {
+      out.splice(idx - 1, 2, `${out[idx - 1]} ${out[idx]}`.trim());
+    } else {
+      const prevWords = out[idx - 1].split(/\s+/).filter(Boolean).length;
+      const nextWords = out[idx + 1].split(/\s+/).filter(Boolean).length;
+      const endsWithComma = CLAUSE_END_PUNCT_RE.test(out[idx]);
+      // Prefer merging comma-ended middle clauses forward only when prev is longer; otherwise pick shorter neighbor
+      const mergePrev = endsWithComma ? prevWords <= nextWords : prevWords <= nextWords;
+      if (mergePrev) {
+        out.splice(idx - 1, 2, `${out[idx - 1]} ${out[idx]}`.trim());
+      } else {
+        out.splice(idx, 2, `${out[idx]} ${out[idx + 1]}`.trim());
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * Splits a single narration sentence into natural phrase-level beats (2 to 5 words target,
+ * Splits a single narration sentence into natural phrase-level beats (3 to 5 words target,
  * hard max 6 words normally, up to 7 to keep a modifier with its noun).
+ * Merges beats under 1.0s into a neighbor unless they form a full clause.
  * Never ends a beat on a determiner, adjective, adverb, preposition, or orphaned transitive verb.
  */
 export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
@@ -524,16 +631,10 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       else if (len === 6) chunkCost += 32;
       else if (len === 7) chunkCost += 46;
 
-      // Avoid beats under 1.0s (<=2 words) unless full clause, comma opening, or final short tail starting cleanly on prep/conj
+      // Merge / avoid any beat under 1.0s (< 3 words) unless it is a full clause
       const estimatedSec = Math.round((len / 2.33) * 10) / 10;
       if (estimatedSec < 1.0 && !isLikelyFullClause(tokens.slice(i, j))) {
-        const startsCleanPrepOrConj =
-          j === n && (CONJUNCTIONS.has(cleanWordToken(tokens[i])) || CUT_PREPOSITIONS.has(cleanWordToken(tokens[i])));
-        if (!endsWithClausePunct && !startsCleanPrepOrConj) {
-          chunkCost += 120;
-        } else {
-          chunkCost += 15;
-        }
+        chunkCost += 1500;
       }
 
       // Strictly forbid ending a non-final beat on a determiner, preposition, adjective, adverb, or transitive verb before its object
@@ -550,7 +651,13 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
         if (isCoordinateAdjBeforeAdj) {
           chunkCost += 2000;
         } else if (!endsWithClausePunct) {
-          if (STRANDED_FUNCTION_WORDS.has(lastClean) || WEAK_TRAILING_MODIFIERS.has(lastClean)) {
+          const isMidProperName =
+            /^[A-Z][A-Za-z0-9'-]*$/.test(lastToken) &&
+            /^[A-Z]/.test(tokens[j]) &&
+            lastClean !== 'i';
+          if (isMidProperName) {
+            chunkCost += 2200;
+          } else if (STRANDED_FUNCTION_WORDS.has(lastClean) || WEAK_TRAILING_MODIFIERS.has(lastClean)) {
             chunkCost += 2400;
           } else if (TRAILING_LINKING_OR_AUX_VERBS.has(lastClean)) {
             chunkCost += 2200;
@@ -621,10 +728,10 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       fallback.push(tokens.slice(pos, pos + step).join(' '));
       pos += step;
     }
-    return fallback;
+    return mergeSubSecondNonClauseBeats(fallback);
   }
 
-  return beats;
+  return mergeSubSecondNonClauseBeats(beats);
 }
 
 /**

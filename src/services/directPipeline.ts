@@ -1,13 +1,19 @@
 import {
+  AllowedShotType,
   Beat,
+  BeatViewMode,
   GenerateStoryRequest,
   OnPartialStoryCallback,
   Scene,
   StoryBible,
+  StoryBibleCastMember,
   StoryBibleColorScriptEntry,
   StoryBibleEffectLevel,
+  StoryBibleLocation,
+  StoryBiblePaletteAccent,
   StoryBibleProp,
   StoryBibleSceneEffectCeiling,
+  StoryBibleWhereaboutsEntry,
   StoryGenerationResult,
   StyleProfile,
   VisualStyleFamily,
@@ -24,6 +30,7 @@ import {
 } from './groundedCheckpoint';
 import { stage0PrepareNarration } from './stage0Prepare';
 import {
+  isFullClauseText,
   splitSentenceIntoPhraseBeats,
   splitTextIntoSentences,
   verifySceneBeatsJoinToNarration,
@@ -46,7 +53,7 @@ const STORY_BIBLE_SCHEMA = {
         type: 'OBJECT',
         properties: {
           id: { type: 'STRING', description: 'Short identifier.' },
-          name: { type: 'STRING', description: 'Plain readable display name, e.g. Maya or Leo.' },
+          name: { type: 'STRING', description: 'Plain readable display name, e.g. Maya or Neil Armstrong.' },
           role: { type: 'STRING', description: 'Role in the story.' },
           visualLock: {
             type: 'STRING',
@@ -54,34 +61,92 @@ const STORY_BIBLE_SCHEMA = {
           },
           shortLock: {
             type: 'STRING',
-            description: 'Compact complete visual lock (14 to 20 words: age/build, hair, outfit, key facial style) with zero parentheses and zero truncated clauses.',
+            description: 'Compact complete visual lock (14 to 20 words) with zero parentheses.',
+          },
+          exteriorLock: {
+            type: 'STRING',
+            description: 'Appearance when outside/exterior (e.g. bulky white EVA suit with gold reflective visor).',
+          },
+          interiorLock: {
+            type: 'STRING',
+            description: 'Appearance inside a craft/room matching whereabouts suited status (e.g. unhelmeted blue flight suit seated in cockpit).',
+          },
+          detailLock: {
+            type: 'STRING',
+            description: 'Body-part detail lock for close-ups ONLY (boots/gloves/visor/face traits without full-body posture).',
           },
           firstSceneIndex: {
             type: 'INTEGER',
             description: '1-based scene number where this character first appears.',
           },
         },
-        required: ['id', 'name', 'role', 'visualLock', 'shortLock'],
+        required: ['id', 'name', 'role', 'visualLock', 'shortLock', 'exteriorLock', 'interiorLock', 'detailLock'],
       },
     },
     props: {
       type: 'ARRAY',
-      description: 'Every recurring story prop or physical focal object (curtain, window, trunks, violin case, violin, bow, etc.).',
+      description: 'Every recurring story prop or physical focal object (rocket, lunar module, command module, flag, boot, violin case, etc.).',
       items: {
         type: 'OBJECT',
         properties: {
           id: { type: 'STRING', description: 'Short identifier.' },
-          name: { type: 'STRING', description: 'Plain readable prop name, e.g. Violin Case.' },
+          name: { type: 'STRING', description: 'Plain readable prop name, e.g. Lunar Module Eagle.' },
           shortLock: {
             type: 'STRING',
             description: '12 to 20 complete words: real-world silhouette, color, size, distinctive parts. Never use blocky/rectangular/prismatic/jagged for curved objects.',
+          },
+          exteriorLock: {
+            type: 'STRING',
+            description: 'Full outdoor silhouette (e.g. gold foil landing craft with four spindly legs and metallic struts).',
+          },
+          interiorLock: {
+            type: 'STRING',
+            description: 'Inside-craft view ONLY (e.g. cramped cabin with toggle switches and instrument console; NEVER exterior landing legs).',
+          },
+          detailLock: {
+            type: 'STRING',
+            description: 'Close-up hardware/surface details ONLY (latches, dial cluster, fabric weave, brass bridge).',
           },
           firstSceneIndex: {
             type: 'INTEGER',
             description: '1-based scene number where this prop first appears.',
           },
         },
-        required: ['id', 'name', 'shortLock', 'firstSceneIndex'],
+        required: ['id', 'name', 'shortLock', 'exteriorLock', 'interiorLock', 'detailLock', 'firstSceneIndex'],
+      },
+    },
+    motifs: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description: '3 to 6 recurring concrete visual motifs already in the story (e.g. footprint, flag, Earth sphere, lunar lander, launch tower) for abstract narration scenes.',
+    },
+    whereabouts: {
+      type: 'ARRAY',
+      description: 'Chronological scene-by-scene character whereabouts derived strictly from narration.',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          sceneIndex: { type: 'INTEGER' },
+          castId: { type: 'STRING' },
+          castName: { type: 'STRING' },
+          locationId: { type: 'STRING' },
+          place: { type: 'STRING', description: 'Exact setting name (e.g. Command Module Interior, Sea of Tranquility, Pacific Ocean).' },
+          insideOutside: { type: 'STRING', enum: ['inside', 'outside'] },
+          suited: { type: 'STRING', enum: ['suited', 'unsuited'] },
+        },
+        required: ['sceneIndex', 'castId', 'place', 'insideOutside', 'suited'],
+      },
+    },
+    paletteAccents: {
+      type: 'ARRAY',
+      description: 'Allowed accent colors per story element (must align with colorPalette and exclude monochrome contradictions).',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          element: { type: 'STRING', description: 'e.g. engine flare, United States flag, Pacific Ocean, lunar foil' },
+          colors: { type: 'STRING', description: 'e.g. thermal orange and white, red white and blue, ocean blue, metallic gold' },
+        },
+        required: ['element', 'colors'],
       },
     },
     threat: {
@@ -90,7 +155,7 @@ const STORY_BIBLE_SCHEMA = {
     },
     locations: {
       type: 'ARRAY',
-      description: 'Split distinct physical sub-areas into separate locations (e.g. Attic Corner vs Cosmic Concert Hall).',
+      description: 'Every distinct physical setting AND vehicle interior needed across all scenes (never reuse nearest existing location for a distinct interior or recovery zone).',
       items: {
         type: 'OBJECT',
         properties: {
@@ -100,8 +165,20 @@ const STORY_BIBLE_SCHEMA = {
             type: 'STRING',
             description: 'Complete environment description matching the requested visual style (25 to 50 words).',
           },
+          exteriorLock: {
+            type: 'STRING',
+            description: 'Outdoor view of this location (empty string if purely an interior).',
+          },
+          interiorLock: {
+            type: 'STRING',
+            description: 'Interior cabin/room view of this location (empty string if purely an exterior).',
+          },
+          detailLock: {
+            type: 'STRING',
+            description: 'Close-up ground/surface texture of this location.',
+          },
         },
-        required: ['id', 'name', 'visualLock'],
+        required: ['id', 'name', 'visualLock', 'exteriorLock', 'interiorLock', 'detailLock'],
       },
     },
     spatialMap: {
@@ -171,7 +248,7 @@ const STORY_BIBLE_SCHEMA = {
     },
     colorPalette: {
       type: 'STRING',
-      description: 'Cohesive color palette derived from the story tone and requested visual style.',
+      description: 'Cohesive base tones plus all declared accent colors (NEVER write monochrome when colored accents exist).',
     },
     lighting: {
       type: 'STRING',
@@ -197,6 +274,9 @@ const STORY_BIBLE_SCHEMA = {
   required: [
     'cast',
     'props',
+    'motifs',
+    'whereabouts',
+    'paletteAccents',
     'locations',
     'spatialMap',
     'effectLadder',
@@ -233,9 +313,20 @@ const SCENE_BATCH_SCHEMA = {
               type: 'OBJECT',
               properties: {
                 beatIndex: { type: 'INTEGER' },
-                shotType: { type: 'STRING', description: 'e.g. Wide Establishing, Medium Shot, Close-Up, Over-the-Shoulder' },
-                cameraAngle: { type: 'STRING', description: 'e.g. eye-level, low-angle, high-angle' },
+                shotType: {
+                  type: 'STRING',
+                  enum: ['Wide Establishing', 'Wide Shot', 'Medium Shot', 'Close-Up', 'Extreme Close-Up'],
+                },
+                cameraAngle: {
+                  type: 'STRING',
+                  description: 'Lowercase angle: eye-level, low-angle, high-angle, overhead, dutch-angle, or over-the-shoulder.',
+                },
                 cameraMovement: { type: 'STRING', description: 'Static Crisp Frame for still images, or smooth camera move for video' },
+                view: {
+                  type: 'STRING',
+                  enum: ['exterior', 'interior', 'detail'],
+                  description: 'View scope: exterior (outdoors), interior (inside craft/room), or detail (body-part or isolated prop close-up).',
+                },
                 castIds: {
                   type: 'ARRAY',
                   items: { type: 'STRING' },
@@ -259,9 +350,17 @@ const SCENE_BATCH_SCHEMA = {
                   type: 'STRING',
                   description: 'Concise actor posture, gaze, and held items at end of this beat.',
                 },
+                showsKeyAction: {
+                  type: 'BOOLEAN',
+                  description: 'True when this beat directly shows the scene keyAction happening visually.',
+                },
+                showsActors: {
+                  type: 'BOOLEAN',
+                  description: 'True when this beat shows the scene keyActors visibly as people.',
+                },
                 imagePrompt: {
                   type: 'STRING',
-                  description: 'Complete self-contained visual prompt (or video prompt in Standard Video mode).',
+                  description: 'Action sentence(s) only (NO framing words, NO style sentences, NO inline character/prop locks; system builds Details: and styleTag).',
                 },
                 startFramePrompt: {
                   type: 'STRING',
@@ -273,7 +372,7 @@ const SCENE_BATCH_SCHEMA = {
                 },
                 soundCue: { type: 'STRING', description: 'Concrete ambient sound or brief audio note with zero square brackets.' },
               },
-              required: ['beatIndex', 'shotType', 'cameraAngle', 'cameraMovement', 'imagePrompt'],
+              required: ['beatIndex', 'shotType', 'cameraAngle', 'cameraMovement', 'view', 'imagePrompt'],
             },
           },
         },
@@ -287,6 +386,95 @@ const SCENE_BATCH_SCHEMA = {
 function resolveTargetVideoDuration(req: GenerateStoryRequest): number | undefined {
   if (req.generationMode !== 'video') return undefined;
   return req.targetVideoDuration || (typeof req.durationSeconds === 'number' && req.durationSeconds <= 15 ? req.durationSeconds : 5);
+}
+
+const NON_ACTOR_PROPER_NOUNS = new Set([
+  'The', 'On', 'In', 'After', 'When', 'They', 'This', 'That', 'Apollo', 'Saturn',
+  'Kennedy', 'Kennedy Space Center', 'Space', 'Center', 'Sea', 'Sea Of Tranquility',
+  'Tranquility', 'Moon', 'Earth', 'Pacific', 'Pacific Ocean', 'Ocean',
+  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
+  'Eagle', 'Columbia', 'United', 'United States', 'States', 'Attic', 'Cosmic',
+  'Mission', 'Module', 'Lunar', 'Command', 'Dr', 'St', 'Venice', 'Geneva',
+]);
+
+export function isAbstractNarrationSentence(sentence: string): boolean {
+  const s = (sentence || '').trim();
+  if (!s) return false;
+  const hasAbstractTheme =
+    /\b(?:changed\s+human\s+understanding|paved\s+the\s+way|marked\s+a\s+turning\s+point|for\s+future\s+(?:generations|space\s+travel)|scientific\s+discovery|humanity'?s\s+(?:understanding|reach|future)|forever\s+altered|legacy\s+of|symbol\s+of\s+(?:hope|progress|unity))\b/i.test(
+      s
+    );
+  const hasConcretePhysicalEvent =
+    /\b(?:rocket\s+launched|splashed\s+down|entered\s+the\s+lunar\s+module|stepped\s+onto|landed\s+in|collected\s+soil|planted\s+the)\b/i.test(
+      s
+    );
+  return hasAbstractTheme && !hasConcretePhysicalEvent;
+}
+
+export function extractSceneKeyActionAndActors(sentence: string): {
+  keyAction: string;
+  keyActors: string[];
+  isAbstractNarration: boolean;
+} {
+  const s = (sentence || '').trim();
+  const isAbstractNarration = isAbstractNarrationSentence(s);
+
+  const actorSet = new Set<string>();
+  // 1. Multi-word person names (e.g. "Neil Armstrong", "Buzz Aldrin", "Michael Collins")
+  const twoWordNames = s.match(/\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/g) || [];
+  for (const name of twoWordNames) {
+    const parts = name.split(/\s+/);
+    if (
+      !NON_ACTOR_PROPER_NOUNS.has(name) &&
+      !parts.some((part) => NON_ACTOR_PROPER_NOUNS.has(part))
+    ) {
+      actorSet.add(name);
+    }
+  }
+  // 2. Standalone proper names after sentence start or known crew roles
+  const groupMatches = s.match(/\b(?:the\s+crew|astronauts|humans|human|crew|pilot|keeper)\b/gi) || [];
+  for (const gm of groupMatches) {
+    actorSet.add(gm.toLowerCase());
+  }
+  if (actorSet.size === 0) {
+    const singleCaps = s.match(/\b[A-Z][a-z]{2,}\b/g) || [];
+    for (const cap of singleCaps) {
+      if (!NON_ACTOR_PROPER_NOUNS.has(cap)) {
+        actorSet.add(cap);
+      }
+    }
+  }
+
+  // Extract main verb/action phrase
+  let keyAction = '';
+  const actionPatterns: RegExp[] = [
+    /\b((?:a\s+)?(?:Saturn\s+V\s+)?rocket\s+launched[^,.;]*)/i,
+    /\b((?:the\s+)?crew\s+splashed\s+down[^,.;]*)/i,
+    /\b((?:the\s+)?Eagle\s+landed[^,.;]*)/i,
+    /\b((?:humans?|Armstrong|[A-Z][a-z]+)\s+(?:first\s+)?stepped\s+onto[^,.;]*)/i,
+    /\b(step\s+onto\s+the\s+surface[^,.;]*)/i,
+    /\b(entered\s+the\s+lunar\s+module[^,.;]*)/i,
+    /\b(remained\s+in\s+the\s+command\s+module[^,.;]*)/i,
+    /\b(collected\s+soil\s+samples[^.;]*)/i,
+    /\b(rejoining\s+[A-Z][a-z]+\s+in\s+orbit[^,.;]*)/i,
+    /\b(changed\s+human\s+understanding[^,.;]*)/i,
+  ];
+  for (const rx of actionPatterns) {
+    const m = s.match(rx);
+    if (m && m[1]) {
+      keyAction = m[1].trim().replace(/[,.;]+$/, '');
+      break;
+    }
+  }
+  if (!keyAction) {
+    keyAction = s.split(/\s+/).slice(0, 8).join(' ').replace(/[,.;]+$/, '');
+  }
+
+  return {
+    keyAction,
+    keyActors: Array.from(actorSet),
+    isAbstractNarration,
+  };
 }
 
 /**
@@ -308,6 +496,7 @@ export function planNarrationClips(req: GenerateStoryRequest): {
 
   if (req.beatMode === 'custom' && Array.isArray(req.customScenes) && req.customScenes.length > 0) {
     const plannedScenes: PlannedClipScene[] = req.customScenes.map((cs, sIdx) => {
+      const meta = extractSceneKeyActionAndActors(cs.narratorLine);
       const beats = (cs.beats || []).map((cb, bIdx) => {
         const wCount = cb.textSpan.split(/\s+/).filter(Boolean).length;
         const est = isVideo ? targetClipSec : Math.max(0.8, Math.round((wCount / 2.33) * 10) / 10);
@@ -326,6 +515,13 @@ export function planNarrationClips(req: GenerateStoryRequest): {
         index: cs.sceneIndex || sIdx + 1,
         narratorLine: cs.narratorLine.trim(),
         estimatedSeconds: sceneSec,
+        ...(!isVideo
+          ? {
+              keyAction: meta.keyAction,
+              keyActors: meta.keyActors,
+              isAbstractNarration: meta.isAbstractNarration,
+            }
+          : {}),
         beats,
       };
     });
@@ -429,11 +625,12 @@ export function planNarrationClips(req: GenerateStoryRequest): {
       });
     });
   } else {
-    // Text to Image: each sentence is 1 scene split into phrase-level beats (2 to 5 words target, hard max 6)
+    // Text to Image: each sentence is 1 scene split into phrase-level beats (>= 1.0s unless full clause)
     sentences.forEach((sentence, idx) => {
       const phraseChunks = splitSentenceIntoPhraseBeats(sentence);
       const verified = verifySceneBeatsJoinToNarration(sentence, phraseChunks);
       const safeChunks = verified.valid ? phraseChunks : [sentence];
+      const meta = extractSceneKeyActionAndActors(sentence);
       const beats = safeChunks.map((chunk, bIdx) => {
         const w = chunk.split(/\s+/).filter(Boolean).length;
         return {
@@ -447,6 +644,9 @@ export function planNarrationClips(req: GenerateStoryRequest): {
         index: idx + 1,
         narratorLine: sentence,
         estimatedSeconds: sceneSec,
+        keyAction: meta.keyAction,
+        keyActors: meta.keyActors,
+        isAbstractNarration: meta.isAbstractNarration,
         beats,
       });
     });
@@ -523,8 +723,50 @@ function clampStyleTag(rawTag: string | undefined, fallbackWorldStyle: string): 
   return words.slice(0, 12).join(' ').replace(/[,;:]+$/, '');
 }
 
+const INTERIOR_EXTERIOR_NOISE_RE =
+  /\b(?:four\s+spindly\s+(?:landing\s+)?legs?|spindly\s+(?:landing\s+)?legs?|landing\s+legs?|landing\s+struts?|tall\s+rocket\s+body|vertical\s+white\s+hull|exterior\s+heat\s+shield|star[-\s]?filled\s+void)\b/gi;
+
+function sanitizeInteriorLockText(rawLock: string | undefined): string | undefined {
+  if (!rawLock) return undefined;
+  const cleaned = cleanCompleteLock(rawLock, 20);
+  if (!cleaned) return undefined;
+  const scrubbed = cleaned
+    .replace(INTERIOR_EXTERIOR_NOISE_RE, '')
+    .replace(/\bwith\s+and\b/gi, 'with')
+    .replace(/,\s*,+/g, ',')
+    .replace(/^[\s,;]+|[\s,;]+$/g, '')
+    .trim();
+  return scrubbed.split(/\s+/).filter(Boolean).length >= 3 ? scrubbed : undefined;
+}
+
+function normalizePaletteWithAccents(
+  rawPalette: string,
+  paletteAccents: StoryBiblePaletteAccent[]
+): string {
+  let out = normalizeUnicodeAndDashes(rawPalette || 'Natural cohesive tones matching story mood').trim();
+  const hasNonMonochromeColors =
+    paletteAccents.length > 0 ||
+    /\b(?:gold|blue|orange|red|amber|green|yellow|brown|tan|crimson|teal|cyan)\b/i.test(out);
+  if (hasNonMonochromeColors && /\bmonochrome\b/i.test(out)) {
+    out = out
+      .replace(/\bhigh[-\s]?contrast\s+monochrome\b/gi, 'high-contrast light and dark tonal palette')
+      .replace(/\bmonochrome\b/gi, 'stark dark-and-light tonal base')
+      .replace(/,\s*,+/g, ',')
+      .trim();
+  }
+  if (paletteAccents.length > 0) {
+    const missingAccents = paletteAccents
+      .filter((a) => a.colors && !out.toLowerCase().includes(a.colors.toLowerCase()))
+      .map((a) => `${a.colors} (${a.element})`);
+    if (missingAccents.length > 0) {
+      out = `${out.replace(/[.]+$/, '')}; declared accents: ${missingAccents.join(', ')}.`;
+    }
+  }
+  return out;
+}
+
 /**
- * Step 2: Single Gemini call to lock cast, props, spatial map, effect ladder, color script, and style.
+ * Step 2: Single Gemini call to lock cast, props, motifs, whereabouts, palette accents, spatial map, effect ladder, color script, and style.
  */
 async function generateStoryBible(
   req: GenerateStoryRequest,
@@ -549,14 +791,19 @@ Detected style family: ${classifyVisualStyleFamily(requestedStyle)}.
 CRITICAL STYLE RULE: Honor the requested style 100%.
 - If the user asked for stickman / line art / 2D cartoon / anime / clay / low-poly, describe characters and worlds purely in that medium.
 - NEVER force photoreal camera lenses (like 85mm, shallow depth of field, bokeh, skin pores) onto minimalist stickman or 2D drawn styles.
-- Use PLAIN READABLE CHARACTER, PROP, AND LOCATION NAMES (for example: "Maya", "Violin Case", "The Attic"), NEVER snake_case codes.
-- Split distinct physical sub-areas into separate locations entries.
-- CAST shortLock: For each character write a complete 14 to 20 word visual phrase (age/build, hair, outfit, key facial style) with ZERO parentheses and ZERO cut-off phrases.
-- PROPS SHEET (props[]): Include EVERY recurring object (curtain, window, trunks, violin case, violin, bow, envelope, watch, etc.). Write shortLock (12 to 20 complete words: real-world silhouette, color, size, distinctive parts) + firstSceneIndex.
-  - CURVED OBJECT RULE: Real-world silhouette comes from the real object; style words describe rendering only (vertex-snapped, pixelated, flat-shaded, etc.). NEVER use blocky, rectangular, prismatic, or jagged as shape words for curved objects (violins, violin cases, bows, watches, lanterns, globes).
+- Use PLAIN READABLE CHARACTER, PROP, AND LOCATION NAMES (for example: "Neil Armstrong", "Lunar Module Eagle", "Command Module Interior", "Pacific Ocean"), NEVER snake_case codes.
+- MISSING LOCATIONS RULE: Create a separate locations[] entry for EVERY distinct physical setting AND vehicle interior needed by ANY scene (including interiors like Command Module Interior or Lunar Module Interior, and landing/recovery zones like Pacific Ocean). Never reuse the nearest existing location for a distinct room or exterior zone.
+- VIEW-AWARE LOCKS (exteriorLock, interiorLock, detailLock):
+  - For every cast member: exteriorLock (outside/EVA look), interiorLock (inside craft/room matching whereabouts suited status), detailLock (body-part close-up traits ONLY such as boots, gloves, or helmet visor; NEVER full-body posture).
+  - For every prop: exteriorLock (full outside silhouette), interiorLock (inside-cabin view ONLY; NEVER exterior landing legs or rocket body), detailLock (close-up surface/controls/latches).
+  - For every location: exteriorLock, interiorLock, detailLock matching that exact setting.
+- PROPS SHEET (props[]): Include EVERY recurring object. Real-world silhouette comes from the real object; style words describe rendering only. NEVER use blocky, rectangular, prismatic, or jagged as shape words for curved objects (violins, cases, bows, watches, rockets, spheres, globes).
+- MOTIFS (motifs[]): List 3 to 6 concrete recurring visual motifs already established in the story (e.g. footprint, flag, Earth sphere, lunar lander, launch tower) for abstract narration scenes.
+- WHEREABOUTS TABLE (whereabouts[]): Derive chronologically from the narration for EVERY scene (1..${plannedScenes.length}) and every active cast member: place, insideOutside ("inside" or "outside"), and suited ("suited" or "unsuited"). Characters must NEVER appear before their first narrated arrival.
+- PALETTE & ACCENTS (colorPalette + paletteAccents[]): List allowed accent colors per element (e.g. thermal orange for engine flare, red white and blue for flag, deep ocean blue for Pacific Ocean). NEVER write "monochrome" if colored accents exist.
 - SPATIAL MAP (spatialMap): One concise paragraph fixing where each major object sits relative to the others and where the primary light source is.
-- EFFECT LADDER & SCENE CEILINGS: Define a 5-level intensity ladder (1 = stillness/dust, 2 = faint localized shimmer/hum, 3 = room-filling glowing light, 4 = room dissolving/transforming, 5 = climax peak) and assign sceneEffectLevels[].maxLevel strictly matching each scene's narration wording ("faint vibration" stays <= 2, no room-wide glitches!).
-- COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues (natural sunlight scenes stay warm yellow/brown/grey and forbid magic electric-blue/neon hues until magic begins).
+- EFFECT LADDER & SCENE CEILINGS: Define a 5-level intensity ladder (1 = stillness/dust, 2 = faint localized shimmer/hum, 3 = room-filling glowing light, 4 = room dissolving/transforming, 5 = climax peak) and assign sceneEffectLevels[].maxLevel strictly matching each scene's narration wording.
+- COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues.
 - Write a compact "styleTag" (6 to 12 words) containing ONLY medium, rendering feel, and mood with ZERO scene-specific props and ZERO shape-distorting words like blocky or jagged.
 - Write a concrete "payoffImage" for the story's climax/ending whose physical scale matches all earlier scenes cleanly.
 - "era": Put ONLY time period / visual era (never location names).
@@ -598,6 +845,9 @@ Produce the JSON Story Bible.`;
             role: normalizeUnicodeAndDashes(String(c.role || 'Character')),
             visualLock,
             shortLock,
+            ...(c.exteriorLock ? { exteriorLock: cleanCompleteLock(String(c.exteriorLock), 20) } : {}),
+            ...(c.interiorLock ? { interiorLock: cleanCompleteLock(String(c.interiorLock), 20) } : {}),
+            ...(c.detailLock ? { detailLock: cleanCompleteLock(String(c.detailLock), 16) } : {}),
             firstSceneIndex:
               typeof c.firstSceneIndex === 'number' && c.firstSceneIndex >= 1
                 ? Math.floor(c.firstSceneIndex)
@@ -611,14 +861,25 @@ Produce the JSON Story Bible.`;
         .filter((p: any) => p && (p.name || p.id) && p.shortLock)
         .map((p: any, idx: number) => {
           const propName = formatEntityDisplayName(String(p.name || p.id || `Prop ${idx + 1}`));
-          let shortLock = cleanCompleteLock(String(p.shortLock), 20);
-          if (CURVED_PROP_NAME_RE.test(propName)) {
-            shortLock = sanitizeCurvedPropShapeWords(shortLock);
-          }
+          const cleanLock = (txt: any, cap = 20): string | undefined => {
+            if (!txt) return undefined;
+            let locked = cleanCompleteLock(String(txt), cap);
+            if (CURVED_PROP_NAME_RE.test(propName)) {
+              locked = sanitizeCurvedPropShapeWords(locked);
+            }
+            return locked || undefined;
+          };
+          const shortLock = cleanLock(p.shortLock, 20) || propName;
+          const exteriorLock = cleanLock(p.exteriorLock, 20);
+          const interiorLock = sanitizeInteriorLockText(cleanLock(p.interiorLock, 20));
+          const detailLock = cleanLock(p.detailLock, 16);
           return {
             id: String(p.id || `prop_${idx + 1}`),
             name: propName,
             shortLock,
+            ...(exteriorLock ? { exteriorLock } : {}),
+            ...(interiorLock ? { interiorLock } : {}),
+            ...(detailLock ? { detailLock } : {}),
             firstSceneIndex:
               typeof p.firstSceneIndex === 'number' && p.firstSceneIndex >= 1
                 ? Math.floor(p.firstSceneIndex)
@@ -627,13 +888,43 @@ Produce the JSON Story Bible.`;
         })
     : [];
 
-  const locations = Array.isArray(raw?.locations)
+  const locations: StoryBibleLocation[] = Array.isArray(raw?.locations)
     ? raw.locations
         .filter((l: any) => l && (l.name || l.id) && l.visualLock)
         .map((l: any, idx: number) => ({
           id: String(l.id || `loc_${idx + 1}`),
           name: formatEntityDisplayName(String(l.name || l.id || `Location ${idx + 1}`)),
-          visualLock: normalizeUnicodeAndDashes(String(l.visualLock)).replace(/,+\s*$/, '.'),
+          visualLock: normalizeUnicodeAndDashes(String(l.visualLock)).replace(/[()]/g, '').replace(/,+\s*$/, '.'),
+          ...(l.exteriorLock ? { exteriorLock: cleanCompleteLock(String(l.exteriorLock), 22) } : {}),
+          ...(l.interiorLock ? { interiorLock: cleanCompleteLock(String(l.interiorLock), 22) } : {}),
+          ...(l.detailLock ? { detailLock: cleanCompleteLock(String(l.detailLock), 16) } : {}),
+        }))
+    : [];
+
+  const motifs: string[] = Array.isArray(raw?.motifs)
+    ? raw.motifs.map((m: any) => normalizeUnicodeAndDashes(String(m)).trim()).filter(Boolean)
+    : [];
+
+  const whereabouts: StoryBibleWhereaboutsEntry[] = Array.isArray(raw?.whereabouts)
+    ? raw.whereabouts
+        .filter((w: any) => w && typeof w.sceneIndex === 'number' && (w.castId || w.castName) && w.place)
+        .map((w: any) => ({
+          sceneIndex: Math.floor(w.sceneIndex),
+          castId: String(w.castId || w.castName),
+          ...(w.castName ? { castName: formatEntityDisplayName(String(w.castName)) } : {}),
+          ...(w.locationId ? { locationId: String(w.locationId) } : {}),
+          place: formatEntityDisplayName(String(w.place)),
+          insideOutside: w.insideOutside === 'inside' ? 'inside' : 'outside',
+          suited: w.suited === 'unsuited' ? 'unsuited' : 'suited',
+        }))
+    : [];
+
+  const paletteAccents: StoryBiblePaletteAccent[] = Array.isArray(raw?.paletteAccents)
+    ? raw.paletteAccents
+        .filter((a: any) => a && a.element && a.colors)
+        .map((a: any) => ({
+          element: normalizeUnicodeAndDashes(String(a.element)).trim(),
+          colors: normalizeUnicodeAndDashes(String(a.colors)).trim(),
         }))
     : [];
 
@@ -670,10 +961,17 @@ Produce the JSON Story Bible.`;
 
   const worldStyle = normalizeUnicodeAndDashes(String(raw?.worldStyle || requestedStyle));
   const styleTag = clampStyleTag(raw?.styleTag, worldStyle);
+  const colorPalette = normalizePaletteWithAccents(
+    String(raw?.colorPalette || 'Natural cohesive tones matching story mood'),
+    paletteAccents
+  );
 
   return {
     cast,
     ...(props.length > 0 ? { props } : {}),
+    ...(motifs.length > 0 ? { motifs } : {}),
+    ...(whereabouts.length > 0 ? { whereabouts } : {}),
+    ...(paletteAccents.length > 0 ? { paletteAccents } : {}),
     threat: raw?.threat ? normalizeUnicodeAndDashes(String(raw.threat)) : '',
     locations,
     ...(raw?.spatialMap ? { spatialMap: normalizeUnicodeAndDashes(String(raw.spatialMap)) } : {}),
@@ -685,12 +983,168 @@ Produce the JSON Story Bible.`;
     forbidden: Array.isArray(raw?.forbidden) ? raw.forbidden.map((f: any) => normalizeUnicodeAndDashes(String(f))) : [],
     worldStyle,
     styleTag,
-    colorPalette: normalizeUnicodeAndDashes(String(raw?.colorPalette || 'Natural cohesive tones matching story mood')),
+    colorPalette,
     lighting: sanitizeMotionForStillFrame(String(raw?.lighting || 'Directional natural lighting matching story atmosphere')),
     era: raw?.era ? normalizeUnicodeAndDashes(String(raw.era)) : '',
     payoffImage: raw?.payoffImage ? normalizeUnicodeAndDashes(String(raw.payoffImage)) : '',
     styleFamily,
     assumptions: Array.isArray(raw?.assumptions) ? raw.assumptions.map((a: any) => normalizeUnicodeAndDashes(String(a))) : [],
+  };
+}
+
+const MISSING_LOCATIONS_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    locations: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: { type: 'STRING' },
+          name: { type: 'STRING' },
+          visualLock: { type: 'STRING' },
+          exteriorLock: { type: 'STRING' },
+          interiorLock: { type: 'STRING' },
+          detailLock: { type: 'STRING' },
+        },
+        required: ['id', 'name', 'visualLock', 'exteriorLock', 'interiorLock', 'detailLock'],
+      },
+    },
+  },
+  required: ['locations'],
+};
+
+function locationMatchesPlaceName(locName: string, placeCandidate: string): boolean {
+  const a = locName.toLowerCase().trim();
+  const b = placeCandidate.toLowerCase().trim();
+  if (!a || !b) return false;
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+  const bWords = b.split(/\s+/).filter((w) => w.length >= 4);
+  return bWords.length > 0 && bWords.every((w) => a.includes(w));
+}
+
+function detectMissingSettingNames(
+  bible: StoryBible,
+  plannedScenes: PlannedClipScene[]
+): Array<{ id: string; name: string; isInterior: boolean; contextHint: string }> {
+  const missing: Array<{ id: string; name: string; isInterior: boolean; contextHint: string }> = [];
+  const hasLoc = (candidate: string): boolean =>
+    bible.locations.some((l) => locationMatchesPlaceName(l.name, candidate));
+  const queueMissing = (id: string, name: string, isInterior: boolean, contextHint: string) => {
+    if (!hasLoc(name) && !missing.some((m) => locationMatchesPlaceName(m.name, name))) {
+      missing.push({ id, name, isInterior, contextHint });
+    }
+  };
+
+  for (const w of bible.whereabouts || []) {
+    if (w.place && !hasLoc(w.place)) {
+      queueMissing(
+        w.locationId || w.place.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+        w.place,
+        w.insideOutside === 'inside',
+        `Whereabouts Scene ${w.sceneIndex}: ${w.place} (${w.insideOutside})`
+      );
+    }
+  }
+
+  for (const sc of plannedScenes) {
+    const line = sc.narratorLine || '';
+    if (/\bPacific\s+Ocean\b/i.test(line)) {
+      queueMissing('pacific_ocean', 'Pacific Ocean', false, line);
+    }
+    if (/\b(?:entered|inside)\s+(?:the\s+)?lunar\s+module\b/i.test(line)) {
+      queueMissing('lunar_module_interior', 'Lunar Module Interior', true, line);
+    }
+    if (/\b(?:remained\s+in|rejoining|inside)\s+(?:the\s+)?command\s+module\b/i.test(line)) {
+      queueMissing('command_module_interior', 'Command Module Interior', true, line);
+    }
+    if (/\bmission\s+control\b/i.test(line)) {
+      queueMissing('mission_control', 'Mission Control', true, line);
+    }
+  }
+
+  return missing;
+}
+
+/**
+ * Ensures any setting implied by narration or whereabouts exists in bible.locations with locks before writing beats.
+ */
+export async function ensureMissingBibleLocations(
+  bible: StoryBible,
+  plannedScenes: PlannedClipScene[],
+  req: GenerateStoryRequest,
+  apiKey: string,
+  userSignal?: AbortSignal,
+  onStatusMessage?: (msg: string) => void
+): Promise<StoryBible> {
+  const missing = detectMissingSettingNames(bible, plannedScenes);
+  if (missing.length === 0) return bible;
+
+  let generated: StoryBibleLocation[] = [];
+  if (apiKey && !userSignal?.aborted) {
+    try {
+      const resp = await executeGeminiSchemaCall<{ locations?: any[] }>({
+        apiKey,
+        prompt: `Create complete Story Bible location locks for these missing story settings so beats never fall back to the wrong setting.
+World Style: ${bible.worldStyle}
+Lighting: ${bible.lighting}
+Palette: ${bible.colorPalette}
+
+MISSING SETTINGS:
+${missing.map((m) => `- [${m.id}] ${m.name} (${m.isInterior ? 'interior' : 'exterior'}): ${m.contextHint}`).join('\n')}
+
+Return JSON locations[] with visualLock, exteriorLock, interiorLock, and detailLock for every missing setting.`,
+        modelQuality: req.modelQuality || 'standard',
+        responseSchema: MISSING_LOCATIONS_SCHEMA,
+        temperature: 0.2,
+        thinkingLevel: 'low',
+        errorContext: 'Missing Bible locations generation',
+        userSignal,
+        onStatusMessage,
+        timeoutMs: 45000,
+      });
+      if (Array.isArray(resp?.locations)) {
+        generated = resp.locations
+          .filter((l: any) => l && l.name && l.visualLock)
+          .map((l: any, idx: number) => ({
+            id: String(l.id || missing[idx]?.id || `loc_extra_${idx + 1}`),
+            name: formatEntityDisplayName(String(l.name)),
+            visualLock: normalizeUnicodeAndDashes(String(l.visualLock)).replace(/[()]/g, ''),
+            ...(l.exteriorLock ? { exteriorLock: cleanCompleteLock(String(l.exteriorLock), 22) } : {}),
+            ...(l.interiorLock ? { interiorLock: cleanCompleteLock(String(l.interiorLock), 22) } : {}),
+            ...(l.detailLock ? { detailLock: cleanCompleteLock(String(l.detailLock), 16) } : {}),
+          }));
+      }
+    } catch {
+      // Deterministic lock completion below handles offline or mock fallback cleanly
+    }
+  }
+
+  const mergedLocations = [...bible.locations];
+  for (const m of missing) {
+    const fromGemini = generated.find((g) => locationMatchesPlaceName(g.name, m.name));
+    if (fromGemini) {
+      mergedLocations.push(fromGemini);
+      continue;
+    }
+    const baseDesc = m.isInterior
+      ? `Cramped spacecraft cabin of ${m.name} lined with instrument panels, switches, and soft instrument console glow`
+      : /\bocean\b/i.test(m.name)
+        ? `Wide sunlit blue Pacific Ocean water surface with rolling waves, bright horizon, and crisp sky`
+        : `${m.name} environment grounded cleanly in the story world`;
+    mergedLocations.push({
+      id: m.id,
+      name: m.name,
+      visualLock: `${baseDesc}.`,
+      ...(m.isInterior
+        ? { interiorLock: baseDesc, detailLock: 'close instrument dial panels, toggle switches, and cabin bulkhead rivets' }
+        : { exteriorLock: baseDesc, detailLock: 'sunlit surface ripples and water spray highlights' }),
+    });
+  }
+
+  return {
+    ...bible,
+    locations: mergedLocations,
   };
 }
 
@@ -794,63 +1248,224 @@ function resolveBeatPropIds(
 function resolveBeatLocationId(
   rawLocationId: string | undefined,
   bible: StoryBible,
-  promptText: string
+  promptText: string,
+  sceneNarration?: string
 ): string | undefined {
   if (!bible.locations || bible.locations.length === 0) return undefined;
+  const combinedText = `${promptText} ${sceneNarration || ''}`;
+  // Prefer explicit setting match if prompt/narration names a specific setting directly
+  const sortedLocs = [...bible.locations].sort((a, b) => b.name.length - a.name.length);
+  const directMention = sortedLocs.find((l) =>
+    new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(promptText)
+  );
   const rawRef = String(rawLocationId || '').trim().toLowerCase();
   if (rawRef) {
     const exact = bible.locations.find(
       (l) => l.id.toLowerCase() === rawRef || l.name.toLowerCase() === rawRef
     );
-    if (exact) return exact.id;
+    if (exact) {
+      // Do not keep an orbit location when the beat itself explicitly states Pacific Ocean
+      if (directMention && directMention.id !== exact.id && /\b(?:pacific\s+ocean|splashdown|ocean)\b/i.test(combinedText) && /\borbit\b/i.test(exact.name)) {
+        return directMention.id;
+      }
+      return exact.id;
+    }
   }
-  const byName = bible.locations.find((l) =>
-    new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(promptText)
+  if (directMention) return directMention.id;
+  const byNarration = sortedLocs.find((l) =>
+    new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(sceneNarration || '')
   );
-  return byName?.id;
+  return byNarration?.id;
 }
 
-function pickFrameVisibleLock(
-  fullShortLock: string,
-  focus: 'full' | 'face' | 'hands'
-): string {
-  const cleaned = cleanCompleteLock(fullShortLock, 20);
-  if (!cleaned || focus === 'full') return cleaned;
+const ALLOWED_SHOT_TYPES: AllowedShotType[] = [
+  'Wide Establishing',
+  'Wide Shot',
+  'Medium Shot',
+  'Close-Up',
+  'Extreme Close-Up',
+];
 
-  const clauses = cleaned
+export function normalizeShotType(rawShotType: string | undefined): AllowedShotType {
+  const s = normalizeUnicodeAndDashes(String(rawShotType || '')).trim().toLowerCase();
+  if (!s) return 'Medium Shot';
+  if (/\b(?:wide\s+establishing|establishing|extreme\s+wide)\b/.test(s)) return 'Wide Establishing';
+  if (/\b(?:wide(?:\s+shot)?|long\s+shot)\b/.test(s)) return 'Wide Shot';
+  if (/\b(?:extreme\s+close[-\s]?up|ecu)\b/.test(s)) return 'Extreme Close-Up';
+  if (/\b(?:close[-\s]?up|tight\s+close)\b/.test(s)) return 'Close-Up';
+  if (/\bmedium(?:\s+shot)?\b/.test(s)) return 'Medium Shot';
+  // If writer mistakenly put an angle like "Low-angle" into shotType, default cleanly to Medium Shot
+  return 'Medium Shot';
+}
+
+export function normalizeCameraAngle(rawAngle: string | undefined): string {
+  const s = normalizeUnicodeAndDashes(String(rawAngle || '')).trim().toLowerCase();
+  if (!s) return 'eye-level';
+  if (/\blow[-\s]?angle\b/.test(s)) return 'low-angle';
+  if (/\bhigh[-\s]?angle\b/.test(s)) return 'high-angle';
+  if (/\b(?:overhead|bird'?s[-\s]?eye|top[-\s]?down)\b/.test(s)) return 'overhead';
+  if (/\bdutch\b/.test(s)) return 'dutch-angle';
+  if (/\bover[-\s]?the[-\s]?shoulder\b/.test(s)) return 'over-the-shoulder';
+  return 'eye-level';
+}
+
+function inferBeatView(
+  rawView: unknown,
+  shotType: AllowedShotType,
+  actionBody: string,
+  loc: StoryBibleLocation | undefined,
+  whereaboutsEntry: StoryBibleWhereaboutsEntry | undefined
+): BeatViewMode {
+  const normalizedRaw = typeof rawView === 'string' ? rawView.trim().toLowerCase() : '';
+  const bodyFocusesDetail =
+    (shotType === 'Close-Up' || shotType === 'Extreme Close-Up') &&
+    (/\b(?:boots?|gloves?|hands?|fingers?|face|eyes?|profile|visor|helmet|latches?|controls?|switches?|console|dial|scoop|violin|bow|footprint)\b/i.test(
+      actionBody
+    ) ||
+      !/\b(?:horizon|landscape|standing\s+together|launch\s+pad|sky)\b/i.test(actionBody));
+
+  if (bodyFocusesDetail) return 'detail';
+  if (normalizedRaw === 'detail' || normalizedRaw === 'interior' || normalizedRaw === 'exterior') {
+    return normalizedRaw as BeatViewMode;
+  }
+  const locLooksInterior = Boolean(loc && /\b(?:interior|cabin|cockpit|room|attic|hall|control)\b/i.test(loc.name));
+  const bodyLooksInterior = /\b(?:inside\s+the\s+(?:cabin|cockpit|command\s+module|lunar\s+module)|control\s+panels?|dashboard|porthole|bulkhead)\b/i.test(
+    actionBody
+  );
+  if (locLooksInterior || bodyLooksInterior) return 'interior';
+  if (whereaboutsEntry?.insideOutside === 'inside' && !/\b(?:rocket|capsule|craft|module|ship)\b[^.]{0,35}\b(?:launch|orbiting|hovering|descending|floating\s+in\s+the\s+deep\s+blue)\b/i.test(actionBody)) {
+    return 'interior';
+  }
+  return 'exterior';
+}
+
+function pickBodyPartDetailLock(fullLock: string, actionText: string, explicitDetailLock?: string): string {
+  const base = cleanCompleteLock(explicitDetailLock || fullLock, 16);
+  if (!base) return '';
+  const clauses = base
     .split(/,|;|\band\b/i)
     .map((c) => c.trim())
     .filter(Boolean);
 
-  if (focus === 'face') {
-    const faceClauses = clauses.filter((c) =>
-      /\b(?:girl|boy|woman|man|young|elderly|hair|bob|eyes|face|eyebrows|head|freckles|expression|glasses|low-poly|ink|round)\b/i.test(c)
-    );
-    if (faceClauses.length > 0) {
-      return faceClauses.slice(0, 3).join(', ');
-    }
+  const isBootsOnly =
+    /\b(?:boots?|feet|footsteps?|stepping)\b/i.test(actionText) &&
+    !/\b(?:face|eyes?|visor|head|gloves?|hands?|fingers?)\b/i.test(actionText);
+  if (isBootsOnly) {
+    const bootClauses = clauses.filter((c) => /\b(?:boots?|soles?|tread|white|pressurized|heavy|footwear)\b/i.test(c) && !/\b(?:helmet|visor|hair|face|eyes?|torso|posture|standing|stiff|rigid)\b/i.test(c));
+    return bootClauses.length > 0 ? bootClauses.slice(0, 2).join(', ') : 'thick white pressurized boots';
   }
 
-  if (focus === 'hands') {
+  const isHandsOnly =
+    /\b(?:hands?|gloves?|fingers?|wrists?|palms?|knuckles?|latch|scoop)\b/i.test(actionText) &&
+    !/\b(?:face|eyes?|head|visor|boots?|full\s+figure|standing)\b/i.test(actionText);
+  if (isHandsOnly) {
     const handClauses = clauses.filter(
       (c) =>
-        !/\b(?:hair|bob|eyes?|face|eyebrows?|freckles|glasses|ponytail|braids?|beard|mustache|trousers|pants|boots|shoes)\b/i.test(
+        !/\b(?:hair|bob|eyes?|face|eyebrows?|freckles|glasses|ponytail|braids?|beard|mustache|trousers|pants|boots?|shoes|helmet|visor|posture|standing)\b/i.test(
           c
         ) &&
-        /\b(?:tunic|sleeve|sleeves|jacket|coat|gloves|shirt|cuff|cuffs|skin|hands?|fingers?|angular|geometry|ink|sweater|dress|robe|cloak)\b/i.test(
+        /\b(?:gloves?|hands?|fingers?|tunic|sleeve|sleeves|jacket|coat|shirt|cuff|cuffs|skin|angular|ink|sweater|white|fabric)\b/i.test(
           c
         )
     );
-    if (handClauses.length > 0) {
-      return handClauses.slice(0, 2).join(', ');
-    }
-    const nonHeadClauses = clauses.filter(
-      (c) => !/\b(?:hair|bob|eyes?|face|eyebrows?|freckles|glasses|ponytail|braids?|beard|mustache)\b/i.test(c)
-    );
-    return nonHeadClauses[0] || clauses[clauses.length - 1] || cleaned;
+    if (handClauses.length > 0) return handClauses.slice(0, 2).join(', ');
+    return 'gloved hands and sleeve cuffs';
   }
 
-  return cleaned;
+  const isFaceFocus = /\b(?:face|eyes?|profile|visor|helmet|head|eyebrows?|expression|gaze)\b/i.test(actionText);
+  if (isFaceFocus) {
+    const faceClauses = clauses.filter(
+      (c) =>
+        !/\b(?:trousers|pants|boots?|shoes|legs|standing|stiff\s+posture)\b/i.test(c) &&
+        /\b(?:girl|boy|woman|man|young|elderly|hair|bob|eyes?|face|eyebrows?|head|visor|helmet|collar|freckles|expression|glasses|round|sprite)\b/i.test(
+          c
+        )
+    );
+    if (faceClauses.length > 0) return faceClauses.slice(0, 3).join(', ');
+  }
+
+  return base;
+}
+
+function selectCastLockForView(
+  member: StoryBibleCastMember,
+  view: BeatViewMode,
+  actionText: string,
+  whereaboutsEntry?: StoryBibleWhereaboutsEntry
+): string {
+  const baseShort = cleanCompleteLock(member.shortLock || member.visualLock, 20);
+  if (view === 'detail') {
+    return pickBodyPartDetailLock(baseShort, actionText, member.detailLock);
+  }
+  if (view === 'interior') {
+    let lock = cleanCompleteLock(member.interiorLock || baseShort, 20);
+    if (whereaboutsEntry?.suited === 'unsuited' && !member.interiorLock) {
+      lock = lock.replace(/\b(?:pressurized\s+)?(?:white\s+)?space\s*suit\b/gi, 'flight suit').replace(/\breflective\s+(?:gold\s+)?visor\b/gi, 'unhelmeted face');
+    }
+    return lock;
+  }
+  return cleanCompleteLock(member.exteriorLock || baseShort, 20);
+}
+
+function selectPropLockForView(prop: StoryBibleProp, view: BeatViewMode): string | undefined {
+  let chosen: string | undefined;
+  if (view === 'detail') {
+    chosen = prop.detailLock ? cleanCompleteLock(prop.detailLock, 16) : cleanCompleteLock(prop.shortLock, 18);
+  } else if (view === 'interior') {
+    chosen = prop.interiorLock
+      ? sanitizeInteriorLockText(prop.interiorLock)
+      : sanitizeInteriorLockText(prop.shortLock);
+  } else {
+    chosen = cleanCompleteLock(prop.exteriorLock || prop.shortLock, 20);
+  }
+  if (!chosen) return undefined;
+  if (CURVED_PROP_NAME_RE.test(prop.name)) {
+    chosen = sanitizeCurvedPropShapeWords(chosen);
+  }
+  return chosen;
+}
+
+function selectLocationLockForView(loc: StoryBibleLocation, view: BeatViewMode): string {
+  if (view === 'detail') {
+    return loc.detailLock ? cleanCompleteLock(loc.detailLock, 16) : '';
+  }
+  if (view === 'interior') {
+    const raw = loc.interiorLock || loc.visualLock;
+    return cleanCompleteLock(raw.replace(INTERIOR_EXTERIOR_NOISE_RE, ''), 22);
+  }
+  return cleanCompleteLock(loc.exteriorLock || loc.visualLock, 22);
+}
+
+function stripExistingDetailsAndInlineLocks(text: string, bible: StoryBible): string {
+  let out = (text || '').trim();
+  // Remove any previous Details: block
+  out = out.replace(/\s*Details:\s*[^.]*(?:\.[^.]*)*\.?\s*$/i, '').trim();
+  // Strip any accidental legacy parenthesized locks Name (...) or Name (...)'s
+  for (const c of bible.cast) {
+    const esc = escapeRegExp(c.name);
+    out = out.replace(
+      new RegExp(`\\b(${esc})\\s*\\([^)]*\\)(['’]s)?`, 'gi'),
+      (_, nameToken, possessive) => `${nameToken}${possessive || ''}`
+    );
+  }
+  return out.replace(/\s{2,}/g, ' ').trim();
+}
+
+function composeActionPlusDetails(
+  actionText: string,
+  entries: Array<{ label: string; lock: string }>
+): string {
+  const cleanAction = actionText.replace(/[,\s]+$/, '').trim();
+  const actionEnded = cleanAction
+    ? /[.!?]$/.test(cleanAction)
+      ? cleanAction
+      : `${cleanAction}.`
+    : '';
+  if (entries.length === 0) return actionEnded;
+  const detailsBody = entries
+    .map((e) => `${e.label}: ${e.lock.replace(/[.]+$/, '').trim()}`)
+    .join('. ');
+  return actionEnded ? `${actionEnded} Details: ${detailsBody}.` : `Details: ${detailsBody}.`;
 }
 
 export function injectCastVisualLocks(
@@ -858,155 +1473,74 @@ export function injectCastVisualLocks(
   castIds: string[],
   bible: StoryBible,
   sceneIndex: number,
-  shotType?: string
+  shotType?: string,
+  view: BeatViewMode = 'exterior'
 ): string {
   if (!text || castIds.length === 0) return text;
-  let out = text;
-
-  const isCloseUp = /\bclose[-\s]?up\b/i.test(shotType || '');
+  const cleanText = stripExistingDetailsAndInlineLocks(text, bible);
+  const effectiveView: BeatViewMode =
+    view === 'exterior' && /\bclose[-\s]?up\b/i.test(shotType || '') ? 'detail' : view;
+  const entries: Array<{ label: string; lock: string }> = [];
 
   for (const cid of castIds) {
     const member = bible.cast.find((c) => c.id === cid || c.name === cid);
     if (!member) continue;
     if (member.firstSceneIndex && member.firstSceneIndex > sceneIndex) continue;
     if (PROP_ONLY_ROLE_RE.test(member.role || '')) continue;
-
-    const baseLock = cleanCompleteLock(member.shortLock || member.visualLock, 20);
-    if (!baseLock) continue;
-
-    // Strip any accidental legacy parenthesized lock (Name (...)) or broken possessive Name (...)'s
-    const escapedName = escapeRegExp(member.name);
-    out = out.replace(
-      new RegExp(`\\b(${escapedName})\\s*\\([^)]*\\)(['’]s)?`, 'gi'),
-      (_, nameToken, possessive) => `${nameToken}${possessive || ''}`
+    const wb = bible.whereabouts?.find(
+      (w) => w.sceneIndex === sceneIndex && (w.castId === member.id || w.castName?.toLowerCase() === member.name.toLowerCase())
     );
-
-    const hasHandsFocus =
-      isCloseUp &&
-      /\b(?:hands?|fingers?|wrists?|palms?|knuckles?)\b/i.test(out) &&
-      !/\b(?:face|eyes?|head|full\s+figure|standing)\b/i.test(out);
-    const hasFaceFocus =
-      isCloseUp &&
-      !hasHandsFocus &&
-      /\b(?:face|eyes?|profile|eyebrows?|expression|cheeks?|chin|gaze)\b/i.test(out) &&
-      !/\b(?:trousers|boots|shoes|standing\s+in)\b/i.test(out);
-
-    const frameFocus: 'full' | 'face' | 'hands' = hasHandsFocus
-      ? 'hands'
-      : hasFaceFocus
-        ? 'face'
-        : 'full';
-    const compact = pickFrameVisibleLock(baseLock, frameFocus);
-    if (!compact) continue;
-
-    const lockKeywords = compact
-      .toLowerCase()
-      .split(/\W+/)
-      .filter(
-        (w) =>
-          w.length >= 4 &&
-          w !== member.name.toLowerCase() &&
-          !['with', 'wearing', 'from', 'that', 'this', 'have', 'over', 'simple'].includes(w)
-      );
-
-    const uniqueKeywords = Array.from(new Set(lockKeywords));
-    const lowerOut = out.toLowerCase();
-    let matchedCount = 0;
-    for (const kw of uniqueKeywords) {
-      if (lowerOut.includes(kw)) matchedCount++;
+    const lock = selectCastLockForView(member, effectiveView, cleanText, wb);
+    if (lock) {
+      entries.push({ label: member.name, lock });
     }
-
-    if (matchedCount >= Math.min(3, Math.max(2, Math.floor(uniqueKeywords.length / 2)))) {
-      continue;
-    }
-
-    // Never insert inside Name's! Match non-possessive Name first.
-    const bareNonPossessiveRx = new RegExp(`\\b(${escapedName})\\b(?!['’]s\\b)`, 'i');
-    const possessivePartRx = new RegExp(
-      `\\b(${escapedName}['’]s\\s+(?:hands?|fingers?|face|eyes?|profile|head|arms?)(?:\\s+(?:in\\s+profile|up\\s+close))?)\\b`,
-      'i'
-    );
-
-    if (bareNonPossessiveRx.test(out)) {
-      out = out.replace(bareNonPossessiveRx, (_, matchedName) => `${matchedName}, ${compact},`);
-    } else if (possessivePartRx.test(out)) {
-      out = out.replace(possessivePartRx, (_, matchedPhrase) => `${matchedPhrase}, framed with ${compact},`);
-    } else {
-      out = `${member.name}, ${compact}, ${out}`;
-    }
-
-    out = out.replace(/,\s*,+/g, ',').replace(/\s{2,}/g, ' ').trim();
   }
-
-  return out;
+  return composeActionPlusDetails(cleanText, entries);
 }
 
 export function injectPropVisualLocks(
   text: string,
   visiblePropIds: string[],
   bible: StoryBible,
-  sceneIndex: number
+  sceneIndex: number,
+  view: BeatViewMode = 'exterior'
 ): string {
   const props = Array.isArray(bible.props) ? bible.props : [];
   if (!text || props.length === 0 || visiblePropIds.length === 0) return text;
-  let out = text;
 
   const sortedProps = visiblePropIds
     .map((pid) => props.find((p) => p.id === pid || p.name === pid))
     .filter((p): p is StoryBibleProp => Boolean(p))
     .sort((a, b) => b.name.length - a.name.length);
 
+  const entries: Array<{ label: string; lock: string }> = [];
   for (const prop of sortedProps) {
     if (prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) continue;
-
-    let propLock = cleanCompleteLock(prop.shortLock, 20);
-    if (CURVED_PROP_NAME_RE.test(prop.name)) {
-      propLock = sanitizeCurvedPropShapeWords(propLock);
+    const propLock = selectPropLockForView(prop, view);
+    if (propLock) {
+      entries.push({ label: prop.name, lock: propLock });
     }
-    if (!propLock) continue;
-
-    const barePropRx = buildPropNameRegex(prop.name, props);
-    const lockKeywords = propLock
-      .toLowerCase()
-      .split(/\W+/)
-      .filter(
-        (w) =>
-          w.length >= 4 &&
-          !prop.name.toLowerCase().includes(w) &&
-          !['with', 'from', 'that', 'this', 'simple', 'small', 'large'].includes(w)
-      );
-    const uniqueKeywords = Array.from(new Set(lockKeywords));
-    const lowerOut = out.toLowerCase();
-    let matchedCount = 0;
-    for (const kw of uniqueKeywords) {
-      if (lowerOut.includes(kw)) matchedCount++;
-    }
-
-    if (out.includes(propLock) || matchedCount >= Math.min(3, Math.max(2, Math.floor(uniqueKeywords.length / 2)))) {
-      continue;
-    }
-
-    if (barePropRx.test(out)) {
-      out = out.replace(barePropRx, (_, matchedProp) => `${matchedProp}, ${propLock},`);
-    } else {
-      out = `${out.replace(/[.]+$/, '')}. ${prop.name}, ${propLock}.`;
-    }
-    out = out.replace(/,\s*,+/g, ',').replace(/,\s*\./g, '.').replace(/\s{2,}/g, ' ').trim();
   }
-
-  return out;
+  return composeActionPlusDetails(text, entries);
 }
+
+const WRITER_STYLE_PHRASES_RE =
+  /\b(?:1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel)\b[,;\s]*/gi;
+
+const INLINE_CONFLICTING_FRAMING_RE =
+  /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:close\s+perspective\s+on|a\s+close\s+view\s+of|close\s+view\s+of|wide\s+cinematic\s+shot\s+of|wide\s+establishing\s+shot\s+of|wide\s+landscape\s+view\s+(?:of|across)?|extreme\s+close[-\s]?up\s+(?:on|of)|tight\s+close[-\s]?up\s+(?:on|of)|medium\s+shot\s+(?:on|of)|from\s+a\s+(?:low|high)[-\s]?angle(?:\s+perspective)?)\b[,:\s]*/gi;
 
 function stripProseFramingOpeners(text: string): string {
   let out = text.trim();
   const proseOpenerRe =
-    /^(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:wide\s+cinematic|wide\s+establishing|wide\s+landscape|atmospheric\s+cinematic\s+realism|extreme\s+wide|establishing|long|medium|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:cinematic\s+|atmospheric\s+|establishing\s+)?(?:shot|view|frame|angle|landscape\s+shot)\s*(?:,\s*)?(?:of\s+|focusing\s+on\s+|showing\s+)?/i;
+    /^(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:wide\s+cinematic|wide\s+establishing|wide\s+landscape|atmospheric\s+cinematic\s+realism|extreme\s+wide|establishing|long|medium|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:cinematic\s+|atmospheric\s+|establishing\s+)?(?:shot|view|frame|angle|perspective|landscape\s+shot)\s*(?:,\s*)?(?:of\s+|on\s+|focusing\s+on\s+|showing\s+)?/i;
   for (let pass = 0; pass < 2; pass++) {
     out = out.replace(proseOpenerRe, '').trim();
   }
+  out = out.replace(INLINE_CONFLICTING_FRAMING_RE, ' ');
   out = out.replace(/^(?:looking\s+(?:down|out|up|across)\s+(?:at|into|toward|from)\s+|from\s+(?:high\s+above|eye[-\s]?level|low[-\s]?angle|high[-\s]?angle)[,\s]+)/i, '');
   out = out.replace(/^(?:of|showing)\s+/i, '').trim();
-  return out;
+  return out.replace(/\s{2,}/g, ' ').replace(/\s+([.,])/g, '$1').trim();
 }
 
 function detectFramingContradiction(shotType: string, rawText: string): string | null {
@@ -1020,7 +1554,7 @@ function detectFramingContradiction(shotType: string, rawText: string): string |
   }
   if (
     /\bmedium\b/i.test(shotType) &&
-    /\b(?:a\s+close\s+view|extreme\s+close[-\s]?up|tight\s+close[-\s]?up|wide\s+landscape)\b/i.test(
+    /\b(?:a\s+close\s+view|close\s+perspective\s+on|extreme\s+close[-\s]?up|tight\s+close[-\s]?up|wide\s+landscape)\b/i.test(
       rawText
     )
   ) {
@@ -1028,7 +1562,7 @@ function detectFramingContradiction(shotType: string, rawText: string): string |
   }
   if (
     /\b(?:wide|establishing|long)\b/i.test(shotType) &&
-    /\b(?:tight\s+close[-\s]?up|extreme\s+close[-\s]?up)\b/i.test(rawText)
+    /\b(?:tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close\s+perspective\s+on)\b/i.test(rawText)
   ) {
     return `Shot label "${shotType}" conflicts with framing prose`;
   }
@@ -1093,28 +1627,44 @@ export function buildNeutralFallbackPrompt(
     cameraAngle?: string;
   }
 ): string {
-  const shotType = options.shotType || 'Medium Shot';
-  const cameraAngle = options.cameraAngle || 'eye-level';
+  const shotType = normalizeShotType(options.shotType);
+  const cameraAngle = normalizeCameraAngle(options.cameraAngle);
   const activeCast = bible.cast.filter(
     (c) => (c.firstSceneIndex === undefined || c.firstSceneIndex <= sceneIndex) && !PROP_ONLY_ROLE_RE.test(c.role || '')
   );
-  const leadCast = activeCast[0]
-    ? `${activeCast[0].name}, ${cleanCompleteLock(activeCast[0].shortLock || activeCast[0].visualLock, 20)},`
-    : 'A solitary story figure';
-  const primaryLoc = bible.locations[0]
-    ? `${bible.locations[0].name}, ${cleanCompleteLock(bible.locations[0].visualLock, 22)}`
-    : 'anchored in the main story environment';
+  const primaryLoc = bible.locations[0];
   const styleCue = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
 
   if (options.generationMode === 'video') {
+    const leadCast = activeCast[0]
+      ? `${activeCast[0].name}, ${cleanCompleteLock(activeCast[0].shortLock || activeCast[0].visualLock, 20)},`
+      : 'A solitary story figure';
+    const locPhrase = primaryLoc
+      ? `${primaryLoc.name}, ${cleanCompleteLock(primaryLoc.visualLock, 22)}`
+      : 'anchored in the main story environment';
     const clipSec = options.targetVideoDuration || 5;
     if (options.isI2V) {
-      return `(~${clipSec}s clip) ${shotType}, ${cameraAngle}, ${leadCast} holds steady tension inside ${primaryLoc} under ${bible.lighting}. Smooth push-in camera move. Audio: Subtle ambient room tone.`;
+      return `(~${clipSec}s clip) ${shotType}, ${cameraAngle}, ${leadCast} holds steady tension inside ${locPhrase} under ${bible.lighting}. Smooth push-in camera move. Audio: Subtle ambient room tone.`;
     }
-    return `(~${clipSec}s clip) ${shotType}, ${cameraAngle}, ${leadCast} inside ${primaryLoc}, ${bible.lighting}, ${styleCue}. Smooth push-in camera move. Audio: Subtle ambient room tone.`;
+    return `(~${clipSec}s clip) ${shotType}, ${cameraAngle}, ${leadCast} inside ${locPhrase}, ${bible.lighting}, ${styleCue}. Smooth push-in camera move. Audio: Subtle ambient room tone.`;
   }
 
-  return `${shotType}, ${cameraAngle}, ${leadCast} positioned within ${primaryLoc}. ${bible.lighting}. ${styleCue}. ${getOrientationTail(options.format)}`;
+  const actorSubject = activeCast[0] ? activeCast[0].name : 'A solitary story figure';
+  const detailsEntries: Array<{ label: string; lock: string }> = [];
+  if (activeCast[0]) {
+    detailsEntries.push({
+      label: activeCast[0].name,
+      lock: selectCastLockForView(activeCast[0], 'exterior', ''),
+    });
+  }
+  if (primaryLoc) {
+    detailsEntries.push({
+      label: primaryLoc.name,
+      lock: selectLocationLockForView(primaryLoc, 'exterior'),
+    });
+  }
+  const body = composeActionPlusDetails(`${actorSubject} holds position under ${bible.lighting}`, detailsEntries);
+  return `${shotType}, ${cameraAngle}, ${body} ${styleCue}. ${getOrientationTail(options.format)}`;
 }
 
 export function findConsecutiveBeatRepetitions(
@@ -1137,27 +1687,8 @@ export function findConsecutiveBeatRepetitions(
   return repeats;
 }
 
-function getLocationGroundingSentence(locVisualLock: string): string {
-  const cleaned = normalizeUnicodeAndDashes(locVisualLock || '')
-    .replace(/[()]/g, '')
-    .trim();
-  if (!cleaned) return '';
-  const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0]?.replace(/[.!?]+$/, '').trim() || '';
-  if (firstSentence && firstSentence.split(/\s+/).length <= 24) {
-    return `${firstSentence}.`;
-  }
-  const locked = cleanCompleteLock(cleaned, 20);
-  return locked ? `${locked}.` : '';
-}
-
 function stripDuplicateStyleTagsFromBody(body: string, bible: StoryBible): string {
   let out = body;
-  if (bible.worldStyle && bible.worldStyle.length > 16) {
-    const wsBase = bible.worldStyle.replace(/[.]+$/, '').trim();
-    if (wsBase) {
-      out = out.replace(new RegExp(`[,\\s.]*${escapeRegExp(wsBase)}[.]*`, 'gi'), ' ');
-    }
-  }
   const tag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
   if (tag) {
     const tagBase = tag.replace(/[.]+$/, '').trim();
@@ -1165,13 +1696,25 @@ function stripDuplicateStyleTagsFromBody(body: string, bible: StoryBible): strin
       out = out.replace(new RegExp(`[,\\s.]*${escapeRegExp(tagBase)}[.]*`, 'gi'), ' ');
     }
   }
+  if (bible.worldStyle && bible.worldStyle.length > 16) {
+    const wsBase = bible.worldStyle.replace(/[.]+$/, '').trim();
+    if (wsBase) {
+      out = out.replace(new RegExp(`[,\\s.]*${escapeRegExp(wsBase)}[.]*`, 'gi'), ' ');
+    }
+  }
+  out = out.replace(WRITER_STYLE_PHRASES_RE, ' ');
   // Remove legacy ", set in <Location>" stubs
   out = out.replace(/,\s*set\s+in\s+[^.,;]+(?=[.,;]|$)/gi, '');
-  return out.replace(/\s{2,}/g, ' ').replace(/\s+([.,])/g, '$1').trim();
+  return out
+    .replace(/,\s*,+/g, ',')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([.,])/g, '$1')
+    .replace(/^[,\s]+/, '')
+    .trim();
 }
 
 /**
- * Structural cleanup, framing enforcement, continuity grounding, & issue flagger.
+ * Structural cleanup, view-aware Details: grounding, label/style normalization, & issue flagger.
  */
 export function validateAndSanitizeBeat(
   rawBeat: Partial<Beat>,
@@ -1183,7 +1726,9 @@ export function validateAndSanitizeBeat(
     isI2V: boolean;
     targetVideoDuration?: number;
     sceneIndex?: number;
+    sceneNarration?: string;
     isFinalStoryBeat?: boolean;
+    isAbstractNarration?: boolean;
   }
 ): Beat {
   const arFlag = options.format === 'long' ? '--ar 16:9' : '--ar 9:16';
@@ -1221,8 +1766,8 @@ export function validateAndSanitizeBeat(
   let i2vMotionPrompt = rawBeat.i2vMotionPrompt ? replaceSnakeIds(String(rawBeat.i2vMotionPrompt)) : undefined;
   const soundCue = rawBeat.soundCue ? replaceSnakeIds(String(rawBeat.soundCue)) : undefined;
 
-  const shotType = normalizeUnicodeAndDashes(String(rawBeat.shotType || 'Medium Shot'));
-  const cameraAngle = normalizeUnicodeAndDashes(String(rawBeat.cameraAngle || 'eye-level'));
+  const shotType = normalizeShotType(rawBeat.shotType);
+  const cameraAngle = normalizeCameraAngle(rawBeat.cameraAngle);
 
   const issues: string[] = [];
   if (rawBeat.flaggedIssue) {
@@ -1250,8 +1795,12 @@ export function validateAndSanitizeBeat(
   const resolvedLocationId = resolveBeatLocationId(
     rawBeat.locationId,
     bible,
-    promptForEntityMatch
+    promptForEntityMatch,
+    options.sceneNarration
   );
+  const resolvedLocation = resolvedLocationId
+    ? bible.locations.find((l) => l.id === resolvedLocationId)
+    : undefined;
 
   const mergedVisibleIds = Array.from(
     new Set([
@@ -1270,6 +1819,15 @@ export function validateAndSanitizeBeat(
     ? normalizeUnicodeAndDashes(String(rawBeat.actorState))
     : undefined;
 
+  const firstWhereabouts = bible.whereabouts?.find((w) => w.sceneIndex === sceneIndex);
+  let resolvedView: BeatViewMode = inferBeatView(
+    rawBeat.view,
+    shotType,
+    promptForEntityMatch,
+    resolvedLocation,
+    firstWhereabouts
+  );
+
   if (options.generationMode === 'image') {
     const rawForContradiction = imagePrompt;
     const framingIssue = detectFramingContradiction(shotType, rawForContradiction);
@@ -1286,44 +1844,80 @@ export function validateAndSanitizeBeat(
     if (!body) {
       issues.push('Visual prompt is empty');
     } else {
-      // Remove any leading repeated shotType/cameraAngle prefix or conversational framing prose
+      // Remove leading repeated shotType/cameraAngle prefixes (exact or normalized)
       const exactPrefixRe = new RegExp(
-        `^${escapeRegExp(shotType)}\\s*,\\s*${escapeRegExp(cameraAngle)}\\s*,\\s*`,
+        `^(?:${escapeRegExp(shotType)}|${escapeRegExp(String(rawBeat.shotType || ''))})\\s*,\\s*(?:${escapeRegExp(cameraAngle)}|${escapeRegExp(String(rawBeat.cameraAngle || ''))})\\s*,\\s*`,
         'i'
       );
       body = body.replace(exactPrefixRe, '').trim();
       body = stripProseFramingOpeners(body);
 
-      // Strip redundant worldStyle, duplicate styleTag occurrences, and ", set in X" suffixes everywhere inside body
+      // Strip redundant style sentences, worldStyle, duplicate styleTags, legacy parens, and old Details: block
       body = stripDuplicateStyleTagsFromBody(body, bible);
+      body = stripExistingDetailsAndInlineLocks(body, bible);
 
-      // Inject clean comma-prose visual locks for present cast and visible props
-      body = injectCastVisualLocks(body, resolvedCastIds, bible, sceneIndex, shotType);
-      body = injectPropVisualLocks(body, resolvedPropIds, bible, sceneIndex);
+      // Strip any accidental location-lock contamination from other locations (e.g. star void / Earth sphere on Pacific Ocean)
+      if (resolvedLocation && /\bocean\b/i.test(resolvedLocation.name)) {
+        body = body
+          .replace(/\bA\s+black\s+background\s+void\s+filled\s+with[^.]*\./gi, '')
+          .replace(/\b(?:deep\s+space\s+void|star\s+textures?|glowing\s+(?:pixelated\s+)?sphere\s+representing\s+the\s+glowing\s+Earth)\b[^.]*\.?/gi, '')
+          .trim();
+      }
+      if (resolvedView === 'interior') {
+        body = body.replace(INTERIOR_EXTERIOR_NOISE_RE, '').replace(/,\s*,+/g, ',').trim();
+      }
 
-      // Ground location using a complete sentence from loc.visualLock on wide/medium frames
-      if (resolvedLocationId && /\b(?:wide|establishing|long|medium)\b/i.test(shotType)) {
-        const loc = bible.locations.find((l) => l.id === resolvedLocationId);
-        if (loc) {
-          const locWords = loc.visualLock
-            .toLowerCase()
-            .split(/\W+/)
-            .filter((w) => w.length >= 5);
-          const alreadyDescribesLoc =
-            new RegExp(`\\b${escapeRegExp(loc.name)}\\b`, 'i').test(body) ||
-            locWords.filter((w) => body.toLowerCase().includes(w)).length >= 2;
-          if (!alreadyDescribesLoc) {
-            const locSentence = getLocationGroundingSentence(loc.visualLock);
-            if (locSentence) {
-              body = `${body.replace(/[.]+$/, '').trim()}. ${locSentence}`;
-            }
-          }
+      // Build ONE view-aware Details: sentence at the end of body (action sentence stays unbroken first)
+      const detailsEntries: Array<{ label: string; lock: string }> = [];
+
+      // 1. Every visible cast member gets their own view-aware lock
+      for (const cid of resolvedCastIds) {
+        const member = bible.cast.find((c) => c.id === cid);
+        if (!member) continue;
+        if (member.firstSceneIndex && member.firstSceneIndex > sceneIndex) continue;
+        if (PROP_ONLY_ROLE_RE.test(member.role || '')) continue;
+        const wb = bible.whereabouts?.find(
+          (w) =>
+            w.sceneIndex === sceneIndex &&
+            (w.castId === member.id || w.castName?.toLowerCase() === member.name.toLowerCase())
+        );
+        const cLock = selectCastLockForView(member, resolvedView, body, wb);
+        if (cLock) {
+          detailsEntries.push({ label: member.name, lock: cLock });
         }
       }
 
+      // 2. Every visible prop gets its own view-aware lock
+      const sortedProps = resolvedPropIds
+        .map((pid) => (bible.props || []).find((p) => p.id === pid))
+        .filter((p): p is StoryBibleProp => Boolean(p))
+        .sort((a, b) => b.name.length - a.name.length);
+      for (const prop of sortedProps) {
+        if (prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) continue;
+        const pLock = selectPropLockForView(prop, resolvedView);
+        if (pLock) {
+          detailsEntries.push({ label: prop.name, lock: pLock });
+        }
+      }
+
+      // 3. Inject location lock ONLY for the beat's own locationId (never another location!) and respecting view
+      if (resolvedLocation && resolvedView !== 'detail') {
+        const locLock = selectLocationLockForView(resolvedLocation, resolvedView);
+        if (locLock) {
+          detailsEntries.push({ label: resolvedLocation.name, lock: locLock });
+        }
+      }
+
+      const actionClean = body
+        .replace(/[.]+$/, '')
+        .replace(/,\s*$/, '')
+        .trim();
+
+      const bodyWithDetails = composeActionPlusDetails(actionClean, detailsEntries);
+
       // Append styleTag ONCE right before orientation tail
       const tag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
-      const bodyClean = stripDuplicateStyleTagsFromBody(body, bible)
+      const bodyClean = stripDuplicateStyleTagsFromBody(bodyWithDetails, bible)
         .replace(/[.]+$/, '')
         .replace(/,\s*$/, '')
         .trim();
@@ -1342,7 +1936,7 @@ export function validateAndSanitizeBeat(
       if (hasNegativeVisualPhrasing(imagePrompt)) {
         issues.push('Contains negative phrasing instead of positive visual description');
       }
-      if (hasNarrationOverlap5Plus(bodyClean, plannedBeat.textSpan)) {
+      if (hasNarrationOverlap5Plus(actionClean, plannedBeat.textSpan)) {
         issues.push('Narration phrase copied verbatim (5+ consecutive words)');
       }
       if (options.isFinalStoryBeat) {
@@ -1415,11 +2009,15 @@ export function validateAndSanitizeBeat(
       options.generationMode === 'image'
         ? 'Static Crisp Frame'
         : normalizeUnicodeAndDashes(String(rawBeat.cameraMovement || 'Smooth Push-In')),
+    view: resolvedView,
     ...(resolvedCastIds.length > 0 ? { castIds: resolvedCastIds } : {}),
     ...(resolvedLocationId ? { locationId: resolvedLocationId } : {}),
     ...(mergedVisibleIds.length > 0 ? { visibleIds: mergedVisibleIds } : {}),
     ...(states && states.length > 0 ? { states } : {}),
     ...(actorState ? { actorState } : {}),
+    ...(typeof rawBeat.showsKeyAction === 'boolean' ? { showsKeyAction: rawBeat.showsKeyAction } : {}),
+    ...(typeof rawBeat.showsActors === 'boolean' ? { showsActors: rawBeat.showsActors } : {}),
+    ...(options.isAbstractNarration ? { isAbstractNarration: true } : {}),
     soundCue,
     ...(startFramePrompt ? { startFramePrompt } : {}),
     ...(i2vMotionPrompt ? { i2vMotionPrompt } : {}),
@@ -1438,7 +2036,15 @@ export interface ContinuityIssueRecord {
     | 'effect_level_exceeded'
     | 'broken_lock_or_sentence'
     | 'style_tag_count'
-    | 'color_script_conflict';
+    | 'color_script_conflict'
+    | 'wrong_view_lock'
+    | 'missing_location'
+    | 'whereabouts_mismatch'
+    | 'missing_verb_payoff'
+    | 'abstract_unapproved_prop'
+    | 'palette_out_of_bounds'
+    | 'invalid_label_or_style'
+    | 'subsecond_nonclause_beat';
   message: string;
 }
 
@@ -1708,6 +2314,294 @@ export function validateContinuityAndLedger(
         }
       }
     }
+
+    const actionPartOnly = body.split(/\bDetails:\s*/i)[0] || body;
+
+    // Part 8 (1 & 2): View-aware lock contamination & missing setting check
+    const isInteriorFrame =
+      beat.view === 'interior' ||
+      /\b(?:inside\s+the\s+(?:cabin|cockpit|command\s+module|lunar\s+module)|interior\s+of\s+(?:the\s+)?(?:lunar\s+module|command\s+module)|cramped\s+cockpit\s+interior)\b/i.test(
+        actionPartOnly
+      );
+    if (isInteriorFrame && INTERIOR_EXTERIOR_NOISE_RE.test(body)) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'wrong_view_lock',
+        message: 'Interior beat contains exterior-only silhouette details such as landing legs',
+      });
+    }
+    if (
+      /\b(?:pacific\s+ocean|splashdown|splashed\s+down)\b/i.test(`${scene.narratorLine} ${body}`) &&
+      /\b(?:star\s+void|star\s+textures?|star[-\s]?field|black\s+background\s+void|earth\s+sphere|glowing\s+(?:pixelated\s+)?sphere)\b/i.test(
+        body
+      )
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'wrong_view_lock',
+        message: 'Ocean splashdown beat contains deep-space star void or Earth sphere',
+      });
+    }
+    if (
+      beat.view === 'detail' &&
+      /\b(?:boots?|gloves?|hands?)\b/i.test(actionPartOnly) &&
+      !/\b(?:face|eyes?|visor|full\s+figure)\b/i.test(actionPartOnly) &&
+      /\b(?:reflective\s+visor|bob\s+hair|dark\s+trousers|stiff,?\s+rigid\s+posture)\b/i.test(body)
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'wrong_view_lock',
+        message: 'Body-part detail shot contains full-body or unrelated face lock',
+      });
+    }
+
+    // Check if beat/scene requires a setting missing from bible.locations
+    const neededSetting = /\bPacific\s+Ocean\b/i.test(scene.narratorLine || '')
+      ? 'Pacific Ocean'
+      : /\b(?:entered|inside)\s+(?:the\s+)?lunar\s+module\b/i.test(scene.narratorLine || '')
+        ? 'Lunar Module Interior'
+        : /\b(?:remained\s+in|rejoining|inside)\s+(?:the\s+)?command\s+module\b/i.test(scene.narratorLine || '')
+          ? 'Command Module Interior'
+          : null;
+    if (
+      neededSetting &&
+      !bible.locations.some((l) => locationMatchesPlaceName(l.name, neededSetting))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'missing_location',
+        message: `Scene requires missing Story Bible location "${neededSetting}"`,
+      });
+    }
+
+    // Part 8 (4): Whereabouts validation (inside/outside + premature appearance + suited status)
+    if (Array.isArray(bible.whereabouts) && bible.whereabouts.length > 0) {
+      const beatCastSet = new Set<string>(beat.castIds || []);
+      for (const c of bible.cast) {
+        if (new RegExp(`\\b${escapeRegExp(c.name)}\\b`, 'i').test(actionPartOnly)) {
+          beatCastSet.add(c.id);
+        }
+      }
+      for (const cid of beatCastSet) {
+        const member = bible.cast.find((c) => c.id === cid || c.name === cid);
+        if (!member) continue;
+        const memberWhereabouts = bible.whereabouts.filter(
+          (w) =>
+            w.castId === member.id ||
+            w.castName?.toLowerCase() === member.name.toLowerCase()
+        );
+        const firstArrivalScene =
+          memberWhereabouts.length > 0
+            ? Math.min(...memberWhereabouts.map((w) => w.sceneIndex))
+            : member.firstSceneIndex || 1;
+        if (scene.index < firstArrivalScene) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'whereabouts_mismatch',
+            message: `${member.name} shown in Scene ${scene.index} before first narrated arrival (Scene ${firstArrivalScene})`,
+          });
+          continue;
+        }
+        const wb = memberWhereabouts.find((w) => w.sceneIndex === scene.index);
+        if (!wb) continue;
+        if (
+          wb.insideOutside === 'inside' &&
+          (beat.view === 'exterior' ||
+            /\b(?:standing\s+on\s+the\s+(?:launch\s+pad|surface)|floating\s+in\s+the\s+dark\s+void|looking\s+up\s+towards\s+the\s+massive)\b/i.test(
+              actionPartOnly
+            ))
+        ) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'whereabouts_mismatch',
+            message: `${member.name} placed outside craft while whereabouts table says inside (${wb.place})`,
+          });
+        } else if (
+          wb.insideOutside === 'outside' &&
+          (beat.view === 'interior' ||
+            /\b(?:inside\s+the\s+(?:cockpit|cabin|command\s+module|lunar\s+module))\b/i.test(
+              actionPartOnly
+            ))
+        ) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'whereabouts_mismatch',
+            message: `${member.name} placed inside craft while whereabouts table says outside (${wb.place})`,
+          });
+        }
+        if (
+          wb.suited === 'unsuited' &&
+          /\b(?:pressurized\s+(?:white\s+)?space\s*suit|space\s+helmet|reflective\s+(?:gold\s+)?visor)\b/i.test(
+            body
+          )
+        ) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'whereabouts_mismatch',
+            message: `${member.name} shown in EVA space suit while whereabouts table says unsuited`,
+          });
+        }
+      }
+    }
+
+    // Part 8 (6): Abstract narration unapproved props
+    const isAbstractBeat =
+      Boolean(beat.isAbstractNarration) ||
+      Boolean(scene.isAbstractNarration) ||
+      isAbstractNarrationSentence(scene.narratorLine || '');
+    if (isAbstractBeat) {
+      const approvedNames = [
+        ...(bible.props || []).map((p) => p.name.toLowerCase()),
+        ...(bible.motifs || []).map((m) => m.toLowerCase()),
+      ];
+      const concreteObjectsToCheck = [
+        'compass',
+        'pencil',
+        'lunar map',
+        'console display screen',
+        'display screen',
+        'blueprint',
+        'desk',
+        'chair',
+        'clipboard',
+        'telescope',
+        'astronaut glove',
+        'metallic table',
+      ];
+      for (const obj of concreteObjectsToCheck) {
+        const isApproved = approvedNames.some((app) => app.includes(obj) || obj.includes(app));
+        if (!isApproved && new RegExp(`\\b${escapeRegExp(obj)}\\b`, 'i').test(actionPartOnly)) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'abstract_unapproved_prop',
+            message: `Abstract narration beat invented unapproved object "${obj}" outside Bible props/motifs`,
+          });
+          break;
+        }
+      }
+    }
+
+    // Part 8 (7): Palette accent & monochrome conflict validation
+    if (Array.isArray(bible.paletteAccents) && bible.paletteAccents.length > 0) {
+      if (/\bmonochrome\b/i.test(bible.colorPalette || '')) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'palette_out_of_bounds',
+          message: 'Story Bible colorPalette declares monochrome alongside colored accents',
+        });
+      }
+      const allowedColorText = [
+        bible.colorPalette || '',
+        ...(bible.paletteAccents || []).map((a) => a.colors),
+        sceneColor?.palette || '',
+        sceneColor?.lightHue || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      const hueChecks: Array<{ rx: RegExp; key: string }> = [
+        { rx: /\borange\b/i, key: 'orange' },
+        { rx: /\b(?:purple|violet|magenta)\b/i, key: 'purple' },
+        { rx: /\b(?:pink|rose)\b/i, key: 'pink' },
+        { rx: /\b(?:green|emerald)\b/i, key: 'green' },
+        { rx: /\b(?:red|crimson)\b/i, key: 'red' },
+        { rx: /\bblue\b/i, key: 'blue' },
+        { rx: /\b(?:neon|cyan|teal)\b/i, key: 'neon' },
+        { rx: /\bsunset\b/i, key: 'sunset' },
+      ];
+      for (const hc of hueChecks) {
+        if (hc.rx.test(actionPartOnly) && !allowedColorText.includes(hc.key)) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'palette_out_of_bounds',
+            message: `Hue "${hc.key}" is outside the Story Bible palette and declared element accents`,
+          });
+          break;
+        }
+      }
+    }
+
+    // Part 8 (8 & 9): Allowed labels, clean prose without style/framing leakage, and >= 1.0s non-clause timing
+    if (!ALLOWED_SHOT_TYPES.includes(beat.shotType as AllowedShotType)) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'invalid_label_or_style',
+        message: `shotType "${beat.shotType}" must be one of ${ALLOWED_SHOT_TYPES.join(', ')}`,
+      });
+    }
+    if (
+      (beat.shotType || '').toLowerCase() === (beat.cameraAngle || '').toLowerCase() ||
+      INLINE_CONFLICTING_FRAMING_RE.test(actionPartOnly) ||
+      WRITER_STYLE_PHRASES_RE.test(actionPartOnly)
+    ) {
+      WRITER_STYLE_PHRASES_RE.lastIndex = 0;
+      INLINE_CONFLICTING_FRAMING_RE.lastIndex = 0;
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'invalid_label_or_style',
+        message: 'Beat contains duplicate shot/angle label, conflicting framing prose, or extra style phrase',
+      });
+    }
+    WRITER_STYLE_PHRASES_RE.lastIndex = 0;
+    INLINE_CONFLICTING_FRAMING_RE.lastIndex = 0;
+
+    if ((beat.estimatedSeconds || 0) < 1.0 && !isFullClauseText(beat.textSpan || '')) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'subsecond_nonclause_beat',
+        message: `Beat ${beat.beatIndex} (${beat.estimatedSeconds}s) is under 1.0s and not a full clause`,
+      });
+    }
+  }
+
+  // Part 8 (5): Scene-level Verb Payoff & Actors check (only when scene has keyAction/keyActors metadata)
+  for (const scene of scenes) {
+    if (!scene.beats || scene.beats.length === 0) continue;
+    const isAbs = Boolean(scene.isAbstractNarration) || isAbstractNarrationSentence(scene.narratorLine || '');
+    if (isAbs) continue;
+    const hasKeyActionMeta = Boolean(scene.keyAction && scene.keyAction.trim());
+    const hasKeyActorsMeta = Array.isArray(scene.keyActors) && scene.keyActors.length > 0;
+    if (!hasKeyActionMeta && !hasKeyActorsMeta) continue;
+
+    const anyKeyActionBeat = scene.beats.some((b) => {
+      if (!b.showsKeyAction) return false;
+      const act = (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || b.imagePrompt || '';
+      if (/\blaunch/i.test(scene.keyAction || '') && !/\b(?:liftoff|lift\s*off|ascending|rising|clear\s+of\s+the\s+pad|exhaust\s+plume|roaring\s+flame|blasting\s+upward)\b/i.test(act)) {
+        return false;
+      }
+      return true;
+    });
+    const anyActorsBeat = scene.beats.some((b) => {
+      if (!b.showsActors) return false;
+      const hasCastOrPeople =
+        (Array.isArray(b.castIds) && b.castIds.length > 0) ||
+        /\b(?:crew|astronauts?|pilots?|humans?|armstrong|aldrin|collins|maya)\b/i.test(
+          (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || ''
+        );
+      return hasCastOrPeople;
+    });
+
+    if ((hasKeyActionMeta && !anyKeyActionBeat) || (hasKeyActorsMeta && !anyActorsBeat)) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: scene.beats[0].beatIndex,
+        code: 'missing_verb_payoff',
+        message: `Scene ${scene.index} must tag and visually depict both keyAction (${scene.keyAction || 'action'}) and keyActors (${(scene.keyActors || []).join(', ') || 'actors'})`,
+      });
+    }
   }
 
   return issues;
@@ -1741,7 +2635,7 @@ async function generateSceneBatch(
       ? bible.cast
           .map(
             (c) =>
-              `- [${c.id}] ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}): ${c.shortLock || c.visualLock}`
+              `- [${c.id}] ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}) | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
           )
           .join('\n')
       : 'No named characters; focus on setting, objects, and atmosphere.';
@@ -1751,14 +2645,19 @@ async function generateSceneBatch(
       ? bible.props
           .map(
             (p) =>
-              `- [${p.id}] ${p.name} (enters Scene ${p.firstSceneIndex || 1}): ${p.shortLock}`
+              `- [${p.id}] ${p.name} (enters Scene ${p.firstSceneIndex || 1}) | ext: ${p.exteriorLock || p.shortLock}${p.interiorLock ? ` | int: ${p.interiorLock}` : ''}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`
           )
           .join('\n')
       : 'Use concrete named story props consistently across beats.';
 
   const locationSummary =
     bible.locations.length > 0
-      ? bible.locations.map((l) => `- [${l.id}] ${l.name}: ${l.visualLock}`).join('\n')
+      ? bible.locations
+          .map(
+            (l) =>
+              `- [${l.id}] ${l.name}: ${l.visualLock}${l.interiorLock ? ` (int: ${l.interiorLock})` : ''}${l.exteriorLock ? ` (ext: ${l.exteriorLock})` : ''}`
+          )
+          .join('\n')
       : 'Ground environment naturally in the story.';
 
   const effectLadderSummary =
@@ -1770,6 +2669,7 @@ async function generateSceneBatch(
     .map((sc) => {
       const ceiling = bible.sceneEffectLevels?.find((s) => s.sceneIndex === sc.index)?.maxLevel;
       const colorCue = bible.colorScript?.find((c) => c.sceneIndex === sc.index);
+      const sceneWhereabouts = (bible.whereabouts || []).filter((w) => w.sceneIndex === sc.index);
       const beatLines = sc.beats
         .map((b, idx) => {
           const nextBeatSpan = sc.beats[idx + 1]?.textSpan;
@@ -1777,6 +2677,20 @@ async function generateSceneBatch(
         })
         .join('\n');
       const headerParts = [`Scene ${sc.index} Narration: "${sc.narratorLine}"`];
+      if (sc.keyAction) headerParts.push(`  Required Key Action (tag beat showsKeyAction=true): ${sc.keyAction}`);
+      if (sc.keyActors && sc.keyActors.length > 0) {
+        headerParts.push(`  Required Key Actors (tag beat showsActors=true, show people not just vehicle): ${sc.keyActors.join(', ')}`);
+      }
+      if (sc.isAbstractNarration) {
+        headerParts.push(
+          `  ABSTRACT NARRATION RULE: Do NOT invent new props or rooms. Reuse Bible motifs [${(bible.motifs || []).join(', ')}] in ONE location.`
+        );
+      }
+      if (sceneWhereabouts.length > 0) {
+        headerParts.push(
+          `  Whereabouts: ${sceneWhereabouts.map((w) => `${w.castName || w.castId} -> ${w.place} (${w.insideOutside}, ${w.suited})`).join('; ')}`
+        );
+      }
       if (ceiling !== undefined) headerParts.push(`  Max Effect Level: ${ceiling}`);
       if (colorCue) {
         headerParts.push(
@@ -1797,35 +2711,36 @@ For EVERY beat fill BOTH startFramePrompt and i2vMotionPrompt:
       ? `MODE: Text to Video (Standard Clip), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
 For EVERY beat write imagePrompt starting with "(~${targetClipSec}s clip) " describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}). NEVER include ${arFlag} and NEVER use square brackets like [static].`
       : `MODE: Text to Image (Still Frames), ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
-For EVERY beat write imagePrompt as ONE frozen visual still frame (zero camera pan/zoom/motion blur or audio cues).
-- DO NOT write framing prose openers like "A wide shot of" or "A medium shot focusing on" inside imagePrompt; put framing in shotType + cameraAngle ONLY.
-- Use clean comma prose for characters/props, NEVER parentheses (...) and NEVER split possessives like "Maya's".
+For EVERY beat write imagePrompt as clean action sentence(s) ONLY (system appends "Details: ..." and styleTag automatically):
+- shotType MUST be one of: Wide Establishing, Wide Shot, Medium Shot, Close-Up, Extreme Close-Up. Put angle ONLY in cameraAngle (lowercase).
+- Set view to "exterior", "interior", or "detail" (body-part or isolated prop close-up). Follow the scene Whereabouts strictly!
+- DO NOT write framing prose ("a close perspective on", "wide shot of") or style sentences ("1990s retro video game", "PS1 era graphics") inside imagePrompt.
+- VERB PAYOFF: At least one beat per scene must depict the scene Required Key Action actually happening (set showsKeyAction=true) and show Required Key Actors as people (set showsActors=true).
 - SETUP BEFORE PAYOFF: When Beat N spotlights, lights, opens, or focuses on a prop, that prop MUST appear inside Beat N-1's visible space (visibleIds + scene) first!
-- CAUSE & EFFECT + LEDGER: Fill visibleIds (all visible cast + prop ids), states (e.g. ["case:closed", "light:sunbeam"]), and actorState (posture, gaze, held items). Never skip a transition beat.
-- CURVED PROP SILHOUETTE: Never use blocky, rectangular, prismatic, or jagged shape words for curved props (violin, violin case, bow, etc.); style words describe rendering only (keep style words under 20% of prompt).
-- EFFECT LADDER & NO INVENTED EVENTS: Strictly stay at or below each scene's Max Effect Level. Never invent explosions or whole-room chaos unless explicitly stated in narration.
-- Positive visuals only: NEVER write "no ships", "without people", "nothing", or "not visible". State ONLY what IS visually present.`;
+- CAUSE & EFFECT + LEDGER: Fill castIds, locationId, visibleIds, states, and actorState. Never invent explosions or off-palette hues.
+- Positive visuals only: NEVER write "no ships", "without people", "nothing", or "not visible".`;
 
-  const prompt = `Write complete, copy-paste-ready visual prompts for these scenes while preserving strict continuity, spatial grounding, and natural flow from shot to shot.
+  const prompt = `Write complete, copy-paste-ready visual prompts for these scenes while preserving strict continuity, whereabouts accuracy, and verb payoff.
 
 WORLD STYLE & CRAFT RULES:
 - Style Family: ${bible.styleFamily}
 - Art Style: ${bible.worldStyle}
-- Style Tag (placed ONCE at prompt end automatically by system; do not duplicate inside body): ${styleTag}
+- Style Tag (placed ONCE at prompt end automatically by system; do not write inside imagePrompt): ${styleTag}
 - Craft: ${craftCue}
 - Color Palette: ${bible.colorPalette}
+${bible.paletteAccents && bible.paletteAccents.length > 0 ? `- Allowed Accents: ${bible.paletteAccents.map((a) => `${a.element}: ${a.colors}`).join('; ')}` : ''}
 - Base Lighting: ${bible.lighting}
 ${bible.era ? `- Era Context: ${bible.era}` : ''}
 ${bible.payoffImage ? `- Climax Payoff Target (for the final beat of the story): ${bible.payoffImage}` : ''}
 ${bible.styleFamily === 'minimalist_flat' || bible.styleFamily === 'illustration_2d' ? '- IMPORTANT: Never inject photoreal camera jargon (no 24mm, 85mm, bokeh, shallow depth of field, skin pores, or Kelvin numbers).' : ''}
 ${req.openingHookPriority ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
 
-CAST (ONLY show a character in their firstSceneIndex or later, unless spoken earlier):
+CAST (follow Whereabouts strictly; NEVER show a character before their firstSceneIndex or narrated arrival):
 ${castSummary}
 ${bible.threat ? `Threat/Hazard: ${bible.threat}\n` : ''}
 PROPS SHEET (use exact real-world silhouettes; never call curved objects blocky/rectangular/prismatic/jagged):
 ${propsSummary}
-
+${bible.motifs && bible.motifs.length > 0 ? `\nRECURRING MOTIFS (use ONLY these for abstract narration scenes): ${bible.motifs.join(', ')}\n` : ''}
 LOCATIONS:
 ${locationSummary}
 
@@ -1847,9 +2762,9 @@ ${previousBeatSummaries.length > 0 ? previousBeatSummaries.join('\n') : 'None (t
 ${modeInstructions}
 
 RULES FOR SHOT COHERENCE & CLEAN OUTPUT:
-- Write full natural sentences, never clipped fragments, never placeholder phrases ("represents", "an object"), and NEVER copy 5+ words straight from the spoken narration line.
+- Write full natural action sentences, never clipped fragments, never placeholder phrases ("represents", "an object"), and NEVER copy 5+ words straight from the spoken narration line.
 - Vary shotType and cameraAngle between adjacent beats in the same scene so no two consecutive beats look identical.
-- If shotType is Close-Up, focus strictly on the face, hands, or small object - never put wide landscape blocking in a Close-Up.
+- If view is "detail" (boots/gloves/face close-up), describe ONLY that detail, never full-body blocking.
 - Never leak internal IDs with underscores inside imagePrompt prose (write plain English names).
 - Match every sceneIndex and beatIndex below exactly.
 
@@ -1984,7 +2899,9 @@ ${missingBlock}`,
           isI2V,
           targetVideoDuration: targetClipSec,
           sceneIndex: planned.index,
+          sceneNarration: planned.narratorLine,
           isFinalStoryBeat,
+          isAbstractNarration: planned.isAbstractNarration,
         }
       );
     });
@@ -2028,10 +2945,12 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
                 isI2V,
                 targetVideoDuration: targetClipSec,
                 sceneIndex: planned.index,
+                sceneNarration: planned.narratorLine,
                 isFinalStoryBeat:
                   Boolean(totalPlannedScenes) &&
                   planned.index === totalPlannedScenes &&
                   rep.index === planned.beats.length - 1,
+                isAbstractNarration: planned.isAbstractNarration,
               }
             );
             beats[rep.index] = repaired;
@@ -2068,6 +2987,9 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
         : undefined,
       ...(typeof matched?.effectLevel === 'number' ? { effectLevel: matched.effectLevel } : {}),
       ...(colorScriptObj?.palette ? { colorScriptCue: colorScriptObj.palette } : {}),
+      ...(planned.keyAction ? { keyAction: planned.keyAction } : {}),
+      ...(planned.keyActors && planned.keyActors.length > 0 ? { keyActors: planned.keyActors } : {}),
+      ...(planned.isAbstractNarration ? { isAbstractNarration: true } : {}),
     });
   }
 
@@ -2144,28 +3066,40 @@ async function repairFlaggedStoryboardBeats(
   });
 
   const castSummary = bible.cast
-    .map((c) => `- [${c.id}] ${c.name}: ${c.shortLock || c.visualLock}`)
+    .map(
+      (c) =>
+        `- [${c.id}] ${c.name} | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
+    )
     .join('\n');
   const propsSummary = (bible.props || [])
-    .map((p) => `- [${p.id}] ${p.name}: ${p.shortLock}`)
+    .map(
+      (p) =>
+        `- [${p.id}] ${p.name} | ext: ${p.exteriorLock || p.shortLock}${p.interiorLock ? ` | int: ${p.interiorLock}` : ''}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`
+    )
     .join('\n');
+  const locationSummary = bible.locations.map((l) => `- [${l.id}] ${l.name}: ${l.visualLock}`).join('\n');
 
-  const repairPrompt = `Repair ONLY the flagged storyboard beats below to eliminate all listed continuity, silhouette, ledger, and effect-ceiling errors.
+  const repairPrompt = `Repair ONLY the flagged storyboard beats below to eliminate all listed continuity, whereabouts, verb-payoff, motif, palette, silhouette, and effect-ceiling errors.
 
 STORY BIBLE LEDGER:
 - Style Family: ${bible.styleFamily}
 - World Style: ${bible.worldStyle}
+- Palette: ${bible.colorPalette}
+${bible.paletteAccents?.length ? `- Allowed Accents: ${bible.paletteAccents.map((a) => `${a.element}: ${a.colors}`).join('; ')}` : ''}
 - Spatial Map: ${bible.spatialMap || ''}
 - Cast:\n${castSummary || 'None'}
 - Props:\n${propsSummary || 'None'}
+${bible.motifs?.length ? `- Motifs (for abstract narration): ${bible.motifs.join(', ')}` : ''}
+- Locations:\n${locationSummary || 'None'}
 
 REPAIR RULES:
-- Use clean comma prose (NEVER parentheses, NEVER split possessives like "Maya's").
-- Never use placeholder wording ("represents", "an object").
-- Never use blocky, rectangular, prismatic, or jagged shape words on curved props.
-- Stay strictly within Max Effect Level and Color Script forbidden hues.
-- Do NOT include styleTag or --ar inside imagePrompt (the system appends them once).
-- Populate updated visibleIds, states, actorState, and imagePrompt for each repaired beat.
+- Action sentence(s) ONLY inside imagePrompt (system generates "Details:" and appends styleTag once).
+- Set view ("exterior", "interior", or "detail"), shotType (Wide Establishing / Wide Shot / Medium Shot / Close-Up / Extreme Close-Up), and lowercase cameraAngle.
+- Follow Whereabouts strictly (never put an inside character outside; never put exterior landing legs inside an interior beat).
+- If flagged for missing verb payoff or actors, set showsKeyAction=true and/or showsActors=true and visually show the action and people.
+- Never use placeholder wording ("represents", "an object") or blocky/rectangular/prismatic/jagged on curved props.
+- Stay strictly within Max Effect Level, Color Script forbidden hues, and allowed palette accents.
+- Populate updated locationId, view, castIds, visibleIds, states, actorState, showsKeyAction, showsActors, and imagePrompt for each repaired beat.
 
 FLAGGED BEATS TO REWRITE:
 ${flaggedBlocks.join('\n\n')}`;
@@ -2215,7 +3149,9 @@ ${flaggedBlocks.join('\n\n')}`;
             generationMode: 'image',
             isI2V: false,
             sceneIndex: sc.index,
+            sceneNarration: sc.narratorLine,
             isFinalStoryBeat: sc.index === totalScenes && bIdx === sc.beats.length - 1,
+            isAbstractNarration: sc.isAbstractNarration,
           }
         );
       });
@@ -2476,6 +3412,14 @@ export async function executeDirectPipeline(
       req,
       plannedScenes,
       plan.authorNotes,
+      apiKey,
+      userSignal,
+      onStatusMessage
+    );
+    bible = await ensureMissingBibleLocations(
+      bible,
+      plannedScenes,
+      req,
       apiKey,
       userSignal,
       onStatusMessage
