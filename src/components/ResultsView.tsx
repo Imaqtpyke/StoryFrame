@@ -909,18 +909,28 @@ export default function ResultsView({
               </div>
 
               {result.styleProfile && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div className="space-y-0.5">
                     <span className="text-[#8C8C86] font-display block">
                       Art Style
                     </span>
                     <p className="text-[#E6E6E1] line-clamp-2">{result.styleProfile.artStyle}</p>
                   </div>
+                  {result.styleProfile.era && (
+                    <div className="space-y-0.5">
+                      <span className="text-[#8C8C86] font-display block">
+                        Era
+                      </span>
+                      <p className="text-[#E6E6E1] line-clamp-2">{result.styleProfile.era}</p>
+                    </div>
+                  )}
                   <div className="space-y-0.5">
                     <span className="text-[#8C8C86] font-display block">
-                      Era &amp; Setting
+                      Setting
                     </span>
-                    <p className="text-[#E6E6E1] line-clamp-2">{result.styleProfile.eraAndSetting}</p>
+                    <p className="text-[#E6E6E1] line-clamp-2">
+                      {result.styleProfile.setting || result.styleProfile.eraAndSetting}
+                    </p>
                   </div>
                 </div>
               )}

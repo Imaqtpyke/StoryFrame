@@ -13,6 +13,8 @@ export interface StyleProfile {
   styleTag?: string;
   colorPalette: string;
   lighting: string;
+  era?: string;
+  setting?: string;
   eraAndSetting: string;
   styleFamily?: VisualStyleFamily;
 }
@@ -22,6 +24,14 @@ export interface StoryBibleCastMember {
   name: string;
   role: string;
   visualLock: string;
+  shortLock?: string;
+  firstSceneIndex?: number;
+}
+
+export interface StoryBibleProp {
+  id: string;
+  name: string;
+  shortLock: string;
   firstSceneIndex?: number;
 }
 
@@ -31,10 +41,32 @@ export interface StoryBibleLocation {
   visualLock: string;
 }
 
+export interface StoryBibleEffectLevel {
+  level: number;
+  description: string;
+}
+
+export interface StoryBibleSceneEffectCeiling {
+  sceneIndex: number;
+  maxLevel: number;
+}
+
+export interface StoryBibleColorScriptEntry {
+  sceneIndex: number;
+  palette: string;
+  lightHue?: string;
+  forbiddenHues?: string[];
+}
+
 export interface StoryBible {
   cast: StoryBibleCastMember[];
+  props?: StoryBibleProp[];
   threat?: string;
   locations: StoryBibleLocation[];
+  spatialMap?: string;
+  effectLadder?: StoryBibleEffectLevel[];
+  sceneEffectLevels?: StoryBibleSceneEffectCeiling[];
+  colorScript?: StoryBibleColorScriptEntry[];
   events: string[];
   withheld: string[];
   forbidden: string[];
@@ -58,6 +90,9 @@ export interface Beat {
   cameraMovement?: string;
   castIds?: string[];
   locationId?: string;
+  visibleIds?: string[];
+  states?: string[];
+  actorState?: string;
   soundCue?: string;
   startFramePrompt?: string;
   i2vMotionPrompt?: string;
@@ -74,6 +109,8 @@ export interface Scene {
   startFramePrompt?: string;
   timeOfDay?: string;
   lightingState?: string;
+  effectLevel?: number;
+  colorScriptCue?: string;
 }
 
 export interface StoryGenerationResult {

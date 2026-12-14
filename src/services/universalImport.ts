@@ -120,7 +120,13 @@ function normalizeSingleStoryboardJson(rawObj: Record<string, unknown>): History
     artStyle: String(rawStyle.artStyle || 'Cinematic storyboard visual style'),
     colorPalette: String(rawStyle.colorPalette || 'Balanced cinematic contrast'),
     lighting: String(rawStyle.lighting || 'Atmospheric directional lighting'),
-    eraAndSetting: String(rawStyle.eraAndSetting || 'Grounded narrative setting'),
+    ...(rawStyle.era ? { era: String(rawStyle.era) } : {}),
+    ...(rawStyle.setting ? { setting: String(rawStyle.setting) } : {}),
+    eraAndSetting: String(
+      rawStyle.eraAndSetting ||
+        [rawStyle.era, rawStyle.setting].filter(Boolean).join('; ') ||
+        'Grounded narrative setting'
+    ),
     ...(rawStyle.styleFamily ? { styleFamily: rawStyle.styleFamily } : {}),
   };
 

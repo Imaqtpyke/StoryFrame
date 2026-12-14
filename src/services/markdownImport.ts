@@ -254,7 +254,11 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
         if (key === 'art style') styleProfile.artStyle = val;
         else if (key === 'color palette') styleProfile.colorPalette = val;
         else if (key === 'lighting') styleProfile.lighting = val;
-        else if (key === 'era & setting') styleProfile.eraAndSetting = val;
+        else if (key === 'era') styleProfile.era = val;
+        else if (key === 'setting') styleProfile.setting = val;
+        else if (key === 'era & setting' || key === 'era and setting') {
+          styleProfile.eraAndSetting = val;
+        }
       }
       continue;
     }
@@ -449,6 +453,16 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
 
   const storyTitle = extractStoryTitle(fullStoryText || 'Imported Storyboard');
 
+  const derivedEra = (styleProfile.era || '').trim();
+  const derivedSetting = (
+    styleProfile.setting ||
+    Object.keys(locationSheet).join(', ') ||
+    styleProfile.eraAndSetting ||
+    'Grounded narrative setting'
+  ).trim();
+  const combinedEraSetting =
+    [derivedEra, derivedSetting].filter(Boolean).join('; ') || 'Grounded narrative setting';
+
   const result: StoryGenerationResult = {
     title: storyTitle,
     totalDurationSeconds,
@@ -456,7 +470,9 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
       artStyle: styleProfile.artStyle || 'Cinematic storyboard visual style',
       colorPalette: styleProfile.colorPalette || 'Balanced cinematic contrast',
       lighting: styleProfile.lighting || 'Atmospheric directional lighting',
-      eraAndSetting: styleProfile.eraAndSetting || 'Grounded narrative setting',
+      ...(derivedEra ? { era: derivedEra } : {}),
+      setting: derivedSetting,
+      eraAndSetting: styleProfile.eraAndSetting || combinedEraSetting,
     },
     characterSheet,
     locationSheet,

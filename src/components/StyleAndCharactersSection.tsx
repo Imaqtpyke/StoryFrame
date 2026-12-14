@@ -48,7 +48,8 @@ export default function StyleAndCharactersSection({
                   `Art Style: ${styleProfile.artStyle}`,
                   `Color Palette: ${styleProfile.colorPalette}`,
                   `Lighting: ${styleProfile.lighting}`,
-                  `Era and Setting: ${styleProfile.eraAndSetting}`,
+                  ...(styleProfile.era ? [`Era: ${styleProfile.era}`] : []),
+                  `Setting: ${styleProfile.setting || styleProfile.eraAndSetting}`,
                 ];
                 onCopy(styleLines.join('\n'), 'modal-style-profile');
               }}
@@ -96,12 +97,23 @@ export default function StyleAndCharactersSection({
               </p>
             </div>
 
-            <div className="bg-[#0C0C0B] border border-white/10 rounded-[3px] p-3.5 space-y-1">
+            {styleProfile.era && (
+              <div className="bg-[#0C0C0B] border border-white/10 rounded-[3px] p-3.5 space-y-1">
+                <span className="font-editorial-meta text-[10px] text-[#8C8C86] block">
+                  ERA
+                </span>
+                <p className="text-xs sm:text-sm text-[#F5F5F0] font-narrative leading-relaxed">
+                  {styleProfile.era}
+                </p>
+              </div>
+            )}
+
+            <div className={`bg-[#0C0C0B] border border-white/10 rounded-[3px] p-3.5 space-y-1 ${styleProfile.era ? 'sm:col-span-2' : ''}`}>
               <span className="font-editorial-meta text-[10px] text-[#8C8C86] block">
-                ERA &amp; SETTING
+                SETTING
               </span>
               <p className="text-xs sm:text-sm text-[#F5F5F0] font-narrative leading-relaxed">
-                {styleProfile.eraAndSetting}
+                {styleProfile.setting || styleProfile.eraAndSetting}
               </p>
             </div>
           </div>

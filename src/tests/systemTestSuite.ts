@@ -9,10 +9,14 @@ import {
   arePlannedScenesCompatible,
   assembleStoryResult,
   buildNeutralFallbackPrompt,
+  executeDirectPipeline,
   findConsecutiveBeatRepetitions,
+  injectCastVisualLocks,
+  injectPropVisualLocks,
   packSceneBatches,
   planNarrationClips,
   validateAndSanitizeBeat,
+  validateContinuityAndLedger,
 } from '../services/directPipeline';
 import {
   assertSceneBeatsJoinToNarration,
@@ -932,6 +936,470 @@ async function runTests() {
 
   // History title helper
   assert(extractStoryTitle('') === 'Untitled Story', 'History', 'Provides fallback title for empty input');
+
+  // ============================================================================
+  // 9. STORY FLOW, CONTINUITY LEDGER & MAYA ATTIC REGRESSION SUITE
+  // ============================================================================
+  console.log('--- Running Test Suite 9: Story Flow & Continuity Ledger ---');
+
+  const atticSentences = [
+    'The attic is silent until Maya pushes aside the heavy velvet curtain.',
+    'Golden sunlight catches dust motes, illuminating an abandoned violin case tucked behind old trunks.',
+    'She opens the lid to reveal dark, polished wood that hums with a faint, otherworldly vibration.',
+    'When Maya draws the bow across the strings, the attic transforms.',
+    'Swirling blue and gold lights chase away the shadows, filling the cramped space with cosmic energy.',
+    'The walls dissolve into an infinite star-filled concert hall.',
+    'Maya plays with absolute focus until the final note echoes into the silence.',
+    'She stands alone again, cradling the magic against her chest.',
+  ];
+
+  const atticSplitS2 = splitSentenceIntoPhraseBeats(atticSentences[1]);
+  assert(
+    JSON.stringify(atticSplitS2) ===
+      JSON.stringify([
+        'Golden sunlight catches dust motes,',
+        'illuminating an abandoned violin case',
+        'tucked behind old trunks.',
+      ]),
+    'Story Flow Splitter',
+    'Keeps modifiers with violin case and splits Maya Scene 2 cleanly'
+  );
+
+  const bannedTailTokens = new Set([
+    'the', 'a', 'an', 'of', 'to', 'with', 'and', 'in', 'on', 'at', 'for', 'from', 'into',
+    'abandoned', 'faint', 'dark', 'gold', 'heavy', 'velvet', 'old', 'is', 'are', 'was', 'were',
+    'illuminating', 'cradling', 'pushes', 'aside', 'opens', 'draws', 'plays', 'stands',
+  ]);
+  const allAtticSplitsClean = atticSentences.every((sentence) => {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assertSceneBeatsJoinToNarration(sentence, beats);
+    return beats.every((b, idx) => {
+      const words = b.split(/\s+/).filter(Boolean);
+      const lastWord = words[words.length - 1].toLowerCase().replace(/[^a-z'-]/g, '');
+      const notTiny = words.length >= 3;
+      const validEnd = idx === beats.length - 1 || !bannedTailTokens.has(lastWord);
+      return notTiny && validEnd;
+    });
+  });
+  assert(
+    allAtticSplitsClean,
+    'Story Flow Splitter',
+    'Produces >=3-word beats with zero stranded modifiers/verbs across all 8 attic sentences'
+  );
+
+  const atticBible: StoryBible = {
+    cast: [
+      {
+        id: 'maya',
+        name: 'Maya',
+        role: 'Protagonist',
+        visualLock:
+          'Maya is an 18-year-old girl with a dark low-poly bob haircut, expressive sprite-like eyes, a worn grey tunic, and dark trousers.',
+        shortLock: '18-year-old girl with dark low-poly bob hair, grey tunic, and dark trousers',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'velvet_curtain',
+        name: 'Velvet Curtain',
+        shortLock: 'heavy floor-length deep purple drape hanging across the narrow attic doorway',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'attic_window',
+        name: 'Attic Window',
+        shortLock: 'small gable window on the left timber wall slanting warm golden light across floorboards',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'wooden_trunks',
+        name: 'Wooden Trunks',
+        shortLock: 'stacked weathered oak storage chests with brass clasps tucked along the back corner',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'violin_case',
+        name: 'Violin Case',
+        shortLock: 'contoured pear-shaped brown hard-shell case with brass latches and worn leather handle',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'violin',
+        name: 'Violin',
+        shortLock: 'contoured hourglass dark polished mahogany instrument with f-holes, slender neck, and maple bridge',
+        firstSceneIndex: 3,
+      },
+      {
+        id: 'bow',
+        name: 'Bow',
+        shortLock: 'slender curved wooden stick strung with pale horsehair and an ebony frog',
+        firstSceneIndex: 4,
+      },
+    ],
+    locations: [
+      {
+        id: 'the_attic',
+        name: 'The Attic',
+        visualLock:
+          'Cluttered gable attic with dusty pine floorboards, exposed timber rafters, and stacked storage chests. Sunlight enters from a left gable window.',
+      },
+      {
+        id: 'cosmic_hall',
+        name: 'Cosmic Concert Hall',
+        visualLock:
+          'Expansive open star-lit arena with shimmering semi-transparent geometric floor grid extending toward dark horizon.',
+      },
+    ],
+    spatialMap:
+      'High gable window on the left wall casts warm golden sunbeams across dusty pine floorboards toward stacked wooden trunks and a contoured violin case tucked in the back right corner, opposite the purple velvet doorway curtain.',
+    effectLadder: [
+      { level: 1, description: 'Calm stillness, floating dust motes in natural sunlight' },
+      { level: 2, description: 'Faint localized shimmer around the violin bridge' },
+      { level: 3, description: 'Swirling electric blue and gold ribbons filling the attic' },
+      { level: 4, description: 'Attic walls dissolving into a vast starry concert hall' },
+      { level: 5, description: 'Radiant peak performance before gentle fade back' },
+    ],
+    sceneEffectLevels: [
+      { sceneIndex: 1, maxLevel: 1 },
+      { sceneIndex: 2, maxLevel: 1 },
+      { sceneIndex: 3, maxLevel: 2 },
+      { sceneIndex: 4, maxLevel: 3 },
+      { sceneIndex: 5, maxLevel: 3 },
+      { sceneIndex: 6, maxLevel: 4 },
+      { sceneIndex: 7, maxLevel: 4 },
+      { sceneIndex: 8, maxLevel: 1 },
+    ],
+    colorScript: [
+      { sceneIndex: 1, palette: 'Muted dusty browns and purples', lightHue: 'Dim warm daylight', forbiddenHues: ['electric blue', 'neon'] },
+      { sceneIndex: 2, palette: 'Warm sunlit amber and muted wood brown', lightHue: 'Golden afternoon sunlight', forbiddenHues: ['electric blue', 'neon'] },
+      { sceneIndex: 3, palette: 'Dark polished mahogany with tiny blue glint', lightHue: 'Faint electric blue shimmer at bridge', forbiddenHues: ['explosion'] },
+    ],
+    events: ['Maya enters attic', 'Sunbeam reveals violin case', 'Maya opens case', 'Maya plays violin'],
+    withheld: ['Cosmic concert hall'],
+    forbidden: ['blocky violin', 'explosions'],
+    worldStyle: 'Retro 32-bit low-poly aesthetic with vertex-snapped geometry and pixelated textures',
+    styleTag: 'Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting',
+    colorPalette: 'Warm dusty attic browns transitioning to electric blue and gold',
+    lighting: 'Directional flat vertex lighting matching scene mood',
+    era: 'Late 1990s early 3D console aesthetic',
+    payoffImage: 'Maya stands calmly in sunlit attic cradling the contoured mahogany violin.',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+  };
+
+  // Lock injection: comma prose, possessives intact, close-up trait scoping, single styleTag, concrete location sentence
+  const faceCloseUpBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'low-angle',
+      castIds: ['maya'],
+      locationId: 'cosmic_hall',
+      imagePrompt:
+        "Maya (Maya is low-poly...)'s face in profile gazes at the bridge, set in Cosmic Concert Hall. Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting. Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting.",
+    },
+    { beatIndex: 2, textSpan: 'until the final note echoes', estimatedSeconds: 2.1 },
+    atticBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 7 }
+  );
+  assert(
+    !faceCloseUpBeat.imagePrompt.includes('(') &&
+      !faceCloseUpBeat.imagePrompt.includes(")'s") &&
+      !faceCloseUpBeat.imagePrompt.includes('set in ') &&
+      !faceCloseUpBeat.imagePrompt.toLowerCase().includes('trousers') &&
+      faceCloseUpBeat.imagePrompt.includes("Maya's face in profile, framed with") &&
+      (faceCloseUpBeat.imagePrompt.match(/Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting/gi) || []).length === 1,
+    'Story Flow Validation',
+    'Fixes possessives, scopes face close-up traits, drops set-in stub, and emits styleTag once'
+  );
+
+  // Curved prop lock injection & hands close-up check
+  const handsCloseUpText = injectCastVisualLocks(
+    "Maya's hands grip the brass latch cleanly.",
+    ['maya'],
+    atticBible,
+    3,
+    'Close-Up'
+  );
+  assert(
+    !handsCloseUpText.includes('(') &&
+      handsCloseUpText.includes("Maya's hands") &&
+      !handsCloseUpText.toLowerCase().includes('bob hair'),
+    'Story Flow Validation',
+    'Keeps hand close-up scoped away from unrelated hair/face traits'
+  );
+
+  const propInjectedText = injectPropVisualLocks(
+    'Golden light falls across the Violin Case nestled beside Wooden Trunks.',
+    ['violin_case', 'wooden_trunks'],
+    atticBible,
+    2
+  );
+  assert(
+    propInjectedText.includes('contoured pear-shaped brown hard-shell case') &&
+      propInjectedText.includes('stacked weathered oak storage chests'),
+    'Story Flow Validation',
+    'Injects identical curved prop silhouette locks into frame prose without parentheses'
+  );
+
+  // All 7 ledger validators (a-g) + colorScript
+  const brokenScenes = [
+    {
+      index: 2,
+      narratorLine: atticSentences[1],
+      estimatedSeconds: 5.5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Golden sunlight catches dust motes,',
+          shotType: 'Wide Shot',
+          cameraAngle: 'high-angle',
+          visibleIds: ['attic_window', 'wooden_trunks'], // (a) intentionally omits violin_case!
+          states: ['case:closed'],
+          imagePrompt:
+            'Wide Shot, high-angle, Sunbeams cut past Attic Window onto Wooden Trunks in electric blue haze. Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting. Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 2.1,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'illuminating an abandoned violin case',
+          shotType: 'Close-Up',
+          cameraAngle: 'eye-level',
+          visibleIds: ['violin_case'],
+          states: ['case:open'], // (d) opens without opening beat!
+          imagePrompt:
+            'Close-Up, eye-level, A jagged rectangular structure that represents an abandoned object sits partially open in the Violin Case (broken paren. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 2.1,
+        },
+      ],
+    },
+    {
+      index: 3,
+      narratorLine: atticSentences[2],
+      estimatedSeconds: 4.5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'with a faint, otherworldly vibration.',
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          visibleIds: ['maya', 'violin'],
+          imagePrompt:
+            'Medium Shot, eye-level, Maya gazes as the entire attic begins to glitch around the jagged blocky Violin. Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 2.1,
+        },
+      ],
+    },
+  ];
+  const ledgerFlags = validateContinuityAndLedger(brokenScenes, atticBible, 'image');
+  const flagCodes = new Set(ledgerFlags.map((f) => f.code));
+  assert(
+    flagCodes.has('missing_prop_setup') &&
+      flagCodes.has('placeholder_wording') &&
+      flagCodes.has('curved_prop_shape') &&
+      flagCodes.has('ungrounded_state_change') &&
+      flagCodes.has('effect_level_exceeded') &&
+      flagCodes.has('broken_lock_or_sentence') &&
+      flagCodes.has('style_tag_count') &&
+      flagCodes.has('color_script_conflict'),
+    'Continuity Ledger',
+    'Detects all 7 ledger/continuity failures (a-g) plus color script hue violation'
+  );
+
+  // Separate Era and Setting export & round-trip import without " - "
+  const atticAssembled = assembleStoryResult({
+    req: {
+      story: atticSentences.join(' '),
+      characterStyle: 'Retro low-poly 32-bit',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+    },
+    bible: atticBible,
+    scenes: brokenScenes,
+  });
+  const atticMd = generateProductionMarkdown(atticAssembled, 'short', 'TikTok');
+  const atticImported = parseProductionStoryboardMarkdown(atticMd);
+  assert(
+    atticMd.includes('- **Era:** Late 1990s early 3D console aesthetic') &&
+      atticMd.includes('- **Setting:** The Attic, Cosmic Concert Hall') &&
+      !atticMd.includes('Era & Setting') &&
+      !atticMd.includes('console aesthetic - The Attic') &&
+      atticImported.result.styleProfile.era === 'Late 1990s early 3D console aesthetic' &&
+      atticImported.result.styleProfile.setting === 'The Attic, Cosmic Concert Hall',
+    'Markdown Export',
+    'Exports and round-trips Era and Setting separately without stray hyphen'
+  );
+
+  // Full Maya Attic E2E run through executeDirectPipeline (mocked Gemini JSON + 1 repair pass)
+  const atticFullStory = atticSentences.join(' ');
+  const atticPlan = planNarrationClips({
+    story: atticFullStory,
+    characterStyle: 'Retro low-poly 32-bit',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  });
+  const e2eReq: GenerateStoryRequest = {
+    story: atticFullStory,
+    characterStyle: 'Retro low-poly 32-bit',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    modelQuality: 'lite',
+  };
+  let mockStageCall = 0;
+  const origFetchForE2E = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      mockStageCall++;
+      const bodyStr = String(init?.body || '');
+      let payloadObj: any = {};
+      if (bodyStr.includes('Produce the JSON Story Bible')) {
+        payloadObj = atticBible;
+      } else if (bodyStr.includes('FLAGGED BEATS TO REWRITE')) {
+        payloadObj = {
+          scenes: [
+            {
+              sceneIndex: 2,
+              effectLevel: 1,
+              beats: [
+                {
+                  beatIndex: 2,
+                  shotType: 'Medium Shot',
+                  cameraAngle: 'eye-level',
+                  cameraMovement: 'Static Crisp Frame',
+                  castIds: [],
+                  locationId: 'the_attic',
+                  visibleIds: ['attic_window', 'wooden_trunks', 'violin_case'],
+                  states: ['case:closed', 'light:sunbeam'],
+                  imagePrompt:
+                    'Warm golden sunbeam highlights the Violin Case tucked right behind Wooden Trunks on dusty floorboards.',
+                },
+              ],
+            },
+          ],
+        };
+      } else {
+        // Parse which scenes were requested in this batch
+        const scenesPayload = atticPlan.plannedScenes
+          .filter((ps) => bodyStr.includes(`Scene ${ps.index} Narration:`))
+          .map((ps) => ({
+            sceneIndex: ps.index,
+            effectLevel: ps.index <= 2 || ps.index === 8 ? 1 : ps.index === 3 ? 2 : ps.index <= 5 ? 3 : 4,
+            beats: ps.beats.map((b) => {
+              // Deliberately inject a placeholder on Scene 2 Beat 2 so single repair pass executes cleanly!
+              if (ps.index === 2 && b.beatIndex === 1) {
+                return {
+                  beatIndex: 1,
+                  shotType: 'Wide Shot',
+                  cameraAngle: 'high-angle',
+                  cameraMovement: 'Static Crisp Frame',
+                  castIds: [],
+                  locationId: 'the_attic',
+                  visibleIds: ['attic_window', 'wooden_trunks', 'violin_case'],
+                  states: ['case:closed', 'light:sunbeam'],
+                  imagePrompt:
+                    'Golden sunlight pours through Attic Window across dusty air onto Wooden Trunks and the corner Violin Case.',
+                };
+              }
+              if (ps.index === 2 && b.beatIndex === 2) {
+                return {
+                  beatIndex: 2,
+                  shotType: 'Medium Shot',
+                  cameraAngle: 'eye-level',
+                  cameraMovement: 'Static Crisp Frame',
+                  castIds: [],
+                  locationId: 'the_attic',
+                  visibleIds: ['violin_case'],
+                  states: ['case:closed', 'light:sunbeam'],
+                  imagePrompt: 'Warm light hits a dusty structure that represents an abandoned object on the attic floor.',
+                };
+              }
+              const usesCase = ps.index === 2 || ps.index === 3;
+              const usesMaya = ps.index !== 2 && ps.index !== 6;
+              return {
+                beatIndex: b.beatIndex,
+                shotType: b.beatIndex % 2 === 1 ? 'Medium Shot' : 'Close-Up',
+                cameraAngle: b.beatIndex % 2 === 1 ? 'eye-level' : 'low-angle',
+                cameraMovement: 'Static Crisp Frame',
+                castIds: usesMaya ? ['maya'] : [],
+                locationId: ps.index === 6 || ps.index === 7 ? 'cosmic_hall' : 'the_attic',
+                visibleIds: [
+                  ...(usesMaya ? ['maya'] : []),
+                  ...(usesCase ? ['violin_case'] : []),
+                  ...(ps.index >= 3 ? ['violin'] : []),
+                ],
+                actorState: usesMaya ? 'Maya attentive by the instrument' : 'Empty attic corner',
+                imagePrompt: usesMaya
+                  ? `Maya focuses carefully in ${ps.index >= 6 ? 'Cosmic Concert Hall' : 'The Attic'}${usesCase ? ' beside the Violin Case' : ''}${ps.index >= 3 ? ' holding the Violin' : ''}.`
+                  : `Dusty floorboards and ${usesCase ? 'the resting Violin Case behind Wooden Trunks' : 'starry geometric grid'}.`,
+              };
+            }),
+          }));
+        payloadObj = { scenes: scenesPayload };
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payloadObj) }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const atticResult = await executeDirectPipeline(e2eReq, 'AIzaSyMockAtticTestKey12345');
+    const s2b1 = atticResult.scenes[1]?.beats[0]?.imagePrompt || '';
+    const s2b2 = atticResult.scenes[1]?.beats[1]?.imagePrompt || '';
+    const allPrompts = atticResult.scenes.flatMap((s) => s.beats.map((b) => b.imagePrompt));
+    const beatsWithCase = atticResult.scenes
+      .flatMap((s) => s.beats)
+      .filter((b) => /\bViolin Case\b/i.test(b.imagePrompt));
+
+    assert(
+      s2b1.includes('Attic Window') &&
+        /sunlight|sunbeam/i.test(s2b1) &&
+        s2b1.includes('Wooden Trunks') &&
+        s2b1.includes('Violin Case'),
+      'Direct Pipeline E2E',
+      'Maya Scene 2 Beat 1 establishes window, sunlight, wooden trunks, and violin case'
+    );
+    assert(
+      /sunbeam|light/i.test(s2b2) && s2b2.includes('Violin Case') && !/\brepresents\b/i.test(s2b2),
+      'Direct Pipeline E2E',
+      'Repairs Scene 2 Beat 2 so the lit violin case replaces vague placeholder wording'
+    );
+    assert(
+      beatsWithCase.length >= 4 &&
+        beatsWithCase.every((b) =>
+          b.imagePrompt.includes('contoured pear-shaped brown hard-shell case with brass latches and worn leather handle')
+        ),
+      'Direct Pipeline E2E',
+      'Uses identical violin case silhouette lock across every beat showing it'
+    );
+    assert(
+      allPrompts.every(
+        (p) =>
+          !/\brepresents\b/i.test(p) &&
+          (p.match(/Retro 32-bit low-poly aesthetic, pixelated textures, flat-shaded lighting/gi) || []).length === 1 &&
+          (p.match(/\(/g) || []).length === (p.match(/\)/g) || []).length
+      ),
+      'Direct Pipeline E2E',
+      'All Maya attic prompts are free of placeholders, unbalanced parens, and duplicate styleTags'
+    );
+    assert(
+      mockStageCall >= 3 &&
+        atticResult.styleProfile.era === 'Late 1990s early 3D console aesthetic' &&
+        atticResult.styleProfile.setting === 'The Attic, Cosmic Concert Hall',
+      'Direct Pipeline E2E',
+      'Executes Story Bible + scene batches + single ledger repair pass with separate Era & Setting'
+    );
+  } finally {
+    globalThis.fetch = origFetchForE2E;
+  }
 
   // ============================================================================
   // SUMMARY REPORT

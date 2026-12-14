@@ -339,8 +339,10 @@ export function buildStoryContextSummary(result: StoryGenerationResult, format?:
       : `Modality: image (Text-to-Image)`
   );
   if (result.styleProfile) {
+    const eraPart = result.styleProfile.era ? `; Era: ${result.styleProfile.era}` : '';
+    const settingPart = result.styleProfile.setting || result.styleProfile.eraAndSetting || 'N/A';
     parts.push(
-      `Style Profile: Family: ${result.styleProfile.styleFamily || 'photoreal'}; Art Style: ${result.styleProfile.artStyle || 'N/A'}; Palette: ${result.styleProfile.colorPalette || 'N/A'}; Lighting: ${result.styleProfile.lighting || 'N/A'}; Setting: ${result.styleProfile.eraAndSetting || 'N/A'}`
+      `Style Profile: Family: ${result.styleProfile.styleFamily || 'photoreal'}; Art Style: ${result.styleProfile.artStyle || 'N/A'}; Palette: ${result.styleProfile.colorPalette || 'N/A'}; Lighting: ${result.styleProfile.lighting || 'N/A'}${eraPart}; Setting: ${settingPart}`
     );
   }
   if (result.characterSheet && Object.keys(result.characterSheet).length > 0) {
@@ -356,6 +358,14 @@ export function buildStoryContextSummary(result: StoryGenerationResult, format?:
     parts.push(`Location Sheet: ${locs}`);
   }
   if (result.storyBible) {
+    if (Array.isArray(result.storyBible.props) && result.storyBible.props.length > 0) {
+      parts.push(
+        `Prop Sheet: ${result.storyBible.props.map((p) => `${p.name}: ${p.shortLock}`).join(' | ')}`
+      );
+    }
+    if (result.storyBible.spatialMap) {
+      parts.push(`Spatial Map: ${result.storyBible.spatialMap}`);
+    }
     if (Array.isArray(result.storyBible.withheld) && result.storyBible.withheld.length > 0) {
       parts.push(`Withheld Secrets (Do Not Reveal Prematurely): ${result.storyBible.withheld.join('; ')}`);
     }

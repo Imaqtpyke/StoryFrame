@@ -52,7 +52,17 @@ export function generateProductionMarkdown(
     lines.push(`- **Art Style:** ${result.styleProfile.artStyle}`);
     lines.push(`- **Color Palette:** ${result.styleProfile.colorPalette}`);
     lines.push(`- **Lighting:** ${result.styleProfile.lighting}`);
-    lines.push(`- **Era & Setting:** ${result.styleProfile.eraAndSetting}`);
+    const locFallback = Object.keys(result.locationSheet || {}).join(', ');
+    const eraVal = (result.styleProfile.era || '').trim();
+    const settingVal = (result.styleProfile.setting || locFallback || '').trim();
+    if (eraVal) {
+      lines.push(`- **Era:** ${eraVal}`);
+    }
+    if (settingVal) {
+      lines.push(`- **Setting:** ${settingVal}`);
+    } else if (!eraVal && result.styleProfile.eraAndSetting) {
+      lines.push(`- **Setting:** ${result.styleProfile.eraAndSetting}`);
+    }
     lines.push('');
   }
 
