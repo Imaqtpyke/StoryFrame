@@ -14,6 +14,9 @@ export interface PlannedClipScene {
   estimatedSeconds: number;
   keyAction?: string;
   keyActors?: string[];
+  quantityCues?: string[];
+  impliedAgents?: string[];
+  requiresCauseBeforeEffect?: boolean;
   isAbstractNarration?: boolean;
   beats: Array<{
     beatIndex: number;

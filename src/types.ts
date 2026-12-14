@@ -37,7 +37,13 @@ export interface StoryBibleCastMember {
   exteriorLock?: string;
   interiorLock?: string;
   detailLock?: string;
+  signature?: string[];
   firstSceneIndex?: number;
+}
+
+export interface StoryBiblePropStateVariant {
+  state: string;
+  lock: string;
 }
 
 export interface StoryBibleProp {
@@ -47,7 +53,13 @@ export interface StoryBibleProp {
   exteriorLock?: string;
   interiorLock?: string;
   detailLock?: string;
+  stateVariants?: StoryBiblePropStateVariant[];
   firstSceneIndex?: number;
+}
+
+export interface StoryBibleLocationLightingVariant {
+  lighting: string;
+  lock: string;
 }
 
 export interface StoryBibleLocation {
@@ -57,6 +69,16 @@ export interface StoryBibleLocation {
   exteriorLock?: string;
   interiorLock?: string;
   detailLock?: string;
+  lightingVariants?: StoryBibleLocationLightingVariant[];
+}
+
+export interface StoryBibleCharacterStateChange {
+  castId: string;
+  fromSceneIndex: number;
+  fromBeatIndex?: number;
+  untilSceneIndex?: number;
+  condition: string;
+  visibleMarkers: string[];
 }
 
 export interface StoryBibleWhereaboutsEntry {
@@ -97,6 +119,7 @@ export interface StoryBible {
   motifs?: string[];
   whereabouts?: StoryBibleWhereaboutsEntry[];
   paletteAccents?: StoryBiblePaletteAccent[];
+  stateTimeline?: StoryBibleCharacterStateChange[];
   threat?: string;
   locations: StoryBibleLocation[];
   spatialMap?: string;
@@ -125,6 +148,8 @@ export interface Beat {
   cameraAngle?: string;
   cameraMovement?: string;
   view?: BeatViewMode;
+  focusId?: string;
+  lighting?: string;
   castIds?: string[];
   locationId?: string;
   visibleIds?: string[];
@@ -132,6 +157,7 @@ export interface Beat {
   actorState?: string;
   showsKeyAction?: boolean;
   showsActors?: boolean;
+  showsQuantityProxy?: boolean;
   isAbstractNarration?: boolean;
   soundCue?: string;
   startFramePrompt?: string;
@@ -153,6 +179,8 @@ export interface Scene {
   colorScriptCue?: string;
   keyAction?: string;
   keyActors?: string[];
+  quantityCues?: string[];
+  impliedAgents?: string[];
   isAbstractNarration?: boolean;
 }
 

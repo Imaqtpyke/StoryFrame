@@ -9,15 +9,19 @@ import {
   arePlannedScenesCompatible,
   assembleStoryResult,
   buildNeutralFallbackPrompt,
+  ensureImpliedAgentsInBible,
   ensureMissingBibleLocations,
   executeDirectPipeline,
+  extractQuantityCuesAndAgents,
   findConsecutiveBeatRepetitions,
+  hasVerbEndingInIng,
   injectCastVisualLocks,
   injectPropVisualLocks,
   normalizeCameraAngle,
   normalizeShotType,
   packSceneBatches,
   planNarrationClips,
+  sanitizePoseNeutralLock,
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
 } from '../services/directPipeline';
@@ -1470,7 +1474,7 @@ async function runTests() {
         shortLock: 'astronaut in white pressurized space suit with chest control pack',
         exteriorLock: 'astronaut in white pressurized space suit with chest control pack',
         interiorLock: 'astronaut seated in white suit beside toggle switches inside cramped cabin',
-        detailLock: 'white pressurized gloves grasping sample scoop',
+        detailLock: 'white pressurized gloves and ribbed gauntlet cuffs',
         firstSceneIndex: 2,
       },
       {
@@ -1479,9 +1483,9 @@ async function runTests() {
         role: 'Command Module Pilot',
         visualLock: 'Low-poly pilot in simple blue flight suit inside command module cabin with unhelmeted face.',
         shortLock: 'pilot in blue flight suit inside capsule with unhelmeted face',
-        exteriorLock: 'pilot in blue flight suit seen through capsule porthole',
+        exteriorLock: 'pilot in blue flight suit with clear capsule porthole glass',
         interiorLock: 'pilot in blue flight suit with unhelmeted face inside capsule cabin',
-        detailLock: 'unhelmeted pilot face peering across illuminated instrument gauges',
+        detailLock: 'unhelmeted pilot face behind clear helmet rim',
         firstSceneIndex: 2,
       },
     ],
@@ -1742,13 +1746,15 @@ async function runTests() {
                   cameraAngle: 'Low-Angle',
                   cameraMovement: 'Static Crisp Frame',
                   view: 'exterior',
+                  focusId: 'saturn_v',
+                  lighting: 'natural',
                   castIds: [],
                   locationId: 'kennedy_space_center',
                   visibleIds: ['saturn_v'],
                   showsKeyAction: true,
                   showsActors: false,
                   imagePrompt:
-                    'Saturn V Rocket blasts skyward in dramatic liftoff above the concrete pad as orange exhaust plume clears the launch tower.',
+                    'Saturn V Rocket stands in the center midground slightly left of the steel umbilical tower, nose pointed upward as it blasts skyward in dramatic liftoff and a roaring orange exhaust plume clears the launch pad under bright morning sunlight from the upper right.',
                 };
               }
               if (ps.index === 2) {
@@ -1758,29 +1764,34 @@ async function runTests() {
                   cameraAngle: 'eye-level',
                   cameraMovement: 'Static Crisp Frame',
                   view: 'interior',
+                  focusId: 'neil_armstrong',
+                  lighting: 'amber',
                   castIds: ['neil_armstrong', 'buzz_aldrin', 'michael_collins'],
                   locationId: 'command_module_interior',
                   visibleIds: [],
                   showsKeyAction: false,
                   showsActors: true,
                   imagePrompt:
-                    'Neil Armstrong, Buzz Aldrin, and Michael Collins sit buckled inside the capsule cockpit during ascent.',
+                    'Neil Armstrong, Buzz Aldrin, and Michael Collins sit buckled side by side across the foreground left and center cabin couches, gazes fixed upward on cockpit dials while gripping harness straps under warm amber instrument light from the right.',
                 };
               }
-              if (ps.index === 3 && /entered|Eagle/i.test(b.textSpan)) {
+              if (ps.index === 3) {
                 return {
                   beatIndex: b.beatIndex,
                   shotType: 'Medium Shot',
                   cameraAngle: 'eye-level',
                   cameraMovement: 'Static Crisp Frame',
                   view: 'interior',
+                  focusId: 'neil_armstrong',
+                  lighting: 'amber',
                   castIds: ['neil_armstrong', 'buzz_aldrin'],
                   locationId: 'lunar_module_interior',
                   visibleIds: ['lunar_module_eagle'],
                   showsKeyAction: true,
                   showsActors: true,
+                  showsQuantityProxy: b.beatIndex === 1,
                   imagePrompt:
-                    'Neil Armstrong and Buzz Aldrin power up controls inside the Lunar Module Eagle cockpit.',
+                    'Neil Armstrong stands in the left foreground and Buzz Aldrin leans beside him on the right inside the Lunar Module Eagle cockpit, eyes fixed on three glowing cockpit dial gauges while their gloved hands toggle switches under amber light from above.',
                 };
               }
               if (ps.index === 4 || ps.index === 8) {
@@ -1790,13 +1801,16 @@ async function runTests() {
                   cameraAngle: 'eye-level',
                   cameraMovement: 'Static Crisp Frame',
                   view: 'interior',
+                  focusId: 'michael_collins',
+                  lighting: 'amber',
                   castIds: ['michael_collins'],
                   locationId: 'command_module_interior',
                   visibleIds: ['command_module_columbia'],
                   showsKeyAction: true,
                   showsActors: true,
+                  showsQuantityProxy: ps.index === 8 && b.beatIndex === 1,
                   imagePrompt:
-                    'Michael Collins monitors navigation dials inside the Command Module Columbia cabin.',
+                    'Michael Collins sits centered in the left midground inside the Command Module Columbia cabin, gaze steady on three glowing navigation dial gauges across the right bulkhead while one hand holds a checklist under soft amber light from the upper left.',
                 };
               }
               if (ps.index === 9) {
@@ -1806,6 +1820,8 @@ async function runTests() {
                   cameraAngle: b.beatIndex === 1 ? 'eye-level' : 'high-angle',
                   cameraMovement: 'Static Crisp Frame',
                   view: b.beatIndex === 1 ? 'interior' : 'exterior',
+                  focusId: b.beatIndex === 1 ? 'neil_armstrong' : 'command_module_columbia',
+                  lighting: 'natural',
                   castIds: b.beatIndex === 1 ? ['neil_armstrong', 'buzz_aldrin', 'michael_collins'] : [],
                   locationId: 'pacific_ocean',
                   visibleIds: ['command_module_columbia'],
@@ -1813,8 +1829,8 @@ async function runTests() {
                   showsActors: b.beatIndex === 1,
                   imagePrompt:
                     b.beatIndex === 1
-                      ? 'Neil Armstrong, Buzz Aldrin, and Michael Collins brace inside the capsule cabin as white parachute canopy hits ocean waves.'
-                      : 'Command Module Columbia bobs gently on rolling deep blue Pacific Ocean waves under morning light.',
+                      ? 'Neil Armstrong sits in the left foreground beside Buzz Aldrin and Michael Collins on the right inside the capsule cabin, all three unhelmeted faces looking forward with hands braced on couch rails as bright blue ocean daylight streams through the upper right porthole.'
+                      : 'Command Module Columbia bobs steadily in the center midground on rolling deep blue Pacific Ocean waves, angled slightly toward the right horizon with crisp white foam rings under bright morning sunlight pouring from the upper left sky.',
                 };
               }
               if (ps.index === 10) {
@@ -1824,11 +1840,13 @@ async function runTests() {
                   cameraAngle: 'eye-level',
                   cameraMovement: 'Static Crisp Frame',
                   view: 'exterior',
+                  focusId: 'sea_of_tranquility',
+                  lighting: 'natural',
                   castIds: [],
                   locationId: 'sea_of_tranquility',
                   visibleIds: [],
                   imagePrompt:
-                    'United States flag stands motionless against the Sea of Tranquility horizon in hard sunlight.',
+                    'The red, white, and blue United States flag stands planted upright in the center foreground slightly left of deep boot prints, facing rightward across the cratered Sea of Tranquility horizon beneath crisp black space as harsh sunlight shines from the upper left.',
                 };
               }
               if (ps.index === 1) {
@@ -1838,6 +1856,8 @@ async function runTests() {
                   cameraAngle: b.beatIndex === 1 ? 'eye-level' : 'low-angle',
                   cameraMovement: 'Static Crisp Frame',
                   view: b.beatIndex === 3 ? 'detail' : 'exterior',
+                  focusId: b.beatIndex === 3 ? 'neil_armstrong' : 'sea_of_tranquility',
+                  lighting: 'natural',
                   castIds: [],
                   locationId: 'sea_of_tranquility',
                   visibleIds: [],
@@ -1845,8 +1865,8 @@ async function runTests() {
                   showsActors: b.beatIndex === 3,
                   imagePrompt:
                     b.beatIndex === 3
-                      ? 'White pressurized astronaut boots press firmly into dusty grey regolith beside crisp dark shadows.'
-                      : 'Cratered Sea of Tranquility horizon stretches beneath black sky in hard white sunlight.',
+                      ? 'White pressurized astronaut boots press firmly in the lower center foreground slightly right, toes angled forward as the left sole imprints dusty grey regolith beside crisp dark geometric shadows cast by harsh white sunlight from the upper left.'
+                      : 'The cratered Sea of Tranquility stretches across the midground from left to right horizon beneath an ink-black sky, angled ridges catching sharp highlights while long dark boulder shadows fall rightward under harsh white sunlight from the upper left.',
                 };
               }
               const hasCrew = ps.index === 6 || ps.index === 7;
@@ -1856,6 +1876,8 @@ async function runTests() {
                 cameraAngle: b.beatIndex % 2 === 1 ? 'eye-level' : 'low-angle',
                 cameraMovement: 'Static Crisp Frame',
                 view: 'exterior',
+                focusId: hasCrew ? 'neil_armstrong' : 'lunar_module_eagle',
+                lighting: 'natural',
                 castIds: hasCrew ? ['neil_armstrong', 'buzz_aldrin'] : [],
                 locationId: 'sea_of_tranquility',
                 visibleIds: ps.index === 5 ? ['lunar_module_eagle'] : [],
@@ -1863,9 +1885,9 @@ async function runTests() {
                 showsActors: true,
                 imagePrompt: hasCrew
                   ? ps.index === 7
-                    ? 'Neil Armstrong and Buzz Aldrin collect soil samples and plant the United States flag in lunar regolith.'
-                    : 'Neil Armstrong and Buzz Aldrin step across cratered grey regolith in harsh white light.'
-                  : 'Lunar Module Eagle touches down on cratered Sea of Tranquility surface beneath black sky.',
+                    ? 'Neil Armstrong stands on the left midground beside Buzz Aldrin on the right, both astronauts facing toward the United States flag with gloved hands steadying the aluminum pole and soil scoop in crisp white sunlight falling from the upper left.'
+                    : 'Neil Armstrong stands in the left foreground turning his helmet toward Buzz Aldrin in the right midground, boots planted firmly in grey lunar regolith with arms bent carefully for balance under harsh white sunlight streaming from the upper right.'
+                  : 'Lunar Module Eagle settles onto the cratered Sea of Tranquility plain in the center midground slightly left, cockpit windows facing toward the right horizon with metallic gold foil legs braced against dusty grey dust while harsh sunlight streams from the upper left.',
               };
             }),
           }));
@@ -1925,6 +1947,843 @@ async function runTests() {
     );
   } finally {
     globalThis.fetch = origFetchForApollo;
+  }
+
+  // ============================================================================
+  // TEST SUITE 11: WWI PIGEON PART 9 (SPECIFICS, POSE-NEUTRAL LOCKS, STATE PROPAGATION)
+  // ============================================================================
+  console.log('--- Running Test Suite 11: WWI Pigeon Regression & Part 9 Verification ---');
+
+  const wwiSentences = [
+    'In October 1918, during World War I, nearly two hundred American soldiers were trapped behind enemy lines in France.',
+    'Surrounded by German forces and running out of food and ammunition, their situation grew desperate.',
+    'To make matters worse, their own artillery began firing on them by mistake.',
+    'The soldiers had only one way to send a message: a homing pigeon named Cher Ami.',
+    'Major Charles Whittlesey wrote a note explaining their exact location and begging the artillery to stop.',
+    "He attached the note to the bird's leg and released it.",
+    'German soldiers spotted Cher Ami and opened fire.',
+    'The bird was shot in the chest and blinded in one eye, and one leg was nearly severed.',
+    'Despite these severe injuries, Cher Ami flew twenty-five miles in twenty-five minutes.',
+    'The message arrived safely, the shelling stopped, and 194 soldiers were rescued.',
+    'France later awarded the brave bird the Croix de Guerre medal for its heroic service.',
+  ];
+  const wwiStory = wwiSentences.join(' ');
+
+  // 11.1 Quantity cues (excluding dates) + Implied agents + Cause-before-effect detection
+  const wwiPlan = planNarrationClips({
+    story: wwiStory,
+    characterStyle: 'Low-polygon PS1 3D graphics',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  });
+  const scene1Qty = wwiPlan.plannedScenes[0].quantityCues || [];
+  const scene9Qty = wwiPlan.plannedScenes[8].quantityCues || [];
+  const scene10Qty = wwiPlan.plannedScenes[9].quantityCues || [];
+  const dateOnlyCheck = extractQuantityCuesAndAgents('In October 1918, France stood calm.');
+  assert(
+    scene1Qty.some((q) => /two\s+hundred/i.test(q)) &&
+      scene9Qty.some((q) => /twenty[-\s]?five\s+miles/i.test(q)) &&
+      scene9Qty.some((q) => /twenty[-\s]?five\s+minutes/i.test(q)) &&
+      scene10Qty.some((q) => /194\s+soldiers/i.test(q)) &&
+      dateOnlyCheck.quantityCues.length === 0 &&
+      (wwiPlan.plannedScenes[2].impliedAgents || []).includes('artillery battery crew') &&
+      Boolean(wwiPlan.plannedScenes[2].requiresCauseBeforeEffect) &&
+      (wwiPlan.plannedScenes[9].impliedAgents || []).includes('relief troops') &&
+      (wwiPlan.plannedScenes[9].impliedAgents || []).includes('receiving officer') &&
+      (wwiPlan.plannedScenes[10].impliedAgents || []).includes('presenting officer'),
+    'WWI Part 9',
+    'Extracts visual quantity cues (excluding dates like October 1918) and implied agents + cause-before-effect'
+  );
+
+  // 11.2 Pose-neutral lock sanitizer strips verbs, -ing participles, placement, sky clauses, caps at 15 words
+  const cleanedOfficerLock = sanitizePoseNeutralLock(
+    'Low-poly officer in muddy olive-drab coat, Brodie helmet, and leather belt crouching in a dirt trench under an overcast sky',
+    15
+  );
+  const cleanedPigeonLock = sanitizePoseNeutralLock(
+    'Low-poly slate-gray homing pigeon with outstretched wings flying through smoky skies',
+    15
+  );
+  const cleanedRifleLock = sanitizePoseNeutralLock(
+    'Wooden-stocked bolt-action rifle held by a soldier along a muddy trench parapet',
+    15
+  );
+  assert(
+    !hasVerbEndingInIng(cleanedOfficerLock) &&
+      !hasVerbEndingInIng(cleanedPigeonLock) &&
+      !hasVerbEndingInIng(cleanedRifleLock) &&
+      !/crouching|trench|overcast/i.test(cleanedOfficerLock) &&
+      !/flying|smoky\s+skies/i.test(cleanedPigeonLock) &&
+      !/held\s+by|parapet/i.test(cleanedRifleLock) &&
+      cleanedOfficerLock.split(/\s+/).filter(Boolean).length <= 15 &&
+      cleanedPigeonLock.split(/\s+/).filter(Boolean).length <= 15 &&
+      cleanedRifleLock.split(/\s+/).filter(Boolean).length <= 15,
+    'WWI Part 9',
+    'sanitizePoseNeutralLock removes -ing verbs, placement phrases, sky weather clauses, and enforces <= 15 words'
+  );
+
+  // 11.3 ensureImpliedAgentsInBible adds missing implied agents & Cher Ami persistent wound timeline
+  const rawWwiBible: StoryBible = {
+    cast: [
+      {
+        id: 'major_charles_whittlesey',
+        name: 'Major Charles Whittlesey',
+        role: 'Commander of the trapped battalion',
+        visualLock: 'Olive-drab WWI officer coat, round wire-rimmed glasses, Brodie helmet, Sam Browne belt, weathered face.',
+        shortLock: 'olive-drab WWI officer coat, round wire-rimmed glasses, Brodie helmet, Sam Browne belt',
+        exteriorLock: 'olive-drab WWI officer coat, round wire-rimmed glasses, Brodie helmet, Sam Browne belt',
+        interiorLock: 'olive-drab WWI officer coat, round wire-rimmed glasses, Sam Browne belt',
+        detailLock: 'round wire-rimmed glasses, weathered face, flat-brimmed Brodie helmet',
+        signature: ['round wire-rimmed glasses', 'Sam Browne belt', 'Brodie helmet'],
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'cher_ami',
+        name: 'Cher Ami',
+        role: 'Heroic homing pigeon',
+        visualLock: 'Slate-gray homing pigeon with dark speckled head, white wingtips, thin red legs, brass capsule.',
+        shortLock: 'slate-gray homing pigeon, dark speckled head, white wingtips, thin red legs',
+        exteriorLock: 'slate-gray homing pigeon, dark speckled head, white wingtips, thin red legs',
+        interiorLock: 'slate-gray homing pigeon, dark speckled head, white wingtips, brass leg capsule',
+        detailLock: 'slate-gray plumage, dark speckled head, white wingtips, thin red legs, brass leg capsule',
+        signature: ['white wingtips', 'dark speckled head', 'thin red legs', 'brass leg capsule'],
+        firstSceneIndex: 4,
+      },
+      {
+        id: 'american_soldiers',
+        name: 'American Soldiers',
+        role: 'Trapped infantrymen',
+        visualLock: 'Muddy olive-drab wool tunics, steel Brodie helmets, wrapped wool puttees, scuffed dark boots.',
+        shortLock: 'muddy olive-drab wool tunics, steel Brodie helmets, wrapped wool puttees',
+        exteriorLock: 'muddy olive-drab wool tunics, steel Brodie helmets, wrapped wool puttees',
+        detailLock: 'olive-drab wool sleeve cuffs and muddy leather gloves',
+        signature: ['steel Brodie helmets', 'wrapped puttees'],
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'german_soldiers',
+        name: 'German Soldiers',
+        role: 'Surrounding enemy forces',
+        visualLock: 'Field-gray wool uniforms, coal-scuttle Stahlhelm helmets, black leather ammunition belts, dark boots.',
+        shortLock: 'field-gray wool uniforms, coal-scuttle Stahlhelm helmets, leather belts',
+        exteriorLock: 'field-gray wool uniforms, coal-scuttle Stahlhelm helmets, leather belts',
+        detailLock: 'field-gray wool sleeves and black leather belts',
+        signature: ['coal-scuttle Stahlhelm helmets', 'field-gray uniforms'],
+        firstSceneIndex: 2,
+      },
+    ],
+    props: [
+      {
+        id: 'bolt_action_rifle',
+        name: 'Bolt Action Rifle',
+        shortLock: 'walnut wooden stock, steel bolt handle, dark barrel, worn leather sling',
+        detailLock: 'walnut wood grain stock, steel bolt handle, leather sling',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'message_note',
+        name: 'Message Note',
+        shortLock: 'small cream paper note with folded edges',
+        detailLock: 'textured cream paper rectangle with dark smudged pencil lines',
+        stateVariants: [
+          { state: 'blank', lock: 'small crisp blank cream paper sheet with clean borders' },
+          { state: 'written', lock: 'cream paper note with dark smudged handwritten pencil coordinates' },
+          { state: 'in_capsule', lock: 'tiny rolled cream paper inside metallic brass leg capsule' },
+        ],
+        firstSceneIndex: 5,
+      },
+      {
+        id: 'croix_de_guerre_medal',
+        name: 'Croix De Guerre Medal',
+        shortLock: 'bronze cross medal on green-and-red striped silk ribbon',
+        detailLock: 'embossed bronze cross medal on green-and-red striped silk ribbon',
+        stateVariants: [
+          { state: 'on_chest', lock: 'bronze cross medal with green-and-red ribbon against slate-gray chest' },
+        ],
+        firstSceneIndex: 11,
+      },
+    ],
+    motifs: ['Brodie helmet', 'brass message capsule', 'wooden crate'],
+    locations: [
+      {
+        id: 'argonne_forest_trench',
+        name: 'Argonne Forest Trench',
+        visualLock: 'Muddy earthen trench walls with splintered tree stumps, sandbags, wooden duckboards, barbed wire.',
+        exteriorLock: 'muddy earthen trench, splintered tree stumps, sandbags, tangled barbed wire',
+        lightingVariants: [
+          { lighting: 'overcast', lock: 'muddy earthen trench, sandbags, tangled barbed wire under muted gray sky' },
+          { lighting: 'clearing', lock: 'muddy earthen trench, wooden duckboards, parted clouds with pale golden beams' },
+        ],
+      },
+      {
+        id: 'artillery_position',
+        name: 'Artillery Position',
+        visualLock: 'Sandbagged Allied gun pit with olive-drab howitzer cannon and stacked brass shells.',
+        exteriorLock: 'sandbagged gun pit, olive-drab howitzer cannon, stacked brass shell casings',
+      },
+      {
+        id: 'surrounding_forest_ridge',
+        name: 'Surrounding Forest Ridge',
+        visualLock: 'Wooded ridge with dark pine trees, mossy boulders, shallow dirt foxholes.',
+        exteriorLock: 'wooded ridge, dark pine trees, mossy boulders, shallow foxholes',
+      },
+      {
+        id: 'smoky_argonne_sky',
+        name: 'Smoky Argonne Sky',
+        visualLock: 'Muted slate cloud banks, drifting gray smoke plumes, distant treetops.',
+        exteriorLock: 'muted slate cloud layers, gray smoke plumes, distant pine treetops',
+        lightingVariants: [
+          { lighting: 'clearing', lock: 'parting pale clouds, thinning gray haze, bright golden horizon light' },
+        ],
+      },
+      {
+        id: 'allied_command_post',
+        name: 'Allied Command Post',
+        visualLock: 'Olive-drab canvas command tents, wooden supply crates, steel radio mast, muddy ground.',
+        exteriorLock: 'olive-drab canvas tents, stacked wooden supply crates, tall radio antenna',
+      },
+      {
+        id: 'french_ceremony_courtyard',
+        name: 'French Ceremony Courtyard',
+        visualLock: 'Cobblestone courtyard, pale limestone facades, French tricolor flags in warm sunlight.',
+        exteriorLock: 'cobblestone courtyard, limestone building walls, French tricolor flags',
+        lightingVariants: [
+          { lighting: 'golden', lock: 'sunlit cobblestone courtyard, limestone walls, French tricolor flags, warm gold glow' },
+        ],
+      },
+    ],
+    paletteAccents: [
+      { element: 'American uniforms', colors: 'olive-drab, earthy brown, muted khaki' },
+      { element: 'German uniforms', colors: 'field-gray, charcoal' },
+      { element: 'Artillery flashes', colors: 'bright amber, thermal orange, soot gray' },
+      { element: 'Cher Ami', colors: 'slate-gray, white, crimson, red' },
+      { element: 'Croix de Guerre medal', colors: 'warm bronze, forest green, crimson red, blue' },
+    ],
+    colorScript: [
+      { sceneIndex: 1, palette: 'olive-drab, brown, slate gray', lightHue: 'overcast gray daylight', forbiddenHues: ['golden', 'crimson'] },
+      { sceneIndex: 8, palette: 'slate gray, crimson, thermal orange', lightHue: 'amber gunfire flashes', forbiddenHues: ['golden'] },
+      { sceneIndex: 10, palette: 'olive-drab, cream, warm gold', lightHue: 'clearing daylight', forbiddenHues: [] },
+      { sceneIndex: 11, palette: 'warm bronze, forest green, red, gold', lightHue: 'golden sunlight', forbiddenHues: [] },
+    ],
+    events: ['Battalion trapped', 'Friendly artillery fires', 'Cher Ami dispatched', 'Cher Ami wounded in flight', 'Message delivered and battalion rescued', 'Medal ceremony'],
+    withheld: ['Rescued soldiers before Scene 10', 'Medal before Scene 11'],
+    forbidden: ['pedestal', 'display stand', 'purple'],
+    worldStyle: 'Low-polygon PS1-era 3D graphics with crisp pixelated textures and flat-shaded facets',
+    styleTag: 'Low-poly PS1 3D graphics, crisp pixelated textures, retro console mood',
+    colorPalette: 'Earthy browns, olive-drab, field-gray, slate gray, amber orange, crimson, bronze, green, red, blue',
+    lighting: 'Overcast battlefield daylight with amber artillery flashes, clearing to warm golden sunlight',
+    era: 'October 1918, World War I',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+  };
+
+  const wwiFullBible = ensureImpliedAgentsInBible(rawWwiBible, wwiPlan.plannedScenes);
+  const wwiCastIds = new Set(wwiFullBible.cast.map((c) => c.id));
+  assert(
+    wwiCastIds.has('artillery_battery_crew') &&
+      wwiCastIds.has('relief_troops') &&
+      wwiCastIds.has('presenting_officer') &&
+      wwiCastIds.has('receiving_officer') &&
+      (wwiFullBible.stateTimeline || []).some(
+        (st) =>
+          st.castId === 'cher_ami' &&
+          st.fromSceneIndex === 8 &&
+          st.visibleMarkers.some((m) => /crimson/i.test(m)) &&
+          st.visibleMarkers.some((m) => /eye/i.test(m))
+      ),
+    'WWI Part 9',
+    'ensureImpliedAgentsInBible adds artillery crew, relief troops, presenting & receiving officers, and Cher Ami wound timeline'
+  );
+
+  // 11.4 Focus-aware entity lock, Whittlesey signature glasses, state-aware variants (crate note, medal on chest, golden daylight)
+  const whittleseyFaceBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'detail',
+      focusId: 'major_charles_whittlesey',
+      lighting: 'overcast',
+      castIds: ['major_charles_whittlesey'],
+      locationId: 'argonne_forest_trench',
+      imagePrompt:
+        'Major Charles Whittlesey fills the center foreground slightly left inside the damp trench, round eyes staring downward through his lenses as gloved fingers fold the note under pale overcast light from above.',
+    },
+    { beatIndex: 4, textSpan: 'and begging the artillery to stop.', estimatedSeconds: 2.6 },
+    wwiFullBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 5 }
+  );
+  const cherAmiCloseBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'detail',
+      focusId: 'cher_ami',
+      lighting: 'overcast',
+      castIds: ['cher_ami', 'major_charles_whittlesey'],
+      locationId: 'argonne_forest_trench',
+      imagePrompt:
+        'Cher Ami occupies the center foreground facing left, slate-gray chest feathers ruffling softly while dark eyes watch Whittlesey hands steadying its perch beneath muted overcast light from upper left.',
+    },
+    { beatIndex: 4, textSpan: 'named Cher Ami.', estimatedSeconds: 1.3 },
+    wwiFullBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 4 }
+  );
+  const crateNoteBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      focusId: 'major_charles_whittlesey',
+      lighting: 'overcast',
+      castIds: ['major_charles_whittlesey'],
+      visibleIds: ['message_note'],
+      states: ['note:blank'],
+      locationId: 'argonne_forest_trench',
+      imagePrompt:
+        'Major Charles Whittlesey crouches in the left midground beside a wooden crate, leaning forward with pencil poised over the blank cream paper sheet as gray daylight filters from the upper right.',
+    },
+    { beatIndex: 1, textSpan: 'Major Charles Whittlesey', estimatedSeconds: 1.3 },
+    wwiFullBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 5 }
+  );
+  const medalCeremonyBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      focusId: 'cher_ami',
+      lighting: 'golden',
+      castIds: ['cher_ami', 'presenting_officer'],
+      visibleIds: ['croix_de_guerre_medal'],
+      states: ['medal:on_chest'],
+      locationId: 'french_ceremony_courtyard',
+      imagePrompt:
+        'Cher Ami stands tall on a low limestone block in the right foreground facing left as the presenting officer pins the bronze medal onto its crimson-stained chest under warm golden sunlight from the upper right.',
+    },
+    { beatIndex: 3, textSpan: 'the Croix de Guerre medal', estimatedSeconds: 2.1 },
+    wwiFullBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 11 }
+  );
+
+  assert(
+    /round wire-rimmed glasses/i.test(whittleseyFaceBeat.imagePrompt) &&
+      !/gloved hands|sleeve cuffs/i.test(cherAmiCloseBeat.imagePrompt) &&
+      /white wingtips|dark speckled head|chest feathers|plumage/i.test(cherAmiCloseBeat.imagePrompt) &&
+      !/tucked inside|capsule/i.test(crateNoteBeat.imagePrompt) &&
+      !/display stand/i.test(medalCeremonyBeat.imagePrompt) &&
+      !/overcast/i.test(medalCeremonyBeat.imagePrompt) &&
+      /crimson|eye|limp|injured leg/i.test(medalCeremonyBeat.imagePrompt),
+    'WWI Part 9',
+    'Applies Whittlesey glasses signature, blocks gloved hands from Cher Ami close-ups, uses state-aware note/medal/lighting variants, and carries persistent Cher Ami wound markers'
+  );
+
+  // 11.5 Validator detects every broken WWI storyboard pattern from attachment
+  const brokenWwiScenes: Scene[] = [
+    {
+      index: 3,
+      narratorLine: wwiSentences[2],
+      estimatedSeconds: 5.5,
+      keyAction: 'firing',
+      keyActors: ['American Soldiers', 'Artillery Battery Crew'],
+      impliedAgents: ['artillery battery crew'],
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'To make matters worse,',
+          shotType: 'Wide Shot',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          castIds: ['american_soldiers'],
+          locationId: 'argonne_forest_trench',
+          showsKeyAction: true,
+          showsActors: true,
+          imagePrompt:
+            'Wide Shot, low-angle, American soldiers look up as a steel shell streaks downward. Details: Bolt Action Rifle: Wooden-stocked bolt-action rifle held by a soldier along a muddy trench parapet. Low-poly PS1 3D graphics, crisp pixelated textures, retro console mood. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 2.1,
+        },
+      ],
+    },
+    {
+      index: 4,
+      narratorLine: wwiSentences[3],
+      estimatedSeconds: 6.9,
+      beats: [
+        {
+          beatIndex: 4,
+          textSpan: 'named Cher Ami.',
+          shotType: 'Close-Up',
+          cameraAngle: 'eye-level',
+          view: 'detail',
+          focusId: 'cher_ami',
+          castIds: ['cher_ami'],
+          locationId: 'argonne_forest_trench',
+          imagePrompt:
+            'Close-Up, eye-level, Cher Ami rests calmly in gloved hands. Details: Cher Ami: gloved hands and sleeve cuffs. Major Charles Whittlesey: Pixelated low-poly gloved hands. Low-poly PS1 3D graphics, crisp pixelated textures, retro console mood. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 1.3,
+        },
+      ],
+    },
+    {
+      index: 5,
+      narratorLine: wwiSentences[4],
+      estimatedSeconds: 6.9,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Major Charles Whittlesey',
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          castIds: ['major_charles_whittlesey'],
+          locationId: 'argonne_forest_trench',
+          imagePrompt:
+            'Medium Shot, eye-level, Major Charles Whittlesey writes a note on a wooden crate in the trench. Details: Major Charles Whittlesey: olive-drab coat crouching in mud. Message Note: Tiny rolled cream paper note tucked inside a metallic brass capsule on leg. Low-poly PS1 3D graphics, crisp pixelated textures, retro console mood. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 1.3,
+        },
+      ],
+    },
+    {
+      index: 9,
+      narratorLine: wwiSentences[8],
+      estimatedSeconds: 5.1,
+      quantityCues: ['twenty-five miles', 'twenty-five minutes'],
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Despite these severe injuries,',
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          castIds: ['cher_ami'],
+          locationId: 'smoky_argonne_sky',
+          showsQuantityProxy: false,
+          imagePrompt:
+            'Medium Shot, low-angle, Cher Ami glides steadily through smoky clouds in the sky. Details: Cher Ami: Low-poly slate-gray homing pigeon with outstretched wings flying through smoky skies. Low-poly PS1 3D graphics, crisp pixelated textures, retro console mood. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 1.7,
+        },
+      ],
+    },
+    {
+      index: 11,
+      narratorLine: wwiSentences[10],
+      estimatedSeconds: 6.4,
+      impliedAgents: ['presenting officer'],
+      beats: [
+        {
+          beatIndex: 3,
+          textSpan: 'the Croix de Guerre medal',
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          lighting: 'golden',
+          castIds: ['cher_ami'],
+          locationId: 'french_ceremony_courtyard',
+          imagePrompt:
+            'Medium Shot, eye-level, Cher Ami stands on the sunlit cobblestone pedestal wearing the bronze medal on chest. Details: Croix De Guerre Medal: Bronze medal pinned to a small wooden display stand. Argonne Forest Trench: muddy trench under an overcast sky. Low-poly PS1 3D graphics, crisp pixelated textures, retro console mood. Vertical 9:16 portrait composition. --ar 9:16',
+          estimatedSeconds: 2.1,
+        },
+      ],
+    },
+  ];
+  const brokenWwiIssues = validateContinuityAndLedger(brokenWwiScenes, wwiFullBible, 'image');
+  const brokenWwiCodes = new Set(brokenWwiIssues.map((i) => i.code));
+  assert(
+    brokenWwiCodes.has('body_too_short') &&
+      brokenWwiCodes.has('details_too_long') &&
+      brokenWwiCodes.has('pose_or_verb_in_lock') &&
+      brokenWwiCodes.has('wrong_entity_detail_lock') &&
+      brokenWwiCodes.has('missing_signature_feature') &&
+      brokenWwiCodes.has('state_variant_mismatch') &&
+      brokenWwiCodes.has('missing_persistent_state') &&
+      brokenWwiCodes.has('missing_cause_or_agent') &&
+      brokenWwiCodes.has('unapproved_invented_prop') &&
+      brokenWwiCodes.has('missing_quantity_proxy'),
+    'WWI Part 9',
+    'Flags all 10 Part 9 defect codes across the broken WWI storyboard fixture',
+    `Missing codes from: ${Array.from(brokenWwiCodes).join(', ')}`
+  );
+
+  // 11.6 Full mocked WWI Cher Ami E2E pipeline run + prompt-level quality & continuity checks
+  const origFetchForWwi = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const bodyStr = String(init?.body || '');
+      let payloadObj: any = {};
+      if (bodyStr.includes('Produce the JSON Story Bible')) {
+        payloadObj = rawWwiBible;
+      } else {
+        const scenesPayload = wwiPlan.plannedScenes
+          .filter((ps) => bodyStr.includes(`Scene ${ps.index} Narration:`))
+          .map((ps) => {
+            const totalBeats = ps.beats.length;
+            return {
+              sceneIndex: ps.index,
+              effectLevel: ps.index === 3 || ps.index === 7 || ps.index === 8 ? 2 : 1,
+              beats: ps.beats.map((b, idx) => {
+                const isOdd = idx % 2 === 0;
+                const shotType =
+                  idx === 0 && totalBeats > 1
+                    ? 'Wide Establishing'
+                    : idx === totalBeats - 1 && totalBeats > 2
+                      ? 'Close-Up'
+                      : isOdd
+                        ? 'Medium Shot'
+                        : 'Wide Shot';
+                const cameraAngle =
+                  idx % 3 === 0 ? 'eye-level' : idx % 3 === 1 ? 'low-angle' : 'high-angle';
+
+                if (ps.index === 1) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: shotType === 'Close-Up' ? 'detail' : 'exterior',
+                    focusId: shotType === 'Close-Up' ? 'bolt_action_rifle' : 'american_soldiers',
+                    lighting: 'overcast',
+                    castIds: shotType === 'Close-Up' ? ['american_soldiers'] : ['major_charles_whittlesey', 'american_soldiers'],
+                    locationId: 'argonne_forest_trench',
+                    visibleIds: ['bolt_action_rifle'],
+                    showsKeyAction: idx === 0,
+                    showsActors: true,
+                    showsQuantityProxy: idx === 0,
+                    imagePrompt:
+                      shotType === 'Close-Up'
+                        ? 'Muddy gloved hands grip a walnut-stocked bolt-action rifle resting on wet sandbags in the center foreground slightly left, wrist bent and barrel angled toward the upper right as pale gray daylight highlights the steel bolt handle and damp canvas sling.'
+                        : 'Major Charles Whittlesey stands on the left midground beside crowded rows of trapped American soldiers stretching shoulder-to-shoulder along the muddy trench wall to the right, gazes fixed upward toward splintered treetops while clutching rifles under flat overcast gray light from above.',
+                  };
+                }
+                if (ps.index === 2) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: shotType === 'Close-Up' ? 'detail' : 'exterior',
+                    focusId: shotType === 'Close-Up' ? 'american_soldiers' : 'german_soldiers',
+                    lighting: 'overcast',
+                    castIds: shotType === 'Close-Up' ? ['american_soldiers'] : ['german_soldiers'],
+                    locationId: shotType === 'Close-Up' ? 'argonne_forest_trench' : 'surrounding_forest_ridge',
+                    visibleIds: shotType === 'Close-Up' ? [] : ['bolt_action_rifle'],
+                    showsKeyAction: idx === 0,
+                    showsActors: true,
+                    imagePrompt:
+                      shotType === 'Close-Up'
+                        ? 'Muddy leather boots and wrapped puttees rest in the left foreground beside open empty ration tins and sparse brass cartridges on wet duckboards, toes angled rightward as cool gray overcast light from the upper left catches scratched tin rims.'
+                        : 'German soldiers crouch across the mossy forest ridge from left midground to right background behind dark pine trunks, gazes squinting down rifle sights toward the valley while arms brace walnut rifle stocks under muted overcast gray sky from above.',
+                  };
+                }
+                if (ps.index === 3) {
+                  // Cause BEFORE effect: Beat 1 shows artillery battery firing; later beats show trench impact
+                  const isCauseBeat = idx === 0;
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: isCauseBeat ? 'Medium Shot' : 'Wide Shot',
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: 'exterior',
+                    focusId: isCauseBeat ? 'artillery_battery_crew' : 'american_soldiers',
+                    lighting: isCauseBeat ? 'amber' : 'overcast',
+                    castIds: isCauseBeat ? ['artillery_battery_crew'] : ['american_soldiers'],
+                    locationId: isCauseBeat ? 'artillery_position' : 'argonne_forest_trench',
+                    visibleIds: ['bolt_action_rifle'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: isCauseBeat
+                      ? 'An artillery battery crew braces in the left foreground beside an olive-drab howitzer cannon aimed right, gazes angled forward as gunners yank the lanyard and orange muzzle flash lights the gun pit from the muzzle on the right.'
+                      : 'American soldiers press low along muddy trench duckboards across the midground from left to right, faces shielded behind lifted arms while steel shells strike distant ridge earth and bright amber sparks scatter under smoky gray sky from above.',
+                  };
+                }
+                if (ps.index === 4) {
+                  const isDetail = shotType === 'Close-Up';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: isDetail ? 'detail' : 'exterior',
+                    focusId: isDetail ? 'cher_ami' : 'major_charles_whittlesey',
+                    lighting: 'overcast',
+                    castIds: isDetail ? ['cher_ami'] : ['major_charles_whittlesey', 'cher_ami'],
+                    locationId: 'argonne_forest_trench',
+                    visibleIds: [],
+                    showsKeyAction: idx === totalBeats - 1,
+                    showsActors: true,
+                    imagePrompt: isDetail
+                      ? 'Cher Ami perches in the center foreground slightly right, dark speckled head tilted left with sharp dark eyes meeting the camera as slate-gray chest feathers settle above thin red legs under cool overcast daylight from the upper left.'
+                      : 'Major Charles Whittlesey kneels in the left midground beside a wicker pigeon carrier on a wooden crate to the right, eyes fixed through round wire-rimmed glasses while both hands lift Cher Ami carefully under pale gray sky from above.',
+                  };
+                }
+                if (ps.index === 5) {
+                  const isBlankFirst = idx === 0;
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: shotType === 'Close-Up' ? 'detail' : 'exterior',
+                    focusId: shotType === 'Close-Up' ? 'message_note' : 'major_charles_whittlesey',
+                    lighting: 'overcast',
+                    castIds: shotType === 'Close-Up' ? [] : ['major_charles_whittlesey'],
+                    locationId: 'argonne_forest_trench',
+                    visibleIds: ['message_note'],
+                    states: [isBlankFirst ? 'note:blank' : 'note:written'],
+                    showsKeyAction: idx >= 1,
+                    showsActors: idx === 0,
+                    imagePrompt:
+                      shotType === 'Close-Up'
+                        ? 'A small cream paper note rests flat in the center foreground slightly left across rough crate wood, angled diagonally as dark pencil coordinates cross the sheet while pale gray daylight falls evenly from the upper left corner.'
+                        : 'Major Charles Whittlesey hunches in the left midground beside a muddy supply crate, round wire-rimmed glasses angled down toward the cream paper note as his right hand grips a stubby pencil under cool overcast daylight from the upper right.',
+                  };
+                }
+                if (ps.index === 6) {
+                  const isLegCapsuleDetail = idx === 0;
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: isLegCapsuleDetail ? 'Close-Up' : idx === 1 ? 'Medium Shot' : 'Wide Shot',
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: isLegCapsuleDetail ? 'detail' : 'exterior',
+                    focusId: isLegCapsuleDetail ? 'cher_ami' : 'major_charles_whittlesey',
+                    lighting: 'overcast',
+                    castIds: isLegCapsuleDetail ? ['cher_ami'] : ['major_charles_whittlesey', 'cher_ami'],
+                    locationId: 'argonne_forest_trench',
+                    visibleIds: ['message_note'],
+                    states: ['note:in_capsule'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: isLegCapsuleDetail
+                      ? 'Cher Ami rests calmly in the center foreground facing right while the tiny brass leg capsule clasps shut around the rolled cream note on its thin red leg, bright metallic cylinder gleaming softly under cool gray light from the upper left.'
+                      : 'Major Charles Whittlesey stands tall in the left foreground beside the muddy parapet, raising both open hands skyward as his upward gaze follows Cher Ami climbing toward the smoky sky on the right under diffuse gray daylight from above.',
+                  };
+                }
+                if (ps.index === 7) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: 'exterior',
+                    focusId: 'german_soldiers',
+                    lighting: idx === totalBeats - 1 ? 'amber' : 'overcast',
+                    castIds: ['german_soldiers', 'cher_ami'],
+                    locationId: 'surrounding_forest_ridge',
+                    visibleIds: ['bolt_action_rifle'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      'German soldiers stand clustered across the left midground ridge, helmets tilted upward as their eyes track Cher Ami soaring across the upper right background sky while rifle barrels aim high and amber muzzle sparks flash against pine shadows from the left.',
+                  };
+                }
+                if (ps.index === 8) {
+                  const isBeforeStrike = idx === 0;
+                  const isEyeClose = idx === 2;
+                  const isLegClose = idx === 3;
+                  const bodyText = isBeforeStrike
+                    ? 'Cher Ami flies centered in the left midground across drifting gray smoke clouds, slate-gray wings spread wide and dark head pointed rightward as pale overcast light breaks dimly from the upper right above shattered forest treetops.'
+                    : isEyeClose
+                      ? 'One dark eye on Cher Ami squeezes tightly shut in the center foreground facing left beside a dark crimson stain across its speckled head, feathers ruffled by harsh wind under dim amber light flaring from the right.'
+                      : isLegClose
+                        ? 'Cher Ami hangs in the center foreground slightly left facing right with its limp injured leg dangling below crimson-stained tail feathers, the tiny brass capsule still clasped fast while cool smoky daylight falls from the upper left.'
+                        : 'Cher Ami pitches leftward in the center foreground facing toward the far horizon across smoky air, slate-gray chest stained deep crimson with one eye squeezed shut and limp injured leg tucked tight as wings beat strongly under gray daylight from above.';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: isEyeClose ? 'Extreme Close-Up' : isLegClose ? 'Close-Up' : shotType,
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: isEyeClose || isLegClose ? 'detail' : 'exterior',
+                    focusId: 'cher_ami',
+                    lighting: isBeforeStrike ? 'overcast' : 'amber',
+                    castIds: ['cher_ami'],
+                    locationId: 'smoky_argonne_sky',
+                    visibleIds: [],
+                    showsKeyAction: !isBeforeStrike,
+                    showsActors: true,
+                    imagePrompt: bodyText,
+                  };
+                }
+                if (ps.index === 9) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: 'exterior',
+                    focusId: 'cher_ami',
+                    lighting: 'clearing',
+                    castIds: ['cher_ami'],
+                    locationId: 'smoky_argonne_sky',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    showsQuantityProxy: idx === 1,
+                    imagePrompt:
+                      'Cher Ami glides steadily from left foreground with head pointed toward the far right horizon high above three distinct landscape zones of ridge, shattered canopy, and winding valley below, crimson-stained chest catching shifting sun angle and shadow length under parting daylight from upper right.',
+                  };
+                }
+                if (ps.index === 10) {
+                  const isArrivalBeat = idx === 0;
+                  const isQuietBeat = idx === 1;
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    cameraMovement: 'Static Crisp Frame',
+                    view: 'exterior',
+                    focusId: isArrivalBeat ? 'cher_ami' : 'relief_troops',
+                    lighting: 'clearing',
+                    castIds: isArrivalBeat
+                      ? ['cher_ami', 'receiving_officer']
+                      : isQuietBeat
+                        ? ['american_soldiers']
+                        : ['relief_troops', 'american_soldiers'],
+                    locationId: isArrivalBeat ? 'allied_command_post' : 'argonne_forest_trench',
+                    visibleIds: isArrivalBeat ? ['message_note'] : [],
+                    states: isArrivalBeat ? ['note:in_capsule'] : [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    showsQuantityProxy: idx === totalBeats - 1,
+                    imagePrompt: isArrivalBeat
+                      ? 'Cher Ami perches on a wooden crate in the right foreground beside canvas tents as a receiving officer kneels on the left, gaze focused intently on unclasping the brass capsule from its injured leg under pale clearing daylight from the upper right.'
+                      : isQuietBeat
+                        ? 'American soldiers rise slowly in the center midground from quiet trench walls on the left toward clear treetops on the right, muddy faces lifting skyward as thinning smoke clears under warm beams of daylight from the upper right.'
+                        : 'Relief troops in clean khaki uniforms stride into the trench from the left foreground with gazes fixed on long packed rows of rescued American soldiers climbing up to the right, arms supporting weary shoulders under warm clearing daylight from above.',
+                  };
+                }
+                // Scene 11: Ceremony courtyard, golden sunlight, presenting officer, medal on chest, NO pedestal
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType,
+                  cameraAngle,
+                  cameraMovement: 'Static Crisp Frame',
+                  view: 'exterior',
+                  focusId: 'cher_ami',
+                  lighting: 'golden',
+                  castIds: ['cher_ami', 'presenting_officer'],
+                  locationId: 'french_ceremony_courtyard',
+                  visibleIds: ['croix_de_guerre_medal'],
+                  states: ['medal:on_chest'],
+                  showsKeyAction: idx >= 1,
+                  showsActors: true,
+                  imagePrompt:
+                    'A presenting officer stands in the left midground beside fluttering French tricolor flags in the sunlit courtyard, gaze fixed downward while leaning with extended hands to pin the bronze Croix De Guerre medal onto Cher Ami in the right foreground under warm golden sunlight from the upper right.',
+                };
+              }),
+            };
+          });
+        payloadObj = { scenes: scenesPayload };
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payloadObj) }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const wwiResult = await executeDirectPipeline(
+      {
+        story: wwiStory,
+        characterStyle: 'Low-polygon PS1 3D graphics',
+        format: 'short',
+        platform: 'TikTok',
+        durationMode: 'automatic',
+        generationMode: 'image',
+        modelQuality: 'lite',
+      },
+      'AIzaSyMockWwiTestKey12345'
+    );
+
+    const generatedWwiBible = wwiResult.storyBible || wwiFullBible;
+    const wwiIssues = validateContinuityAndLedger(wwiResult.scenes, generatedWwiBible, 'image');
+    const allWwiBeats = wwiResult.scenes.flatMap((s) => s.beats);
+
+    let badBodyDebug = '';
+    const bodyAndDetailsOk = allWwiBeats.every((b) => {
+      const tagEsc = generatedWwiBible.styleTag?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') || '';
+      const noTail = b.imagePrompt
+        .replace(/\bVertical\s+9:16\s+portrait\s+composition\.\s*--ar\s+9:16$/i, '')
+        .trim()
+        .replace(new RegExp(`[,\\s.]*${tagEsc}[.]*$`, 'i'), '')
+        .trim();
+      const parts = noTail.split(/\bDetails:\s*/i);
+      const bodyOnly = (parts[0] || '')
+        .replace(/^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i, '')
+        .trim();
+      const wordCount = bodyOnly.split(/\s+/).filter(Boolean).length;
+      const detailsSeg = parts[1] ? `Details: ${parts[1]}` : '';
+      const detailsRatio = detailsSeg ? detailsSeg.length / b.imagePrompt.length : 0;
+      const lockValues = (parts[1] || '')
+        .split(/\.\s+(?=[A-Z0-9])/)
+        .map((s) => (s.includes(':') ? s.slice(s.indexOf(':') + 1).trim() : s))
+        .filter(Boolean);
+      const locksIngClean = lockValues.every((lv) => !hasVerbEndingInIng(lv));
+      const ok = wordCount >= 35 && detailsRatio < 0.35 && locksIngClean;
+      if (!ok && !badBodyDebug) {
+        badBodyDebug = `beat=${b.beatIndex}(${b.textSpan}): wc=${wordCount}, ratio=${detailsRatio.toFixed(2)}, ing=${!locksIngClean}, details="${detailsSeg}"`;
+      }
+      return ok;
+    });
+
+    const whittleseyBeatsOk = allWwiBeats
+      .filter((b) => (b.castIds || []).includes('major_charles_whittlesey') && b.view !== 'detail')
+      .every((b) => /round wire-rimmed glasses/i.test(b.imagePrompt));
+
+    let badCherDebug = '';
+    const cherAmiHeadOrBodyBeatsOk = allWwiBeats
+      .filter((b) => (b.castIds || []).includes('cher_ami') && !/\b(?:leg|capsule)\b/i.test(b.imagePrompt.split(/\bDetails:/i)[0] || ''))
+      .every((b) => {
+        const ok = /white wingtips|dark speckled head/i.test(b.imagePrompt);
+        if (!ok && !badCherDebug) {
+          badCherDebug = `beat=${b.beatIndex}(${b.textSpan}): "${b.imagePrompt}"`;
+        }
+        return ok;
+      });
+
+    const cherAmiNoGlovesOk = allWwiBeats
+      .filter((b) => b.focusId === 'cher_ami')
+      .every((b) => !/Details:[^.]*\bCher Ami:[^.]*\b(?:gloved hands|sleeve cuffs)/i.test(b.imagePrompt));
+
+    const goldenNoOvercastOk = allWwiBeats
+      .filter((b) => b.lighting === 'golden' || b.lighting === 'clearing')
+      .every((b) => !/\bovercast\b/i.test(b.imagePrompt));
+
+    const cherAmiWoundPersistentOk = wwiResult.scenes
+      .filter((s) => s.index >= 8)
+      .flatMap((s) => s.beats.map((b) => ({ sceneIndex: s.index, b })))
+      .filter(({ sceneIndex, b }) => (sceneIndex > 8 || b.beatIndex >= 2) && (b.castIds || []).includes('cher_ami'))
+      .every(({ b }) => /crimson|eye\s+(?:shut|squeezes)|injured\s+leg|limp/i.test(b.imagePrompt));
+
+    const scene3Beats = wwiResult.scenes[2]?.beats || [];
+    const batteryIdx = scene3Beats.findIndex((b) => /\bartillery\s+battery/i.test(b.imagePrompt));
+    const impactIdx = scene3Beats.findIndex((b) => /\bshells?\s+strike|amber\s+sparks/i.test(b.imagePrompt));
+    const scene3CauseBeforeEffectOk = batteryIdx !== -1 && (impactIdx === -1 || batteryIdx < impactIdx);
+
+    const scene10PromptAll = (wwiResult.scenes[9]?.beats || []).map((b) => b.imagePrompt).join(' ');
+    const scene11PromptAll = (wwiResult.scenes[10]?.beats || []).map((b) => b.imagePrompt).join(' ');
+
+    assert(
+      wwiIssues.length === 0 &&
+        bodyAndDetailsOk &&
+        whittleseyBeatsOk &&
+        cherAmiHeadOrBodyBeatsOk &&
+        cherAmiNoGlovesOk &&
+        goldenNoOvercastOk &&
+        cherAmiWoundPersistentOk &&
+        scene3CauseBeforeEffectOk &&
+        /relief\s+troops/i.test(scene10PromptAll) &&
+        /receiving\s+officer/i.test(scene10PromptAll) &&
+        /presenting\s+officer/i.test(scene11PromptAll) &&
+        !/\bpedestal\b/i.test(scene11PromptAll),
+      'WWI Part 9 E2E',
+      'Passes all WWI Cher Ami E2E checks: 35+ word bodies, <35% Details, zero -ing locks, signature glasses/wingtips, pose-neutral/state-aware variants, persistent wounds, artillery cause-before-effect, relief/receiving/presenting officers, and zero pedestal',
+      `Issues: ${JSON.stringify(wwiIssues)} | flags: body=${bodyAndDetailsOk} (${badBodyDebug}), whittlesey=${whittleseyBeatsOk}, cherSig=${cherAmiHeadOrBodyBeatsOk} (${badCherDebug}), noGlove=${cherAmiNoGlovesOk}, noOvercast=${goldenNoOvercastOk}, wound=${cherAmiWoundPersistentOk}, s3=${scene3CauseBeforeEffectOk}`
+    );
+  } finally {
+    globalThis.fetch = origFetchForWwi;
   }
 
   // ============================================================================
