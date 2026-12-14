@@ -1,10 +1,13 @@
-import { StyleProfile } from '../types';
+import { GeminiPipelineTask, StyleProfile } from '../types';
+import { TASK_LABELS } from '../services/geminiModelRegistry';
+import { getGeminiModelDisplayName } from '../services/geminiApi';
 import { Sparkles, Users, MapPin, Copy, Check } from 'lucide-react';
 
 interface StyleAndCharactersProps {
   styleProfile?: StyleProfile;
   characterSheet?: Record<string, string>;
   locationSheet?: Record<string, string>;
+  modelsUsed?: Partial<Record<GeminiPipelineTask, string[]>>;
   copiedIndex: string | null;
   onCopy: (text: string, identifier: string) => void;
   onOpenReferencePacket?: (section?: 'characters' | 'locations') => void;
@@ -14,12 +17,18 @@ export default function StyleAndCharactersSection({
   styleProfile,
   characterSheet,
   locationSheet,
+  modelsUsed,
   copiedIndex,
   onCopy,
   onOpenReferencePacket,
 }: StyleAndCharactersProps) {
   const characterEntries = characterSheet ? Object.entries(characterSheet) : [];
   const locationEntries = locationSheet ? Object.entries(locationSheet) : [];
+  const modelTaskEntries = modelsUsed
+    ? (Object.entries(modelsUsed) as Array<[GeminiPipelineTask, string[]]>).filter(
+        ([, list]) => Array.isArray(list) && list.length > 0
+      )
+    : [];
 
   if (!styleProfile && characterEntries.length === 0 && locationEntries.length === 0) {
     return null;
@@ -116,6 +125,23 @@ export default function StyleAndCharactersSection({
                 {styleProfile.setting || styleProfile.eraAndSetting}
               </p>
             </div>
+
+            {modelTaskEntries.length > 0 && (
+              <div className="sm:col-span-2 bg-[#0C0C0B] border border-white/10 rounded-[3px] p-3.5 space-y-1">
+                <span className="font-editorial-meta text-[10px] text-[#8C8C86] block">
+                  PIPELINE MODELS USED
+                </span>
+                <p className="text-xs font-mono text-[#B8B8B0] leading-relaxed">
+                  {modelTaskEntries
+                    .map(([task, list]) => {
+                      const label = TASK_LABELS[task] || task;
+                      const names = list.map((id) => getGeminiModelDisplayName(id)).join(' -> ');
+                      return `${label}: ${names}`;
+                    })
+                    .join(' · ')}
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}

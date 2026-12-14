@@ -81,7 +81,7 @@ export default function AssistantChatDrawer({
   format,
   onUpdateBeatPrompt,
 }: AssistantChatDrawerProps) {
-  const { apiKey, modelQuality } = useApiKey();
+  const { apiKey, modelQuality, taskModelOverrides } = useApiKey();
   const [messages, setMessages] = useState<AssistantChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<AssistantImageAttachment[]>([]);
@@ -446,7 +446,8 @@ export default function AssistantChatDrawer({
         modelQuality,
         storyContext,
         attachmentsToSend,
-        controller.signal
+        controller.signal,
+        modelQuality === 'auto' ? taskModelOverrides : undefined
       );
       if (
         controller.signal.aborted ||

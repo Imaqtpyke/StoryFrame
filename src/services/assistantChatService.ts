@@ -2,16 +2,20 @@ import {
   AssistantChatMessage,
   AssistantImageAttachment,
   GeminiModelQuality,
+  GeminiPipelineTask,
   StoryFormat,
   StoryGenerationResult,
+  TaskModelOverrides,
 } from '../types';
 import { extractAndRecordGeminiUsage } from './aiUsageStorage';
 import {
+  classifyModelHealthFailure,
   extractGeminiResponseText,
   fetchGeminiWithThinkingFallback,
   getGeminiExecutionChain,
   sanitizeGeminiErrorMessage,
 } from './geminiApi';
+import { markModelUnhealthy } from './geminiModelRegistry';
 
 const CHAT_STORAGE_KEY = 'storyframe_assistant_chat_history_v1';
 export const MAX_ACTIVE_IMAGES_GEMINI = 5;
@@ -400,7 +404,8 @@ export async function sendChatMessage(
   modelQuality: GeminiModelQuality = 'standard',
   storyContext?: string,
   newAttachments: AssistantImageAttachment[] = [],
-  userSignal?: AbortSignal
+  userSignal?: AbortSignal,
+  taskOverrides?: TaskModelOverrides
 ): Promise<string> {
   const trimmedKey = (apiKey || '').trim();
   if (!trimmedKey) {
@@ -419,6 +424,12 @@ export async function sendChatMessage(
 
   const recentHistory = history.slice(-6);
   const sendableAttachmentIds = selectSendableAttachmentIds(recentHistory, newAttachments, MAX_ACTIVE_IMAGES_GEMINI);
+  const hasMultimodalAttachments =
+    newAttachments.some((a) => sendableAttachmentIds.has(a.id) && Boolean(a.base64Data)) ||
+    recentHistory.some((m) =>
+      (m.attachments || []).some((a) => sendableAttachmentIds.has(a.id) && Boolean(a.base64Data))
+    );
+  const task: GeminiPipelineTask = hasMultimodalAttachments ? 'assistant_multimodal' : 'assistant_text';
 
   const buildGeminiUserParts = (
     text: string,
@@ -459,7 +470,7 @@ export async function sendChatMessage(
     parts: buildGeminiUserParts(effectiveMessage, newAttachments),
   });
 
-  const modelChain = getGeminiExecutionChain(modelQuality);
+  const modelChain = getGeminiExecutionChain(modelQuality, undefined, task, taskOverrides);
   let lastModelAttempted = modelChain[0];
 
   for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
@@ -488,7 +499,11 @@ export async function sendChatMessage(
 
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
-        if (hasFallbackNext && (resp.status === 503 || resp.status === 429 || resp.status >= 500)) {
+        if (hasFallbackNext && (resp.status === 503 || resp.status === 429 || resp.status === 404 || resp.status >= 500)) {
+          const failure = classifyModelHealthFailure(resp.status, errText);
+          if (failure) {
+            markModelUnhealthy(targetModel, failure.reason, failure.retryAfterMs);
+          }
           continue;
         }
         throw new Error(sanitizeGeminiErrorMessage(`API error (${resp.status}): ${errText}`, trimmedKey, targetModel));
@@ -498,6 +513,9 @@ export async function sendChatMessage(
       extractAndRecordGeminiUsage(resJson, targetModel);
       const content = extractGeminiResponseText(resJson);
       if (!content) {
+        if (hasFallbackNext) {
+          continue;
+        }
         throw new Error('Empty response from assistant. Please try again.');
       }
 
@@ -507,7 +525,11 @@ export async function sendChatMessage(
         throw err;
       }
       const msg = String(err?.message || '');
-      if (hasFallbackNext && /503|429|overloaded|service unavailable|timed out|failed to fetch/i.test(msg)) {
+      if (hasFallbackNext && /503|429|404|not_found|overloaded|service unavailable|timed out|failed to fetch/i.test(msg)) {
+        const failure = classifyModelHealthFailure(undefined, msg);
+        if (failure) {
+          markModelUnhealthy(targetModel, failure.reason, failure.retryAfterMs);
+        }
         continue;
       }
       throw new Error(sanitizeGeminiErrorMessage(msg || 'Assistant error. Please try again.', trimmedKey, lastModelAttempted));

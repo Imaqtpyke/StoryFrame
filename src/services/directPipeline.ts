@@ -3,6 +3,7 @@ import {
   Beat,
   BeatViewMode,
   GenerateStoryRequest,
+  GeminiPipelineTask,
   OnPartialStoryCallback,
   Scene,
   StoryBible,
@@ -1116,7 +1117,8 @@ async function generateStoryBible(
   authorNotes: string | undefined,
   apiKey: string,
   userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void
+  onStatusMessage?: (msg: string) => void,
+  onModelUsed?: (modelId: string) => void
 ): Promise<StoryBible> {
   const requestedStyle = (req.characterStyle || '').trim() || 'Cinematic visual storytelling';
   const sceneOutline = plannedScenes
@@ -1161,6 +1163,9 @@ Produce the JSON Story Bible.`;
     apiKey,
     prompt,
     modelQuality: req.modelQuality || 'standard',
+    task: 'story_bible',
+    taskOverrides: req.taskModelOverrides,
+    onModelUsed,
     responseSchema: STORY_BIBLE_SCHEMA,
     temperature: 0.2,
     thinkingLevel: 'low',
@@ -1469,7 +1474,8 @@ export async function ensureMissingBibleLocations(
   req: GenerateStoryRequest,
   apiKey: string,
   userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void
+  onStatusMessage?: (msg: string) => void,
+  onModelUsed?: (modelId: string) => void
 ): Promise<StoryBible> {
   const missing = detectMissingSettingNames(bible, plannedScenes);
   if (missing.length === 0) return bible;
@@ -1489,6 +1495,9 @@ ${missing.map((m) => `- [${m.id}] ${m.name} (${m.isInterior ? 'interior' : 'exte
 
 Return JSON locations[] with visualLock, exteriorLock, interiorLock, and detailLock for every missing setting.`,
         modelQuality: req.modelQuality || 'standard',
+        task: 'story_bible',
+        taskOverrides: req.taskModelOverrides,
+        onModelUsed,
         responseSchema: MISSING_LOCATIONS_SCHEMA,
         temperature: 0.2,
         thinkingLevel: 'low',
@@ -3939,7 +3948,10 @@ async function generateSceneBatch(
   apiKey: string,
   userSignal?: AbortSignal,
   onStatusMessage?: (msg: string) => void,
-  totalPlannedScenes?: number
+  totalPlannedScenes?: number,
+  stickyWriterModel?: string,
+  onWriterModelUsed?: (modelId: string) => void,
+  onRepairModelUsed?: (modelId: string) => void
 ): Promise<Scene[]> {
   const format = req.format || 'short';
   const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
@@ -4106,6 +4118,10 @@ ${sceneConstraintsBlock}`;
     apiKey,
     prompt,
     modelQuality: req.modelQuality || 'standard',
+    task: 'scene_writer',
+    taskOverrides: req.taskModelOverrides,
+    stickyPreferredModel: stickyWriterModel,
+    onModelUsed: onWriterModelUsed,
     responseSchema: SCENE_BATCH_SCHEMA,
     temperature: 0.35,
     thinkingLevel: 'low',
@@ -4161,6 +4177,10 @@ ${modeInstructions}
 MISSING BEATS TO FILL:
 ${missingBlock}`,
         modelQuality: req.modelQuality || 'standard',
+        task: 'scene_writer',
+        taskOverrides: req.taskModelOverrides,
+        stickyPreferredModel: stickyWriterModel,
+        onModelUsed: onWriterModelUsed,
         responseSchema: SCENE_BATCH_SCHEMA,
         temperature: 0.3,
         thinkingLevel: 'low',
@@ -4256,6 +4276,9 @@ Locations: ${locationSummary}
 
 Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${currBeat.beatIndex} with a distinct shotType and cameraAngle.`,
             modelQuality: req.modelQuality || 'standard',
+            task: 'continuity_repair',
+            taskOverrides: req.taskModelOverrides,
+            onModelUsed: onRepairModelUsed,
             responseSchema: SCENE_BATCH_SCHEMA,
             temperature: 0.4,
             thinkingLevel: 'low',
@@ -4348,9 +4371,12 @@ async function repairFlaggedStoryboardBeats(
   req: GenerateStoryRequest,
   apiKey: string,
   userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void
+  onStatusMessage?: (msg: string) => void,
+  onModelUsed?: (modelId: string) => void
 ): Promise<Scene[]> {
-  if (issues.length === 0 || req.generationMode === 'video') return scenes;
+  if (issues.length === 0) return scenes;
+  const isI2VStartFrameRepair = req.generationMode === 'video' && req.videoWorkflow === 'i2v';
+  if (req.generationMode === 'video' && !isI2VStartFrameRepair) return scenes;
 
   const groupedByTarget = new Map<string, { sceneIndex: number; beatIndex: number; messages: string[] }>();
   for (const iss of issues) {
@@ -4391,7 +4417,7 @@ async function repairFlaggedStoryboardBeats(
       `  Max Effect Level: ${ceiling}`,
       colorCue ? `  Color Script: ${colorCue.palette}${colorCue.forbiddenHues?.length ? ` | Forbidden hues: ${colorCue.forbiddenHues.join(', ')}` : ''}` : '',
       prevRef ? `  Previous Beat: ${formatBeatLedgerSummary(prevRef.scene.index, prevRef.beat)}` : '',
-      currRef ? `  Current Draft: ${currRef.beat.imagePrompt}` : '',
+      currRef ? `  Current Draft: ${isI2VStartFrameRepair ? currRef.beat.startFramePrompt || currRef.beat.imagePrompt : currRef.beat.imagePrompt}` : '',
       nextRef ? `  Next Beat: "${nextRef.beat.textSpan}"` : '',
     ]
       .filter(Boolean)
@@ -4442,6 +4468,9 @@ ${flaggedBlocks.join('\n\n')}`;
       apiKey,
       prompt: repairPrompt,
       modelQuality: req.modelQuality || 'standard',
+      task: 'continuity_repair',
+      taskOverrides: req.taskModelOverrides,
+      onModelUsed,
       responseSchema: SCENE_BATCH_SCHEMA,
       temperature: 0.25,
       thinkingLevel: 'low',
@@ -4465,7 +4494,7 @@ ${flaggedBlocks.join('\n\n')}`;
         if (!rb || typeof rb.imagePrompt !== 'string' || !rb.imagePrompt.trim()) {
           return origBeat;
         }
-        return validateAndSanitizeBeat(
+        const repairedStill = validateAndSanitizeBeat(
           {
             ...rb,
             shotType: rb.shotType || origBeat.shotType,
@@ -4487,11 +4516,32 @@ ${flaggedBlocks.join('\n\n')}`;
             isAbstractNarration: sc.isAbstractNarration,
           }
         );
+        if (isI2VStartFrameRepair) {
+          return {
+            ...origBeat,
+            locationId: repairedStill.locationId || origBeat.locationId,
+            focusId: repairedStill.focusId || origBeat.focusId,
+            lighting: repairedStill.lighting || origBeat.lighting,
+            view: repairedStill.view || origBeat.view,
+            castIds: repairedStill.castIds || origBeat.castIds,
+            visibleIds: repairedStill.visibleIds || origBeat.visibleIds,
+            states: repairedStill.states || origBeat.states,
+            actorState: repairedStill.actorState || origBeat.actorState,
+            startFramePrompt: repairedStill.imagePrompt,
+            flaggedIssue: repairedStill.flaggedIssue,
+          };
+        }
+        return repairedStill;
       });
+
+      const firstStartFrame = isI2VStartFrameRepair
+        ? updatedBeats.find((b) => b.startFramePrompt)?.startFramePrompt
+        : sc.startFramePrompt;
 
       return {
         ...sc,
         ...(typeof repScene?.effectLevel === 'number' ? { effectLevel: repScene.effectLevel } : {}),
+        ...(firstStartFrame ? { startFramePrompt: firstStartFrame } : {}),
         beats: updatedBeats,
       };
     });
@@ -4508,8 +4558,9 @@ export function assembleStoryResult(params: {
   totalPlannedScenes?: number;
   isPartial?: boolean;
   stageLabel?: string;
+  modelsUsed?: Partial<Record<GeminiPipelineTask, string[]>>;
 }): StoryGenerationResult {
-  const { req, bible, scenes, timingSource, totalPlannedScenes, isPartial, stageLabel } = params;
+  const { req, bible, scenes, timingSource, totalPlannedScenes, isPartial, stageLabel, modelsUsed } = params;
   const isVideo = req.generationMode === 'video';
 
   const characterSheet: Record<string, string> = {};
@@ -4557,6 +4608,7 @@ export function assembleStoryResult(params: {
     storyBible: bible,
     assumptions: bible.assumptions,
     timingSource,
+    ...(modelsUsed && Object.keys(modelsUsed).length > 0 ? { modelsUsed } : {}),
     progress: isPartial
       ? {
           completedScenes: scenes.length,
@@ -4594,6 +4646,7 @@ export function getGroundedProgressForRequest(
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
+      taskModelOverrides: req.taskModelOverrides,
     }
   );
   return summarizeGroundedCheckpoint(key);
@@ -4621,6 +4674,7 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
+      taskModelOverrides: req.taskModelOverrides,
     }
   );
   clearGroundedCheckpoint(key);
@@ -4680,6 +4734,19 @@ export function packSceneBatches(
   return batches;
 }
 
+function recordModelUsedForTask(
+  modelsUsed: Partial<Record<GeminiPipelineTask, string[]>>,
+  task: GeminiPipelineTask,
+  modelId: string
+): void {
+  const clean = (modelId || '').trim();
+  if (!clean) return;
+  const existing = modelsUsed[task] || [];
+  if (!existing.includes(clean)) {
+    modelsUsed[task] = [...existing, clean];
+  }
+}
+
 export async function executeDirectPipeline(
   req: GenerateStoryRequest,
   apiKey: string,
@@ -4698,6 +4765,7 @@ export async function executeDirectPipeline(
   }
 
   const isVideo = req.generationMode === 'video';
+  const isI2V = isVideo && req.videoWorkflow === 'i2v';
   const checkpointKey = buildCheckpointKey(
     plan.cleanNarration,
     plan.authorNotes,
@@ -4712,6 +4780,7 @@ export async function executeDirectPipeline(
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
+      taskModelOverrides: req.taskModelOverrides,
     }
   );
 
@@ -4729,6 +4798,8 @@ export async function executeDirectPipeline(
   let bible: StoryBible;
   let plannedScenes = plan.plannedScenes;
   const completedScenes: Scene[] = [];
+  const modelsUsed: Partial<Record<GeminiPipelineTask, string[]>> = {};
+  let stickyWriterModel: string | undefined;
 
   if (ckptIsValid && existingCkpt?.bible) {
     bible = existingCkpt.bible;
@@ -4737,6 +4808,16 @@ export async function executeDirectPipeline(
     }
     if (Array.isArray(existingCkpt.completedScenes) && existingCkpt.completedScenes.length > 0) {
       completedScenes.push(...existingCkpt.completedScenes);
+    }
+    if (existingCkpt.stickyWriterModel) {
+      stickyWriterModel = existingCkpt.stickyWriterModel;
+    }
+    if (existingCkpt.modelsUsed) {
+      for (const [k, list] of Object.entries(existingCkpt.modelsUsed)) {
+        if (Array.isArray(list)) {
+          modelsUsed[k as GeminiPipelineTask] = [...list];
+        }
+      }
     }
     onStatusMessage?.(`Resuming from saved Story Bible (${completedScenes.length}/${plannedScenes.length} scenes done)...`);
   } else {
@@ -4747,7 +4828,8 @@ export async function executeDirectPipeline(
       plan.authorNotes,
       apiKey,
       userSignal,
-      onStatusMessage
+      onStatusMessage,
+      (modelId) => recordModelUsedForTask(modelsUsed, 'story_bible', modelId)
     );
     bible = await ensureMissingBibleLocations(
       bible,
@@ -4755,7 +4837,8 @@ export async function executeDirectPipeline(
       req,
       apiKey,
       userSignal,
-      onStatusMessage
+      onStatusMessage,
+      (modelId) => recordModelUsedForTask(modelsUsed, 'story_bible', modelId)
     );
     bible = ensureImpliedAgentsInBible(bible, plannedScenes);
     saveGroundedCheckpoint({
@@ -4765,6 +4848,7 @@ export async function executeDirectPipeline(
       bible,
       plannedScenes,
       completedScenes: [],
+      modelsUsed,
     });
   }
 
@@ -4777,6 +4861,7 @@ export async function executeDirectPipeline(
         timingSource: plan.timingSource,
         totalPlannedScenes: plannedScenes.length,
         isPartial: true,
+        modelsUsed,
         stageLabel:
           completedScenes.length > 0
             ? `Resumed ${completedScenes.length} of ${plannedScenes.length} scenes...`
@@ -4817,7 +4902,13 @@ export async function executeDirectPipeline(
       apiKey,
       userSignal,
       onStatusMessage,
-      plannedScenes.length
+      plannedScenes.length,
+      stickyWriterModel,
+      (modelId) => {
+        if (!stickyWriterModel) stickyWriterModel = modelId;
+        recordModelUsedForTask(modelsUsed, 'scene_writer', modelId);
+      },
+      (modelId) => recordModelUsedForTask(modelsUsed, 'continuity_repair', modelId)
     );
 
     completedScenes.push(...writtenBatch);
@@ -4832,6 +4923,8 @@ export async function executeDirectPipeline(
       bible,
       plannedScenes,
       completedScenes,
+      stickyWriterModel,
+      modelsUsed,
     });
 
     if (onPartialResult && !userSignal?.aborted) {
@@ -4843,6 +4936,7 @@ export async function executeDirectPipeline(
           timingSource: plan.timingSource,
           totalPlannedScenes: plannedScenes.length,
           isPartial: true,
+          modelsUsed,
           stageLabel: `Scenes 1-${completedScenes.length} of ${plannedScenes.length} ready...`,
         })
       );
@@ -4850,8 +4944,18 @@ export async function executeDirectPipeline(
   }
 
   let finalScenes = completedScenes;
-  if (!isVideo && !userSignal?.aborted) {
-    const ledgerIssues = validateContinuityAndLedger(finalScenes, bible, 'image');
+  if ((!isVideo || isI2V) && !userSignal?.aborted) {
+    const scenesForAudit = isI2V
+      ? finalScenes.map((sc) => ({
+          ...sc,
+          beats: sc.beats.map((b) => ({
+            ...b,
+            imagePrompt: b.startFramePrompt || b.imagePrompt,
+          })),
+        }))
+      : finalScenes;
+
+    const ledgerIssues = validateContinuityAndLedger(scenesForAudit, bible, 'image');
     if (ledgerIssues.length > 0) {
       onStatusMessage?.(`Checking continuity ledger (${ledgerIssues.length} flagged items)...`);
       finalScenes = await repairFlaggedStoryboardBeats(
@@ -4861,9 +4965,19 @@ export async function executeDirectPipeline(
         req,
         apiKey,
         userSignal,
-        onStatusMessage
+        onStatusMessage,
+        (modelId) => recordModelUsedForTask(modelsUsed, 'continuity_repair', modelId)
       );
-      const remainingIssues = validateContinuityAndLedger(finalScenes, bible, 'image');
+      const postAuditScenes = isI2V
+        ? finalScenes.map((sc) => ({
+            ...sc,
+            beats: sc.beats.map((b) => ({
+              ...b,
+              imagePrompt: b.startFramePrompt || b.imagePrompt,
+            })),
+          }))
+        : finalScenes;
+      const remainingIssues = validateContinuityAndLedger(postAuditScenes, bible, 'image');
       if (remainingIssues.length > 0) {
         finalScenes = finalScenes.map((sc) => ({
           ...sc,
@@ -4890,5 +5004,6 @@ export async function executeDirectPipeline(
     timingSource: plan.timingSource,
     totalPlannedScenes: plannedScenes.length,
     isPartial: false,
+    modelsUsed,
   });
 }

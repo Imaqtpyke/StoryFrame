@@ -10,6 +10,7 @@ interface ResultsErrorViewProps {
   onBackToEdit: () => void;
   onRetry: () => void;
   onStartFresh?: () => void;
+  onSwitchToAutoRetry?: () => void;
   onSwitchToFlashLiteRetry?: () => void;
   modelQuality?: GeminiModelQuality;
   resumeProgress?: GroundedCheckpointProgress | null;
@@ -21,6 +22,7 @@ export default function ResultsErrorView({
   onBackToEdit,
   onRetry,
   onStartFresh,
+  onSwitchToAutoRetry,
   onSwitchToFlashLiteRetry,
   modelQuality,
   resumeProgress,
@@ -146,7 +148,18 @@ export default function ResultsErrorView({
             {hasSavedProgress ? 'Resume Breakdown' : 'Retry Breakdown'}
           </button>
 
-          {onSwitchToFlashLiteRetry && modelQuality !== 'lite' && (
+          {onSwitchToAutoRetry && modelQuality !== 'auto' && (
+            <button
+              type="button"
+              onClick={onSwitchToAutoRetry}
+              className="inline-flex items-center px-4 py-2 bg-[#1A1A18] text-white border border-white/20 hover:border-white text-xs font-display rounded-[3px] transition-colors cursor-pointer"
+            >
+              <Zap size={13} className="mr-1.5 text-emerald-400" />
+              Switch To Auto Multi-Model Retry
+            </button>
+          )}
+
+          {onSwitchToFlashLiteRetry && modelQuality !== 'lite' && modelQuality !== 'auto' && (
             <button
               type="button"
               onClick={onSwitchToFlashLiteRetry}

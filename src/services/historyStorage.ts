@@ -204,6 +204,8 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
   const incomingDurationSeconds =
     incomingDurationMode !== 'automatic' ? request.durationSeconds : undefined;
   const incomingModelQuality = request.modelQuality || 'standard';
+  const incomingTaskOverridesStr =
+    incomingModelQuality === 'auto' ? JSON.stringify(request.taskModelOverrides || {}) : '{}';
   const incomingCustomScenesStr = JSON.stringify(request.customScenes || []);
 
   const itemStory = (item.request?.story || '').trim();
@@ -220,6 +222,8 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
   const itemDurationSeconds =
     itemDurationMode !== 'automatic' ? item.request?.durationSeconds : undefined;
   const itemModelQuality = item.request?.modelQuality || 'standard';
+  const itemTaskOverridesStr =
+    itemModelQuality === 'auto' ? JSON.stringify(item.request?.taskModelOverrides || {}) : '{}';
   const itemCustomScenesStr = JSON.stringify(item.request?.customScenes || []);
 
   return (
@@ -237,6 +241,7 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
     itemDurationMode === incomingDurationMode &&
     itemDurationSeconds === incomingDurationSeconds &&
     itemModelQuality === incomingModelQuality &&
+    itemTaskOverridesStr === incomingTaskOverridesStr &&
     itemCustomScenesStr === incomingCustomScenesStr
   );
 }

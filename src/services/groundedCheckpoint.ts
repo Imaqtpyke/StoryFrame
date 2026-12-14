@@ -1,4 +1,4 @@
-import { Scene, StoryBible } from '../types';
+import { GeminiPipelineTask, Scene, StoryBible, TaskModelOverrides } from '../types';
 import { getSafeLocalStorage } from './storageUtils';
 import {
   idbDelete,
@@ -35,6 +35,8 @@ export interface GroundedPipelineCheckpoint {
   plannedScenes?: PlannedClipScene[];
   completedScenes: Scene[];
   lastDepicts?: string[];
+  stickyWriterModel?: string;
+  modelsUsed?: Partial<Record<GeminiPipelineTask, string[]>>;
 }
 
 export interface GroundedCheckpointProgress {
@@ -74,6 +76,7 @@ export function buildCheckpointKey(
   options?: {
     beatMode?: string;
     customScenes?: unknown[];
+    taskModelOverrides?: TaskModelOverrides;
   }
 ): string {
   const baseHash = hashText(`${cleanNarration}::${authorNotes || ''}::${characterStyle || ''}`);
@@ -82,10 +85,18 @@ export function buildCheckpointKey(
     options?.beatMode === 'custom'
       ? `_custom_${hashText(JSON.stringify(options.customScenes || []))}`
       : '';
+  const overrideEntries =
+    modelQuality === 'auto' && options?.taskModelOverrides
+      ? Object.entries(options.taskModelOverrides)
+          .filter(([, v]) => Boolean(v && v.trim()))
+          .sort(([a], [b]) => a.localeCompare(b))
+      : [];
+  const routingTag =
+    overrideEntries.length > 0 ? `_rt_${hashText(JSON.stringify(overrideEntries))}` : '';
   const hookTag = openingHookPriority ? '_hook3s' : '';
   const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
+  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${routingTag}${clipTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {

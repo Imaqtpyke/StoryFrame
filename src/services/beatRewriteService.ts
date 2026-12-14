@@ -6,6 +6,7 @@ import {
   StoryBible,
   StoryFormat,
   StoryGenerationResult,
+  TaskModelOverrides,
   VisualStyleFamily,
 } from '../types';
 import { validateAndSanitizeBeat } from './directPipeline';
@@ -32,6 +33,7 @@ export interface SingleBeatRewriteParams {
   instruction: string;
   apiKey: string;
   modelQuality?: GeminiModelQuality;
+  taskOverrides?: TaskModelOverrides;
   userSignal?: AbortSignal;
 }
 
@@ -296,6 +298,7 @@ export async function rewriteSingleBeatPrompt(
     instruction,
     apiKey,
     modelQuality = 'standard',
+    taskOverrides,
     userSignal,
   } = params;
 
@@ -331,6 +334,8 @@ export async function rewriteSingleBeatPrompt(
       apiKey,
       prompt,
       modelQuality,
+      task: 'beat_rewrite',
+      taskOverrides,
       responseSchema: REWRITE_RESPONSE_SCHEMA,
       temperature: 0.25,
       thinkingLevel: 'minimal',
@@ -341,7 +346,13 @@ export async function rewriteSingleBeatPrompt(
     if (err?.name === 'AbortError') {
       throw err;
     }
-    throw new Error(formatRewriteError(err, apiKey, resolveGeminiModelId(modelQuality)));
+    throw new Error(
+      formatRewriteError(
+        err,
+        apiKey,
+        resolveGeminiModelId(modelQuality, 'beat_rewrite', taskOverrides)
+      )
+    );
   }
 
   const rawPrompt = typeof parsed?.imagePrompt === 'string' ? parsed.imagePrompt.trim() : '';
