@@ -122,6 +122,15 @@ const CONJUNCTIONS = new Set([
   'because',
   'or',
   'so',
+  'where',
+  'why',
+  'whence',
+  'whereby',
+  'wherein',
+  'who',
+  'whom',
+  'whose',
+  'which',
 ]);
 
 const CUT_PREPOSITIONS = new Set([
@@ -148,6 +157,11 @@ const CUT_PREPOSITIONS = new Set([
   'beside',
   'around',
   'against',
+  'despite',
+  'during',
+  'without',
+  'beyond',
+  'throughout',
 ]);
 
 const STRANDED_FUNCTION_WORDS = new Set([
@@ -190,6 +204,39 @@ const STRANDED_FUNCTION_WORDS = new Set([
   'while',
   'when',
   'than',
+  'despite',
+  'during',
+  'without',
+  'since',
+  'beyond',
+  'throughout',
+  'alongside',
+  'inside',
+  'outside',
+  'within',
+  'past',
+  'off',
+  'regarding',
+  'concerning',
+  'among',
+  'amongst',
+  'till',
+  'via',
+  'except',
+  'excluding',
+  'including',
+  'plus',
+  'per',
+  'underneath',
+  'where',
+  'why',
+  'whence',
+  'whereby',
+  'wherein',
+  'who',
+  'whom',
+  'whose',
+  'which',
 ]);
 
 const WEAK_TRAILING_MODIFIERS = new Set([
@@ -394,6 +441,8 @@ const TRAILING_ADJECTIVES = new Set([
   'faded',
   'antik',
   'antique',
+  'bizarre',
+  'flightless',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -1051,7 +1100,12 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
         } else if (isCoordinateAdjBeforeAdj) {
           chunkCost += 2200;
         } else if (nextClean === 'of') {
-          chunkCost += 2200;
+          const hasInnerOf = len >= 6 && sliceTokens.slice(1).some((tok) => cleanWordToken(tok) === 'of');
+          if (hasInnerOf && n - j >= 3) {
+            chunkCost += 60;
+          } else {
+            chunkCost += 2200;
+          }
         } else if (isAdjectiveLike(lastClean)) {
           chunkCost += 2000;
         } else if (!isPhrasalParticleOk && isAdverbLike(lastClean)) {

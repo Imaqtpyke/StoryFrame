@@ -96,9 +96,22 @@ export function classifyVisualStyleFamily(styleText = ''): VisualStyleFamily {
 }
 
 /**
+ * Detects cartoon / cel-animated / hand-drawn humorous styles requiring cartoon craft vocabulary.
+ */
+export function isCartoonOrAnimatedStyle(styleText = ''): boolean {
+  const low = styleText.toLowerCase();
+  return /\b(?:cartoon|rubber[\s-]*hose|cel[\s-]*animated|cel[\s-]*animation|2d\s+animation|animated\s+(?:series|short|comedy)|saturday\s+morning|slapstick|looney|fleischer|1930s\s+(?:animation|hand[\s-]*drawn))\b/.test(
+    low
+  );
+}
+
+/**
  * Returns positive craft wording native to each style family.
  */
 export function getStyleNativeRenderCue(styleFamily: VisualStyleFamily, artStyle = ''): string {
+  if (isCartoonOrAnimatedStyle(artStyle)) {
+    return 'Bold cartoon outlines, squash and stretch, big expressive eyes, exaggerated poses, motion lines, and bouncy stance.';
+  }
   switch (styleFamily) {
     case 'minimalist_flat':
       return 'Clean expressive ink-line drawing with bold silhouettes and crisp readable facial expressions.';
@@ -129,7 +142,7 @@ export function sanitizeMotionForStillFrame(text: string): string {
       .replace(/,?\s*\b(?:amber|warm|golden|pale|cool)?\s*light\s+shifting\b/gi, ', angled light')
       .replace(/\b(?:moving|advancing|rushing)\s+forward(?=\s*,|\s*$)/gi, 'tilted forward')
       .replace(/\brapid\s+forward\s+velocity\b/gi, 'sweeping vertical crest')
-      .replace(/\bto\s+visually\s+imply\s+the\s+specified\s+height\s+and\s+speed\b/gi, 'rising past upper-story brick windows')
+      .replace(/\bto\s+visually\s+imply\s+the\s+specified\s+height\s+and\s+speed\b/gi, 'showing clear vertical scale and motion')
       .replace(/,\s*,+/g, ',')
       .replace(/\s{2,}/g, ' ')
       .replace(/\s+([.,;!?])/g, '$1')

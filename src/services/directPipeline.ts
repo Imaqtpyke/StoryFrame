@@ -49,6 +49,7 @@ import {
   classifyVisualStyleFamily,
   formatEntityDisplayName,
   getStyleNativeRenderCue,
+  isCartoonOrAnimatedStyle,
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
 } from './textSanitizers';
@@ -63,7 +64,7 @@ const STORY_BIBLE_SCHEMA = {
         type: 'OBJECT',
         properties: {
           id: { type: 'STRING', description: 'Short identifier.' },
-          name: { type: 'STRING', description: 'Plain readable display name, e.g. Maya or Neil Armstrong.' },
+          name: { type: 'STRING', description: 'Plain readable display name, e.g. <Character Name>.' },
           role: { type: 'STRING', description: 'Role in the story.' },
           visualLock: {
             type: 'STRING',
@@ -83,15 +84,15 @@ const STORY_BIBLE_SCHEMA = {
           },
           detailLock: {
             type: 'STRING',
-            description: 'Pose-neutral body-part close-up appearance ONLY (15 words max, e.g. round wire-rimmed glasses or slate-gray feathers and dark beak).',
+            description: 'Pose-neutral body-part close-up appearance ONLY (15 words max, e.g. <facial feature> or <beak/coat color and marking>).',
           },
           faceLock: {
             type: 'STRING',
-            description: 'Pose-neutral face, hair, and eyewear close-up appearance ONLY (15 words max, zero hands or boots).',
+            description: 'Pose-neutral face, hair, expression, and eyewear close-up appearance ONLY (15 words max, zero hands or boots).',
           },
           handsLock: {
             type: 'STRING',
-            description: 'Pose-neutral hands, fingers, cuffs, and rings close-up appearance ONLY (15 words max, zero face, hair, glasses, or boots).',
+            description: 'Pose-neutral hands, fingers, cuffs, and rings close-up appearance ONLY matching cast sheet (never invent gloves or watches unless listed).',
           },
           bootsLock: {
             type: 'STRING',
@@ -100,7 +101,7 @@ const STORY_BIBLE_SCHEMA = {
           signature: {
             type: 'ARRAY',
             items: { type: 'STRING' },
-            description: '2 to 3 identity markers from cast sheet (e.g. round wire-rimmed glasses, Sam Browne belt; white wingtips, dark speckled head, thin red legs, brass leg capsule).',
+            description: '2 to 3 identity markers strictly from the cast design (e.g. <feature 1>, <feature 2>, <expression>; never invent unlisted gloves or watches).',
           },
           firstSceneIndex: {
             type: 'INTEGER',
@@ -112,31 +113,31 @@ const STORY_BIBLE_SCHEMA = {
     },
     props: {
       type: 'ARRAY',
-      description: 'Every recurring story prop or physical focal object (rocket, rifle, note, wicker carrier, medal, etc.).',
+      description: 'Every recurring story prop, vehicle, or physical focal object (<object 1>, <object 2>, <vehicle>).',
       items: {
         type: 'OBJECT',
         properties: {
           id: { type: 'STRING', description: 'Short identifier.' },
-          name: { type: 'STRING', description: 'Plain readable prop name, e.g. Message Note.' },
+          name: { type: 'STRING', description: 'Plain readable prop name, e.g. <Object Name>.' },
           shortLock: {
             type: 'STRING',
-            description: 'Pose-neutral appearance ONLY (15 words max: material, shape, color, parts; ZERO verbs, ZERO -ing words, ZERO placement).',
+            description: 'One complete pose-neutral appearance lock ONLY (15 words max: material, shape, color, distinguishing real-world parts; ZERO verbs, ZERO -ing words, ZERO placement, ZERO orientation phrases).',
           },
           exteriorLock: {
             type: 'STRING',
-            description: 'Pose-neutral outdoor appearance ONLY (15 words max, ZERO verbs or placement).',
+            description: 'Same complete pose-neutral outdoor appearance ONLY (15 words max, ZERO verbs, placement, or orientation).',
           },
           interiorLock: {
             type: 'STRING',
-            description: 'Pose-neutral inside-cabin appearance ONLY (15 words max, NEVER landing legs or exterior parts).',
+            description: 'Pose-neutral inside-cabin appearance ONLY (15 words max, excluding exterior landing parts).',
           },
           detailLock: {
             type: 'STRING',
-            description: 'Pose-neutral close-up surface/hardware appearance ONLY (15 words max).',
+            description: 'Same complete pose-neutral close-up surface/parts appearance ONLY (15 words max).',
           },
           stateVariants: {
             type: 'ARRAY',
-            description: 'Pose-neutral lock variants by ledger state (e.g. blank, written, in_capsule, on_stand, on_chest).',
+            description: 'Pose-neutral lock variants by ledger state (e.g. <state_a>, <state_b>).',
             items: {
               type: 'OBJECT',
               properties: {
@@ -157,11 +158,11 @@ const STORY_BIBLE_SCHEMA = {
     motifs: {
       type: 'ARRAY',
       items: { type: 'STRING' },
-      description: '3 to 6 recurring concrete visual motifs already in the story (e.g. footprint, flag, Earth sphere, lunar lander, launch tower) for abstract narration scenes.',
+      description: '3 to 6 recurring concrete visual motifs already in the story (e.g. <motif 1>, <motif 2>, <motif 3>) for abstract narration scenes.',
     },
     heroObjects: {
       type: 'ARRAY',
-      description: 'Major objects introduced with explicit visual features that must appear as primary subject with all described features visible.',
+      description: 'Major objects introduced in narration with explicit unusual physical features that must appear with all narrated features visible (never invent features absent from narration).',
       items: {
         type: 'OBJECT',
         properties: {
@@ -176,7 +177,7 @@ const STORY_BIBLE_SCHEMA = {
     },
     alternateLife: {
       type: 'STRING',
-      description: '20 to 30 word concrete alternate-life scene (identifiable people, room, objects) built from story clues, never a generic city.',
+      description: '20 to 30 word concrete alternate-life scene (<people>, <room>, <objects>) built from story clues, never a generic city.',
     },
     styleVocabulary: {
       type: 'OBJECT',
@@ -197,7 +198,7 @@ const STORY_BIBLE_SCHEMA = {
           castId: { type: 'STRING' },
           castName: { type: 'STRING' },
           locationId: { type: 'STRING' },
-          place: { type: 'STRING', description: 'Exact setting name (e.g. Command Module Interior, Sea of Tranquility, Pacific Ocean).' },
+          place: { type: 'STRING', description: 'Exact setting name (e.g. <Interior Setting>, <Exterior Field>).' },
           insideOutside: { type: 'STRING', enum: ['inside', 'outside'] },
           suited: { type: 'STRING', enum: ['suited', 'unsuited'] },
         },
@@ -210,8 +211,8 @@ const STORY_BIBLE_SCHEMA = {
       items: {
         type: 'OBJECT',
         properties: {
-          element: { type: 'STRING', description: 'e.g. engine flare, United States flag, Pacific Ocean, lunar foil' },
-          colors: { type: 'STRING', description: 'e.g. thermal orange and white, red white and blue, ocean blue, metallic gold' },
+          element: { type: 'STRING', description: 'e.g. <prop/subject>, <vehicle>, <crop/terrain>' },
+          colors: { type: 'STRING', description: 'e.g. <color 1> and <color 2>' },
         },
         required: ['element', 'colors'],
       },
@@ -262,16 +263,16 @@ const STORY_BIBLE_SCHEMA = {
           },
           moodTag: {
             type: 'STRING',
-            description: 'Optional per-location mood tag suffix when this location differs starkly from other locations (e.g. "memory-like, ethereal" for a memory garden).',
+            description: 'Optional per-location mood tag suffix only when narration contrasts this setting starkly from other settings.',
           },
           fixedElements: {
             type: 'ARRAY',
             items: { type: 'STRING' },
-            description: 'Every fixed structural or furniture element beats may use here (e.g. metal grating, iron railing, steel pillar, wooden stool, frosted windows).',
+            description: 'Every fixed structural or furniture element beats may use here (e.g. <structure>, <furniture>, <terrain feature>).',
           },
           lightingVariants: {
             type: 'ARRAY',
-            description: 'Lighting-specific location locks keyed by lighting (overcast, clearing, golden, amber).',
+            description: 'Lighting-specific location locks keyed by lighting state.',
             items: {
               type: 'OBJECT',
               properties: {
@@ -459,7 +460,7 @@ const SCENE_BATCH_SCHEMA = {
                 },
                 lighting: {
                   type: 'STRING',
-                  description: 'Beat lighting state matching this beat atmosphere (e.g. overcast, clearing, golden, amber, blue, moonlight, cool moonlight, pale blue light, ethereal violet light, kerosene).',
+                  description: 'Single beat lighting state matching the scene time of day (never invent glowing or ethereal light absent from narration).',
                 },
                 castIds: {
                   type: 'ARRAY',
@@ -478,7 +479,7 @@ const SCENE_BATCH_SCHEMA = {
                 states: {
                   type: 'ARRAY',
                   items: { type: 'STRING' },
-                  description: 'Short key:value object/room states after this beat, e.g. ["note:written", "medal:on_chest"].',
+                  description: 'Short key:value object/room states after this beat, e.g. ["<object>:<state>"].',
                 },
                 actorState: {
                   type: 'STRING',
@@ -547,10 +548,10 @@ function resolveTargetVideoDuration(req: GenerateStoryRequest): number | undefin
 }
 
 const NON_ACTOR_PROPER_NOUNS = new Set([
-  'The', 'On', 'In', 'After', 'When', 'They', 'This', 'That', 'Despite', 'During', 'Surrounded',
+  'The', 'On', 'In', 'After', 'When', 'They', 'This', 'That', 'Despite', 'During', 'Surrounded', 'However',
   'Apollo', 'Saturn', 'Kennedy', 'Kennedy Space Center', 'Space', 'Center', 'Sea', 'Sea Of Tranquility',
   'Tranquility', 'Moon', 'Earth', 'Pacific', 'Pacific Ocean', 'Ocean', 'Argonne', 'France', 'French',
-  'German', 'American', 'Croix', 'Guerre', 'World', 'War',
+  'German', 'American', 'Australian', 'Australia', 'Western', 'Western Australia', 'Lewis', 'Croix', 'Guerre', 'World', 'War', 'History',
   'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
   'Eagle', 'Columbia', 'United', 'United States', 'States', 'Attic', 'Cosmic',
   'Mission', 'Module', 'Lunar', 'Command', 'Dr', 'St', 'Venice', 'Geneva',
@@ -578,11 +579,19 @@ export function extractQuantityCuesAndAgents(sentence: string): {
   const s = (sentence || '').trim();
   const quantityCues: string[] = [];
   const qtyRegex =
-    /\b((?:nearly|about|roughly|over|almost)?\s*(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty[-\s]?five|thirty|forty|fifty|two\s+hundred|hundred|thousand|\d{2,4})\s+(?:(?:American|French|German|Allied)\s+)?(?:soldiers|men|troops|astronauts|humans|people|miles|kilometers|minutes|hours|days|weeks|years|tins|crates|shells))\b/gi;
+    /\b((?:nearly|about|roughly|over|almost)?\s*(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty[-\s]?five|thirty|forty|fifty|two\s+hundred|hundred|thousand|\d{2,4})\s+(?:(?:American|French|German|Allied|Australian)\s+)?(?:soldiers|men|troops|astronauts|humans|people|emus?|birds?|miles|kilometers|minutes|hours|days|weeks|years|tins|crates|shells|rounds))\b/gi;
   let m: RegExpExecArray | null;
   while ((m = qtyRegex.exec(s)) !== null) {
     const candidate = m[1].replace(/\s+/g, ' ').trim();
-    if (/^(?:October|July|1918|1969)\b/i.test(candidate)) continue;
+    if (/^(?:October|July|1918|1932|1969)\b/i.test(candidate)) continue;
+    if (!quantityCues.includes(candidate)) {
+      quantityCues.push(candidate);
+    }
+  }
+  const pluralQtyRegex =
+    /\b((?:hundreds|thousands|dozens)\s+of\s+(?:rounds(?:\s+of\s+ammunition)?|emus?|birds?|soldiers|men|troops|shells)|(?:several\s+weeks)|(?:small\s+groups))\b/gi;
+  while ((m = pluralQtyRegex.exec(s)) !== null) {
+    const candidate = m[1].replace(/\s+/g, ' ').trim();
     if (!quantityCues.includes(candidate)) {
       quantityCues.push(candidate);
     }
@@ -602,6 +611,12 @@ export function extractQuantityCuesAndAgents(sentence: string): {
   }
   if (/\bmessage\s+arrived\b/i.test(s)) {
     impliedAgents.push('receiving officer');
+  }
+  if (/\b(?:soldiers?|military|army|troops?)\b[^.]{0,60}\b(?:deploy(?:ed|ing)?|withdr[eo]w|retreat(?:ed|ing)?|armed\s+with)\b|\b(?:australian\s+military|humanity\s+lost\s+a\s+war)\b/i.test(s)) {
+    impliedAgents.push('soldiers');
+  }
+  if (/\b(?:cull|thousands\s+of\s+rounds|ammunition\s+being\s+fired)\b/i.test(s)) {
+    impliedAgents.push('gunners');
   }
   if (
     /\b(?:19\d\d|20\d\d)\b[^.]{0,40}\b(?:NASA|[A-Z]{2,})\s+launch(?:ed|es)?\b|\bNASA\s+launch(?:ed|es)?\b/i.test(s)
@@ -626,7 +641,7 @@ export function extractSceneKeyActionAndActors(sentence: string): {
   const { quantityCues, impliedAgents, requiresCauseBeforeEffect } = extractQuantityCuesAndAgents(s);
 
   const actorSet = new Set<string>();
-  // 1. Multi-word person names (e.g. "Neil Armstrong", "Charles Whittlesey", "Cher Ami")
+  // 1. Multi-word person names
   const twoWordNames = s.match(/\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/g) || [];
   for (const name of twoWordNames) {
     const parts = name.split(/\s+/);
@@ -637,8 +652,11 @@ export function extractSceneKeyActionAndActors(sentence: string): {
       actorSet.add(name);
     }
   }
-  // 2. Standalone proper names or known cast/crew groups
-  const groupMatches = s.match(/\b(?:the\s+crew|soldiers|astronauts|humans|human|crew|pilot|keeper|pigeon|bird)\b/gi) || [];
+  // 2. Standalone proper names or known cast/crew/flock groups
+  const groupMatches =
+    s.match(
+      /\b(?:the\s+crew|(?:the\s+)?(?:australian\s+)?military|army|troops?|soldiers?|emus?|flock|population|birds?|farmers?|citizens?|villagers?|astronauts?|humans?|human|humanity|crew|pilot|keeper|pigeon|bird)\b/gi
+    ) || [];
   for (const gm of groupMatches) {
     actorSet.add(gm.toLowerCase());
   }
@@ -671,11 +689,19 @@ export function extractSceneKeyActionAndActors(sentence: string): {
     /\b(artillery\s+began\s+firing[^,.;]*)/i,
     /\b(wrote\s+a\s+note[^.;]*)/i,
     /\b(attached\s+the\s+note[^.;]*)/i,
-    /\b(spotted\s+Cher\s+Ami[^.;]*)/i,
+    /\b(spotted\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?[^.;]*)/i,
     /\b(shot\s+in\s+the\s+chest[^.;]*)/i,
     /\b(flew\s+twenty-five\s+miles[^.;]*)/i,
     /\b(194\s+soldiers\s+were\s+rescued[^.;]*)/i,
     /\b(awarded\s+the\s+brave\s+bird[^.;]*)/i,
+    /\b((?:the\s+)?(?:Australian\s+)?military\s+declared\s+war[^,.;]*)/i,
+    /\b(devastating\s+wheat\s+crops[^,.;]*)/i,
+    /\b((?:were\s+)?deployed\s+to\s+cull[^.;]*)/i,
+    /\b(scattered\s+into\s+small\s+groups[^,.;]*)/i,
+    /\b(survived\s+despite\s+thousands\s+of\s+rounds[^.;]*)/i,
+    /\b((?:the\s+)?military\s+withdrew[^.;]*)/i,
+    /\b(won\s+the\s+conflict[^,.;]*)/i,
+    /\b(humanity\s+lost\s+a\s+war[^.;]*)/i,
   ];
   for (const rx of actionPatterns) {
     const m = s.match(rx);
@@ -985,7 +1011,9 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
     .replace(/\b(?:held|carried|worn)\s+by\s+(?:a|an|the)\s+[a-z\s]+\b/gi, '')
     .replace(/\bon\s+(?:the\s+)?(?:pigeon'?s?|bird'?s?)\s+leg\b/gi, '')
     .replace(/\bhoming\s+(?=pigeon\b)/gi, '')
-    .replace(/\blanding\s+(?=craft\b)/gi, '');
+    .replace(/\blanding\s+(?=craft\b)/gi, '')
+    .replace(/\bbarrel\s+(?:forward|upward|downward|left|right|raised|lowered|angled)\b/gi, '')
+    .replace(/\b(?:pointed|aimed|tilted|angled|facing)\s+(?:forward|left|right|upward|downward|away|toward|towards)\b[^,.;]*/gi, '');
 
   // Preserve grammatical connectors & architectural descriptors without leaving -ing words, and strip posed fist/shock words
   out = out
@@ -1303,6 +1331,55 @@ export function ensureImpliedAgentsInBible(
     }
   }
 
+  // Group actors rule (Fix 2): ensure group entities exist in Bible when narration names soldiers/military or flock/birds
+  const fullNarrationText = plannedScenes.map((sc) => sc.narratorLine || '').join(' ');
+  if (
+    /\b(?:soldiers?|military|army|troops?)\b/i.test(fullNarrationText) &&
+    !hasCastMatching(/\b(?:soldiers?|troops?|squad|infantry|gunners?)\b/i)
+  ) {
+    const firstSoldierScene =
+      plannedScenes.find((sc) => /\b(?:soldiers?|military|army|troops?|deployed)\b/i.test(sc.narratorLine || ''))?.index || 1;
+    const existingCommander = cast.find((c) => !isAnimalOrBirdEntity(c));
+    const hasWideBrimmedHat = existingCommander && /\bwide-brimmed\b/i.test(`${existingCommander.visualLock} ${existingCommander.shortLock || ''}`);
+    const hasKhaki = existingCommander && /\bkhaki|tan\b/i.test(`${existingCommander.visualLock} ${existingCommander.shortLock || ''}`);
+    const uniformPhrase = hasKhaki ? 'tan khaki military uniforms' : 'olive-drab military uniforms';
+    const hatPhrase = hasWideBrimmedHat ? 'wide-brimmed military hats' : 'military field hats';
+    cast.push({
+      id: 'soldiers',
+      name: 'Soldiers',
+      role: 'Military soldiers operating together in the field',
+      visualLock: `Squad of military soldiers wearing ${uniformPhrase}, ${hatPhrase}, and leather boots with bare hands.`,
+      shortLock: `squad of soldiers, ${uniformPhrase}, ${hatPhrase}, leather boots`,
+      exteriorLock: `squad of soldiers, ${uniformPhrase}, ${hatPhrase}, leather boots`,
+      interiorLock: `squad of soldiers, ${uniformPhrase}, ${hatPhrase}`,
+      detailLock: `${uniformPhrase} sleeves, bare hands`,
+      signature: [uniformPhrase, hatPhrase],
+      firstSceneIndex: firstSoldierScene,
+    });
+  }
+  if (
+    /\b(?:emus?|flock|population|flightless\s+birds?)\b/i.test(fullNarrationText) &&
+    !hasCastMatching(/\b(?:flock|emu\s+flock|herd|pack)\b/i)
+  ) {
+    const firstBirdScene =
+      plannedScenes.find((sc) => /\b(?:emus?|flock|birds?|population)\b/i.test(sc.narratorLine || ''))?.index || 1;
+    const leadBird = cast.find((c) => /\b(?:emu|ostrich|flightless)\b/i.test(`${c.name} ${c.role} ${c.visualLock}`));
+    const leadText = `${leadBird?.visualLock || ''} ${leadBird?.shortLock || ''} ${(leadBird?.signature || []).join(' ')}`;
+    const beakMatch = leadText.match(/\b(orange|yellow|red|brown|tan|black|dark)\s+beak\b/i);
+    const beakDesc = beakMatch ? `${beakMatch[1].toLowerCase()} beaks` : 'orange beaks';
+    cast.push({
+      id: 'emu_flock',
+      name: 'Emu Flock',
+      role: 'Group of flightless birds moving across the terrain',
+      visualLock: `Group of tall brown-feathered emus with long necks, ${beakDesc}, and sturdy two-legged builds.`,
+      shortLock: `group of brown-feathered emus, long necks, ${beakDesc}, sturdy legs`,
+      exteriorLock: `group of brown-feathered emus, long necks, ${beakDesc}, sturdy legs`,
+      detailLock: `brown feathers, ${beakDesc}, long necks`,
+      signature: ['brown feathers', beakDesc],
+      firstSceneIndex: firstBirdScene,
+    });
+  }
+
   // Ensure persistent injury stateTimeline entry when narration describes severe injury/wounding
   const injuryScene = plannedScenes.find((sc) =>
     /\b(?:shot\s+in\s+the\s+chest|blinded\s+in\s+one\s+eye|nearly\s+severed|severely\s+wounded|injured)\b/i.test(
@@ -1353,6 +1430,9 @@ export function isPropHoldingStateChange(condition: string, visibleMarkers: stri
 }
 
 export function isAnimeStyle(styleFamily?: VisualStyleFamily, worldStyle?: string): boolean {
+  if (isCartoonOrAnimatedStyle(worldStyle) && !/\b(?:anime|manga)\b/i.test(worldStyle || '')) {
+    return false;
+  }
   if (styleFamily === 'illustration_2d') return true;
   return /\b(?:anime|cel[-\s]?shad(?:ed|ing)|manga|hand[-\s]?drawn\s+anime|mid[-\s]?century\s+animation)\b/i.test(
     worldStyle || ''
@@ -1376,21 +1456,54 @@ const ANIME_ALLOWED_DESCRIPTORS = [
   'cel-shaded highlights',
 ];
 
+const CARTOON_BANNED_DESCRIPTORS = [
+  'predatory focus',
+  'avian arrogance',
+  'intricate feather details',
+  'intricate brown feather details',
+  'signifies',
+  'signify',
+  'triumphantly',
+  'triumphant',
+  'highlights',
+  'arrogance',
+  'neck muscles',
+  'skin tone',
+  'hairline scratch details',
+  'clean fingernails',
+  'pores',
+  'texture grain',
+];
+
+const CARTOON_ALLOWED_DESCRIPTORS = [
+  'squash and stretch',
+  'big expressive eyes',
+  'exaggerated poses',
+  'motion lines',
+  'bouncy stance',
+];
+
 export function deriveStyleVocabulary(
   styleFamily: VisualStyleFamily,
   worldStyle: string,
   existing?: StoryBibleStyleVocabulary
 ): StoryBibleStyleVocabulary {
-  const anime = isAnimeStyle(styleFamily, worldStyle);
+  const cartoon = isCartoonOrAnimatedStyle(worldStyle);
+  const anime = !cartoon && isAnimeStyle(styleFamily, worldStyle);
   const rawAllowed = Array.isArray(existing?.allowed) ? existing!.allowed.map((s) => s.trim()).filter(Boolean) : [];
   const rawBanned = Array.isArray(existing?.banned) ? existing!.banned.map((s) => s.trim()).filter(Boolean) : [];
+  if (cartoon) {
+    const allowed = Array.from(new Set([...CARTOON_ALLOWED_DESCRIPTORS, ...rawAllowed]));
+    const banned = Array.from(new Set([...CARTOON_BANNED_DESCRIPTORS, ...rawBanned]));
+    return { allowed, banned };
+  }
   if (anime) {
     const allowed = Array.from(new Set([...ANIME_ALLOWED_DESCRIPTORS, ...rawAllowed]));
     const banned = Array.from(new Set([...ANIME_BANNED_DESCRIPTORS, ...rawBanned]));
     return { allowed, banned };
   }
   return {
-    allowed: rawAllowed.length > 0 ? rawAllowed : ['crisp silhouette lines', 'directional highlights'],
+    allowed: rawAllowed.length > 0 ? rawAllowed : ['crisp silhouette lines', 'directional edge light'],
     banned: rawBanned,
   };
 }
@@ -1398,15 +1511,38 @@ export function deriveStyleVocabulary(
 export function scrubBannedStyleVocabulary(text: string, bible?: StoryBible): string {
   let out = text || '';
   if (!out) return out;
-  const anime = bible ? isAnimeStyle(bible.styleFamily, bible.worldStyle) : false;
+  const cartoon = bible ? isCartoonOrAnimatedStyle(bible.worldStyle) : false;
+  const anime = !cartoon && (bible ? isAnimeStyle(bible.styleFamily, bible.worldStyle) : false);
   const stopMotion = bible?.styleFamily === 'stop_motion';
   const bannedList = new Set<string>([
+    ...(cartoon ? CARTOON_BANNED_DESCRIPTORS : []),
     ...(anime ? ANIME_BANNED_DESCRIPTORS : []),
     ...((bible?.styleVocabulary?.banned || []).map((s) => s.trim()).filter(Boolean)),
   ]);
   if (bannedList.size === 0) return out;
 
-  if (anime) {
+  if (cartoon) {
+    const cartoonReplacements: Array<{ rx: RegExp; rep: string }> = [
+      { rx: /\bpredatory\s+focus\b/gi, rep: 'big expressive eyes fixed ahead' },
+      { rx: /\bavian\s+arrogance\b/gi, rep: 'exaggerated puffed-out chest pose' },
+      { rx: /\bintricate(?:\s+[a-z]+){0,2}\s+feather\s+details?\b/gi, rep: 'bold cartoon plumage with motion lines' },
+      { rx: /\bsignifies\b/gi, rep: 'shows' },
+      { rx: /\bsignify\b/gi, rep: 'show' },
+      { rx: /\btriumphantly\b/gi, rep: 'in an exaggerated bouncy stance' },
+      { rx: /\btriumphant\b/gi, rep: 'bouncy chest-out' },
+      { rx: /\bhighlights\b/gi, rep: 'frames' },
+      { rx: /\barrogance\b/gi, rep: 'exaggerated swagger' },
+      { rx: /\bneck\s+muscles\b/gi, rep: 'bold collar line' },
+      { rx: /\bskin\s+tone\b/gi, rep: 'flat cel face color' },
+      { rx: /\bhairline\s+scratch\s+details\b/gi, rep: 'bold ink lines' },
+      { rx: /\bclean\s+fingernails\b/gi, rep: 'simple cartoon fingertips' },
+      { rx: /\bskin\s+pores\b|\bpores\b/gi, rep: 'smooth cartoon fill' },
+      { rx: /\btexture\s+grain\b/gi, rep: 'clean cel color' },
+    ];
+    for (const r of cartoonReplacements) {
+      out = out.replace(r.rx, r.rep);
+    }
+  } else if (anime) {
     const animeReplacements: Array<{ rx: RegExp; rep: string }> = [
       { rx: /\bneck\s+muscles\s+tense\b/gi, rep: 'taut collar line' },
       { rx: /\bneck\s+muscles\b/gi, rep: 'collar line' },
@@ -1430,11 +1566,13 @@ export function scrubBannedStyleVocabulary(text: string, bible?: StoryBible): st
     }
   }
 
-  const neutralFallback = anime
-    ? 'clean line detail'
-    : stopMotion
-      ? 'matte sculpted surface'
-      : 'clean surface detail';
+  const neutralFallback = cartoon
+    ? 'bold cartoon outline'
+    : anime
+      ? 'clean line detail'
+      : stopMotion
+        ? 'matte sculpted surface'
+        : 'clean surface detail';
   for (const b of bannedList) {
     const rx = new RegExp(`\\b${escapeRegExp(b)}\\b`, 'gi');
     if (rx.test(out)) {
@@ -1913,6 +2051,21 @@ export function ensureImpliedPropsAndLocationElements(
         p.detailLock = p.detailLock.replace(/\b(?:etched\s+)?runic(?:\s+engravings?)?\b|\barchaic\b|\brunes?\b/gi, 'machined gear teeth');
       }
     }
+    // Fix 4: Strip orientation phrases and enforce one complete real-world distinguishing-parts lock for Lewis guns & props
+    const cleanPropVal = (v?: string) => (v ? sanitizePoseNeutralLock(v, 15) : v);
+    p.shortLock = cleanPropVal(p.shortLock) || p.name;
+    if (p.exteriorLock) p.exteriorLock = cleanPropVal(p.exteriorLock);
+    if (p.interiorLock) p.interiorLock = cleanPropVal(p.interiorLock);
+    if (p.detailLock) p.detailLock = cleanPropVal(p.detailLock);
+
+    if (/\blewis\b.*\bgun\b|\blewis\s+machine\s+gun\b/i.test(p.name)) {
+      const lewisUnifiedLock = 'black Lewis machine gun, top round pan magazine, perforated barrel jacket, wooden stock, bipod';
+      p.shortLock = lewisUnifiedLock;
+      p.exteriorLock = lewisUnifiedLock;
+      p.interiorLock = lewisUnifiedLock;
+      p.detailLock = lewisUnifiedLock;
+    }
+
     // Part 15 Req 3: Key props get holding state variants instead of cast standing clauses
     if (/\bkey\b/i.test(p.name) && /\b(?:satchel|luggage|lock\s+that\s+appeared)\b/i.test(fullNarration)) {
       const existingVariants = Array.isArray(p.stateVariants) ? [...p.stateVariants] : [];
@@ -1937,6 +2090,34 @@ export function ensureImpliedPropsAndLocationElements(
         }
         p.stateVariants = existingVariants;
       }
+    }
+  }
+
+  // Fix 5: Register military vehicle/truck from arrival/deployment forward when narration involves deployment + withdrawal
+  if (
+    /\b(?:soldiers?|military|army|troops?)\b/i.test(fullNarration) &&
+    /\b(?:deploy(?:ed|ing)?|withdr[eo]w|retreat(?:ed|ing)?)\b/i.test(fullNarration)
+  ) {
+    const deploySceneIdx =
+      plannedScenes.find((s) => /\b(?:deploy(?:ed|ing)?|soldiers?|troops?|armed\s+with)\b/i.test(s.narratorLine || ''))?.index ||
+      1;
+    const existingTruck = props.find((p) => /\b(?:truck|lorry|military\s+vehicle)\b/i.test(p.name));
+    const truckUnifiedLock = 'olive-drab military flatbed truck, canvas cargo canopy, round headlights, spoked wheels';
+    if (!existingTruck) {
+      props.push({
+        id: 'military_truck',
+        name: 'Military Truck',
+        shortLock: truckUnifiedLock,
+        exteriorLock: truckUnifiedLock,
+        detailLock: truckUnifiedLock,
+        firstSceneIndex: deploySceneIdx,
+      });
+    } else {
+      existingTruck.firstSceneIndex = Math.min(existingTruck.firstSceneIndex || deploySceneIdx, deploySceneIdx);
+      const unified = existingTruck.shortLock || existingTruck.exteriorLock || truckUnifiedLock;
+      existingTruck.shortLock = sanitizePoseNeutralLock(unified, 15) || truckUnifiedLock;
+      existingTruck.exteriorLock = existingTruck.shortLock;
+      existingTruck.detailLock = existingTruck.shortLock;
     }
   }
 
@@ -2069,9 +2250,7 @@ export function ensureImpliedPropsAndLocationElements(
       if (bootClauses.length > 0) {
         bootsLock = deduplicateLockClauses(cleanCompleteLock(bootClauses.slice(0, 2).join(', '), 15));
       } else if (mentionsFootstepsOrBoots && !PROP_ONLY_ROLE_RE.test(member.role || '')) {
-        bootsLock = /\b(?:soldier|trench|army)\b/i.test(`${member.role} ${cleanedVisual}`)
-          ? 'muddy worn leather combat boots with ribbed soles'
-          : 'scuffed dark brown leather boots with worn wooden heels';
+        bootsLock = 'footwear matching the cast sheet';
       }
     }
 
@@ -2308,31 +2487,31 @@ Detected style family: ${classifyVisualStyleFamily(requestedStyle)}.
 CRITICAL STYLE RULE: Honor the requested style 100%.
 - If the user asked for stickman / line art / 2D cartoon / anime / clay / low-poly, describe characters and worlds purely in that medium.
 - NEVER force photoreal camera lenses (like 85mm, shallow depth of field, bokeh, skin pores) onto minimalist stickman or 2D drawn styles.
-- Use PLAIN READABLE CHARACTER, PROP, AND LOCATION NAMES (for example: "Neil Armstrong", "Major Charles Whittlesey", "Cher Ami"), NEVER snake_case or camelCase codes (never "lanternRoom" or "controlLever").
-- POSE-NEUTRAL LOCKS (15 WORDS OR FEWER EACH): Remove ALL verbs, gerunds (-ing words like crouching, flying, aiming, holding), lighting words ("flat lighting", "warm beam light", "overcast sky"), sky, and placement phrases (like "along a trench parapet", "held by a soldier", "under an overcast sky") from shortLock, exteriorLock, interiorLock, detailLock, prop locks, and location locks. Appearance ONLY: clothing, build, face, colors, identifying marks.
-- LOCATION LOCKS WITHOUT LIGHTING: Never put lighting descriptions ("flat lighting", "warm beam light", "overcast sky", "dark gray sky", "bioluminescent glow", "amber flashes") inside locations[] locks. Lighting comes strictly from each beat.
-- FIXED ELEMENTS (locations[].fixedElements[]): List EVERY fixed room or exterior fixture beats may use (e.g. metal grating, iron railing, steel pillar, wooden stool, frosted windows, kerosene lamps). Writers may NOT introduce unlisted architectural fixtures.
-- SEPARATE MECHANISM PROPS: Keep distinct controls separate in props[] (for example, "Crank Handle" and "Beam Lever" MUST be separate props, never merged into one control lever).
-- SIGNATURE FEATURES (cast[].signature[]): Give EVERY cast member 2 to 3 identity markers from the cast sheet (e.g. Whittlesey: ["round wire-rimmed glasses", "Sam Browne belt", "Brodie helmet"]; Cher Ami: ["white wingtips", "dark speckled head", "thin red legs", "brass leg capsule"]). Keep hand/sleeve traits separate from face/chest/organ traits so close-ups on hands never inject internal organs. NEVER put action poses like "clenched fists" in handsLock (use neutral traits like "weathered knuckles, wool coat cuffs").
-- IMPLIED AGENTS RULE: Whenever narration implies an agent (artillery firing by mistake -> Artillery Battery Crew; soldiers rescued -> Relief Troops; message arrived -> Receiving Officer; medal awarded -> Presenting Officer), list them in cast[] so scenes can depict them directly.
-- PERSISTENT CHARACTER STATE (stateTimeline[]): When a character suffers an injury or persistent change (e.g. shot in chest, blinded in one eye, injured leg), record castId, fromSceneIndex, condition, and visibleMarkers[] so EVERY later beat showing that character carries at least one wound marker.
-- MISSING LOCATIONS RULE: Create a separate locations[] entry for EVERY distinct physical setting AND vehicle interior needed by ANY scene. Never reuse the nearest existing location for a distinct room or exterior zone.
-- LIGHTING VARIANTS (locations[].lightingVariants[]): For exterior/ceremony locations, provide pose-neutral locks per lighting ("overcast", "clearing", "golden", "amber") without sky/lighting clichés.
-- PROP STATE VARIANTS (props[].stateVariants[]): Provide pose-neutral locks per state (e.g. note: blank / written / in_capsule; medal: on_chest / held; beam: off / on / pulsing). Never put "tucked inside capsule" in blank/written crate beats, and never invent "display stand" or "pedestal" when a medal is worn on the chest.
-- PROPS SHEET (props[]): Include EVERY recurring object. Real-world silhouette comes from the real object; style words describe rendering only (never call light/lasers "clay laser" — lasers are glowing light). NEVER use blocky, rectangular, prismatic, or jagged as shape words for curved objects.
-- MOTIFS (motifs[]): List 3 to 6 concrete recurring visual motifs already established in the story for abstract narration scenes.
+- Use PLAIN READABLE CHARACTER, PROP, AND LOCATION NAMES (for example: "<Character Name>", "<Prop Name>", "<Location Name>"), NEVER snake_case or camelCase codes.
+- POSE-NEUTRAL LOCKS (15 WORDS OR FEWER EACH): Remove ALL verbs, gerunds (-ing words), lighting words ("<lighting mood>", "<sky condition>"), sky, orientation phrases ("barrel forward"), and placement phrases ("along a <surface>", "held by <character>", "under <sky>") from shortLock, exteriorLock, interiorLock, detailLock, prop locks, and location locks. Appearance ONLY: clothing, build, face, colors, identifying parts.
+- LOCATION LOCKS WITHOUT LIGHTING: Never put lighting descriptions ("<lighting>", "<sky>", "<glow>") inside locations[] locks. Lighting comes strictly from each scene/beat.
+- FIXED ELEMENTS (locations[].fixedElements[]): List EVERY fixed room, structural, or natural element beats may use here (e.g. <structural element>, <furniture>, <terrain feature>). Writers may NOT introduce unlisted fixtures.
+- SEPARATE MECHANISM PROPS: Keep distinct controls or mechanisms separate in props[] (<Object A> and <Object B> MUST remain separate props when distinct).
+- SIGNATURE FEATURES (cast[].signature[]): Give EVERY cast member 2 to 3 identity markers strictly from the cast design (<feature 1>, <feature 2>, <expression>). Never invent unlisted accessories (such as gloves or watches) when narration does not state them. Keep hand/sleeve traits separate from face/chest traits. NEVER put action poses in handsLock.
+- GROUP ACTORS & IMPLIED AGENTS RULE: Whenever narration names a group or role (soldiers, military, army, flock, population, crew, villagers), include a group entity in cast[] (e.g. Soldiers, <Animal> Flock) with clear visual traits so beats show several members. Whenever narration implies an agent (deployed -> arriving soldiers; firing -> gunners; rescued -> rescuers; message arrived -> receiving officer; medal awarded -> presenting officer), list them in cast[] so scenes can depict them directly.
+- PERSISTENT CHARACTER STATE (stateTimeline[]): When a character suffers an injury or persistent change (<injury or lost gear>), record castId, fromSceneIndex, condition, and visibleMarkers[] so EVERY later beat showing that character carries that marker.
+- MISSING LOCATIONS RULE: Create a separate locations[] entry for EVERY distinct physical setting AND vehicle interior needed by ANY scene. Never reuse the nearest existing location for a distinct interior or exterior zone.
+- LIGHTING VARIANTS (locations[].lightingVariants[]): Provide pose-neutral locks per lighting state only when needed, without sky/lighting clichés.
+- PROP STATE VARIANTS (props[].stateVariants[]): Provide pose-neutral locks per state only when an object changes physical state (<state_a>, <state_b>).
+- PROP ACCURACY & ONE COMPLETE LOCK (props[]): Match props accurately to the narration and historical era (e.g. machine guns eject small brass cartridge cases, never artillery shells; add transport vehicles such as a military truck from deployment/arrival forward). Give each named real-world prop ONE complete appearance-only lock listing its real distinguishing parts (e.g. pan magazine, perforated barrel jacket, wooden stock, bipod — NO orientation phrases like "barrel forward"), and reuse that exact lock everywhere. NEVER describe projected light as solid material, and never use blocky/rectangular/prismatic/jagged for curved objects.
+- MOTIFS (motifs[]): List 3 to 6 concrete recurring visual motifs already established in the story (<motif 1>, <motif 2>, <motif 3>) for abstract narration scenes.
 - WHEREABOUTS TABLE (whereabouts[]): Derive chronologically from the narration for EVERY scene (1..${plannedScenes.length}) and every active cast member: place, insideOutside ("inside" or "outside"), and suited ("suited" or "unsuited"). Keep each scene consistently inside OR outside, and NEVER show characters before their first narrated arrival.
-- PALETTE & ACCENTS (colorPalette + paletteAccents[]): List allowed accent colors per element. NEVER write "monochrome" if colored accents exist.
+- PALETTE & ACCENTS (colorPalette + paletteAccents[]): List allowed accent colors per element. NEVER write "monochrome" if colored accents exist. Never leak palette label phrases as backdrop objects.
 - SPATIAL MAP (spatialMap): One concise paragraph fixing where each major object sits relative to the others and where the primary light source is.
 - EFFECT LADDER & SCENE CEILINGS: Define a 5-level intensity ladder (1..5) and assign sceneEffectLevels[].maxLevel matching each scene's narration wording.
-- COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues. Keep lighting consistent with the base lighting across continuous scenes unless narration shifts time or location.
-- HERO OBJECTS (heroObjects[]): ONLY when narration explicitly introduces a major object with unusual physical materials or light effects (for example, a vehicle made of an unusual metal or casting no shadows), register it in heroObjects[] with its sceneIndex and all requiredFeatures[]. Never invent unusual materials not stated in narration.
-- MULTI-DECADE / MULTI-ERA CAST & INDOOR/OUTDOOR PROPS: When a story spans decades or shifts to modern-day aftermath ("To this day..."), add separate era-accurate cast entries and seasonal/modern clothing rather than keeping historical winter outfits on modern summer scenes; keep indoor wall signs distinct from outdoor rusted roadside signposts.
-- THE LIFE NOT LIVED (alternateLife): When narration mentions a reflection of an alternate life ("the life he had chosen not to live"), write a concrete 20 to 30 word scene with identifiable people, room, and objects built from story clues (NEVER a generic city scene).
-- STYLE VOCABULARY (styleVocabulary): Specify allowed and banned descriptors for the art style. For anime / 2D hand-drawn animation, BAN photoreal descriptors ("neck muscles", "skin tone", "hairline scratch details", "clean fingernails", "pores", "texture grain") and prefer line, shading, and color descriptors ("sharp jaw line", "large expressive eyes", "flat cel shadows", "clean line work"). For stop-motion/claymation, never inject 2D/cel-shaded terms.
-- PROP STATE VS STATE TIMELINE: NEVER place held props ("silver key in hand", "bears key") in stateTimeline[]. StateTimeline is ONLY for injuries/clothing changes; props track holding state via props[].stateVariants[] (in_satchel, in_hand, inserted).
-- ARRIVAL BEFORE BOARDING: For vehicle arrivals (e.g. a train arriving before the character boards), whereabouts[] keeps the protagonist OUTSIDE on the platform/station during the arrival scene and inside only from the boarding scene onward.
-- LAUNCH ORIGIN & TIMELINE PROGRESSION: When Scene 1 opens with "<YEAR>, <AGENCY> launched <craft>", create a Launch Pad / NASA Complex location and Launch Rocket prop for Scene 1 (NEVER start launch scenes already in orbit), distinguish twin craft with explicit markings (never "identical to its twin"), keep secondary props like a Phonograph Record in their own props[] entry starting at their introduction scene (never duplicated inside probe detailLock), and enter Interstellar Space ONLY from the scene crossing beyond the sun.
+- COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues. Keep ONE time of day and lighting state per scene and across continuous scenes unless narration explicitly shifts time or setting.
+- HERO OBJECTS (heroObjects[]): ONLY when narration explicitly states an object has unusual physical materials or light effects, register it in heroObjects[] with its sceneIndex and exact narrated requiredFeatures[]. NEVER invent translucent materials, glowing gears, or vanishing shadows absent from narration.
+- MULTI-DECADE / MULTI-ERA CAST & INDOOR/OUTDOOR PROPS: When a story spans decades or shifts to modern-day aftermath, add separate era-accurate cast entries and seasonal clothing rather than keeping earlier outfits; keep indoor signs distinct from outdoor signposts.
+- THE LIFE NOT LIVED (alternateLife): When narration mentions an alternate life, write a concrete 20 to 30 word scene with identifiable people, room, and objects built from story clues (NEVER a generic city scene).
+- STYLE VOCABULARY (styleVocabulary): Specify allowed and banned descriptors for the art style. For 2D cartoon / cel-animated / slapstick styles, use cartoon vocabulary ("squash and stretch", "big expressive eyes", "exaggerated poses", "motion lines", "bouncy stance") and BAN realistic/editorial/mental-state words ("predatory focus", "avian arrogance", "intricate feather details", "signifies", "triumphantly", "triumphant", "highlights", "arrogance", "neck muscles", "skin tone", "pores", "texture grain"). For anime/2D hand-drawn, prefer clean line/cel terms and ban photoreal skin/pores. For stop-motion/claymation, never inject 2D/cel-shaded terms.
+- PROP STATE VS STATE TIMELINE: NEVER place held props (<object> in hand) in stateTimeline[]. StateTimeline is ONLY for injuries/clothing changes; props track holding state via props[].stateVariants[].
+- ARRIVAL BEFORE BOARDING: For vehicle arrivals before boarding, whereabouts[] keeps characters OUTSIDE on the platform/station during arrival and inside only from boarding onward.
+- ORIGIN & TIMELINE PROGRESSION: When Scene 1 opens with a launch or deployment ("In <YEAR>, <GROUP/AGENCY> launched/deployed..."), create the arrival/launch setting and arrival vehicle/equipment from Scene 1 onward (never jump straight to departure or aftermath). Distinguish twin objects explicitly and keep secondary objects in their own props[] entry starting at their introduction scene.
 - Write a compact "styleTag" (6 to 12 words) containing ONLY medium, rendering feel, and mood with ZERO scene-specific props.
 - Write a concrete "payoffImage" for the story's climax/ending whose physical scale matches all earlier scenes cleanly and shows the final outcome directly.
 - "era": Put ONLY time period / visual era (never location names).
@@ -3327,7 +3506,7 @@ function inferBeatView(
 }
 
 function isAnimalOrBirdEntity(member: StoryBibleCastMember): boolean {
-  return /\b(?:pigeon|bird|dog|hound|horse|wolf|cat|fox|owl|eagle|hawk|raven|crow|animal|falcon)\b/i.test(
+  return /\b(?:pigeon|bird|emus?|ostrich(?:es)?|cassowar(?:y|ies)|flightless\s+birds?|flock|wildlife|dog|hound|horse|wolf|cat|fox|owl|eagle|hawk|raven|crow|animal|falcon)\b/i.test(
     `${member.name} ${member.role} ${member.visualLock} ${member.shortLock || ''}`
   );
 }
@@ -3355,7 +3534,7 @@ function isHandsLeverObjectCrop(actionText: string): boolean {
 
 function isFaceEyesCrop(actionText: string): boolean {
   return (
-    /\b(?:face|eyes?|profile|visor|helmet|head|eyebrows?|expression|gaze|glasses|spectacles|lenses|peering)\b/i.test(
+    /\b(?:face|eyes?|profile|visor|helmet|head|eyebrows?|expression|gaze|glasses|spectacles|lenses|peering|beak|grin|smile|smirk|mustache)\b/i.test(
       actionText
     ) && !/\b(?:hands?(?!\s*[-–]?\s*(?:drawn|painted|illustrated|crafted|inked|lettered))|fingers?|gloves?|boots?|foot|feet|full\s+figure|thumbs?|activation\s+button)\b/i.test(actionText)
   );
@@ -3370,14 +3549,24 @@ function inferBeatLighting(
   resolvedLocation?: StoryBibleLocation,
   resolvedView?: BeatViewMode
 ): string {
-  const explicitRaw = typeof rawLighting === 'string' ? rawLighting.trim().toLowerCase() : '';
+  const explicitRaw = typeof rawLighting === 'string'
+    ? rawLighting.trim().toLowerCase().replace(/\bsun\s+light\b/gi, 'sunlight').replace(/\bharsh,\s*(high[-\s]?noon|noon|midday)\b/gi, 'harsh $1')
+    : '';
   const sceneColor = bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex);
+  const bibleIsMiddayNoon = /\b(?:high[-\s]?noon|noon|midday)\b/i.test(bible.lighting || '');
+  const narrationShiftsToEveningOrNight = /\b(?:evening|dusk|sunset|twilight|night|dawn|sunrise|golden\s+hour)\b/i.test(
+    `${sceneNarration} ${sceneColor?.lightHue || ''}`
+  );
+  const explicitPre =
+    bibleIsMiddayNoon && !narrationShiftsToEveningOrNight && /\b(?:golden|evening|sunset|dusk)\b/i.test(explicitRaw)
+      ? 'harsh high-noon sunlight'
+      : explicitRaw;
   const explicit =
-    explicitRaw && /\bbioluminescen/i.test(explicitRaw) && !isLightWordAllowedInPalette('bioluminescent', bible, sceneColor, sceneNarration)
+    explicitPre && /\bbioluminescen/i.test(explicitPre) && !isLightWordAllowedInPalette('bioluminescent', bible, sceneColor, sceneNarration)
       ? /\bblue\b/i.test(`${bible.colorPalette} ${sceneColor?.lightHue || ''}`)
         ? 'pale blue'
         : 'amber'
-      : explicitRaw;
+      : explicitPre;
   const actionLow = (actionText || '').toLowerCase();
   const combined = `${actionText} ${sceneNarration}`.toLowerCase();
   const isInteriorBeat =
@@ -3399,7 +3588,14 @@ function inferBeatLighting(
       if (/\b(?:amber|kerosene|lantern)\b/i.test(actionLow)) return 'amber';
       return '';
     }
+    if (bibleIsMiddayNoon && !narrationShiftsToEveningOrNight && explicit === 'harsh high-noon sun') {
+      return 'harsh high-noon sunlight';
+    }
     return explicit;
+  }
+
+  if (bibleIsMiddayNoon && !narrationShiftsToEveningOrNight && !isInteriorBeat) {
+    return 'harsh high-noon sunlight';
   }
 
   if (/\b(?:golden\s+(?:sunlight|daylight)|warm\s+sunlight|ceremony\s+courtyard|awarded\b[^.]{0,30}\bmedal)\b/i.test(combined)) {
@@ -3538,11 +3734,11 @@ function selectVisibleSignatureFeatures(
     if (/\b(?:wings?|wingtips?|chest|feather)\b/i.test(actionText) && !/\b(?:face|eyes?|head|leg|capsule)\b/i.test(actionText)) {
       return sigs.filter((s) => /\b(?:wing|wingtip|feather|chest|speckled|head)\b/i.test(s)).slice(0, 2);
     }
-    if (/\b(?:face|eyes?|head|beak|glasses|spectacles|lenses|visor|helmet|profile|gaze)\b/i.test(actionText)) {
+    if (/\b(?:face|eyes?|head|beak|grin|smile|smirk|mustache|eyebrows?|glasses|spectacles|lenses|visor|helmet|profile|gaze)\b/i.test(actionText)) {
       return sigs
         .filter(
           (s) =>
-            /\b(?:glasses|spectacles|visor|helmet|cap|head|beak|eye|hair|freckles|stubble|beard|hollow)\b/i.test(s) &&
+            /\b(?:glasses|spectacles|visor|helmet|cap|head|beak|eye|hair|freckles|stubble|beard|hollow|grin|smile|smirk|mustache|eyebrows?)\b/i.test(s) &&
             !/\b(?:hand|finger|glove|boot|shoe)\b/i.test(s)
         )
         .slice(0, 2);
@@ -3646,27 +3842,27 @@ function pickBodyPartDetailLock(
 
   if (isAnimalOrBirdEntity(member)) {
     const isLegFocus = /\b(?:leg|legs|capsule|foot|feet|talons?)\b/i.test(actionText);
-    const isHeadEyeFocus = /\b(?:eye|eyes|head|beak|face)\b/i.test(actionText);
+    const isHeadEyeFocus = /\b(?:eye|eyes|head|beak|face|grin|smile|smirk)\b/i.test(actionText);
     const isWingChestFocus = /\b(?:wings?|wingtips?|chest|feathers?|breast)\b/i.test(actionText);
 
     if (isLegFocus && !isHeadEyeFocus && !isWingChestFocus) {
-      const legClauses = clauses.filter((c) => /\b(?:leg|legs|capsule|brass|red|tail|feathers)\b/i.test(c));
+      const legClauses = clauses.filter((c) => /\b(?:leg|legs|capsule|brass|red|tail|feathers|clawed)\b/i.test(c));
       if (legClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(legClauses.slice(0, 3).join(', '), 15));
-      const legSig = (member.signature || []).filter((s) => /\b(?:leg|legs|capsule|red)\b/i.test(s));
+      const legSig = (member.signature || []).filter((s) => /\b(?:leg|legs|capsule|red|clawed)\b/i.test(s));
       if (legSig.length > 0) return deduplicateLockClauses(cleanCompleteLock(legSig.join(', '), 15));
     }
     if (isHeadEyeFocus && !isLegFocus) {
-      const headClauses = clauses.filter((c) => /\b(?:head|speckled|beak|eye|slate|plumage|feathers)\b/i.test(c));
-      if (headClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(headClauses.slice(0, 3).join(', '), 15));
-      const headSig = (member.signature || []).filter((s) => /\b(?:head|beak|eye|speckled)\b/i.test(s));
-      if (headSig.length > 0) return deduplicateLockClauses(cleanCompleteLock(headSig.join(', '), 15));
+      const headClauses = clauses.filter((c) => /\b(?:head|speckled|beak|eye|eyes|grin|cunning|bright|darting|slate|plumage|feathers|neck)\b/i.test(c));
+      const headSig = (member.signature || []).filter((s) => /\b(?:head|beak|eye|eyes|grin|cunning|bright|darting|speckled)\b/i.test(s));
+      const mergedHead = Array.from(new Set([...headClauses, ...headSig])).slice(0, 3);
+      if (mergedHead.length > 0) return deduplicateLockClauses(cleanCompleteLock(mergedHead.join(', '), 15));
     }
     if (isWingChestFocus) {
       const wingClauses = clauses.filter((c) => /\b(?:wing|wingtips?|chest|slate|feathers?|plumage|beak|capsule)\b/i.test(c));
       if (wingClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(wingClauses.slice(0, 3).join(', '), 15));
     }
     // Never leak human gloves/boots onto an animal/bird entity
-    const nonHuman = clauses.filter((c) => !/\b(?:glove|gloves|sleeve|cuffs?|boot|boots|trousers|helmet|tunic)\b/i.test(c));
+    const nonHuman = clauses.filter((c) => !/\b(?:glove|gloves|sleeve|cuffs?|boot|boots|trousers|helmet|tunic|watch)\b/i.test(c));
     return deduplicateLockClauses(cleanCompleteLock(nonHuman.join(', ') || member.shortLock || fullSource, 15));
   }
 
@@ -3693,7 +3889,7 @@ function pickBodyPartDetailLock(
         !/\b(?:helmet|visor|hair|face|eyes?|torso|glasses|spectacles|tunic|coat|fingers?|hands?|ring)\b/i.test(c)
     );
     if (bootClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(bootClauses.slice(0, 2).join(', '), 15));
-    return 'scuffed dark brown leather boots with worn wooden heels';
+    return 'footwear matching the cast sheet';
   }
 
   // Rule 7: Hand crops strictly use handsLock (never glasses, face, hair, boots, or internal organs)
@@ -3733,7 +3929,7 @@ function pickBodyPartDetailLock(
     if (uniqueHandClauses.length > 0) {
       return deduplicateLockClauses(cleanCompleteLock(uniqueHandClauses.slice(0, 3).join(', '), 15));
     }
-    return 'grease-covered hands, worn sleeve cuffs';
+    return 'bare character hands matching the cast sheet';
   }
 
   // Rule 7: Face / eye / spectacles crops strictly use faceLock (never hands or boots)
@@ -3755,7 +3951,7 @@ function pickBodyPartDetailLock(
       .filter(
         (c) =>
           !/\b(?:trousers|pants|boots?|shoes|legs|hands?|fingers?|gloves?|apron|ring)\b/i.test(c) &&
-          /\b(?:girl|boy|woman|man|officer|soldier|pilot|hair|bob|eyes?|face|eyebrows?|head|visor|helmet|collar|freckles|expression|glasses|spectacles|lenses|round|wire|weathered|stubble|beard|hollow|skin)\b/i.test(
+          /\b(?:girl|boy|woman|man|officer|soldier|pilot|hair|bob|eyes?|face|eyebrows?|head|visor|helmet|collar|freckles|expression|glasses|spectacles|lenses|round|wire|weathered|stubble|beard|mustache|grin|hollow|skin)\b/i.test(
             c
           )
       );
@@ -3869,17 +4065,12 @@ function selectPropLockForView(
   }
 
   if (!chosen) {
-    const isUnifiedKeyProp = Boolean(prop.outOfPlace) || /\b(?:pocket\s+)?watch\b/i.test(prop.name);
-    if (view === 'detail') {
-      chosen = prop.detailLock ? sanitizePoseNeutralLock(prop.detailLock, 15) : sanitizePoseNeutralLock(prop.shortLock, 15);
-    } else if (isUnifiedKeyProp) {
-      chosen = sanitizePoseNeutralLock(prop.shortLock || prop.exteriorLock || prop.interiorLock, 15);
-    } else if (view === 'interior') {
-      chosen = prop.interiorLock
-        ? sanitizeInteriorLockText(prop.interiorLock)
-        : sanitizeInteriorLockText(prop.shortLock);
+    // Fix 4: Give every named real-world prop ONE complete appearance lock across beats
+    const unifiedBase = prop.shortLock || prop.exteriorLock || prop.detailLock || prop.interiorLock;
+    if (view === 'interior' && /\b(?:cabin|cockpit|interior)\b/i.test(prop.name) && prop.interiorLock) {
+      chosen = sanitizeInteriorLockText(prop.interiorLock);
     } else {
-      chosen = sanitizePoseNeutralLock(prop.exteriorLock || prop.shortLock, 15);
+      chosen = sanitizePoseNeutralLock(unifiedBase, 15);
     }
   }
 
@@ -3893,7 +4084,7 @@ function selectPropLockForView(
       .replace(/^[\s,;]+|[\s,;]+$/g, '')
       .trim();
     if (!chosen || chosen.split(/\s+/).filter(Boolean).length < 3) {
-      chosen = 'tarnished bronze pocket watch, cracked clear crystal, frozen hands, machined steel gears';
+      chosen = sanitizePoseNeutralLock(prop.shortLock || prop.name, 15);
     }
   }
 
@@ -3904,7 +4095,7 @@ function selectPropLockForView(
       .replace(/[,;\s]+$/, '')
       .trim();
     if (!chosen || chosen.split(/\s+/).filter(Boolean).length < 3) {
-      chosen = 'small cream paper note with crisp dark edges';
+      chosen = 'small cream paper note with dark edges';
     }
   }
   if (/\bmedal\b/i.test(prop.name) && (inferredState === 'on_chest' || !/\bdisplay\s+stand\b/i.test(actionText))) {
@@ -3913,7 +4104,7 @@ function selectPropLockForView(
       .replace(/[,;\s]+$/, '')
       .trim();
     if (!chosen || chosen.split(/\s+/).filter(Boolean).length < 3) {
-      chosen = 'bronze cross medal with green-and-red striped ribbon';
+      chosen = 'bronze cross medal with striped ribbon';
     }
   }
 
@@ -4036,12 +4227,11 @@ function budgetDetailsEntries(
       current.splice(current.length - 1 - propIdx, 1);
       continue;
     }
-    // Before dropping a visible cast member, compact cast locks while preserving signature + wound clauses
-    // Keep any unified watch prop lock intact across non-detail views unless no cast compaction remains
+    // Keep unified prop locks intact across beats unless no cast compaction remains
     let compacted = false;
-    for (const skipWatchPass of [true, false]) {
+    for (const skipPropPass of [true, false]) {
       for (let i = current.length - 1; i >= 0; i--) {
-        if (skipWatchPass && current[i].priority === 'prop' && /\bwatch\b/i.test(current[i].label)) {
+        if (skipPropPass && current[i].priority === 'prop') {
           continue;
         }
         const clauses = current[i].lock
@@ -4194,7 +4384,7 @@ export function injectPropVisualLocks(
 }
 
 const WRITER_STYLE_PHRASES_RE =
-  /\b(?:1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel|intricate\s+hand[-\s]?drawn\s+ink\s+lines\s+and\s+watercolor\s+texture|hand[-\s]?drawn\s+(?:pen\s+and\s+ink|ink)(?:\s+and\s+watercolor)?\s+style|textured\s+parchment\s+paper\s+aesthetic(?:\s+throughout)?|archival\s+quality(?:\s+\d{4}s)?\s+(?:parchment\s+texture|illustration\s+style)|meticulous\s+line\s+work|documentary-style\s+(?:cinematography|industrial\s+realism)|photorealistic\s+documentary\s+aesthetic|(?:capturing\s+)?1950s\s+(?:2d\s+)?(?:cel[-\s]?shaded|hand[-\s]?drawn)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+(?:animation|cartoon|illustration)(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|1950s\s+(?:hand[-\s]?drawn|cel[-\s]?shaded)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+illustration(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|vintage\s+illustration\s+aesthetic|thick\s+charcoal\s+line\s+work|muted\s+(?:[a-z]+\s+){1,4}and\s+(?:[a-z]+\s+){1,3}palette)\b[,;\s]*/gi;
+  /\b(?:(?:classic\s+)?(?:\d{4}s\s+)?(?:(?:2d|3d|hand[-\s]?drawn|cel[-\s]?animated|cel[-\s]?shaded|vintage|slapstick|rubber[-\s]?hose)\s+)*(?:cartoon|animation|cel[-\s]?animated|illustrated|illustration)\s+style(?:\s+with\s+[^.,;]+)?|(?:classic\s+)?\d{4}s\s+(?:hand[-\s]?drawn|cel[-\s]?animated|cel[-\s]?shaded|cartoon|animated)(?:\s+style)?|classic\s+cel[-\s]?animated\s+style|hand[-\s]?drawn\s+\d{4}s\s+(?:cel[-\s]?animated|cartoon)(?:\s+style)?|1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel|intricate\s+hand[-\s]?drawn\s+ink\s+lines\s+and\s+watercolor\s+texture|hand[-\s]?drawn\s+(?:pen\s+and\s+ink|ink)(?:\s+and\s+watercolor)?\s+style|textured\s+parchment\s+paper\s+aesthetic(?:\s+throughout)?|archival\s+quality(?:\s+\d{4}s)?\s+(?:parchment\s+texture|illustration\s+style)|meticulous\s+line\s+work|documentary-style\s+(?:cinematography|industrial\s+realism)|photorealistic\s+documentary\s+aesthetic|(?:capturing\s+)?1950s\s+(?:2d\s+)?(?:cel[-\s]?shaded|hand[-\s]?drawn)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+(?:animation|cartoon|illustration)(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|1950s\s+(?:hand[-\s]?drawn|cel[-\s]?shaded)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+illustration(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|vintage\s+illustration\s+aesthetic|thick\s+charcoal\s+line\s+work|muted\s+(?:[a-z]+\s+){1,4}and\s+(?:[a-z]+\s+){1,3}palette)\b[,;\s]*/gi;
 
 const INLINE_CONFLICTING_FRAMING_RE =
   /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:close\s+perspective\s+on|a\s+close\s+view\s+of|close\s+view\s+of|wide\s+cinematic\s+shot\s+(?:on|of)|wide\s+establishing\s+shot\s+(?:on|of)|wide\s+landscape\s+view\s+(?:of|across)?|wide\s+shot\s+(?:on|of)|establishing\s+shot\s+(?:on|of)|long\s+shot\s+(?:on|of)|extreme\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|tight\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+shot\s+(?:on|of)|close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|over[-\s]?the[-\s]?shoulder\s+(?:shot|view)\s+(?:on|of)|from\s+a\s+(?:low|high)[-\s]?angle(?:\s+perspective)?)\b[,:\s]*/gi;
@@ -4617,11 +4807,16 @@ function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, view: Bea
 
 function formatLightSuffix(explicitLight: string, isOvercastBodyConflict = false): string {
   const collapsed = (explicitLight || '')
+    .replace(/\bharsh,\s*(high[-\s]?noon|noon|midday)\b/gi, 'harsh $1')
+    .replace(/\bsun\s+light\b/gi, 'sunlight')
     .replace(/\b([a-z]*light)\s+light\b/gi, '$1')
     .trim();
   if (!collapsed) return '';
   if (collapsed.toLowerCase() === 'overcast' && isOvercastBodyConflict) {
     return 'overcast daylight';
+  }
+  if (/\bsun$/i.test(collapsed)) {
+    return `${collapsed}light`;
   }
   return /light$/i.test(collapsed) ? collapsed : `${collapsed} light`;
 }
@@ -4856,7 +5051,7 @@ function dropRestatedFinalClauseIfLongEnough(pureActionBody: string, minWords: n
 }
 
 const MENTAL_STATE_WORDS_RE =
-  /\b(?:realizes?|realized|realizing|realization|contemplates?|contemplated|contemplating|contemplation|accepts?|accepted|accepting|acceptance|understood|understands?|understanding|profound|hypnotic|signaling|emphasizing|permanence|transience|melancholy|melancholic)\b/gi;
+  /\b(?:realizes?|realized|realizing|realization|contemplates?|contemplated|contemplating|contemplation|accepts?|accepted|accepting|acceptance|understood|understands?|understanding|profound|hypnotic|signaling|signifies|signify|signifying|triumphantly|triumphant|arrogance|predatory\s+focus|avian\s+arrogance|emphasizing|highlights|permanence|transience|melancholy|melancholic)\b/gi;
 
 export function detectMentalStateWords(promptBodyText: string): string[] {
   const matches = (promptBodyText || '').match(MENTAL_STATE_WORDS_RE) || [];
@@ -4865,7 +5060,7 @@ export function detectMentalStateWords(promptBodyText: string): string[] {
 }
 
 /**
- * Part 14 Rule 7: Deterministically rewrite mental-state / narrator-commentary words in prompt body
+ * Part 14 Rule 7 & Part 16 Rule 8: Deterministically rewrite mental-state / narrator-commentary words in prompt body
  * into observable posture, gesture, or facial details (never runs on styleTag).
  */
 export function sanitizeMentalStatesToVisibleCues(text: string): string {
@@ -4873,23 +5068,30 @@ export function sanitizeMentalStatesToVisibleCues(text: string): string {
   if (detectMentalStateWords(out).length === 0) return out;
 
   out = out
-    .replace(/\bhis\s+expression\s+one\s+of\s+profound,?\s*melancholic\s+realization\s+and\s+purpose\b/gi, 'his brow lowered over tired eyes and jaw set firm')
-    .replace(/\ba\s+soft,?\s*melancholy\s+realization\b/gi, 'jaw lowered and eyes narrowed toward the mist')
+    .replace(/\bpredatory\s+focus\b/gi, 'wide expressive eyes fixed forward')
+    .replace(/\bavian\s+arrogance\b/gi, 'exaggerated chest-out posture')
+    .replace(/\barrogance\b/gi, 'exaggerated swagger')
+    .replace(/\btriumphantly\b/gi, 'in a bouncy chest-out stance')
+    .replace(/\btriumphant\b/gi, 'bouncy chest-out')
+    .replace(/\bsignifies\b/gi, 'shows')
+    .replace(/\bsignify\b/gi, 'show')
+    .replace(/\bsignifying\b/gi, 'showing')
+    .replace(/\bhighlights\b/gi, 'frames')
+    .replace(/\bhis\s+expression\s+one\s+of\s+profound,?\s*melancholic\s+realization\s+and\s+purpose\b/gi, 'brow lowered over tired eyes and jaw set firm')
+    .replace(/\ba\s+soft,?\s*melancholy\s+realization\b/gi, 'jaw lowered and eyes narrowed')
     .replace(/\bmourning|grief-stricken\b/gi, 'eyes fixed downward')
-    .replace(/\bas\s+he\s+realizes\s+(?:the\s+)?(?:dangerous\s+)?nature\s+of\s+[^.,;]*/gi, 'his brow lowered and fingers gripping the wooden bench edge')
+    .replace(/\bas\s+he\s+realizes\s+(?:the\s+)?(?:dangerous\s+)?nature\s+of\s+[^.,;]*/gi, 'brow lowered and fingers gripping the wooden bench edge')
     .replace(/\brealizes?|realized|realizing|realization\b/gi, 'eyes fixed ahead with brow lowered')
-    .replace(/\bwhile\s+he\s+contemplates\s+(?:the\s+)?(?:concept\s+of\s+time|lost\s+time)\b/gi, 'shoulders dropping slightly as his gaze traces the dial')
+    .replace(/\bwhile\s+he\s+contemplates\s+(?:the\s+)?(?:concept\s+of\s+time|lost\s+time)\b/gi, 'shoulders dropping slightly as gaze lowers')
     .replace(/\bas\s+he\s+contemplates\s+(?:the\s+)?(?:lost\s+time|nature\s+of\s+his\s+work)\b/gi, 'jaw set and shoulders lowered over the bench')
-    .replace(/\bcontemplates?|contemplated|contemplating|contemplation\b/gi, 'lowers his brow while staring at')
-    .replace(/\baccepting\s+(?:the\s+watch\s+must\s+remain\s+broken|that[^.,;]*)\b/gi, 'shoulders dropped and hands lowered beside the workbench')
+    .replace(/\bcontemplates?|contemplated|contemplating|contemplation\b/gi, 'lowers brow while staring at')
+    .replace(/\baccepting\s+(?:that[^.,;]*)\b/gi, 'shoulders dropped and hands lowered')
     .replace(/\b(?:the\s+)?acceptance\s+in\s+his\s+eyes\b/gi, 'relaxed eyelids and lowered jaw')
     .replace(/\baccepts?|accepted|accepting|acceptance\b/gi, 'lowers shoulders and exhales evenly')
-    .replace(/\bunderstood|understands?|understanding\b/gi, 'steadies his gaze')
+    .replace(/\bunderstood|understands?|understanding\b/gi, 'steadies gaze')
     .replace(/\bprofound,?\s*/gi, 'deep-set ')
     .replace(/\bhypnotic,?\s*/gi, 'steady, ')
-    .replace(/\bsignaling\s+a\s+successful,?\s*precise\s+mechanical\s+integration\b/gi, 'casting a clean rim highlight along the fitted brass teeth')
     .replace(/\bsignaling\b/gi, 'casting glint across')
-    .replace(/\bemphasizing\s+the\s+permanence\s+of\s+the\s+tower\s+versus\s+the\s+transience\s+of\s+his\s+gear-work\b/gi, 'towering over his motionless hands hanging beside his apron')
     .replace(/\bemphasizing\b/gi, 'framing')
     .replace(/\bpermanence\b/gi, 'heavy weathered bulk')
     .replace(/\btransience\b/gi, 'tiny delicate gears')
@@ -5026,8 +5228,23 @@ function rewriteWrongLocationPrepositionAndLight(
       .replace(/\s{2,}/g, ' ')
       .trim();
   }
-  // 7b. Collapse duplicate "light" words ("moonlight light" -> "moonlight", "light light" -> "light")
-  out = out.replace(/\b([a-z]*light)\s+light\b/gi, '$1').replace(/\s{2,}/g, ' ').trim();
+  // 7b. Collapse duplicate "light" words and fix "sun light" / "harsh, high-noon"
+  out = out
+    .replace(/\bharsh,\s*(high[-\s]?noon|noon|midday)\b/gi, 'harsh $1')
+    .replace(/\bsun\s+light\b/gi, 'sunlight')
+    .replace(/\b([a-z]*light)\s+light\b/gi, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  // Fix 9: Keep consistent midday/noon lighting when narration has no evening/dusk/sunset shift
+  const bibleNoonLight = /\b(?:high[-\s]?noon|noon|midday)\b/i.test(bible.lighting || '');
+  const sceneShiftsEvening = /\b(?:evening|dusk|sunset|twilight|night|dawn|sunrise)\b/i.test(sceneNarration || '');
+  if (bibleNoonLight && !sceneShiftsEvening) {
+    out = out
+      .replace(/\b(?:warm\s+evening\s+glow|evening\s+glow|warm\s+evening\s+light|golden\s+evening\s+light|sunset\s+glow)\b/gi, 'harsh high-noon sunlight')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
   return out;
 }
 
@@ -5055,6 +5272,9 @@ export function compileBeatFromSlots(
     targetVideoDuration?: number;
     sceneIndex?: number;
     sceneNarration?: string;
+    fullNarration?: string;
+    yearStampEnabled?: boolean;
+    expectedYearStamp?: string;
     isFinalStoryBeat?: boolean;
     isAbstractNarration?: boolean;
   }
@@ -5272,7 +5492,7 @@ function enforceCanonicalFieldOrder(
   ];
   for (const locName of allLocNames) {
     const locUnderRx = new RegExp(
-      `,?\\s*\\b(?:At|Inside)\\s+${escapeRegExp(locName)}(?:\\s+under\\s+([a-z0-9\\s-]+?))?(?=\\s*,|,|\\s+(?:foreground|midground|background|center)\\b|$)`,
+      `,?\\s*\\b(?:At|Inside)\\s+${escapeRegExp(locName)}(?:\\s+under\\s+([a-z0-9,\\s-]+?))?(?=\\s*,?\\s+(?:foreground|midground|background|center|horizon)\\b|,|$)`,
       'gi'
     );
     work = work.replace(locUnderRx, (_, capturedLight) => {
@@ -5284,6 +5504,8 @@ function enforceCanonicalFieldOrder(
   }
   work = work
     .replace(/^[,\s]+/, '')
+    .replace(/^(?:(?:harsh|warm|bright|golden|clear|overcast)[,\s]+)*(?:high[-\s]?noon|noon|midday)\s+sun\s*light\s*,?\s*/gi, '')
+    .replace(/^sun\s+light\s*,?\s*/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -5307,8 +5529,12 @@ function enforceCanonicalFieldOrder(
   const prep = isExteriorLocationOrView(resolvedLocation, resolvedView) ? 'At' : 'Inside';
   const locPrefix = `${prep} ${resolvedLocation.name} under ${lightSuffix}`;
 
-  // Normalize hyphenated/prose placements ("center-frame", "foreground left-frame", "In the midground center")
+  // Normalize comma-separated, inverted, or hyphenated placements BEFORE deduplication
   work = work
+    .replace(/\b(foreground|midground|background)\s*,\s*(left|center|right)\b/gi, '$1 $2')
+    .replace(/\b(?:horizon\s+center|center\s+background)\b/gi, 'background center')
+    .replace(/\bcenter\s+foreground\b/gi, 'foreground center')
+    .replace(/\bcenter\s+midground\b/gi, 'midground center')
     .replace(/\bIn\s+the\s+((?:foreground|midground|background)\s+(?:left|center|right))\b/gi, '$1')
     .replace(/\b((?:foreground|midground|background)\s+(?:left|center|right))-frame\b/gi, '$1')
     .replace(/\b(?:foreground|midground|background)\s*,\s*center-frame\b/gi, 'midground center')
@@ -5341,24 +5567,57 @@ function enforceCanonicalFieldOrder(
       .trim();
   }
 
-  // Collapse duplicate consecutive gaze clauses like "facing the molasses wave, gaze toward the wave" or "looking straight down background, looking down at the canopy"
+  // Collapse duplicate consecutive gaze clauses
   work = work
     .replace(
       /\b((?:looking|gazing|facing|staring|peering)\s+(?:straight\s+)?(?:down(?:ward)?|up(?:ward)?|forward|ahead|left|right)(?:\s+(?:background|foreground|midground))?)\s*,\s*(?:looking|gazing|facing)\s+(?:down(?:ward)?|up(?:ward)?|forward|ahead)\b/gi,
       '$1'
     )
     .replace(
-      /\b(?:facing|looking\s+toward|gazing\s+toward)\s+(?:the\s+)?([a-z0-9\s-]{3,30})\s*,\s*(?:gaze|looking|facing)\s+(?:toward|at)\s+(?:the\s+)?(?:\1|wave|subject|door)\b/gi,
+      /\b(?:facing|looking\s+toward|gazing\s+toward)\s+(?:the\s+)?([a-z0-9\s-]{3,30})\s*,\s*(?:gaze|looking|facing)\s+(?:toward|at)\s+(?:the\s+)?(?:\1|subject|target)\b/gi,
       'gaze toward the $1'
     );
 
   // Strip inanimate subject "facing the camera directly" when no cast member is present in the work body
   const hasAnyCastName = (bible.cast || []).some((c) => new RegExp(`\\b${escapeRegExp(c.name)}\\b`, 'i').test(work));
-  if (!hasAnyCastName && /\bfacing\s+the\s+camera\s+directly\b/i.test(work) && /\b(?:wall|swirl|stain|brick|molasses|surface|tank|seams?)\b/i.test(work)) {
+  if (!hasAnyCastName && /\bfacing\s+the\s+camera\s+directly\b/i.test(work) && /\b(?:wall|swirl|stain|brick|surface|tank|seams?)\b/i.test(work)) {
     work = work.replace(/,?\s*\bfacing\s+the\s+camera\s+directly\b/gi, ', angled straight-on');
   }
 
   return work ? `${locPrefix}, ${work}` : locPrefix;
+}
+
+export function extractFirstFourDigitYear(text: string): string | null {
+  const m = (text || '').match(/\b(1[5-9]\d{2}|20\d{2})\b/);
+  return m ? m[1] : null;
+}
+
+export function resolveFirstYearBeatTarget(
+  plannedScenes: Array<{ index: number; beats?: Array<{ beatIndex: number; textSpan?: string }> }>
+): { sceneIndex: number; beatIndex: number; year: string } | null {
+  for (const sc of plannedScenes) {
+    for (const b of sc.beats || []) {
+      const y = extractFirstFourDigitYear(b.textSpan || '');
+      if (y) {
+        return { sceneIndex: sc.index, beatIndex: b.beatIndex, year: y };
+      }
+    }
+  }
+  return null;
+}
+
+export function formatYearStampTitleCardClause(
+  year: string,
+  worldStyle?: string,
+  styleFamily?: VisualStyleFamily
+): string {
+  if (isCartoonOrAnimatedStyle(worldStyle) || /\b193\ds\b/i.test(worldStyle || '')) {
+    return `with an upper-third bold hand-lettered title card reading "${year}" in cream and black`;
+  }
+  if (styleFamily === 'illustration_2d' || styleFamily === 'minimalist_flat') {
+    return `with an upper-third bold illustrated title card reading "${year}"`;
+  }
+  return `with an upper-third era-matched title card reading "${year}"`;
 }
 
 /**
@@ -5375,6 +5634,9 @@ export function validateAndSanitizeBeat(
     targetVideoDuration?: number;
     sceneIndex?: number;
     sceneNarration?: string;
+    fullNarration?: string;
+    yearStampEnabled?: boolean;
+    expectedYearStamp?: string;
     isFinalStoryBeat?: boolean;
     isAbstractNarration?: boolean;
   }
@@ -5507,13 +5769,13 @@ export function validateAndSanitizeBeat(
       body = stripInteriorOfAndEmbeddedShots(body);
       body = stripProseFramingOpeners(body);
       const allowTranslucentSteel =
-        /\btranslucent\s+steel\b/i.test(options.sceneNarration || '') ||
+        /\btranslucent\s+steel\b/i.test(options.fullNarration || options.sceneNarration || '') ||
         Boolean(
           bible.heroObjects?.some((h) =>
             h.requiredFeatures?.some((rf) => /\btranslucent\s+steel\b/i.test(rf))
           )
         );
-      // Part 15 Req 3 & 8: Strip standing "bears ... in hand" clause, banned anime/style words, non-allowed light words, & duplicate light
+      // Part 15 Req 3 & 8 + Part 16: Strip standing "bears ... in hand" clause & ungrounded translucent/glow/shadows/accessories
       body = body
         .replace(/,?\s*\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+bears\s+[^.,]*\bin\s+hand\.?/gi, '')
         // Projected laser light should never be rendered as solid sculpted clay ("red clay laser grid" -> "red laser grid")
@@ -5523,9 +5785,73 @@ export function validateAndSanitizeBeat(
         .trim();
       if (!allowTranslucentSteel) {
         body = body
-          .replace(/\btranslucent\s+steel\s+sections?\b/gi, 'exposed rock strata')
-          .replace(/\btranslucent\s+steel\b/gi, 'weathered earth');
+          .replace(/\btranslucent(?:\s+internal)?\s+steel(?:\s+(?:gears?|parts?|mechanisms?|hull|plates?|sections?))?\b/gi, (m) =>
+            /gears?|parts?|mechanisms?/i.test(m)
+              ? m.replace(/\btranslucent(?:\s+internal)?\s+steel\s+/gi, 'steel ')
+              : 'steel'
+          )
+          .replace(/\billuminated\s+by\s+(?:a\s+)?pale\s+blue\s+ethereal\s+glow\b/gi, 'in directional light')
+          .replace(/\bpale\s+blue\s+ethereal\s+glow\b/gi, '')
+          .replace(/\bethereal\s+glow\b/gi, '')
+          .replace(/\bsharp\s+black\s+shadows?\s+vanish(?:es|ing|ed)?(?:\s+beneath[^.,;]*)?/gi, 'casting sharp shadows');
       }
+
+      // Fix 1 & 7: Strip unlisted gloves / watches unless declared in narration or original cast/props
+      const combinedSourceForAccessories = [
+        options.fullNarration || '',
+        options.sceneNarration || '',
+        plannedBeat.textSpan || '',
+        ...(bible.cast || []).map((c) => `${c.visualLock} ${(c.signature || []).join(' ')} ${c.handsLock || ''}`),
+        ...(bible.props || []).map((p) => `${p.name} ${p.shortLock}`),
+      ].join(' ');
+      const allowGloves = /\bglov(?:e|es|ed)\b/i.test(combinedSourceForAccessories);
+      const allowWatch = /\b(?:wrist)?watch(?:es)?\b|\btimepiece\b/i.test(combinedSourceForAccessories);
+      if (!allowGloves) {
+        body = body
+          .replace(/\bwith\s+gloved\s+hands\b/gi, 'with bare hands')
+          .replace(/\bgloved\s+hands\b/gi, 'bare hands')
+          .replace(/\bleather-gloved\b/gi, 'bare')
+          .replace(/\bgloved\b/gi, 'bare');
+      }
+      if (!allowWatch) {
+        body = body
+          .replace(/,?\s*\b(?:a\s+)?(?:military\s+|wrist\s*)?watch\s+on\s+(?:the\s+|his\s+|her\s+)?wrist\b/gi, '')
+          .replace(/,?\s*\b(?:a\s+)?wristwatch\b/gi, '');
+      }
+
+      // Fix 4: Machine gun / rifle cartridge accuracy (small brass cartridge cases, never artillery shells)
+      const storyUsesSmallArmsOnly =
+        /\b(?:machine\s+guns?|lewis(?:\s+machine)?\s+guns?|rifles?)\b/i.test(options.fullNarration || options.sceneNarration || '') &&
+        !/\b(?:artillery|howitzers?|cannons?|mortars?)\b/i.test(options.fullNarration || options.sceneNarration || '');
+      if (storyUsesSmallArmsOnly) {
+        body = body.replace(/\b(?:brass\s+)?artillery\s+shell\s+casings?\b|\bartillery\s+shells?\b/gi, 'small brass cartridge cases');
+      }
+
+      // Fix 7: Bird/cast beak color consistency (never write black/dark beak when cast lock specifies orange/yellow/etc.)
+      const declaredBirdBeakMatch = bible.cast
+        .filter((c) => isAnimalOrBirdEntity(c))
+        .map((c) => `${c.visualLock} ${c.shortLock || ''} ${(c.signature || []).join(' ')}`.match(/\b(orange|yellow|red|brown|black|gray|grey|tan)\s+beak\b/i))
+        .find(Boolean);
+      if (declaredBirdBeakMatch) {
+        const canonicalBeakColor = declaredBirdBeakMatch[1].toLowerCase();
+        body = body.replace(/\b(sharp\s+|curved\s+|pointed\s+)?(black|dark|brown|yellow|orange|gray|grey)\s+beak\b/gi, (full, adj, foundColor) => {
+          return foundColor.toLowerCase() === canonicalBeakColor
+            ? full
+            : `${adj || ''}${canonicalBeakColor} beak`;
+        });
+      }
+
+      // Fix 9: Strip palette accent swatch labels used as literal backdrop objects
+      for (const acc of bible.paletteAccents || []) {
+        const colorPhrase = (acc.colors || '').trim();
+        if (colorPhrase && colorPhrase.split(/\s+/).length >= 2) {
+          body = body.replace(
+            new RegExp(`\\b(against|across|over|in|on)\\s+the\\s+${escapeRegExp(colorPhrase)}\\b`, 'gi'),
+            (_, prep) => `${prep} the ${acc.element.toLowerCase()}`
+          );
+        }
+      }
+
       const beatSceneColor = bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex);
       body = scrubBannedStyleVocabulary(body, bible);
       body = stripNonAllowedLightWords(body, bible, beatSceneColor, options.sceneNarration || '');
@@ -5540,6 +5866,7 @@ export function validateAndSanitizeBeat(
       body = sanitizeSoundWordsForImagePrompt(body);
       body = sanitizeEraAnachronisms(body, bible.era);
       body = sanitizeMentalStatesToVisibleCues(body);
+      body = scrubBannedStyleVocabulary(body, bible);
 
       const hasOutOfPlaceActive = resolvedPropIds.some((pid) => {
         const p = (bible.props || []).find((pr) => pr.id === pid);
@@ -5612,6 +5939,28 @@ export function validateAndSanitizeBeat(
         options.sceneNarration
       );
 
+      // Fix 3: Year Stamp title card injection (when enabled & target beat carries year) or removal (when off)
+      if (options.yearStampEnabled === false) {
+        actionClean = actionClean
+          .replace(/,?\s*with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?\d{4}["']?(?:\s+in\s+cream\s+and\s+black)?/gi, '')
+          .replace(/\s{2,}/g, ' ')
+          .replace(/,\s*$/, '')
+          .trim();
+      } else if (options.expectedYearStamp) {
+        const hasTitleCardWithYear = new RegExp(
+          `\\btitle\\s+card\\b[^.]{0,40}\\b${escapeRegExp(options.expectedYearStamp)}\\b`,
+          'i'
+        ).test(actionClean);
+        if (!hasTitleCardWithYear) {
+          const cardClause = formatYearStampTitleCardClause(
+            options.expectedYearStamp,
+            bible.worldStyle,
+            bible.styleFamily
+          );
+          actionClean = actionClean ? `${actionClean}, ${cardClause}` : cardClause;
+        }
+      }
+
       // Guard against header-only stubs with zero subject/action after "<Loc> under <light>, <placement>, <gaze>"
       const afterLocPlacementCheck = actionClean
         .replace(/^(?:At|Inside)\s+[^,]+(?:,\s*)?/i, '')
@@ -5623,12 +5972,7 @@ export function validateAndSanitizeBeat(
         const focusMember = bible.cast.find((c) => c.id === resolvedFocusId) || bible.cast[0];
         const focusProp = (bible.props || []).find((p) => p.id === resolvedFocusId) || (bible.props || [])[0];
         const subjectLabel = focusProp?.name || focusMember?.name || resolvedLocation?.name || 'The main subject';
-        const hasSpaceLaunch = /\b(?:rocket|voyager|probe|record|disk|disc)\b/i.test(
-          `${subjectLabel} ${plannedBeat.textSpan}`
-        );
-        const synthesizedAction = hasSpaceLaunch
-          ? `${subjectLabel} holds crisp silhouette alignment across directional starlight from the upper left while fine surface contours remain clearly defined`
-          : `${subjectLabel} holds steady position in directional light from the upper left with clear physical contours and grounded environment detail`;
+        const synthesizedAction = `${subjectLabel} holds steady position in directional light from the upper left with clear physical contours and grounded environment detail`;
         actionClean = actionClean ? `${actionClean}, ${synthesizedAction}` : synthesizedAction;
       }
 
@@ -5673,13 +6017,11 @@ export function validateAndSanitizeBeat(
       });
 
       for (const member of sortedCastMembers) {
-        // In detail view, focusId determines which cast member gets the detail lock (never stamp another character's hands onto a bird close-up)
         if (resolvedView === 'detail' && focusAfterClean) {
           const focusIsCast = sortedCastMembers.some((m) => m.id === focusAfterClean);
           if (focusIsCast && member.id !== focusAfterClean) {
             continue;
           }
-          // If focusId is a prop (e.g. Message Note or Bolt Action Rifle) and member is an animal not being focused, skip
           if (!focusIsCast && isAnimalOrBirdEntity(member)) {
             continue;
           }
@@ -5705,6 +6047,26 @@ export function validateAndSanitizeBeat(
             .replace(/^[,;\s]+|[,;\s]+$/g, '')
             .trim();
         }
+        if (cLock && !allowGloves) {
+          cLock = cLock
+            .replace(/\bwith\s+gloved\s+hands\b/gi, 'bare hands')
+            .replace(/\bgloved\s+hands\b/gi, 'bare hands')
+            .replace(/\bgloved\b/gi, 'bare');
+        }
+        if (cLock && !allowWatch) {
+          cLock = cLock
+            .replace(/,?\s*\b(?:a\s+)?(?:military\s+|wrist\s*)?watch\s+on\s+(?:the\s+|his\s+|her\s+)?wrist\b/gi, '')
+            .replace(/,?\s*\b(?:a\s+)?wristwatch\b/gi, '')
+            .replace(/,\s*,+/g, ',')
+            .replace(/^[,;\s]+|[,;\s]+$/g, '')
+            .trim();
+        }
+        if (cLock && declaredBirdBeakMatch && isAnimalOrBirdEntity(member)) {
+          const canonicalBeakColor = declaredBirdBeakMatch[1].toLowerCase();
+          cLock = cLock.replace(/\b(sharp\s+|curved\s+|pointed\s+)?(black|dark|brown|yellow|orange|gray|grey)\s+beak\b/gi, (full, adj, foundColor) =>
+            foundColor.toLowerCase() === canonicalBeakColor ? full : `${adj || ''}${canonicalBeakColor} beak`
+          );
+        }
         if (cLock) {
           orderedEntries.push({
             label: member.name,
@@ -5725,7 +6087,6 @@ export function validateAndSanitizeBeat(
 
       for (const prop of sortedProps) {
         if (prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) continue;
-        // On animal detail close-ups (e.g. Cher Ami chest/eye), focus strictly on the animal unless leg/capsule or note is focus
         if (resolvedView === 'detail' && focusIsAnimal && prop.id !== focusAfterClean && !/\bnote|capsule\b/i.test(prop.name)) {
           continue;
         }
@@ -5872,6 +6233,10 @@ export function validateAndSanitizeBeat(
   }
 
   const uniqueIssues = Array.from(new Set(issues));
+  const resolvedYearStamp =
+    options.generationMode === 'image' && options.yearStampEnabled !== false && options.expectedYearStamp
+      ? options.expectedYearStamp
+      : undefined;
 
   return {
     beatIndex: plannedBeat.beatIndex,
@@ -5885,6 +6250,7 @@ export function validateAndSanitizeBeat(
         ? 'Static Crisp Frame'
         : normalizeUnicodeAndDashes(String(rawBeat.cameraMovement || 'Smooth Push-In')),
     view: resolvedView,
+    ...(resolvedYearStamp ? { yearStamp: resolvedYearStamp } : {}),
     ...(resolvedFocusId ? { focusId: resolvedFocusId } : {}),
     ...(resolvedLighting ? { lighting: resolvedLighting } : {}),
     ...(ledgerBeamState ? { beamState: ledgerBeamState } : {}),
@@ -5978,7 +6344,13 @@ export interface ContinuityIssueRecord {
     | 'banned_style_vocabulary'
     | 'duplicate_light_word'
     | 'broken_field_order'
-    | 'unintroduced_interaction';
+    | 'unintroduced_interaction'
+    | 'chronological_order_error'
+    | 'repeated_composition'
+    | 'cast_trait_contradiction'
+    | 'ungrounded_gag_prop'
+    | 'repeated_lighting_phrase'
+    | 'missing_year_stamp';
   message: string;
 }
 
@@ -5995,7 +6367,7 @@ export const CANONICAL_PLACEMENTS = [
 ] as const;
 
 const PLACEMENT_PHRASE_RE =
-  /\b((?:foreground|midground|background)\s+(?:left|center|right)(?:-frame)?|(?:lower\s+center|left|right|center|centered)\s+(?:foreground|midground|background)|(?:foreground|midground|background)\s*,\s*center(?:-frame)?|center[-\s]?frame|centered\s+in\s+the\s+midground(?:\s+on\s+the\s+(?:left|right)\s+side)?)\b(?:\s+slightly\s+(?:left|right))?/i;
+  /\b((?:foreground|midground|background)\s*,?\s*(?:left|center|right)(?:-frame)?|(?:lower\s+center|left|right|center|centered)\s+(?:foreground|midground|background)|(?:horizon\s+center|center\s+background)|(?:foreground|midground|background)\s*,\s*center(?:-frame)?|center[-\s]?frame|centered\s+in\s+the\s+midground(?:\s+on\s+the\s+(?:left|right)\s+side)?)\b(?:\s+slightly\s+(?:left|right))?/i;
 
 const LOC_LIGHTING_BAN_RE =
   /\b(?:flat\s+(?:lighting|gr[ae]y\s+light)|muted\s+shadows|ghost[-\s]?white\s+light|ghostly\s+white\s+light|diffuse\s+light|yellowed\s+light|distorted\s+shadows|long,?\s*soft\s+shadows|warm\s+beam\s+light|dark\s+gr[ae]y\s+sky|overcast\s+sky|bioluminescent\s+glow|amber\s+flashes|lighting|light|glow)\b/i;
@@ -6011,8 +6383,11 @@ export function extractCanonicalPlacement(promptText: string): string {
     if (/\bslightly\s+right\b/i.test(body)) return 'midground right';
     return 'midground center';
   }
+  if (/\b(?:horizon\s+center|center\s+background)\b/i.test(body)) {
+    return 'background center';
+  }
   const m = body.match(
-    /\b(?:(foreground|midground|background)\s+(left|center|right)|(left|right|center|centered)\s+(foreground|midground|background))\b(?:\s+slightly\s+(left|right))?/i
+    /\b(?:(foreground|midground|background)\s*,?\s*(left|center|right)|(left|right|center|centered)\s+(foreground|midground|background))\b(?:\s+slightly\s+(left|right))?/i
   );
   if (m) {
     const depth = (m[1] || m[4] || 'midground').toLowerCase();
@@ -6230,7 +6605,12 @@ function detectSplitVerbObjectGap(
 export function validateContinuityAndLedger(
   scenes: Scene[],
   bible: StoryBible,
-  generationMode: 'image' | 'video' = 'image'
+  generationMode: 'image' | 'video' = 'image',
+  options?: {
+    yearStampEnabled?: boolean;
+    expectedYearStamp?: string;
+    expectedYearTarget?: { sceneIndex: number; beatIndex: number };
+  }
 ): ContinuityIssueRecord[] {
   if (generationMode === 'video') return [];
   const issues: ContinuityIssueRecord[] = [];
@@ -8653,6 +9033,463 @@ export function validateContinuityAndLedger(
     }
   }
 
+  // ============================================================================
+  // PART 16 VALIDATORS: Year Stamp, Prop Consistency & Accuracy, Lighting/Palette
+  // Cleanup, Show the Actors, Chronological Order, Cast/Gag Gate, Hero Variety Cap
+  // ============================================================================
+  const resolvedYearTarget =
+    options?.expectedYearTarget && options?.expectedYearStamp
+      ? {
+          sceneIndex: options.expectedYearTarget.sceneIndex,
+          beatIndex: options.expectedYearTarget.beatIndex,
+          year: options.expectedYearStamp,
+        }
+      : resolveFirstYearBeatTarget(scenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })));
+
+  const bibleCastTextLow = bible.cast
+    .map((c) =>
+      [
+        c.name,
+        c.visualLock,
+        c.shortLock || '',
+        c.exteriorLock || '',
+        c.interiorLock || '',
+        c.faceLock || '',
+        c.handsLock || '',
+        c.bootsLock || '',
+        c.detailLock || '',
+        ...(c.signature || []),
+      ].join(' ')
+    )
+    .join(' ')
+    .toLowerCase();
+  const biblePropsTextLow = props
+    .map((p) => [p.name, p.shortLock, p.exteriorLock || '', p.interiorLock || '', p.detailLock || ''].join(' '))
+    .join(' ')
+    .toLowerCase();
+  const castSheetHasGloves =
+    /\b(?:gloves?|gloved)\b/i.test(bibleCastTextLow) || /\b(?:gloves?|gloved)\b/i.test(fullStoryTextLow);
+  const castSheetHasWatch =
+    /\b(?:wrist\s*watch|pocket\s*watch|watch\s+on|timepiece)\b/i.test(bibleCastTextLow) ||
+    props.some((p) => /\bwatch\b/i.test(p.name)) ||
+    /\b(?:wrist\s*watch|pocket\s*watch|watch)\b/i.test(fullStoryTextLow);
+  const storyHasEtherealTranslucent = /\b(?:translucent\s+steel|ethereal\s+glow|pale\s+blue\s+(?:glow|radiance))\b/i.test(
+    `${fullStoryTextLow} ${biblePropsTextLow}`
+  );
+  const storyUsesArtillery = /\b(?:artillery|howitzer|cannon|mortar|shelling|bombardment)\b/i.test(fullStoryTextLow);
+  const storyUsesSmallArms = /\b(?:machine\s+gun|lewis\s+gun|automatic\s+gun|rifle|rounds\s+of\s+ammunition)\b/i.test(
+    fullStoryTextLow
+  );
+  const baseIsMidday = /\b(?:noon|high[-\s]?noon|midday)\b/i.test(bible.lighting || '');
+  const fullNarrationShiftsTime =
+    /\b(?:night|evening|dusk|sunset|dawn|twilight|midnight|next\s+morning|hours?\s+later)\b/i.test(fullStoryTextLow);
+
+  // Global non-state prop lock consistency across non-detail beats + appearance-only check
+  for (const prop of props) {
+    if (watchProp && prop.id === watchProp.id) continue;
+    const propLockBuckets = new Map<string, Array<{ sceneIndex: number; beatIndex: number }>>();
+    for (const { scene, beat } of flat) {
+      const pText = beat.imagePrompt || '';
+      const dBody = (pText.match(/\bDetails:\s*(.*)$/i) || ['', ''])[1] || '';
+      const lockMatch = dBody.match(new RegExp(`\\b${escapeRegExp(prop.name)}:\\s*([^.]+)`, 'i'));
+      const lockStr = lockMatch ? lockMatch[1].trim() : '';
+      if (!lockStr) continue;
+
+      if (/\b(?:barrel\s+forward|aimed\s+at|firing|shooting|pointed\s+at|pointing\s+toward|standing\s+on)\b/i.test(lockStr)) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'pose_or_verb_in_lock',
+          message: `Prop "${prop.name}" lock must describe appearance only (no pose/orientation words like "barrel forward")`,
+        });
+      }
+
+      if (beat.view !== 'detail' && (!prop.stateVariants || prop.stateVariants.length === 0)) {
+        const normLock = lockStr.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+        const arr = propLockBuckets.get(normLock) || [];
+        arr.push({ sceneIndex: scene.index, beatIndex: beat.beatIndex });
+        propLockBuckets.set(normLock, arr);
+      }
+    }
+    if (propLockBuckets.size > 1) {
+      const sorted = Array.from(propLockBuckets.entries()).sort((a, b) => b[1].length - a[1].length);
+      for (const [, refs] of sorted.slice(1)) {
+        for (const ref of refs) {
+          issues.push({
+            sceneIndex: ref.sceneIndex,
+            beatIndex: ref.beatIndex,
+            code: 'inconsistent_prop_lock',
+            message: `"${prop.name}" must use the same complete appearance lock in every non-detail beat`,
+          });
+        }
+      }
+    }
+  }
+
+  // Bird/animal cast canonical beak color & grin check
+  const birdMemberP16 = bible.cast.find((c) => isAnimalOrBirdEntity(c));
+  const birdAllTextP16 = birdMemberP16
+    ? [
+        birdMemberP16.visualLock,
+        birdMemberP16.shortLock || '',
+        birdMemberP16.faceLock || '',
+        birdMemberP16.exteriorLock || '',
+        birdMemberP16.detailLock || '',
+        ...(birdMemberP16.signature || []),
+      ].join(' ')
+    : '';
+  const canonBeakMatchP16 = birdAllTextP16.match(
+    /\b(orange|yellow|amber|golden|tan|red|black|dark|brown|grey|gray)\s+beak\b/i
+  );
+  const birdExpectsGrin = Boolean(birdMemberP16 && /\b(?:cunning\s+grin|grin)\b/i.test(birdAllTextP16));
+
+  // Chronological withdrawal index & comic hat-on-animal gag tracking
+  const withdrawalFlatIdx = flat.findIndex(({ scene, beat }) =>
+    /\b(?:withdrew|retreat(?:ed)?|pulled\s+out|lost\s+(?:a\s+)?war|emus?\s+(?:won|prevailed)|military\s+left)\b/i.test(
+      `${beat.textSpan || ''} ${scene.narratorLine || ''}`
+    )
+  );
+  const narrationMentionsAnimalHat = /\b(?:emu|emus|bird|ostrich)\b[^.!?\n]{0,45}\b(?:hat|slouch\s+hat|cap)\b/i.test(
+    fullStoryTextLow
+  );
+  const hatOnAnimalFlatIndices: number[] = [];
+  const compositionBuckets = new Map<string, Array<{ sceneIndex: number; beatIndex: number }>>();
+
+  for (let idx = 0; idx < flat.length; idx++) {
+    const { scene, beat } = flat[idx];
+    const prompt = beat.imagePrompt || '';
+    const matchedLocP16 = beat.locationId
+      ? bible.locations.find((l) => l.id === beat.locationId)
+      : bible.locations.find((l) => new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(prompt)) || bible.locations[0];
+    const p16StyleInfo = resolveStyleTagForLocation(bible, matchedLocP16);
+    const p16TagBase = p16StyleInfo.styleTag.replace(/[.]+$/, '').trim();
+    const body = stripStyleTagAndTailForChecks(prompt, p16TagBase);
+    const actOnly = (body.split(/\bDetails:\s*/i)[0] || '').trim();
+    const actLow = actOnly.toLowerCase();
+    const spanLow = (beat.textSpan || '').toLowerCase();
+
+    // 1. Year Stamp validation
+    const isYearTargetBeat = Boolean(
+      resolvedYearTarget &&
+        scene.index === resolvedYearTarget.sceneIndex &&
+        beat.beatIndex === resolvedYearTarget.beatIndex
+    );
+    if (options?.yearStampEnabled === false) {
+      if (beat.yearStamp || /\btitle\s+card\b[^.]{0,50}\b(1[5-9]\d{2}|20\d{2})\b/i.test(actOnly)) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'invalid_label_or_style',
+          message: 'Year Stamp is Off; remove title card year stamp overlay',
+        });
+      }
+    } else if (isYearTargetBeat && resolvedYearTarget) {
+      const hasCardAndYear =
+        /\btitle\s+card\b/i.test(actOnly) &&
+        new RegExp(`\\b${escapeRegExp(resolvedYearTarget.year)}\\b`).test(actOnly);
+      const cartoonNeedsLettering =
+        isCartoonOrAnimatedStyle(bible.worldStyle) && !/\b(?:cream|black|hand-lettered)\b/i.test(actOnly);
+      if (!hasCardAndYear || beat.yearStamp !== resolvedYearTarget.year || cartoonNeedsLettering) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'missing_year_stamp',
+          message: `Scene ${scene.index} Beat ${beat.beatIndex} must include a style-matched title card reading "${resolvedYearTarget.year}"`,
+        });
+      }
+    }
+
+    // 2. Small-arms caliber accuracy & unlisted gloves/watches/fantasy glow
+    if (storyUsesSmallArms && !storyUsesArtillery && /\b(?:artillery\s+shells?|howitzer\s+shells?)\b/i.test(body)) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'unapproved_invented_prop',
+        message: 'Machine guns and small arms eject small brass cartridge cases, not artillery shells',
+      });
+    }
+    if (!castSheetHasGloves && /\b(?:gloved?\s+hands?|leather\s+gloves?|rubber\s+gloves?|gloved)\b/i.test(body)) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'unapproved_invented_prop',
+        message: 'Remove unlisted gloves absent from the Story Bible cast sheet and narration',
+      });
+    }
+    if (!castSheetHasWatch && /\b(?:military\s+watch|wrist\s*watch|watch\s+on\s+(?:his|her|the)\s+wrist)\b/i.test(body)) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'unapproved_invented_prop',
+        message: 'Remove unlisted watch absent from the Story Bible cast sheet and narration',
+      });
+    }
+    if (
+      !storyHasEtherealTranslucent &&
+      /\b(?:translucent\s+steel|translucent\s+gears?|ethereal\s+glow|pale\s+blue\s+ethereal)\b/i.test(body)
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'unapproved_invented_prop',
+        message: 'Remove ungrounded translucent/ethereal machine-part details absent from narration and Story Bible',
+      });
+    }
+
+    // 3. Repeated lighting phrase, "sun light", midday consistency, and palette-as-scenery leaks
+    if (
+      /\bsun\s+light\b/i.test(body) ||
+      /\b((?:high[-\s]?noon|golden|harsh|morning|afternoon|overcast|clearing|warm|cool|amber)\s+(?:sunlight|sun\s+light|daylight|light))\s*,\s*\1\b/i.test(
+        body
+      )
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'repeated_lighting_phrase',
+        message: 'Never write "sun light" or repeat a lighting phrase twice in one prompt',
+      });
+    }
+    if (
+      baseIsMidday &&
+      !fullNarrationShiftsTime &&
+      (beat.lighting === 'golden' ||
+        /\b(?:under|in)\s+(?:warm\s+)?(?:golden|evening|dusk|sunset)\s+(?:sunlight|light)\b/i.test(actOnly))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'scene_lighting_flip',
+        message: `Keep lighting consistent with base "${bible.lighting}" instead of shifting to golden/evening without a narration time shift`,
+      });
+    }
+    if (Array.isArray(bible.paletteAccents)) {
+      for (const acc of bible.paletteAccents) {
+        const colorsText = (acc.colors || '').trim();
+        if (!colorsText || colorsText.split(/\s+/).length < 2) continue;
+        if (new RegExp(`\\b(?:against|across|under|in|amidst?)\\s+the\\s+${escapeRegExp(colorsText)}\\b`, 'i').test(actOnly)) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'palette_out_of_bounds',
+            message: `Do not insert palette swatch label "${colorsText}" directly as backdrop scenery`,
+          });
+          break;
+        }
+      }
+    }
+
+    // 4. Show the Actors & Military/Humanity/Action verb payoff
+    const hasHumanActorOrGear =
+      /\b(?:soldiers?|gunners?|major|commander|troops?|men|humans?|crew|people|uniform|helmet|machine\s+gun|lewis\s+gun|gun|truck|vehicle|convoy|tent|camp|tripod|bipod)\b/i.test(
+        actLow
+      ) ||
+      Boolean(
+        beat.castIds?.some((cid) => {
+          const m = bible.cast.find((c) => c.id === cid);
+          return m && !isAnimalOrBirdEntity(m);
+        })
+      );
+    if (/\b(?:australian\s+military|military|soldiers?|troops?|humanity)\b/i.test(spanLow) && !hasHumanActorOrGear) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'missing_verb_payoff',
+        message: `Beat "${beat.textSpan}" names military/humanity and must depict soldiers or military gear (not empty scenery or lone wildlife)`,
+      });
+    }
+    if (
+      /\bdeployed\b/i.test(spanLow) &&
+      (!/\b(?:soldiers?|troops?|gunners?|men)\b/i.test(actLow) ||
+        !/\b(?:arriv|standing|line|column|unloading|step|march|field|paddock|truck)\b/i.test(actLow))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'missing_verb_payoff',
+        message: `Beat "${beat.textSpan}" ("deployed") must show soldiers arriving or standing in a line in the field`,
+      });
+    }
+    if (
+      /\bcull\b/i.test(spanLow) &&
+      (!/\b(?:aim|aims|aiming|fir(?:e|es|ing)|shoot)\b/i.test(actLow) || !/\b(?:emu|emus|birds?|flock)\b/i.test(actLow))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'missing_verb_payoff',
+        message: `Beat "${beat.textSpan}" ("cull") must show soldiers aiming and firing toward emus`,
+      });
+    }
+    if (
+      /\bthousands?\s+of\s+rounds?\b/i.test(spanLow) &&
+      (!/\b(?:muzzle\s+flash|flash(?:es)?|dust\s+(?:burst|plume|cloud)|tracers?|smoke|brass\s+cartridge|firing)\b/i.test(
+        actLow
+      ) ||
+        !/\b(?:dodg|sprint|dart|zigzag|run|flee|scatter|emus?|birds?)\b/i.test(actLow))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'missing_quantity_proxy',
+        message: `Beat "${beat.textSpan}" ("thousands of rounds") must show muzzle flashes and dust bursts around dodging targets`,
+      });
+    }
+    if (
+      /\bscatter(?:ed)?\s+into\s+small\s+groups?\b/i.test(spanLow) &&
+      (!/\b(?:three|four|3|4|separate|different\s+directions?|dispers)\b/i.test(actLow) || !/\bgroups?\b/i.test(actLow))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'missing_quantity_proxy',
+        message: `Beat "${beat.textSpan}" ("scattered into small groups") must show 3 or 4 separate groups running in different directions`,
+      });
+    }
+    if (
+      /\b(?:military\s+withdrew|withdrew|retreat(?:ed)?)\b/i.test(spanLow) &&
+      (!/\b(?:truck|vehicle|convoy|soldiers?|troops?)\b/i.test(actLow) ||
+        !/\b(?:pull(?:s|ing)?\s+away|leav(?:e|es|ing)|load(?:s|ing)?|depart|driv(?:e|es|ing)\s+away|retreat|dust\s+trail)\b/i.test(
+          actLow
+        ))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'missing_verb_payoff',
+        message: `Beat "${beat.textSpan}" ("withdrew") must show the military leaving (truck pulling away or soldiers loading)`,
+      });
+    }
+
+    // 5. Chronological event order & hat-on-animal gag detection
+    const showsAnimalHatGag = /\b(?:emu|emus|bird|ostrich)\b[^.]{0,55}\b(?:wear(?:s|ing)?|perched\s+atop|tilted\s+on\s+(?:his|its)\s+head|donning|sporting)\b[^.]{0,35}\b(?:hat|slouch\s+hat|cap|helmet)\b/i.test(
+      actLow
+    );
+    if (showsAnimalHatGag) {
+      hatOnAnimalFlatIndices.push(idx);
+    }
+    if (withdrawalFlatIdx >= 0 && idx < withdrawalFlatIdx) {
+      if (
+        /\b(?:truck|lorry|vehicle)\b[^.]{0,45}\b(?:pull(?:s|ing)?\s+away|driv(?:e|es|ing)\s+(?:off|away)|leav(?:e|es|ing)|depart(?:s|ing)?|retreat(?:s|ing)?)\b|\bretreating\s+(?:army\s+)?truck\b/i.test(
+          actLow
+        )
+      ) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'chronological_order_error',
+          message: 'Departing/retreating truck cannot appear before the military withdrawal narration',
+        });
+      }
+      if (showsAnimalHatGag && !narrationMentionsAnimalHat) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'chronological_order_error',
+          message: 'Victory hat pose cannot appear before withdrawal/victory narration',
+        });
+      }
+    }
+
+    // 6. Cast beak consistency & close-up grin check
+    if (birdMemberP16 && canonBeakMatchP16) {
+      const canonBeak = canonBeakMatchP16[1].toLowerCase();
+      const beakMatches = body.match(
+        /\b(orange|yellow|amber|golden|tan|red|black|dark|brown|grey|gray)\s+beak\b/gi
+      ) || [];
+      for (const bm of beakMatches) {
+        const foundColor = bm.split(/\s+/)[0].toLowerCase();
+        if (foundColor !== canonBeak) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'cast_trait_contradiction',
+            message: `Cast "${birdMemberP16.name}" locks "${canonBeak} beak"; remove contradicting "${bm}"`,
+          });
+          break;
+        }
+      }
+    }
+    if (
+      birdMemberP16 &&
+      birdExpectsGrin &&
+      /\bclose[-\s]?up\b/i.test(beat.shotType || '') &&
+      (beat.focusId === birdMemberP16.id ||
+        (beat.castIds?.includes(birdMemberP16.id) &&
+          new RegExp(`\\b${escapeRegExp(birdMemberP16.name)}\\b|\\b(?:emu|bird)\\b`, 'i').test(actLow) &&
+          !isBootsOnlyCrop(actOnly) &&
+          !isHandsLeverObjectCrop(actOnly))) &&
+      !/\b(?:grin|grinning|smirk|smile)\b/i.test(actLow)
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'missing_signature_feature',
+        message: `Close-up of "${birdMemberP16.name}" must show its locked grin from the cast sheet`,
+      });
+    }
+
+    // 7. Hero composition repetition cap (<= 2 per story)
+    const shotLow = (beat.shotType || 'Medium Shot').toLowerCase();
+    const shotGroup = shotLow.includes('wide') ? 'wide' : shotLow.includes('close') ? 'close' : 'medium';
+    const subjKey = (beat.focusId || beat.castIds?.[0] || 'scene').toLowerCase();
+    const poseKey = showsAnimalHatGag
+      ? 'animal-hat-victory'
+      : `${extractPrimaryActionVerbLemma(actOnly)}:${(beat.cameraAngle || 'eye-level').toLowerCase()}`;
+    const compSig = `${subjKey}:${shotGroup}:${poseKey}`;
+    const compRefs = compositionBuckets.get(compSig) || [];
+    compRefs.push({ sceneIndex: scene.index, beatIndex: beat.beatIndex });
+    compositionBuckets.set(compSig, compRefs);
+  }
+
+  // Hat-on-animal gag count cap (max 1) and prior setup check
+  if (!narrationMentionsAnimalHat && hatOnAnimalFlatIndices.length > 0) {
+    const firstGagIdx = hatOnAnimalFlatIndices[0];
+    const hasSetupBeat = flat.slice(0, firstGagIdx).some(({ beat }) => {
+      const a = ((beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '').toLowerCase();
+      return (
+        (/\b(?:hat|slouch\s+hat|cap)\b[^.]{0,55}\b(?:falls?|fell|drops?|dropped|blown|knocks?|slips?|lies?\s+on|picks?\s+up|snatches?|grabs?|scoops?)\b/i.test(
+          a
+        ) ||
+          /\b(?:loses?|drops?|knocks?\s+off)\b[^.]{0,35}\b(?:hat|slouch\s+hat|cap)\b/i.test(a)) &&
+        !/\bwear(?:s|ing)?\b[^.]{0,30}\bhat\b/i.test(a)
+      );
+    });
+    if (!hasSetupBeat) {
+      const target = flat[firstGagIdx];
+      issues.push({
+        sceneIndex: target.scene.index,
+        beatIndex: target.beat.beatIndex,
+        code: 'ungrounded_gag_prop',
+        message:
+          'Unnarrated hat-on-animal gag requires an earlier setup beat showing the owner losing the hat and the animal picking it up',
+      });
+    }
+    for (const extraIdx of hatOnAnimalFlatIndices.slice(1)) {
+      const target = flat[extraIdx];
+      issues.push({
+        sceneIndex: target.scene.index,
+        beatIndex: target.beat.beatIndex,
+        code: 'ungrounded_gag_prop',
+        message: 'Unnarrated hat-on-animal gag may appear at most once in the story',
+      });
+    }
+  }
+
+  // Repeated composition (> 2 uses across story)
+  for (const [compSig, refs] of compositionBuckets.entries()) {
+    if (refs.length > 2) {
+      for (const ref of refs.slice(2)) {
+        issues.push({
+          sceneIndex: ref.sceneIndex,
+          beatIndex: ref.beatIndex,
+          code: 'repeated_composition',
+          message: `Hero composition (${compSig}) appears ${refs.length} times (max 2); vary subject, angle, or distance`,
+        });
+      }
+    }
+  }
+
   return issues;
 }
 
@@ -8667,7 +9504,9 @@ async function generateSceneBatch(
   apiKey: string,
   userSignal?: AbortSignal,
   onStatusMessage?: (msg: string) => void,
-  totalPlannedScenes?: number
+  totalPlannedScenes?: number,
+  yearStampTarget?: { sceneIndex: number; beatIndex: number; year: string } | null,
+  fullNarration?: string
 ): Promise<Scene[]> {
   const format = req.format || 'short';
   const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
@@ -8678,6 +9517,14 @@ async function generateSceneBatch(
   const includeVoiceover = isVideo && Boolean(req.videoVoiceoverAudio);
   const craftCue = getStyleNativeRenderCue(bible.styleFamily, bible.worldStyle);
   const styleTag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
+  const resolvedBatchYearTarget =
+    yearStampTarget !== undefined
+      ? yearStampTarget
+      : !isVideo && req.yearStamp !== false
+        ? resolveFirstYearBeatTarget(batchScenes)
+        : null;
+  const fullNarrationForSlots =
+    fullNarration || batchScenes.map((bs) => bs.narratorLine || '').join(' ');
 
   const castSummary =
     bible.cast.length > 0
@@ -8727,13 +9574,20 @@ async function generateSceneBatch(
         .map((b, idx) => {
           const nextBeatSpan = sc.beats[idx + 1]?.textSpan;
           const splitGap = nextBeatSpan ? detectSplitVerbObjectGap(b.textSpan, nextBeatSpan, bible) : null;
-          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}`;
+          const isYearStampBeat = Boolean(
+            !isVideo &&
+              req.yearStamp !== false &&
+              resolvedBatchYearTarget &&
+              resolvedBatchYearTarget.sceneIndex === sc.index &&
+              resolvedBatchYearTarget.beatIndex === b.beatIndex
+          );
+          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${isYearStampBeat && resolvedBatchYearTarget ? ` [YEAR STAMP: include ${formatYearStampTitleCardClause(resolvedBatchYearTarget.year, bible.worldStyle, bible.styleFamily)}]` : ''}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}`;
         })
         .join('\n');
       const headerParts = [`Scene ${sc.index} Narration: "${sc.narratorLine}"`];
       if (sc.keyAction) headerParts.push(`  Required Key Action (tag beat showsKeyAction=true): ${sc.keyAction}`);
       if (sc.keyActors && sc.keyActors.length > 0) {
-        headerParts.push(`  Required Key Actors (tag beat showsActors=true, show people not just vehicle): ${sc.keyActors.join(', ')}`);
+        headerParts.push(`  Required Key Actors (tag beat showsActors=true, show people/group members not just scenery): ${sc.keyActors.join(', ')}`);
       }
       if (sc.quantityCues && sc.quantityCues.length > 0) {
         headerParts.push(`  Required Quantity Proxy (tag beat showsQuantityProxy=true, depict concrete visual count/distance/duration proxy): ${sc.quantityCues.join(', ')}`);
@@ -8743,7 +9597,7 @@ async function generateSceneBatch(
       }
       if (batchObjLedger.length > 0) {
         headerParts.push(
-          `  Object Status Ledger: ${batchObjLedger.map((o) => `${o.objectName}=${o.status}`).join(', ')} (If sought-only, show ONLY searching shelves/aisle, NEVER holding/winding/showing found object)`
+          `  Object Status Ledger: ${batchObjLedger.map((o) => `${o.objectName}=${o.status}`).join(', ')} (If sought-only, show ONLY searching, NEVER holding/using found <object>)`
         );
       }
       if (sc.isAbstractNarration) {
@@ -8831,10 +9685,10 @@ async function generateSceneBatch(
     ? `MODE: Google Flow Image-to-Video (Start Frame + Motion Prompt), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
 For EVERY beat fill BOTH creative slots (subjectPlacement, physicalAction, beatCue) OR startFramePrompt, PLUS motionAction & ambientAudio (or i2vMotionPrompt):
 - startFrame / slots: ONE 100% frozen still opening keyframe ready for image generation. ZERO camera movement words (no pan, zoom, push-in, tilt, blur, cut to) and ZERO audio/SFX words.
-- i2vMotionPrompt / motionAction: Start with "(~${targetClipSec}s clip) " and describe continuous physical action, facial expression shifts, smooth camera move fitting ${targetClipSec} seconds, and lighting consistency. NEVER include ${arFlag}. End with "Audio: ..." (${includeVoiceover ? `spoken voiceover line + concrete ambient sound` : `concrete ambient sound effects only, no spoken dialogue`}). NEVER use square brackets like [static sound].`
+- i2vMotionPrompt / motionAction: Start with "(~${targetClipSec}s clip) " and describe continuous physical action, facial expression shifts, smooth camera move fitting ${targetClipSec} seconds, and lighting consistency. NEVER include ${arFlag}. End with "Audio: ..." (${includeVoiceover ? `spoken voiceover line + concrete ambient sound` : `concrete ambient sound effects only, no spoken dialogue`}). NEVER use square brackets around SFX labels.`
     : isVideo
       ? `MODE: Text to Video (Standard Clip), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
-For EVERY beat fill motionAction + ambientAudio (or imagePrompt starting with "(~${targetClipSec}s clip) ") describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}). NEVER include ${arFlag} and NEVER use square brackets like [static].`
+For EVERY beat fill motionAction + ambientAudio (or imagePrompt starting with "(~${targetClipSec}s clip) ") describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}). NEVER include ${arFlag} and NEVER use square brackets around SFX labels.`
       : `MODE: Text to Image (Slot-Compiled Still Frames), ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
 For EVERY beat fill creative slots (subjectPlacement, physicalAction, beatCue) cleanly so the TypeScript Slot Compiler attaches locked Cast/Location Details and styleTag automatically:
 - subjectPlacement: exact frame position (foreground/midground/background, left/right) and gaze or facing direction.
@@ -8842,14 +9696,14 @@ For EVERY beat fill creative slots (subjectPlacement, physicalAction, beatCue) c
 - beatCue: 1 visible beat-specific detail plus light direction (plus optional imagePrompt fallback).
 - shotType MUST be one of: Wide Establishing, Wide Shot, Medium Shot, Close-Up, Extreme Close-Up. Put angle ONLY in cameraAngle (lowercase).
 - Set view to "exterior", "interior", or "detail", set focusId, and set lighting ("overcast", "clearing", "golden", or "amber").
-- DO NOT write framing prose ("a close perspective on", "wide shot of"), Details: blocks, or styleTag inside slots.
-- VERB PAYOFF, AGENTS & CAUSE BEFORE EFFECT: Depict keyAction (showsKeyAction=true), keyActors (showsActors=true), and implied agents (artillery crew BEFORE shells strike, relief troops, receiving/presenting officers).
-- PERSISTENT STATE & NO INVENTED PROPS: Reflect active stateTimeline wounds/marks; NEVER invent unapproved props like "pedestal" or "display stand".
-- QUANTITY PROXY: On scenes with Required Quantity Proxy, tag one beat showsQuantityProxy=true depicting a concrete visual proxy.
-- SETUP BEFORE PAYOFF: When Beat N spotlights a prop, that prop MUST appear inside Beat N-1's visible space (visibleIds) first!
-- Positive visuals only: NEVER write "no ships", "without people", "nothing", or "not visible".`;
+- DO NOT write framing prose, Details: blocks, or styleTag inside slots.
+- VERB PAYOFF, ACTORS & CAUSE BEFORE EFFECT: Depict keyAction (showsKeyAction=true), keyActors (showsActors=true), named groups/forces (show multiple members or gear, never empty scenery or unrelated animals), and causal agents BEFORE effects.
+- PERSISTENT STATE & NO UNLISTED ITEMS: Reflect active stateTimeline markers; NEVER invent unlisted <object> props, glowing fantasy effects, or character items (such as unlisted gloves or watches) absent from the Story Bible or narration.
+- QUANTITY PROXY: On scenes with Required Quantity Proxy, tag one beat showsQuantityProxy=true depicting a concrete visual count, distance, or dispersion proxy.
+- SETUP BEFORE PAYOFF: When Beat N spotlights an <object>, introduce that <object> inside Beat N-1's visible space (visibleIds) first!
+- Positive visuals only: NEVER write negative phrasing ("no <object>", "without <subject>", "nothing", or "not visible").`;
 
-  const prompt = `Write complete visual beat slots for these scenes while preserving strict continuity, whereabouts accuracy, and verb payoff.
+  const prompt = `Write complete visual beat slots for these scenes while preserving strict continuity, whereabouts accuracy, chronology, and verb payoff.
 
 WORLD STYLE & CRAFT RULES:
 - Style Family: ${bible.styleFamily}
@@ -8857,17 +9711,17 @@ WORLD STYLE & CRAFT RULES:
 - Style Tag (placed ONCE at prompt end automatically by system; do not write inside slots): ${styleTag}
 - Craft: ${craftCue}
 - Color Palette: ${bible.colorPalette}
-${bible.paletteAccents && bible.paletteAccents.length > 0 ? `- Allowed Accents: ${bible.paletteAccents.map((a) => `${a.element}: ${a.colors}`).join('; ')}` : ''}
+${bible.paletteAccents && bible.paletteAccents.length > 0 ? `- Allowed Accents (apply as <object> colors, NEVER insert raw color-pair strings as backdrop scenery): ${bible.paletteAccents.map((a) => `${a.element}: ${a.colors}`).join('; ')}` : ''}
 - Base Lighting: ${bible.lighting}
 ${bible.era ? `- Era Context: ${bible.era}` : ''}
 ${bible.payoffImage ? `- Climax Payoff Target (for the final beat of the story): ${bible.payoffImage}` : ''}
 ${bible.styleFamily === 'minimalist_flat' || bible.styleFamily === 'illustration_2d' ? '- IMPORTANT: Never inject photoreal camera jargon (no 24mm, 85mm, bokeh, shallow depth of field, skin pores, or Kelvin numbers).' : ''}
 ${req.openingHookPriority ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
 
-ACTIVE CAST (follow Whereabouts strictly; NEVER show a character before their firstSceneIndex or narrated arrival):
+ACTIVE CAST (follow Whereabouts strictly; NEVER contradict locked <feature> colors/traits or show characters before their narrated arrival):
 ${scopedCastSummary}
 ${bible.threat ? `Threat/Hazard: ${bible.threat}\n` : ''}
-ACTIVE PROPS (use exact real-world silhouettes; never call curved objects blocky/rectangular/prismatic/jagged):
+ACTIVE PROPS (use one complete appearance-only lock with real distinguishing parts; match era/ammunition accuracy; never call curved objects blocky/rectangular/prismatic/jagged):
 ${scopedPropsSummary}
 ${bible.motifs && bible.motifs.length > 0 ? `\nRECURRING MOTIFS (use ONLY these for abstract narration scenes): ${bible.motifs.join(', ')}\n` : ''}
 ACTIVE LOCATIONS:
@@ -8892,20 +9746,19 @@ ${previousBeatSummaries.length > 0 ? previousBeatSummaries.join('\n') : 'None (t
 ${modeInstructions}
 
 RULES FOR SHOT COHERENCE & CLEAN OUTPUT:
-- Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue, min 25 for detail crops), NEVER end with a <4 word trailing sentence ("Air ripples."), NEVER restate >60% of earlier words in a closing clause, never use placeholders ("N/A", "unknown", "represents"), NEVER repeat a sentence, NEVER write "Interior of ...", and NEVER copy 5+ words straight from narration.
-- Write "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors (never "Inside Leaning Tower Exterior" or "At Clockmaker Tower Interior").
-- Light comes from the beat's own lighting field ONLY (never overcast on interior beats); keep lighting consistent with the Story Bible's base lighting across continuous scenes unless narration shifts time or setting. Do not contradict location lock masonry material (no "iron tower" when lock says granite), and never describe projected light/lasers as solid clay ("clay laser").
-- NO SOUND WORDS, ANACHRONISMS, OR MENTAL STATES: Never write sound verbs/nouns (ring, click, echo, melody, silence) or mental-state/abstract words (realizes, contemplates, accepting, profound, hypnotic, signaling, emphasizing, permanence, transience, melancholy) in prompt bodies — show visible posture, gesture, or facial detail instead.
-- MOMENT INSETS & KEY OBJECTS: When narration lists concrete moments/memories ("rain on hot pavement", "first laugh of a newborn", "hesitation before a first kiss"), show EACH inside the trapping watch crystal/housing (never a workshop chore). Every scene naming an object (the watch) must visibly depict it; out-of-place objects show foreign machined steel & clear crystal with ZERO runic/archaic motifs.
-- VISUAL PUNCHLINES & THEME ENDING: Depict slight leftward lean vs a vertical door frame/plumb line (never "sharply"), official zoning notice on the door, and tiny gear next to a grain of sand. Final theme endings show story clock/pendulum/shelf motifs in >=2 beats and <=2 consecutive beats with same subject/placement/state.
-- SHEET SPECIFICS & FINAL PAYOFF: Depict location sheet elements (clocks in shop/workshop interior, twisted trees & muted rose/dried lavender flowers in garden) in every scene set there. Final scene cannot repeat the same action consecutively and must materialize the Bible payoffImage / earlier story object echo.
-- REVEAL & PAYOFF: On reveal lines ("he saw X rising from Y"), show X and Y directly at increasing size/brightness rather than only observer recoil; on the final payoff line, show the concrete consequence. For historical/civilization narration scenes, show concrete environmental scale, earthwork layouts, or diagrams instead of repeating the same character pose across scenes.
-- BEAM, SENSORY & FIXED ELEMENTS: Never depict an active lighthouse beam before beam=on; for smell/sound/temperature beats, show concrete carrier objects; use ONLY fixtures declared in fixedElements or props.
-- PROGRESSION & VARIETY: Vary shotType, cameraAngle, primary action verb, and frame placement (keep "midground center" <= 20% and never repeat a neighbor's placement). Never pair "low-angle" with looking downward at the floor.
-- If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock — never hand locks on boots).
-- NEVER repeat "light" twice (never write "moonlight light" or "light light") and NEVER slice Details lock words mid-word; every Details lock starts with uppercase and ends with a period.
-- FIELD ORDER & LOCATION PREPOSITION: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Use "At" for Station Platform and outdoor settings (including sites and lots); "Inside" only for enclosed interiors. Never include framing prose ("Wide shot of", "Close-up on"), sound words ("groaning", "sound", "rumbling"), negative phrasing ("no residents present"), literal prompt meta-text ("to visually imply the specified height and speed"), or extra mid-body style/palette phrases inside bodies.
-- HERO OBJECTS, ARRIVAL & REVEALS: Keep characters on the platform during arrival scenes BEFORE boarding; if the Story Bible defines a heroObject, show it as main subject in >=2 beats with every feature visible (never transferring its special material onto door locks, walls, or unrelated earth layers). Always stage ghost-town / aftermath finale scenes in their dedicated finale location (e.g. Abandoned Town Square) instead of repeating earlier locations. Do NOT repeat "bears ... in hand"; use prop holding states cleanly and never interact with unintroduced locks or touch keys to mirrors unless narrated. For lock-appears reveals, show the plain wooden door BEFORE the brass lock plate appears, then key insertion; never repeat the same action in >2 consecutive beats; show speed ("gathered speed") with streaking lights, swaying lamps, or trailing scarf; use concrete people/room scenes for alternateLife mirror beats; reject anime photoreal words (neck muscles, skin tone, hairline scratch details, clean fingernails, pores, texture grain) and non-palette light words ("bioluminescent").
+- Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue, min 25 for detail crops), NEVER end with a <4-word trailing sentence, NEVER restate >60% of earlier words in a closing clause, never use placeholders ("N/A", "unknown"), NEVER repeat a sentence, NEVER write "Interior of ...", and NEVER copy 5+ words straight from narration.
+- Write "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors (never "Inside <Exterior Location>" or "At <Interior Location>").
+- Keep one time-of-day lighting state matching "${bible.lighting}" across continuous scenes unless narration shifts time or interior/exterior setting (never overcast on interior beats). Do not contradict location material locks or turn projected light into solid matter.
+- NO SOUND WORDS, ANACHRONISMS, OR MENTAL STATES: Never write sound words or mental-state/abstract commentary words (such as signifies, triumphantly, highlights, realizes, contemplates, arrogance) in prompt bodies — show visible posture, gesture, or facial detail instead.
+- STYLE VOCABULARY: ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use authentic cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and NEVER use realistic or editorial prose (predatory focus, avian arrogance, intricate feather details, signifies, triumphantly, highlights).' : 'Use vocabulary authentic to ' + bible.worldStyle + ' and avoid out-of-style photoreal/editorial jargon.'}
+- OBJECTS, CAST TRAITS & CHRONOLOGY: Keep every <object> faithful to its Story Bible era, material, and appearance lock (no orientation verbs like "barrel forward"; match small-arms vs artillery ordnance accurately). Keep cast <feature> colors and expressions exact across every shot (always show locked facial signature features like grins in close-ups). Never show withdrawal, departing vehicles, or victory poses before withdrawal/outcome narration; allow any un-narrated comic prop gag at most once after an earlier beat sets up losing and picking up the <object>.
+- SHOW THE ACTORS & ACTION CUES: Whenever narration names a group, humanity, or military force, show multiple group members or their gear—never empty scenery or an unrelated animal alone. Match deployment, aiming/culling, sustained firing (muzzle flashes and dust bursts around dodging targets), scattering into 3-4 separate groups in different directions, and withdrawal (vehicle pulling away / loading) directly to their narration beats.
+- PROGRESSION & HERO VARIETY: Vary shotType, cameraAngle, primary action verb, and frame placement (keep "midground center" <= 20%, never repeat a neighbor's placement, and cap any repeated subject/shot/pose composition at 2 uses across the story). Never pair "low-angle" with looking downward at the floor.
+- If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock).
+- NEVER write "sun light", repeat a lighting phrase ("<lighting>, <lighting>"), repeat "light" twice, or slice Details lock words mid-word; every Details lock starts with uppercase and ends with a period.
+- FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end (never mid-body), avoid negative phrasing, sound words, literal meta-text, and raw palette swatch pairs as scenery.
+- HERO OBJECTS, REVEALS & PAYOFFS: Stage pre-boarding arrivals outdoors before boarding; depict any declared heroObject with all Bible features without transferring its special material onto unrelated objects; show concrete visual proxies for measurements, reveals, speed/motion, and final payoffImage; depict declared fixedElements in their locations.
+${!isVideo && req.yearStamp !== false && resolvedBatchYearTarget ? `- YEAR STAMP: For Scene ${resolvedBatchYearTarget.sceneIndex} Beat ${resolvedBatchYearTarget.beatIndex} ONLY, include: ${formatYearStampTitleCardClause(resolvedBatchYearTarget.year, bible.worldStyle, bible.styleFamily)}.` : !isVideo && req.yearStamp === false ? '- YEAR STAMP OFF: Do NOT add any year title card overlay to any beat.' : ''}
 - Match every sceneIndex and beatIndex below exactly.
 
 SCENES TO WRITE:
@@ -9037,6 +9890,14 @@ ${missingBlock}`,
         Boolean(totalPlannedScenes) &&
         planned.index === totalPlannedScenes &&
         bIdx === planned.beats.length - 1;
+      const expectedYearStamp =
+        !isVideo &&
+        req.yearStamp !== false &&
+        resolvedBatchYearTarget &&
+        resolvedBatchYearTarget.sceneIndex === planned.index &&
+        resolvedBatchYearTarget.beatIndex === pb.beatIndex
+          ? resolvedBatchYearTarget.year
+          : undefined;
 
       return compileBeatFromSlots(
         {
@@ -9053,6 +9914,9 @@ ${missingBlock}`,
           targetVideoDuration: targetClipSec,
           sceneIndex: planned.index,
           sceneNarration: planned.narratorLine,
+          fullNarration: fullNarrationForSlots,
+          yearStampEnabled: !isVideo && req.yearStamp !== false,
+          expectedYearStamp,
           isFinalStoryBeat,
           isAbstractNarration: planned.isAbstractNarration,
         }
@@ -9065,6 +9929,13 @@ ${missingBlock}`,
         const prevBeat = beats[rep.index - 1];
         const currBeat = beats[rep.index];
         const plannedBeat = planned.beats[rep.index];
+        const expectedYearStampForRepair =
+          req.yearStamp !== false &&
+          resolvedBatchYearTarget &&
+          resolvedBatchYearTarget.sceneIndex === planned.index &&
+          resolvedBatchYearTarget.beatIndex === plannedBeat.beatIndex
+            ? resolvedBatchYearTarget.year
+            : undefined;
         try {
           const repairRaw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
             apiKey,
@@ -9099,6 +9970,9 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
                 targetVideoDuration: targetClipSec,
                 sceneIndex: planned.index,
                 sceneNarration: planned.narratorLine,
+                fullNarration: fullNarrationForSlots,
+                yearStampEnabled: !isVideo && req.yearStamp !== false,
+                expectedYearStamp: expectedYearStampForRepair,
                 isFinalStoryBeat:
                   Boolean(totalPlannedScenes) &&
                   planned.index === totalPlannedScenes &&
@@ -9199,7 +10073,7 @@ async function repairFlaggedStoryboardBeats(
   const propsSummary = (bible.props || [])
     .map(
       (p) =>
-        `- [${p.id}] ${p.name}${p.outOfPlace ? ' [OUT-OF-PLACE: precision foreign machined steel/clear crystal, NO runic/archaic motifs]' : ''} | ext: ${p.exteriorLock || p.shortLock}${p.interiorLock ? ` | int: ${p.interiorLock}` : ''}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`
+        `- [${p.id}] ${p.name}${p.outOfPlace ? ' [OUT-OF-PLACE: contrast material/era vs surrounding world]' : ''} | ext: ${p.exteriorLock || p.shortLock}${p.interiorLock ? ` | int: ${p.interiorLock}` : ''}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`
     )
     .join('\n');
   const locationSummary = bible.locations
@@ -9212,6 +10086,11 @@ async function repairFlaggedStoryboardBeats(
   let workingScenes = [...scenes];
   const format = req.format || 'short';
   const totalScenes = workingScenes.length;
+  const fullStoryNarration = workingScenes.map((sc) => sc.narratorLine || '').join(' ');
+  const firstYearTargetInRepair =
+    req.generationMode !== 'video' && req.yearStamp !== false
+      ? resolveFirstYearBeatTarget(workingScenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })))
+      : null;
 
   // One focused repair call per failing beat
   for (const target of groupedByTarget.values()) {
@@ -9249,13 +10128,13 @@ async function repairFlaggedStoryboardBeats(
       .filter(Boolean)
       .join('\n');
 
-    const repairPrompt = `Repair ONLY the single flagged storyboard beat below to eliminate every listed continuity, placeholder, location-phrase, body-length, restatement, object-status, destination-setup, focus-lock, sound-word, mental-state, moment-inset, out-of-place-object, visual-proxy, era-anachronism, sheet-specific, and ending-payoff error.
+    const repairPrompt = `Repair ONLY the single flagged storyboard beat below to eliminate every listed continuity, actor/group presence, chronology, year-stamp, prop-lock, cast-trait, style-vocabulary, lighting, composition-repetition, and formatting error.
 
 STORY BIBLE LEDGER:
 - Style Family: ${bible.styleFamily}
 - World Style: ${bible.worldStyle}
 - Palette: ${bible.colorPalette}
-${bible.paletteAccents?.length ? `- Allowed Accents: ${bible.paletteAccents.map((a) => `${a.element}: ${a.colors}`).join('; ')}` : ''}
+${bible.paletteAccents?.length ? `- Allowed Accents (apply as <object> colors, never raw swatch pairs as scenery): ${bible.paletteAccents.map((a) => `${a.element}: ${a.colors}`).join('; ')}` : ''}
 ${bible.era ? `- Era: ${bible.era}` : ''}
 ${bible.payoffImage ? `- Payoff Target: ${bible.payoffImage}` : ''}
 - Spatial Map: ${bible.spatialMap || ''}
@@ -9266,9 +10145,10 @@ ${bible.motifs?.length ? `- Motifs (for abstract narration): ${bible.motifs.join
 
 REPAIR RULES:
 - Action sentence(s) ONLY inside imagePrompt, 35 to 50 words (min 25 for detail crops) stating frame position, gaze/facing direction, hand/body pose, light direction, and beat-specific detail.
-- Eliminate any <4-word final sentence by folding one concrete visible change into the main sentence; never restate earlier words in the final clause; fix field order to "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." without repeating "light light" or slicing Details locks mid-word.
-- Use "Inside <Location>" ONLY for interiors and "At <Location>" for Station Platform/exteriors; never use overcast on interiors or contradict lock masonry material; remove sound words, era anachronisms, banned anime descriptors (neck muscles, skin tone, hairline scratch details, clean fingernails, pores, texture grain), non-palette light words (bioluminescent), "bears ... in hand" standing clauses, and mental-state words.
-- Depict narrated moment insets inside the watch crystal/glass, foreign machined-steel/clear-crystal watch without runic/archaic motifs, visual punchline proxies, hero objects as main subject with all features, plain wooden door BEFORE brass lock appears, spinning clock/day-night flicker for "across time", concrete alternateLife people/room inside mirrors (never generic city), and motion cues (streaking lights, swaying lamp, trailing scarf) for speed lines.
+- Eliminate any <4-word final sentence by folding one concrete visible change into the main sentence; never restate earlier words in the final clause; fix field order to "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." without repeating lighting phrases, writing "sun light", placing style mid-body, or slicing Details locks mid-word.
+- Use "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors; keep one time-of-day lighting state matching "${bible.lighting}" unless narration shifts time; remove sound words, era anachronisms, unlisted items (unlisted gloves, watches, ethereal/translucent effects), out-of-style descriptors, raw palette swatch pairs as backdrop scenery, and mental-state/editorial words (such as signifies, triumphantly, highlights, arrogance).
+- ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and eliminate predatory focus, avian arrogance, intricate feather details, signifies, triumphantly, highlights.' : 'Use vocabulary faithful to ' + bible.worldStyle + '.'}
+- Show concrete actors/gear whenever narration names groups, humanity, or military forces; depict narrated reveal/scale/speed/inset cues cleanly; keep prop locks complete and appearance-only; keep ammunition/equipment era-accurate; keep cast <feature> locks exact (e.g. beak color, close-up grins); keep chronological order strict; vary repeated hero compositions; and respect Year Stamp instructions if flagged.
 - Populate updated locationId, focusId, lighting, view, castIds, visibleIds, states, actorState, showsKeyAction, showsActors, showsQuantityProxy, and imagePrompt for this beat.
 
 FLAGGED BEATS TO REWRITE:
@@ -9308,6 +10188,14 @@ ${targetBlock}`;
       const targetSc = workingScenes[scIndex];
       const bIndex = targetSc.beats.findIndex((b) => b.beatIndex === target.beatIndex);
       if (bIndex === -1) continue;
+      const expectedYearStampForTarget =
+        req.generationMode !== 'video' &&
+        req.yearStamp !== false &&
+        firstYearTargetInRepair &&
+        firstYearTargetInRepair.sceneIndex === targetSc.index &&
+        firstYearTargetInRepair.beatIndex === currRef.beat.beatIndex
+          ? firstYearTargetInRepair.year
+          : undefined;
 
       const repairedStill = compileBeatFromSlots(
         {
@@ -9328,6 +10216,9 @@ ${targetBlock}`;
           isI2V: false,
           sceneIndex: targetSc.index,
           sceneNarration: targetSc.narratorLine,
+          fullNarration: fullStoryNarration,
+          yearStampEnabled: req.generationMode !== 'video' && req.yearStamp !== false,
+          expectedYearStamp: expectedYearStampForTarget,
           isFinalStoryBeat: targetSc.index === totalScenes && bIndex === targetSc.beats.length - 1,
           isAbstractNarration: targetSc.isAbstractNarration,
         }
@@ -9444,6 +10335,7 @@ export function assembleStoryResult(params: {
     videoVoiceoverAudio: isVideo ? Boolean(req.videoVoiceoverAudio) : undefined,
     targetVideoDuration: isVideo ? resolveTargetVideoDuration(req) : undefined,
     openingHookPriority: req.openingHookPriority ? true : undefined,
+    yearStamp: isVideo ? undefined : req.yearStamp !== false,
     storyBible: bible,
     assumptions: bible.assumptions,
     timingSource,
@@ -9484,6 +10376,7 @@ export function getGroundedProgressForRequest(
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
+      yearStamp: req.yearStamp,
     }
   );
   return summarizeGroundedCheckpoint(key);
@@ -9511,6 +10404,7 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
+      yearStamp: req.yearStamp,
     }
   );
   clearGroundedCheckpoint(key);
@@ -9635,6 +10529,7 @@ export async function executeDirectPipeline(
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
+      yearStamp: req.yearStamp,
     }
   );
 
@@ -9712,6 +10607,16 @@ export async function executeDirectPipeline(
     );
   }
 
+  const firstYearTarget =
+    !isVideo && req.yearStamp !== false ? resolveFirstYearBeatTarget(plannedScenes) : null;
+  const validationOptions = {
+    yearStampEnabled: !isVideo && req.yearStamp !== false,
+    expectedYearStamp: firstYearTarget?.year,
+    expectedYearTarget: firstYearTarget
+      ? { sceneIndex: firstYearTarget.sceneIndex, beatIndex: firstYearTarget.beatIndex }
+      : undefined,
+  };
+
   const remainingBatches = packMicroSceneBatches(plannedScenes.slice(completedScenes.length), 2, 6);
   let previousSummaries: string[] = completedScenes
     .flatMap((s) => s.beats.map((b) => formatBeatLedgerSummary(s.index, b)))
@@ -9744,7 +10649,9 @@ export async function executeDirectPipeline(
       apiKey,
       userSignal,
       onStatusMessage,
-      plannedScenes.length
+      plannedScenes.length,
+      firstYearTarget,
+      plan.cleanNarration
     );
 
     completedScenes.push(...writtenBatch);
@@ -9762,9 +10669,12 @@ export async function executeDirectPipeline(
           }))
         : completedScenes;
 
-      const inlineIssues = validateContinuityAndLedger(scenesForInlineAudit, bible, 'image').filter(
-        (iss) => batchIndices.has(iss.sceneIndex)
-      );
+      const inlineIssues = validateContinuityAndLedger(
+        scenesForInlineAudit,
+        bible,
+        'image',
+        validationOptions
+      ).filter((iss) => batchIndices.has(iss.sceneIndex));
 
       if (inlineIssues.length > 0) {
         onStatusMessage?.(
@@ -9826,7 +10736,7 @@ export async function executeDirectPipeline(
         }))
       : finalScenes;
 
-    const ledgerIssues = validateContinuityAndLedger(scenesForAudit, bible, 'image');
+    const ledgerIssues = validateContinuityAndLedger(scenesForAudit, bible, 'image', validationOptions);
     if (ledgerIssues.length > 0) {
       onStatusMessage?.(`Checking continuity ledger (${ledgerIssues.length} flagged items)...`);
       finalScenes = await repairFlaggedStoryboardBeats(
@@ -9850,7 +10760,7 @@ export async function executeDirectPipeline(
             })),
           }))
         : finalScenes;
-      const remainingIssues = validateContinuityAndLedger(postAuditScenes, bible, 'image');
+      const remainingIssues = validateContinuityAndLedger(postAuditScenes, bible, 'image', validationOptions);
       if (remainingIssues.length > 0) {
         finalScenes = finalScenes.map((sc) => ({
           ...sc,

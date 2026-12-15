@@ -18,6 +18,7 @@ import {
 import {
   classifyVisualStyleFamily,
   getStyleNativeRenderCue,
+  isCartoonOrAnimatedStyle,
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
 } from './textSanitizers';
@@ -165,6 +166,15 @@ export function buildSingleBeatRewritePrompt(params: {
       ? `- TEXT-TO-VIDEO RULES (~${targetClipSec}s clip): Start with "(~${targetClipSec}s clip) ", describe continuous action and one smooth camera vector, ${result.videoVoiceoverAudio ? 'end with brief ambient foley + voiceover cue' : 'end with "Audio: [concrete ambient foley], no dialogue."'}, and NEVER include --ar flags.`
       : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
 
+  const isCartoonStyle = isCartoonOrAnimatedStyle(result.styleProfile?.artStyle || bible.worldStyle);
+  const yearStampRule =
+    !isVideoMode && beat.yearStamp && result.yearStamp !== false
+      ? `\n7. YEAR STAMP REQUIRED: Keep the title card reading exact "${beat.yearStamp}" matching the art style lettering.`
+      : '';
+  const cartoonVocabRule = isCartoonStyle
+    ? `\n8. CARTOON VOCABULARY ONLY: Use cartoon wording (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance). NEVER use realistic or mental-state terms (predatory focus, avian arrogance, intricate feather details, signifies, triumphantly, highlights).`
+    : '';
+
   return `You are a film director revising ONE single storyboard beat prompt while strictly preserving Story Bible continuity.
 
 USER REWRITE REQUEST:
@@ -198,10 +208,10 @@ ${bible.forbidden.length > 0 ? `- Forbidden Elements: ${bible.forbidden.join('; 
 STRICT REVISION RULES:
 1. Apply the user's rewrite instruction faithfully while keeping the beat aligned to "${beat.textSpan || 'this moment'}".
 2. Write clear, complete natural sentences starting directly with framing and angle, followed by subject, pose/expression, setting, lighting, and world style.
-3. ZERO captions/text overlays, ZERO Kelvin/percentage math, ZERO square-bracketed templates like [SFX], ZERO em dashes, and ZERO snake_case IDs.
-4. Honor ${styleFamily} craft natively: never inject photoreal lens jargon (no 85mm, bokeh, film grain) onto stickman/2D/minimalist styles unless photoreal.
+3. ZERO captions/text overlays (except the requested Year Stamp title card if active), ZERO Kelvin/percentage math, ZERO square-bracketed templates like [SFX], ZERO em dashes, and ZERO snake_case IDs.
+4. Honor ${styleFamily} craft natively: never inject photoreal lens jargon (no 85mm, bokeh, film grain) onto stickman/2D/minimalist styles unless photoreal. Never add gloves, watches, or accessories not in the cast locks.
 5. Make framing/pose clearly distinct from both neighboring beats.
-6. If the rewrite shifts framing or angle, update shotType and cameraAngle so metadata matches the prompt.
+6. If the rewrite shifts framing or angle, update shotType and cameraAngle so metadata matches the prompt.${yearStampRule}${cartoonVocabRule}
 ${modeRules}`;
 }
 
@@ -255,6 +265,7 @@ export function normalizeRewrittenBeat(params: {
       generationMode,
       isI2V,
       targetVideoDuration: result.targetVideoDuration,
+      yearStamp: originalBeat.yearStamp,
     }
   );
 
@@ -266,6 +277,7 @@ export function normalizeRewrittenBeat(params: {
       ? { startFramePrompt: sanitizeMotionForStillFrame(sanitized.startFramePrompt) }
       : {}),
     cameraMovement: isVideoMode ? sanitized.cameraMovement : 'Static Crisp Frame',
+    ...(originalBeat.yearStamp && result.yearStamp !== false ? { yearStamp: originalBeat.yearStamp } : {}),
     userRewritten: true,
     flaggedIssue: sanitized.flaggedIssue,
   };

@@ -1443,6 +1443,11 @@ export default function ResultsView({
 
                                 <div className="text-xs font-display text-[#E6E6E1] truncate">
                                   {beat.shotType || 'Medium Shot'}
+                                  {beat.yearStamp ? (
+                                    <span className="ml-1.5 font-mono text-[10px] text-amber-300">
+                                      · Year {beat.yearStamp}
+                                    </span>
+                                  ) : null}
                                 </div>
 
                                 <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between gap-1.5">
@@ -1648,7 +1653,12 @@ export default function ResultsView({
 
                   <div className="px-5 py-2.5 bg-[#0E0E0D] border-b border-white/10 flex items-center justify-between gap-3 text-xs">
                     <span className="font-narrative text-[#B8B8B2] truncate">
-                      {[inspBeat.shotType, inspBeat.cameraAngle, inspBeat.cameraMovement]
+                      {[
+                        inspBeat.shotType,
+                        inspBeat.cameraAngle,
+                        inspBeat.cameraMovement,
+                        inspBeat.yearStamp ? `Year Stamp ${inspBeat.yearStamp}` : '',
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     </span>

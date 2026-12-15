@@ -253,8 +253,14 @@ export default function BeatBottomSheet({
 
             <div className="px-4 py-2 bg-[#0E0E0D] border-b border-white/5 flex items-center justify-between gap-3 shrink-0">
               <span className="text-[11px] font-mono text-[#A8A8A2] truncate">
-                {[beat.shotType, beat.cameraAngle, beat.cameraMovement].filter(Boolean).join(' · ') ||
-                  'Standard Framing'}
+                {[
+                  beat.shotType,
+                  beat.cameraAngle,
+                  beat.cameraMovement,
+                  beat.yearStamp ? `Year Stamp ${beat.yearStamp}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'Standard Framing'}
               </span>
               <span className="font-mono text-[10px] text-emerald-400/90 flex items-center gap-1 tabular-nums shrink-0">
                 <Clock size={10} />

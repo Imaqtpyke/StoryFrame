@@ -140,16 +140,17 @@ export function buildCopyAllPromptsText(result: StoryGenerationResult): string {
       const beatDur = isVideo
         ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
         : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
+      const yearStampLine = beat.yearStamp ? `\nYear Stamp: ${beat.yearStamp}` : '';
       const overlayLine = beat.overlayText
         ? `\nOverlay Text: ${beat.overlayText.text} (${beat.overlayText.suggestedFont}, ${beat.overlayText.position}, ${beat.overlayText.duration}s)`
         : '';
       if (isI2V && startFramePrompt) {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${overlayLine}\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${yearStampLine}${overlayLine}\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
         );
       } else {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${overlayLine}\nPrompt:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${yearStampLine}${overlayLine}\nPrompt:\n${primaryPrompt}`
         );
       }
     }

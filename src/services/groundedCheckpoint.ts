@@ -74,6 +74,7 @@ export function buildCheckpointKey(
   options?: {
     beatMode?: string;
     customScenes?: unknown[];
+    yearStamp?: boolean;
   }
 ): string {
   const baseHash = hashText(`${cleanNarration}::${authorNotes || ''}::${characterStyle || ''}`);
@@ -83,9 +84,10 @@ export function buildCheckpointKey(
       ? `_custom_${hashText(JSON.stringify(options.customScenes || []))}`
       : '';
   const hookTag = openingHookPriority ? '_hook3s' : '';
+  const yearTag = generationMode !== 'video' && options?.yearStamp === false ? '_noYear' : '';
   const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${workflowTag}${voiceoverTag}`;
+  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${yearTag}${workflowTag}${voiceoverTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {
