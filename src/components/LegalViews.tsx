@@ -357,7 +357,7 @@ export default function LegalView({
                       {
                         num: '03',
                         title: 'Select Gemini Routing Mode',
-                        body: 'Use Auto Multi-Model (recommended for Free Tier keys) to assign Gemini 4 Hydrogen, Gemini 3.8 Flash, and Gemini 3.5 Flash Lite to their best tasks with automatic fallback, or pick a single model override under Model & API Settings.',
+                        body: 'Use Auto Multi-Model (recommended for Free Tier keys) to rotate tasks across Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash Lite, and Gemini 3.1 Flash Lite with automatic fallback, or pick a single model override under Model & API Settings.',
                       },
                       {
                         num: '04',

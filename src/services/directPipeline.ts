@@ -7,6 +7,7 @@ import {
   OnPartialStoryCallback,
   Scene,
   StoryBible,
+  StoryBibleBeatLedgerEntry,
   StoryBibleCastMember,
   StoryBibleCharacterStateChange,
   StoryBibleColorScriptEntry,
@@ -319,6 +320,27 @@ const STORY_BIBLE_SCHEMA = {
       type: 'ARRAY',
       items: { type: 'STRING' },
     },
+    beatLedger: {
+      type: 'ARRAY',
+      description: 'Optional per-beat state matrix locking locationId, view, lighting, active castIds, focusId, visibleIds, states, shotType, and cameraAngle.',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          sceneIndex: { type: 'INTEGER' },
+          beatIndex: { type: 'INTEGER' },
+          locationId: { type: 'STRING' },
+          view: { type: 'STRING', enum: ['exterior', 'interior', 'detail'] },
+          lighting: { type: 'STRING' },
+          castIds: { type: 'ARRAY', items: { type: 'STRING' } },
+          focusId: { type: 'STRING' },
+          visibleIds: { type: 'ARRAY', items: { type: 'STRING' } },
+          states: { type: 'ARRAY', items: { type: 'STRING' } },
+          shotType: { type: 'STRING' },
+          cameraAngle: { type: 'STRING' },
+        },
+        required: ['sceneIndex', 'beatIndex'],
+      },
+    },
   },
   required: [
     'cast',
@@ -419,9 +441,29 @@ const SCENE_BATCH_SCHEMA = {
                   type: 'BOOLEAN',
                   description: 'True when this beat depicts a concrete visual proxy for a narrated count or duration.',
                 },
+                subjectPlacement: {
+                  type: 'STRING',
+                  description: 'Frame zone (foreground/midground/background, left/right/center) and gaze/facing direction.',
+                },
+                physicalAction: {
+                  type: 'STRING',
+                  description: '14 to 24 words of concrete visual action, posture, expression, and object interaction (no Details:, no styleTag, no --ar, no narration echo).',
+                },
+                beatCue: {
+                  type: 'STRING',
+                  description: '1 visible beat-specific detail and light direction interaction anchored in this beat.',
+                },
+                motionAction: {
+                  type: 'STRING',
+                  description: 'For Video / Flow I2V mode: continuous physical action and smooth camera move fitting clip duration.',
+                },
+                ambientAudio: {
+                  type: 'STRING',
+                  description: 'For Video / Flow I2V mode: concrete ambient sound or voiceover audio note without square brackets.',
+                },
                 imagePrompt: {
                   type: 'STRING',
-                  description: '35 to 50 word visual body stating frame position (foreground/midground/background, left/right), gaze/facing direction, pose, light direction, and one distinctive beat detail. NO framing labels, style sentences, or inline locks.',
+                  description: 'Optional fallback full body prompt when slots are omitted.',
                 },
                 startFramePrompt: {
                   type: 'STRING',
@@ -433,7 +475,7 @@ const SCENE_BATCH_SCHEMA = {
                 },
                 soundCue: { type: 'STRING', description: 'Concrete ambient sound or brief audio note with zero square brackets.' },
               },
-              required: ['beatIndex', 'shotType', 'cameraAngle', 'cameraMovement', 'view', 'focusId', 'lighting', 'imagePrompt'],
+              required: ['beatIndex', 'shotType', 'cameraAngle', 'cameraMovement', 'view', 'focusId', 'lighting'],
             },
           },
         },
@@ -1386,9 +1428,138 @@ Produce the JSON Story Bible.`;
     payoffImage: raw?.payoffImage ? normalizeUnicodeAndDashes(String(raw.payoffImage)) : '',
     styleFamily,
     assumptions: Array.isArray(raw?.assumptions) ? raw.assumptions.map((a: any) => normalizeUnicodeAndDashes(String(a))) : [],
+    ...(Array.isArray(raw?.beatLedger) ? { beatLedger: raw.beatLedger } : {}),
   };
 
-  return ensureImpliedAgentsInBible(parsedBible, plannedScenes);
+  return compileStoryBeatLedger(ensureImpliedAgentsInBible(parsedBible, plannedScenes), plannedScenes);
+}
+
+const LEDGER_SHOT_ROTATION: AllowedShotType[] = [
+  'Wide Establishing',
+  'Medium Shot',
+  'Close-Up',
+  'Wide Shot',
+  'Extreme Close-Up',
+];
+
+const LEDGER_ANGLE_ROTATION = ['eye-level', 'low-angle', 'high-angle', 'over-the-shoulder'];
+
+export function compileStoryBeatLedger(
+  bible: StoryBible,
+  plannedScenes: PlannedClipScene[]
+): StoryBible {
+  const rawEntries = Array.isArray(bible.beatLedger) ? bible.beatLedger : [];
+  const compiled: StoryBibleBeatLedgerEntry[] = [];
+
+  for (let sPos = 0; sPos < plannedScenes.length; sPos++) {
+    const ps = plannedScenes[sPos];
+    const sceneLine = (ps.narratorLine || '').toLowerCase();
+    const colorCue = bible.colorScript?.find((c) => c.sceneIndex === ps.index);
+    const sceneWhereabouts = (bible.whereabouts || []).filter((w) => w.sceneIndex === ps.index);
+
+    let prevShot = '';
+    let prevAngle = '';
+
+    for (let bPos = 0; bPos < ps.beats.length; bPos++) {
+      const pb = ps.beats[bPos];
+      const existing = rawEntries.find(
+        (e) => Number(e?.sceneIndex) === ps.index && Number(e?.beatIndex) === pb.beatIndex
+      );
+
+      let view: BeatViewMode = existing?.view === 'interior' || existing?.view === 'detail' ? existing.view : 'exterior';
+      if (!existing?.view && sceneWhereabouts.some((w) => w.insideOutside === 'inside')) {
+        view = 'interior';
+      }
+
+      // Determine locationId (prefer explicit valid ledger entry, else whereabouts, else narration match, else primary location)
+      let locationId = existing?.locationId?.trim();
+      if (!locationId || !bible.locations.some((l) => l.id === locationId)) {
+        const wbLoc = sceneWhereabouts.find((w) => w.locationId)?.locationId;
+        const matchedLoc = bible.locations.find(
+          (l) =>
+            sceneLine.includes(l.name.toLowerCase()) ||
+            sceneWhereabouts.some((w) => w.place.toLowerCase().includes(l.name.toLowerCase()))
+        );
+        locationId = wbLoc || matchedLoc?.id || bible.locations[0]?.id;
+      }
+
+      // Filter castIds strictly by firstSceneIndex <= ps.index and interior/exterior whereabouts compatibility
+      const viewFilteredWhereabouts =
+        view === 'exterior'
+          ? sceneWhereabouts.filter((w) => w.insideOutside !== 'inside')
+          : view === 'interior'
+            ? sceneWhereabouts.filter((w) => w.insideOutside !== 'outside')
+            : sceneWhereabouts;
+      const rawCastIds = Array.isArray(existing?.castIds)
+        ? existing!.castIds
+        : viewFilteredWhereabouts.map((w) => w.castId);
+      const castIds = Array.from(
+        new Set(
+          rawCastIds
+            .map((cid) => {
+              const member = bible.cast.find(
+                (c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase()
+              );
+              if (!member) return '';
+              if (member.firstSceneIndex && member.firstSceneIndex > ps.index) return '';
+              return member.id;
+            })
+            .filter(Boolean)
+        )
+      );
+
+      const visibleIds = Array.isArray(existing?.visibleIds)
+        ? existing!.visibleIds.filter((vid) => {
+            const prop = (bible.props || []).find((p) => p.id === vid || p.name.toLowerCase() === String(vid).toLowerCase());
+            if (prop && prop.firstSceneIndex && prop.firstSceneIndex > ps.index) return false;
+            const cast = bible.cast.find((c) => c.id === vid || c.name.toLowerCase() === String(vid).toLowerCase());
+            if (cast && cast.firstSceneIndex && cast.firstSceneIndex > ps.index) return false;
+            return true;
+          })
+        : [];
+
+      const lighting =
+        existing?.lighting?.trim() ||
+        (colorCue?.lightHue
+          ? /\bgolden\b/i.test(colorCue.lightHue)
+            ? 'golden'
+            : /\bamber\b/i.test(colorCue.lightHue)
+              ? 'amber'
+              : /\bclearing\b/i.test(colorCue.lightHue)
+                ? 'clearing'
+                : 'overcast'
+          : undefined);
+
+      let shotType = normalizeShotType(existing?.shotType || pb.shotType || LEDGER_SHOT_ROTATION[(sPos + bPos) % LEDGER_SHOT_ROTATION.length]);
+      let cameraAngle = normalizeCameraAngle(existing?.cameraAngle || LEDGER_ANGLE_ROTATION[(sPos + bPos) % LEDGER_ANGLE_ROTATION.length]);
+
+      if (prevShot && prevShot === shotType.toLowerCase() && prevAngle === cameraAngle.toLowerCase()) {
+        shotType = LEDGER_SHOT_ROTATION[(sPos + bPos + 1) % LEDGER_SHOT_ROTATION.length];
+        cameraAngle = LEDGER_ANGLE_ROTATION[(sPos + bPos + 1) % LEDGER_ANGLE_ROTATION.length];
+      }
+      prevShot = shotType.toLowerCase();
+      prevAngle = cameraAngle.toLowerCase();
+
+      compiled.push({
+        sceneIndex: ps.index,
+        beatIndex: pb.beatIndex,
+        ...(locationId ? { locationId } : {}),
+        view,
+        ...(lighting ? { lighting } : {}),
+        ...(castIds.length > 0 ? { castIds } : {}),
+        ...(existing?.focusId ? { focusId: existing.focusId } : castIds[0] ? { focusId: castIds[0] } : {}),
+        ...(visibleIds.length > 0 ? { visibleIds } : {}),
+        ...(Array.isArray(existing?.states) && existing!.states.length > 0 ? { states: existing!.states } : {}),
+        shotType,
+        cameraAngle,
+      });
+    }
+  }
+
+  return {
+    ...bible,
+    beatLedger: compiled,
+  };
 }
 
 const MISSING_LOCATIONS_SCHEMA = {
@@ -2540,6 +2711,197 @@ function stripDuplicateStyleTagsFromBody(body: string, bible: StoryBible): strin
     .replace(/\s+([.,])/g, '$1')
     .replace(/^[,\s]+/, '')
     .trim();
+}
+
+export interface RawSlotBeatInput extends Partial<Beat> {
+  subjectPlacement?: string;
+  physicalAction?: string;
+  beatCue?: string;
+  motionAction?: string;
+  ambientAudio?: string;
+}
+
+/**
+ * Deterministic Beat Slot Compiler: merges Story Bible ledger invariants, active stateTimeline markers,
+ * and creative writer slots into structured inputs for validateAndSanitizeBeat.
+ */
+export function compileBeatFromSlots(
+  rawBeat: RawSlotBeatInput,
+  plannedBeat: { beatIndex: number; textSpan: string; estimatedSeconds: number },
+  bible: StoryBible,
+  ledgerEntry: StoryBibleBeatLedgerEntry | undefined,
+  options: {
+    format: 'short' | 'long';
+    generationMode: 'image' | 'video';
+    isI2V: boolean;
+    targetVideoDuration?: number;
+    sceneIndex?: number;
+    sceneNarration?: string;
+    isFinalStoryBeat?: boolean;
+    isAbstractNarration?: boolean;
+  }
+): Beat {
+  const sceneIndex = options.sceneIndex ?? 1;
+  const durationSec = options.targetVideoDuration || plannedBeat.estimatedSeconds || 5;
+
+  const stripMetaTokens = (txt?: string): string =>
+    normalizeUnicodeAndDashes(String(txt || ''))
+      .replace(/\s*--ar\s+[0-9:]+/gi, '')
+      .replace(/\bDetails:\s*[\s\S]*$/i, '')
+      .trim();
+
+  const rawCastSource = Array.isArray(rawBeat.castIds)
+    ? rawBeat.castIds
+    : ledgerEntry?.castIds || [];
+  const mergedCastIds = Array.from(
+    new Set(
+      rawCastSource.filter((cid) => {
+        const member = bible.cast.find(
+          (c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase()
+        );
+        return !member || !member.firstSceneIndex || member.firstSceneIndex <= sceneIndex;
+      })
+    )
+  );
+
+  const rawVisibleSource = Array.isArray(rawBeat.visibleIds)
+    ? rawBeat.visibleIds
+    : ledgerEntry?.visibleIds || [];
+  const mergedVisibleIds = Array.from(
+    new Set(
+      rawVisibleSource.filter((vid) => {
+        const prop = (bible.props || []).find((p) => p.id === vid || p.name.toLowerCase() === String(vid).toLowerCase());
+        if (prop && prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) return false;
+        const cast = bible.cast.find((c) => c.id === vid || c.name.toLowerCase() === String(vid).toLowerCase());
+        if (cast && cast.firstSceneIndex && cast.firstSceneIndex > sceneIndex) return false;
+        return true;
+      })
+    )
+  );
+
+  const locationId = rawBeat.locationId || ledgerEntry?.locationId;
+  const view = rawBeat.view || ledgerEntry?.view;
+  const lighting = rawBeat.lighting || ledgerEntry?.lighting;
+  const focusId = rawBeat.focusId || ledgerEntry?.focusId;
+  const shotType = rawBeat.shotType || ledgerEntry?.shotType;
+  const cameraAngle = rawBeat.cameraAngle || ledgerEntry?.cameraAngle;
+  const states =
+    Array.isArray(rawBeat.states) && rawBeat.states.length > 0
+      ? rawBeat.states
+      : ledgerEntry?.states;
+
+  const hasSlots = Boolean(
+    rawBeat.subjectPlacement?.trim() || rawBeat.physicalAction?.trim() || rawBeat.beatCue?.trim()
+  );
+
+  let assembledStillBody = stripMetaTokens(rawBeat.imagePrompt);
+  if (hasSlots) {
+    const locObj = locationId ? bible.locations.find((l) => l.id === locationId) : undefined;
+    const locAnchor = locObj
+      ? `Inside ${locObj.name}${lighting ? ` under ${lighting} light` : ''}`
+      : '';
+    const placement = stripMetaTokens(rawBeat.subjectPlacement).replace(/[.]+$/, '');
+    const action = stripMetaTokens(rawBeat.physicalAction).replace(/[.]+$/, '');
+    const cue = stripMetaTokens(rawBeat.beatCue).replace(/[.]+$/, '');
+
+    // Inject active persistent state markers onto the body if missing from the action slot
+    const stateFragments: string[] = [];
+    for (const cid of mergedCastIds) {
+      const member = bible.cast.find((c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase());
+      if (!member) continue;
+      const markers = getActiveCharacterStateMarkers(
+        member,
+        sceneIndex,
+        plannedBeat.beatIndex,
+        bible,
+        view || 'exterior',
+        `${action} ${cue}`
+      );
+      if (markers.length > 0) {
+        stateFragments.push(`${member.name} bears ${markers.join(' and ')}`);
+      }
+    }
+
+    const combinedParts = [
+      locAnchor && ![placement, action].some((p) => p.toLowerCase().includes((locObj?.name || '').toLowerCase()))
+        ? locAnchor
+        : '',
+      placement,
+      action,
+      cue,
+      ...stateFragments,
+    ]
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    assembledStillBody = combinedParts.join(', ').replace(/,\s*,+/g, ', ').trim();
+    if (assembledStillBody && !/[.!?]$/.test(assembledStillBody)) {
+      assembledStillBody += '.';
+    }
+  }
+
+  let assembledStartFrame = rawBeat.startFramePrompt ? stripMetaTokens(rawBeat.startFramePrompt) : undefined;
+  let assembledMotion = rawBeat.i2vMotionPrompt ? String(rawBeat.i2vMotionPrompt).trim() : undefined;
+
+  if (options.isI2V) {
+    if (!assembledStartFrame && hasSlots && assembledStillBody) {
+      const stillCompiled = validateAndSanitizeBeat(
+        {
+          ...rawBeat,
+          shotType,
+          cameraAngle,
+          view,
+          focusId,
+          lighting,
+          castIds: mergedCastIds,
+          locationId,
+          visibleIds: mergedVisibleIds,
+          states,
+          imagePrompt: assembledStillBody,
+        },
+        plannedBeat,
+        bible,
+        {
+          ...options,
+          generationMode: 'image',
+          isI2V: false,
+        }
+      );
+      assembledStartFrame = stillCompiled.imagePrompt;
+    }
+    if (!assembledMotion && rawBeat.motionAction?.trim()) {
+      const audioPart = rawBeat.ambientAudio?.trim()
+        ? ` Audio: ${rawBeat.ambientAudio.replace(/[\[\]]/g, '').trim()}.`
+        : '';
+      assembledMotion = `(~${durationSec}s clip) ${normalizeShotType(shotType)}, ${normalizeCameraAngle(cameraAngle)}, ${rawBeat.motionAction.trim()}${audioPart}`;
+    }
+  } else if (options.generationMode === 'video' && !assembledStillBody && rawBeat.motionAction?.trim()) {
+    const audioPart = rawBeat.ambientAudio?.trim()
+      ? ` Audio: ${rawBeat.ambientAudio.replace(/[\[\]]/g, '').trim()}.`
+      : '';
+    assembledStillBody = `(~${durationSec}s clip) ${rawBeat.motionAction.trim()}${audioPart}`;
+  }
+
+  return validateAndSanitizeBeat(
+    {
+      ...rawBeat,
+      shotType,
+      cameraAngle,
+      view,
+      focusId,
+      lighting,
+      castIds: mergedCastIds,
+      locationId,
+      visibleIds: mergedVisibleIds,
+      states,
+      imagePrompt: assembledStillBody || rawBeat.imagePrompt,
+      ...(assembledStartFrame ? { startFramePrompt: assembledStartFrame } : {}),
+      ...(assembledMotion ? { i2vMotionPrompt: assembledMotion } : {}),
+    },
+    plannedBeat,
+    bible,
+    options
+  );
 }
 
 /**
@@ -4040,34 +4402,95 @@ async function generateSceneBatch(
     })
     .join('\n\n');
 
+  // Build micro-batch entity slices when a compiled Beat State Ledger is present
+  const batchLedgerEntries = (bible.beatLedger || []).filter((e) =>
+    batchScenes.some((bs) => bs.index === e.sceneIndex)
+  );
+  const ledgerCastSet = new Set(batchLedgerEntries.flatMap((e) => e.castIds || []));
+  const ledgerPropSet = new Set(batchLedgerEntries.flatMap((e) => e.visibleIds || []));
+  const ledgerLocSet = new Set(batchLedgerEntries.map((e) => e.locationId).filter(Boolean) as string[]);
+
+  const scopedCast =
+    ledgerCastSet.size > 0
+      ? bible.cast.filter((c) => ledgerCastSet.has(c.id))
+      : bible.cast;
+  const scopedProps =
+    ledgerPropSet.size > 0
+      ? (bible.props || []).filter((p) => ledgerPropSet.has(p.id))
+      : bible.props || [];
+  const scopedLocations =
+    ledgerLocSet.size > 0
+      ? bible.locations.filter((l) => ledgerLocSet.has(l.id))
+      : bible.locations;
+
+  const scopedCastSummary =
+    scopedCast.length > 0
+      ? scopedCast
+          .map(
+            (c) =>
+              `- [${c.id}] ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}) | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
+          )
+          .join('\n')
+      : castSummary;
+
+  const scopedPropsSummary =
+    scopedProps.length > 0
+      ? scopedProps
+          .map(
+            (p) =>
+              `- [${p.id}] ${p.name} (enters Scene ${p.firstSceneIndex || 1}) | ext: ${p.exteriorLock || p.shortLock}${p.interiorLock ? ` | int: ${p.interiorLock}` : ''}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`
+          )
+          .join('\n')
+      : propsSummary;
+
+  const scopedLocationSummary =
+    scopedLocations.length > 0
+      ? scopedLocations
+          .map(
+            (l) =>
+              `- [${l.id}] ${l.name}: ${l.visualLock}${l.interiorLock ? ` (int: ${l.interiorLock})` : ''}${l.exteriorLock ? ` (ext: ${l.exteriorLock})` : ''}`
+          )
+          .join('\n')
+      : locationSummary;
+
+  const lockedLedgerBlock =
+    batchLedgerEntries.length > 0
+      ? `\nLOCKED BEAT STATE LEDGER (Follow exact view, lighting, locationId, castIds, and non-repeating shot/angle):\n${batchLedgerEntries
+          .map(
+            (e) =>
+              `- S${e.sceneIndex}B${e.beatIndex}: loc=${e.locationId || 'primary'}, view=${e.view || 'exterior'}, light=${e.lighting || 'natural'}, cast=[${(e.castIds || []).join(',')}], shot=${e.shotType || 'Medium Shot'} (${e.cameraAngle || 'eye-level'})`
+          )
+          .join('\n')}\n`
+      : '';
+
   const modeInstructions = isI2V
     ? `MODE: Google Flow Image-to-Video (Start Frame + Motion Prompt), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
-For EVERY beat fill BOTH startFramePrompt and i2vMotionPrompt:
-- startFramePrompt: ONE 100% frozen still opening keyframe ready for image generation. Include shot framing, angle, plain-English character/location details from the Story Bible, lighting, and style ("${bible.worldStyle}"), ending with ${arFlag}. ZERO camera movement words (no pan, zoom, push-in, tilt, blur, cut to) and ZERO audio/SFX words.
-- i2vMotionPrompt: Start with "(~${targetClipSec}s clip) " and describe continuous physical action, facial expression shifts, smooth camera move fitting ${targetClipSec} seconds, and lighting consistency. NEVER include ${arFlag}. End with "Audio: ..." (${includeVoiceover ? `spoken voiceover line + concrete ambient sound` : `concrete ambient sound effects only, no spoken dialogue`}). NEVER use square brackets like [static sound].
-- Set imagePrompt equal to i2vMotionPrompt.`
+For EVERY beat fill BOTH creative slots (subjectPlacement, physicalAction, beatCue) OR startFramePrompt, PLUS motionAction & ambientAudio (or i2vMotionPrompt):
+- startFrame / slots: ONE 100% frozen still opening keyframe ready for image generation. ZERO camera movement words (no pan, zoom, push-in, tilt, blur, cut to) and ZERO audio/SFX words.
+- i2vMotionPrompt / motionAction: Start with "(~${targetClipSec}s clip) " and describe continuous physical action, facial expression shifts, smooth camera move fitting ${targetClipSec} seconds, and lighting consistency. NEVER include ${arFlag}. End with "Audio: ..." (${includeVoiceover ? `spoken voiceover line + concrete ambient sound` : `concrete ambient sound effects only, no spoken dialogue`}). NEVER use square brackets like [static sound].`
     : isVideo
       ? `MODE: Text to Video (Standard Clip), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
-For EVERY beat write imagePrompt starting with "(~${targetClipSec}s clip) " describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}). NEVER include ${arFlag} and NEVER use square brackets like [static].`
-      : `MODE: Text to Image (Still Frames), ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
-For EVERY beat write imagePrompt as a rich 35 to 50 word visual action paragraph ONLY (system appends short pose-neutral "Details: ..." under 35% of prompt and appends styleTag automatically):
-- EVERY imagePrompt body MUST state: (1) exact frame position (foreground, midground, or background, plus left or right), (2) gaze or facing direction, (3) hand or body pose, (4) light direction, and (5) one distinctive visible detail tied to this beat's words.
+For EVERY beat fill motionAction + ambientAudio (or imagePrompt starting with "(~${targetClipSec}s clip) ") describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}). NEVER include ${arFlag} and NEVER use square brackets like [static].`
+      : `MODE: Text to Image (Slot-Compiled Still Frames), ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
+For EVERY beat fill creative slots (subjectPlacement, physicalAction, beatCue) cleanly so the TypeScript Slot Compiler attaches locked Cast/Location Details and styleTag automatically:
+- subjectPlacement: exact frame position (foreground/midground/background, left/right) and gaze or facing direction.
+- physicalAction: 14 to 24 words of concrete visual action, posture, and hand/body engagement tied to this beat.
+- beatCue: 1 visible beat-specific detail plus light direction (plus optional imagePrompt fallback).
 - shotType MUST be one of: Wide Establishing, Wide Shot, Medium Shot, Close-Up, Extreme Close-Up. Put angle ONLY in cameraAngle (lowercase).
-- Set view to "exterior", "interior", or "detail" (body-part or isolated prop close-up), set focusId to the primary entity id, and set lighting ("overcast", "clearing", "golden", or "amber").
-- DO NOT write framing prose ("a close perspective on", "wide shot of") or style sentences inside imagePrompt.
-- VERB PAYOFF, AGENTS & CAUSE BEFORE EFFECT: Depict keyAction (showsKeyAction=true), keyActors (showsActors=true), and all implied agents (artillery battery crew firing BEFORE shells strike trench, relief troops rescuing, receiving officer, presenting officer).
-- PERSISTENT STATE & NO INVENTED PROPS: After any character wound in stateTimeline, show visible wound markers on that character in EVERY subsequent beat. NEVER invent unapproved props like "pedestal" or "display stand".
-- QUANTITY PROXY: On scenes with Required Quantity Proxy, tag one beat showsQuantityProxy=true depicting a concrete visual proxy (packed ranks, stacked tins, multi-zone valley distance, shifting sun angle).
-- SETUP BEFORE PAYOFF: When Beat N spotlights, lights, opens, or focuses on a prop, that prop MUST appear inside Beat N-1's visible space (visibleIds + scene) first!
-- CAUSE & EFFECT + LEDGER: Fill focusId, lighting, castIds, locationId, visibleIds, states, and actorState. Never invent explosions or off-palette hues.
+- Set view to "exterior", "interior", or "detail", set focusId, and set lighting ("overcast", "clearing", "golden", or "amber").
+- DO NOT write framing prose ("a close perspective on", "wide shot of"), Details: blocks, or styleTag inside slots.
+- VERB PAYOFF, AGENTS & CAUSE BEFORE EFFECT: Depict keyAction (showsKeyAction=true), keyActors (showsActors=true), and implied agents (artillery crew BEFORE shells strike, relief troops, receiving/presenting officers).
+- PERSISTENT STATE & NO INVENTED PROPS: Reflect active stateTimeline wounds/marks; NEVER invent unapproved props like "pedestal" or "display stand".
+- QUANTITY PROXY: On scenes with Required Quantity Proxy, tag one beat showsQuantityProxy=true depicting a concrete visual proxy.
+- SETUP BEFORE PAYOFF: When Beat N spotlights a prop, that prop MUST appear inside Beat N-1's visible space (visibleIds) first!
 - Positive visuals only: NEVER write "no ships", "without people", "nothing", or "not visible".`;
 
-  const prompt = `Write complete, copy-paste-ready visual prompts for these scenes while preserving strict continuity, whereabouts accuracy, and verb payoff.
+  const prompt = `Write complete visual beat slots for these scenes while preserving strict continuity, whereabouts accuracy, and verb payoff.
 
 WORLD STYLE & CRAFT RULES:
 - Style Family: ${bible.styleFamily}
 - Art Style: ${bible.worldStyle}
-- Style Tag (placed ONCE at prompt end automatically by system; do not write inside imagePrompt): ${styleTag}
+- Style Tag (placed ONCE at prompt end automatically by system; do not write inside slots): ${styleTag}
 - Craft: ${craftCue}
 - Color Palette: ${bible.colorPalette}
 ${bible.paletteAccents && bible.paletteAccents.length > 0 ? `- Allowed Accents: ${bible.paletteAccents.map((a) => `${a.element}: ${a.colors}`).join('; ')}` : ''}
@@ -4077,15 +4500,15 @@ ${bible.payoffImage ? `- Climax Payoff Target (for the final beat of the story):
 ${bible.styleFamily === 'minimalist_flat' || bible.styleFamily === 'illustration_2d' ? '- IMPORTANT: Never inject photoreal camera jargon (no 24mm, 85mm, bokeh, shallow depth of field, skin pores, or Kelvin numbers).' : ''}
 ${req.openingHookPriority ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
 
-CAST (follow Whereabouts strictly; NEVER show a character before their firstSceneIndex or narrated arrival):
-${castSummary}
+ACTIVE CAST (follow Whereabouts strictly; NEVER show a character before their firstSceneIndex or narrated arrival):
+${scopedCastSummary}
 ${bible.threat ? `Threat/Hazard: ${bible.threat}\n` : ''}
-PROPS SHEET (use exact real-world silhouettes; never call curved objects blocky/rectangular/prismatic/jagged):
-${propsSummary}
+ACTIVE PROPS (use exact real-world silhouettes; never call curved objects blocky/rectangular/prismatic/jagged):
+${scopedPropsSummary}
 ${bible.motifs && bible.motifs.length > 0 ? `\nRECURRING MOTIFS (use ONLY these for abstract narration scenes): ${bible.motifs.join(', ')}\n` : ''}
-LOCATIONS:
-${locationSummary}
-
+ACTIVE LOCATIONS:
+${scopedLocationSummary}
+${lockedLedgerBlock}
 SPATIAL MAP:
 ${bible.spatialMap || 'Maintain consistent left-to-right placement of objects and primary light source.'}
 ${effectLadderSummary ? `\nEFFECT LADDER:\n${effectLadderSummary}\n` : ''}
@@ -4105,10 +4528,10 @@ ${previousBeatSummaries.length > 0 ? previousBeatSummaries.join('\n') : 'None (t
 ${modeInstructions}
 
 RULES FOR SHOT COHERENCE & CLEAN OUTPUT:
-- Write 35 to 50 words of rich action sentences per imagePrompt body, never clipped fragments, never placeholder phrases ("represents", "an object"), and NEVER copy 5+ words straight from the spoken narration line.
+- Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue), never clipped fragments, never placeholder phrases ("represents", "an object"), and NEVER copy 5+ words straight from the spoken narration line.
 - Vary shotType and cameraAngle between adjacent beats in the same scene so no two consecutive beats look identical.
 - If view is "detail" (boots/gloves/face close-up), set focusId to the exact entity being closed in on and describe ONLY that detail.
-- Never leak internal IDs with underscores inside imagePrompt prose (write plain English names).
+- Never leak internal IDs with underscores inside prose (write plain English names).
 - Match every sceneIndex and beatIndex below exactly.
 
 SCENES TO WRITE:
@@ -4133,6 +4556,16 @@ ${sceneConstraintsBlock}`;
 
   const returnedScenes = Array.isArray(raw?.scenes) ? [...raw.scenes] : [];
 
+  const hasRawBeatContent = (rb: any): boolean =>
+    Boolean(
+      rb &&
+        ((typeof rb.imagePrompt === 'string' && rb.imagePrompt.trim()) ||
+          (typeof rb.physicalAction === 'string' && rb.physicalAction.trim()) ||
+          (typeof rb.subjectPlacement === 'string' && rb.subjectPlacement.trim()) ||
+          (typeof rb.motionAction === 'string' && rb.motionAction.trim()) ||
+          (typeof rb.startFramePrompt === 'string' && rb.startFramePrompt.trim()))
+    );
+
   const findExactRawBeat = (sceneIdx: number, beatIdx: number): { matchedScene: any; rawBeat: any } => {
     const matchedScene = returnedScenes.find((rs: any) => Number(rs?.sceneIndex) === sceneIdx);
     const rawBeats = Array.isArray(matchedScene?.beats) ? matchedScene.beats : [];
@@ -4144,7 +4577,7 @@ ${sceneConstraintsBlock}`;
   for (const planned of batchScenes) {
     for (const pb of planned.beats) {
       const { rawBeat } = findExactRawBeat(planned.index, pb.beatIndex);
-      if (!rawBeat || typeof rawBeat.imagePrompt !== 'string' || !rawBeat.imagePrompt.trim()) {
+      if (!hasRawBeatContent(rawBeat)) {
         missingRequests.push({
           sceneIndex: planned.index,
           narratorLine: planned.narratorLine,
@@ -4168,9 +4601,9 @@ ${sceneConstraintsBlock}`;
         prompt: `Write ONLY the missing storyboard beats listed below. Match every sceneIndex and beatIndex strictly.
 
 Art Style: ${bible.worldStyle}
-Cast: ${castSummary}
-Props: ${propsSummary}
-Locations: ${locationSummary}
+Cast: ${scopedCastSummary}
+Props: ${scopedPropsSummary}
+Locations: ${scopedLocationSummary}
 Spatial Map: ${bible.spatialMap || ''}
 ${modeInstructions}
 
@@ -4200,7 +4633,7 @@ ${missingBlock}`,
           existingScene.beats = Array.isArray(existingScene.beats) ? existingScene.beats : [];
           for (const rb of recBeats) {
             const bIdx = Number(rb?.beatIndex);
-            if (!existingScene.beats.some((eb: any) => Number(eb?.beatIndex) === bIdx && eb?.imagePrompt?.trim())) {
+            if (!existingScene.beats.some((eb: any) => Number(eb?.beatIndex) === bIdx && hasRawBeatContent(eb))) {
               existingScene.beats.push(rb);
             }
           }
@@ -4221,14 +4654,17 @@ ${missingBlock}`,
 
     const beats: Beat[] = planned.beats.map((pb, bIdx) => {
       const rb = rawBeats.find((item: any) => Number(item?.beatIndex) === pb.beatIndex) || {};
-      const hasRawPrompt = Boolean(typeof rb?.imagePrompt === 'string' && rb.imagePrompt.trim());
+      const hasRawPrompt = hasRawBeatContent(rb);
+      const ledgerEntry = (bible.beatLedger || []).find(
+        (e) => e.sceneIndex === planned.index && e.beatIndex === pb.beatIndex
+      );
       const fallbackPrompt = buildNeutralFallbackPrompt(bible, planned.index, {
         format,
         generationMode,
         isI2V,
         targetVideoDuration: targetClipSec,
-        shotType: rb?.shotType || pb.shotType,
-        cameraAngle: rb?.cameraAngle,
+        shotType: rb?.shotType || ledgerEntry?.shotType || pb.shotType,
+        cameraAngle: rb?.cameraAngle || ledgerEntry?.cameraAngle,
       });
 
       const isFinalStoryBeat =
@@ -4236,14 +4672,14 @@ ${missingBlock}`,
         planned.index === totalPlannedScenes &&
         bIdx === planned.beats.length - 1;
 
-      return validateAndSanitizeBeat(
+      return compileBeatFromSlots(
         {
           ...rb,
-          imagePrompt: hasRawPrompt ? rb.imagePrompt : fallbackPrompt,
-          ...(hasRawPrompt ? {} : { flaggedIssue: 'Fallback prompt used' }),
+          ...(hasRawPrompt ? {} : { imagePrompt: fallbackPrompt, flaggedIssue: 'Fallback prompt used' }),
         },
         pb,
         bible,
+        ledgerEntry,
         {
           format,
           generationMode,
@@ -4491,10 +4927,19 @@ ${flaggedBlocks.join('\n\n')}`;
 
       const updatedBeats = sc.beats.map((origBeat, bIdx) => {
         const rb = repBeats.find((item: any) => Number(item?.beatIndex) === origBeat.beatIndex);
-        if (!rb || typeof rb.imagePrompt !== 'string' || !rb.imagePrompt.trim()) {
+        const hasRepContent = Boolean(
+          rb &&
+            ((typeof rb.imagePrompt === 'string' && rb.imagePrompt.trim()) ||
+              (typeof rb.physicalAction === 'string' && rb.physicalAction.trim()) ||
+              (typeof rb.subjectPlacement === 'string' && rb.subjectPlacement.trim()))
+        );
+        if (!hasRepContent) {
           return origBeat;
         }
-        const repairedStill = validateAndSanitizeBeat(
+        const ledgerEntry = (bible.beatLedger || []).find(
+          (e) => e.sceneIndex === sc.index && e.beatIndex === origBeat.beatIndex
+        );
+        const repairedStill = compileBeatFromSlots(
           {
             ...rb,
             shotType: rb.shotType || origBeat.shotType,
@@ -4506,6 +4951,7 @@ ${flaggedBlocks.join('\n\n')}`;
             estimatedSeconds: origBeat.estimatedSeconds,
           },
           bible,
+          ledgerEntry,
           {
             format,
             generationMode: 'image',
@@ -4734,6 +5180,38 @@ export function packSceneBatches(
   return batches;
 }
 
+export function packMicroSceneBatches(
+  scenes: PlannedClipScene[],
+  maxScenesPerBatch = 2,
+  maxBeatsPerBatch = 6
+): PlannedClipScene[][] {
+  if (!Array.isArray(scenes) || scenes.length === 0) return [];
+  const sceneCap = Math.max(1, maxScenesPerBatch);
+  const beatCap = Math.max(1, maxBeatsPerBatch);
+  const batches: PlannedClipScene[][] = [];
+  let current: PlannedClipScene[] = [];
+  let currentBeats = 0;
+
+  for (const scene of scenes) {
+    const sceneBeatCount = Math.max(1, scene.beats?.length || 1);
+    if (
+      current.length > 0 &&
+      (current.length >= sceneCap || currentBeats + sceneBeatCount > beatCap)
+    ) {
+      batches.push(current);
+      current = [];
+      currentBeats = 0;
+    }
+    current.push(scene);
+    currentBeats += sceneBeatCount;
+  }
+
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
+}
+
 function recordModelUsedForTask(
   modelsUsed: Partial<Record<GeminiPipelineTask, string[]>>,
   task: GeminiPipelineTask,
@@ -4852,6 +5330,10 @@ export async function executeDirectPipeline(
     });
   }
 
+  if (!Array.isArray(bible.beatLedger) || bible.beatLedger.length === 0) {
+    bible = compileStoryBeatLedger(bible, plannedScenes);
+  }
+
   if (onPartialResult && !userSignal?.aborted) {
     onPartialResult(
       assembleStoryResult({
@@ -4870,7 +5352,7 @@ export async function executeDirectPipeline(
     );
   }
 
-  const remainingBatches = packSceneBatches(plannedScenes.slice(completedScenes.length), 10);
+  const remainingBatches = packMicroSceneBatches(plannedScenes.slice(completedScenes.length), 2, 6);
   let previousSummaries: string[] = completedScenes
     .flatMap((s) => s.beats.map((b) => formatBeatLedgerSummary(s.index, b)))
     .slice(-2);
@@ -4886,13 +5368,13 @@ export async function executeDirectPipeline(
 
     await paceGeminiStep({
       apiKey,
-      delayMs: bIdx === 0 && completedScenes.length === 0 ? 700 : 1200,
+      delayMs: bIdx === 0 && completedScenes.length === 0 ? 600 : 1000,
       userSignal,
       onStatusMessage,
-      nextStepLabel: `Step 3: Writing visual prompts for Scenes ${firstNum}-${lastNum} of ${plannedScenes.length}...`,
+      nextStepLabel: `Step 3: Writing visual slots for Scenes ${firstNum}-${lastNum} of ${plannedScenes.length}...`,
     });
 
-    onStatusMessage?.(`Step 3: Writing visual prompts for Scenes ${firstNum}-${lastNum} of ${plannedScenes.length}...`);
+    onStatusMessage?.(`Step 3: Writing visual slots for Scenes ${firstNum}-${lastNum} of ${plannedScenes.length}...`);
 
     const writtenBatch = await generateSceneBatch(
       batch,
@@ -4912,6 +5394,42 @@ export async function executeDirectPipeline(
     );
 
     completedScenes.push(...writtenBatch);
+
+    // Inline Self-Healing Gate: verify this micro-batch immediately before advancing to next scenes
+    if ((!isVideo || isI2V) && !userSignal?.aborted) {
+      const batchIndices = new Set(writtenBatch.map((sc) => sc.index));
+      const scenesForInlineAudit = isI2V
+        ? completedScenes.map((sc) => ({
+            ...sc,
+            beats: sc.beats.map((b) => ({
+              ...b,
+              imagePrompt: b.startFramePrompt || b.imagePrompt,
+            })),
+          }))
+        : completedScenes;
+
+      const inlineIssues = validateContinuityAndLedger(scenesForInlineAudit, bible, 'image').filter(
+        (iss) => batchIndices.has(iss.sceneIndex)
+      );
+
+      if (inlineIssues.length > 0) {
+        onStatusMessage?.(
+          `Inline continuity gate (${inlineIssues.length} flagged in Scenes ${firstNum}-${lastNum})...`
+        );
+        const patchedCompleted = await repairFlaggedStoryboardBeats(
+          completedScenes,
+          inlineIssues,
+          bible,
+          req,
+          apiKey,
+          userSignal,
+          onStatusMessage,
+          (modelId) => recordModelUsedForTask(modelsUsed, 'continuity_repair', modelId)
+        );
+        completedScenes.splice(0, completedScenes.length, ...patchedCompleted);
+      }
+    }
+
     previousSummaries = completedScenes
       .flatMap((s) => s.beats.map((b) => formatBeatLedgerSummary(s.index, b)))
       .slice(-2);

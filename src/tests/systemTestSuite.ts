@@ -9,6 +9,8 @@ import {
   arePlannedScenesCompatible,
   assembleStoryResult,
   buildNeutralFallbackPrompt,
+  compileBeatFromSlots,
+  compileStoryBeatLedger,
   ensureImpliedAgentsInBible,
   ensureMissingBibleLocations,
   executeDirectPipeline,
@@ -19,6 +21,7 @@ import {
   injectPropVisualLocks,
   normalizeCameraAngle,
   normalizeShotType,
+  packMicroSceneBatches,
   packSceneBatches,
   planNarrationClips,
   sanitizePoseNeutralLock,
@@ -50,6 +53,7 @@ import {
 } from '../services/geminiApi';
 import {
   AUTO_TASK_CHAINS,
+  getEarliestRecoveryCooldown,
   getModelHealthStatus,
   getTaskSelectableModels,
   markModelUnhealthy,
@@ -2803,28 +2807,29 @@ async function runTests() {
   resetModelHealthCache();
   try {
     assert(
-      getGeminiExecutionChain('auto', undefined, 'story_bible')[0] === 'gemini-4-hydrogen' &&
-        getGeminiExecutionChain('auto', undefined, 'scene_writer')[0] === 'gemini-3.8-flash' &&
-        getGeminiExecutionChain('auto', undefined, 'continuity_repair')[0] === 'gemini-4-hydrogen' &&
+      getGeminiExecutionChain('auto', undefined, 'story_bible')[0] === 'gemini-3.8-flash' &&
+        getGeminiExecutionChain('auto', undefined, 'scene_writer')[0] === 'gemini-3.6-flash' &&
+        getGeminiExecutionChain('auto', undefined, 'continuity_repair')[0] === 'gemini-3.5-flash-lite' &&
         getGeminiExecutionChain('auto', undefined, 'beat_rewrite')[0] === 'gemini-3.5-flash-lite' &&
-        getGeminiExecutionChain('auto', undefined, 'assistant_text')[0] === 'gemini-3.5-flash-lite' &&
+        getGeminiExecutionChain('auto', undefined, 'assistant_text')[0] === 'gemini-3.1-flash-lite' &&
         getGeminiExecutionChain('auto', undefined, 'assistant_multimodal')[0] === 'gemini-3.8-flash',
       'Auto Router',
-      'Routes each StoryFrame task to its specialized default free-tier Gemini model'
+      'Routes sequential StoryFrame tasks across distinct Flash and Flash Lite Gemini models'
     );
 
     const overriddenWriterChain = getGeminiExecutionChain(
       'auto',
       undefined,
       'scene_writer',
-      { scene_writer: 'gemini-3.6-flash' }
+      { scene_writer: 'gemini-3.8-flash' }
     );
     assert(
-      overriddenWriterChain[0] === 'gemini-3.6-flash' &&
-        overriddenWriterChain.includes('gemini-3.8-flash') &&
-        overriddenWriterChain.includes('gemini-4-hydrogen'),
+      overriddenWriterChain[0] === 'gemini-3.8-flash' &&
+        overriddenWriterChain.includes('gemini-3.6-flash') &&
+        overriddenWriterChain.includes('gemini-3.5-flash-lite') &&
+        overriddenWriterChain.includes('gemini-3.1-flash-lite'),
       'Auto Router',
-      'Promotes taskModelOverrides primary while keeping healthy fallbacks in the chain'
+      'Promotes taskModelOverrides primary while keeping Flash/Flash Lite fallbacks in the chain'
     );
 
     const stickyChain = getGeminiExecutionChain(
@@ -2832,24 +2837,26 @@ async function runTests() {
       undefined,
       'scene_writer',
       undefined,
-      'gemini-3.6-flash'
+      'gemini-3.8-flash'
     );
     assert(
-      stickyChain[0] === 'gemini-3.6-flash' && stickyChain[1] === 'gemini-3.8-flash',
+      stickyChain[0] === 'gemini-3.8-flash' && stickyChain[1] === 'gemini-3.6-flash',
       'Auto Router',
-      'Prioritizes stickyPreferredModel across scene batches to prevent mid-story drift'
+      'Prioritizes stickyPreferredModel across scene micro-batches to prevent mid-story drift'
     );
 
     const bibleChoices = getTaskSelectableModels('story_bible').map((m) => m.id);
     const repairChoices = getTaskSelectableModels('continuity_repair').map((m) => m.id);
     const rewriteChoices = getTaskSelectableModels('beat_rewrite').map((m) => m.id);
     assert(
-      !bibleChoices.includes('gemini-3.5-flash-lite') &&
-        !bibleChoices.includes('gemini-3.1-flash-lite') &&
-        !repairChoices.includes('gemini-3.5-flash-lite') &&
+      bibleChoices.includes('gemini-3.5-flash-lite') &&
+        bibleChoices.includes('gemini-3.1-flash-lite') &&
+        bibleChoices.includes('gemini-3.8-flash') &&
+        repairChoices.includes('gemini-3.5-flash-lite') &&
+        repairChoices.includes('gemini-3.1-flash-lite') &&
         rewriteChoices.includes('gemini-3.5-flash-lite'),
       'Auto Router',
-      'Restricts complex schema tasks (story_bible, continuity_repair) away from Flash Lite models'
+      'Includes Flash and Flash Lite models (3.5-flash-lite, 3.1-flash-lite) across Story Bible & Locks, repair, and rewrite'
     );
 
     assert(
@@ -2859,23 +2866,38 @@ async function runTests() {
       'Applies model-specific thinking level constraints cleanly'
     );
 
-    // Circuit-breaker health tests
-    markModelUnhealthy('gemini-3.8-flash', 'rate_limit', 30_000);
-    markModelUnhealthy('gemini-3.6-flash', 'not_found');
+    // Circuit-breaker health & recovery cooldown tests
+    markModelUnhealthy('gemini-3.6-flash', 'rate_limit', 30_000);
+    markModelUnhealthy('gemini-3.8-flash', 'not_found');
     const healthAfterFailures = prioritizeHealthyModels(AUTO_TASK_CHAINS.scene_writer);
     assert(
-      healthAfterFailures[0] === 'gemini-4-hydrogen' &&
-        healthAfterFailures[healthAfterFailures.length - 1] === 'gemini-3.8-flash' &&
-        !healthAfterFailures.includes('gemini-3.6-flash') &&
-        getModelHealthStatus('gemini-3.6-flash')?.stickyPermanent === true,
+      healthAfterFailures[0] === 'gemini-3.5-flash-lite' &&
+        healthAfterFailures[healthAfterFailures.length - 1] === 'gemini-3.6-flash' &&
+        !healthAfterFailures.includes('gemini-3.8-flash') &&
+        getModelHealthStatus('gemini-3.8-flash')?.stickyPermanent === true &&
+        getEarliestRecoveryCooldown(AUTO_TASK_CHAINS.scene_writer) === null,
       'Model Health Cache',
-      'Demotes temporary rate-limited models and excludes permanent 404/zero-quota models when healthy fallbacks exist'
+      'Demotes temporary rate-limited models, excludes 404/zero-quota models, and returns null recovery wait while healthy fallbacks remain'
     );
+
+    // All-busy temporary recovery wait check
+    markModelUnhealthy('gemini-3.5-flash-lite', 'overloaded', 12_000);
+    markModelUnhealthy('gemini-3.1-flash-lite', 'daily_quota');
+    const allBusyRecovery = getEarliestRecoveryCooldown(AUTO_TASK_CHAINS.scene_writer);
+    assert(
+      allBusyRecovery !== null &&
+        allBusyRecovery.modelId === 'gemini-3.5-flash-lite' &&
+        allBusyRecovery.waitMs > 0 &&
+        allBusyRecovery.waitMs <= 12_500,
+      'Cooldown Recovery',
+      'Identifies the shortest temporary cooldown across busy Flash/Flash Lite models while ignoring permanent/daily entries'
+    );
+
     resetModelHealthCache();
     assert(
-      prioritizeHealthyModels(AUTO_TASK_CHAINS.scene_writer)[0] === 'gemini-3.8-flash',
+      prioritizeHealthyModels(AUTO_TASK_CHAINS.scene_writer)[0] === 'gemini-3.6-flash',
       'Model Health Cache',
-      'Restores default model ordering after resetModelHealthCache()'
+      'Restores default Flash model ordering after resetModelHealthCache()'
     );
 
     // Checkpoint routing key isolation
@@ -2904,7 +2926,7 @@ async function runTests() {
       undefined,
       undefined,
       undefined,
-      { taskModelOverrides: { scene_writer: 'gemini-3.6-flash' } }
+      { taskModelOverrides: { scene_writer: 'gemini-3.8-flash' } }
     );
     const standardKeyIgnoredOverrides = buildCheckpointKey(
       'story a',
@@ -2917,7 +2939,7 @@ async function runTests() {
       undefined,
       undefined,
       undefined,
-      { taskModelOverrides: { scene_writer: 'gemini-3.6-flash' } }
+      { taskModelOverrides: { scene_writer: 'gemini-3.8-flash' } }
     );
     const standardKeyPlain = buildCheckpointKey('story a', '', 'short', 'image', 'standard', 'stickman');
     assert(
@@ -2939,10 +2961,10 @@ async function runTests() {
         const model = m ? m[1] : 'unknown';
         hitModels.push(model);
 
-        if (model === 'gemini-3.8-flash') {
+        if (model === 'gemini-3.6-flash') {
           return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
         }
-        if (model === 'gemini-3.6-flash') {
+        if (model === 'gemini-3.8-flash') {
           return new Response(
             JSON.stringify({
               candidates: [{ content: { parts: [{ text: '{"unterminated": ' }] } }],
@@ -2952,7 +2974,7 @@ async function runTests() {
         }
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: '{"ok":true,"fallback":"hydrogen"}' }] } }],
+            candidates: [{ content: { parts: [{ text: '{"ok":true,"fallback":"flash-lite"}' }] } }],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
@@ -2967,12 +2989,12 @@ async function runTests() {
       });
       assert(
         schemaFallback.ok === true &&
-          schemaFallback.fallback === 'hydrogen' &&
-          JSON.stringify(hitModels) === JSON.stringify(['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen']) &&
-          usedCallbacks[0] === 'gemini-4-hydrogen' &&
-          getModelHealthStatus('gemini-3.8-flash')?.stickyPermanent === true,
+          schemaFallback.fallback === 'flash-lite' &&
+          JSON.stringify(hitModels) === JSON.stringify(['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']) &&
+          usedCallbacks[0] === 'gemini-3.5-flash-lite' &&
+          getModelHealthStatus('gemini-3.6-flash')?.stickyPermanent === true,
         'Auto Router Fallback',
-        'Falls back cleanly across 404 and malformed JSON in auto mode, records 404 in health cache, and notifies onModelUsed'
+        'Falls back cleanly across 404 and malformed JSON in auto mode to Flash Lite, records 404 in health cache, and notifies onModelUsed'
       );
     } finally {
       globalThis.fetch = origFetchAuto;
@@ -3116,8 +3138,8 @@ async function runTests() {
 
         pipelineCallLog.push({ model, task: taskType });
 
-        // Simulate 429 on primary scene_writer (gemini-3.8-flash) first attempt -> expect fallback to gemini-3.6-flash and sticky reuse on batch 2
-        if (taskType === 'scene_writer' && model === 'gemini-3.8-flash') {
+        // Simulate 429 on primary scene_writer (gemini-3.6-flash) first attempt -> expect fallback to gemini-3.8-flash and sticky reuse on later micro-batches
+        if (taskType === 'scene_writer' && model === 'gemini-3.6-flash') {
           writerFallbackTriggered = true;
           return new Response(JSON.stringify({ error: { message: '429 rate limit exceeded' } }), { status: 429 });
         }
@@ -3208,20 +3230,20 @@ async function runTests() {
 
       const bibleCalls = pipelineCallLog.filter((c) => c.task === 'story_bible');
       const writerSuccessCalls = pipelineCallLog.filter(
-        (c) => c.task === 'scene_writer' && c.model === 'gemini-3.6-flash'
+        (c) => c.task === 'scene_writer' && c.model === 'gemini-3.8-flash'
       );
 
       assert(
         bibleCalls.length >= 1 &&
-          bibleCalls[0].model === 'gemini-4-hydrogen' &&
+          bibleCalls[0].model === 'gemini-3.8-flash' &&
           writerFallbackTriggered &&
           writerSuccessCalls.length >= 2 &&
-          autoResult.modelsUsed?.story_bible?.includes('gemini-4-hydrogen') === true &&
-          autoResult.modelsUsed?.scene_writer?.includes('gemini-3.6-flash') === true &&
+          autoResult.modelsUsed?.story_bible?.includes('gemini-3.8-flash') === true &&
+          autoResult.modelsUsed?.scene_writer?.includes('gemini-3.8-flash') === true &&
           autoResult.scenes.length === plannedAuto.plannedScenes.length,
         'Auto Pipeline E2E',
-        'Executes Story Bible on 4 Hydrogen, falls back 3.8 Flash -> 3.6 Flash on 429, keeps 3.6 Flash sticky across later batches, and records modelsUsed',
-        `batches=${packSceneBatches(plannedAuto.plannedScenes, 10).length}, totalBeats=${plannedAuto.plannedScenes.reduce((s, p) => s + p.beats.length, 0)}, log=${JSON.stringify(pipelineCallLog)}, modelsUsed=${JSON.stringify(autoResult.modelsUsed)}`
+        'Executes Story Bible on 3.8 Flash, falls back 3.6 Flash -> 3.8 Flash on 429, keeps 3.8 Flash sticky across later micro-batches, and records modelsUsed',
+        `microBatches=${packMicroSceneBatches(plannedAuto.plannedScenes, 2, 6).length}, totalBeats=${plannedAuto.plannedScenes.reduce((s, p) => s + p.beats.length, 0)}, log=${JSON.stringify(pipelineCallLog)}, modelsUsed=${JSON.stringify(autoResult.modelsUsed)}`
       );
     } finally {
       globalThis.fetch = origFetchAutoE2E;
@@ -3276,12 +3298,12 @@ async function runTests() {
       );
 
       assert(
-        textChatReply.includes('gemini-3.5-flash-lite') &&
-          multimodalChatReply.includes('gemini-4-hydrogen') &&
+        textChatReply.includes('gemini-3.1-flash-lite') &&
+          multimodalChatReply.includes('gemini-3.6-flash') &&
           JSON.stringify(assistantHitModels) ===
-            JSON.stringify(['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen']),
+            JSON.stringify(['gemini-3.1-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash']),
         'Auto Assistant Routing',
-        'Routes text chat to 3.5 Flash Lite and multimodal attachments to 3.8 Flash with 503 fallback to 4 Hydrogen'
+        'Routes text chat to 3.1 Flash Lite and multimodal attachments to 3.8 Flash with 503 fallback to 3.6 Flash'
       );
     } finally {
       globalThis.fetch = origFetchAssistant;
@@ -3455,17 +3477,478 @@ async function runTests() {
 
       const firstBeat = i2vResult.scenes[0]?.beats[0];
       assert(
-        i2vRepairModelHit === 'gemini-4-hydrogen' &&
+        i2vRepairModelHit === 'gemini-3.5-flash-lite' &&
           Boolean(firstBeat?.startFramePrompt) &&
           !/representing discovery|mysterious object/i.test(firstBeat?.startFramePrompt || '') &&
           /olive canvas jacket/i.test(firstBeat?.startFramePrompt || '') &&
           /maya tilts the brass compass/i.test(firstBeat?.i2vMotionPrompt || '') &&
-          i2vResult.modelsUsed?.continuity_repair?.includes('gemini-4-hydrogen') === true,
+          i2vResult.modelsUsed?.continuity_repair?.includes('gemini-3.5-flash-lite') === true,
         'Flow I2V Start Frame Audit',
-        'Audits and repairs broken I2V startFramePrompt using Gemini 4 Hydrogen while preserving i2vMotionPrompt'
+        'Audits and repairs broken I2V startFramePrompt using Gemini 3.5 Flash Lite while preserving i2vMotionPrompt'
       );
     } finally {
       globalThis.fetch = origFetchI2V;
+      resetModelHealthCache();
+    }
+
+    // Beat State Ledger + Slot Compiler + Micro-Batch Packing unit checks
+    const ledgerTestBible: StoryBible = {
+      cast: [
+        {
+          id: 'maya',
+          name: 'Maya',
+          role: 'Explorer',
+          visualLock: 'Young woman with braided dark hair and olive canvas jacket.',
+          shortLock: 'young woman, braided dark hair, olive canvas jacket',
+          detailLock: 'braided dark hair, olive sleeve cuff',
+          signature: ['braided dark hair', 'olive canvas jacket'],
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'owl',
+          name: 'Barn Owl',
+          role: 'Companion',
+          visualLock: 'Small white and tan barn owl with dark eyes.',
+          shortLock: 'small white barn owl with dark eyes',
+          detailLock: 'pale barn owl wing feathers',
+          signature: ['barn owl feathers'],
+          firstSceneIndex: 3,
+        },
+      ],
+      stateTimeline: [
+        {
+          castId: 'maya',
+          fromSceneIndex: 2,
+          condition: 'Torn sleeve caught on attic nail',
+          visibleMarkers: ['torn left jacket sleeve'],
+        },
+      ],
+      props: [
+        {
+          id: 'brass_compass',
+          name: 'Brass Compass',
+          shortLock: 'antique tarnished brass compass',
+          detailLock: 'tarnished brass bezel',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'silver_key',
+          name: 'Silver Key',
+          shortLock: 'ornate tarnished silver skeleton key',
+          detailLock: 'ornate silver key bow',
+          firstSceneIndex: 3,
+        },
+      ],
+      motifs: ['compass glow'],
+      locations: [
+        {
+          id: 'attic_room',
+          name: 'Attic Room',
+          visualLock: 'Dusty timber attic rafters and tall arched window.',
+          interiorLock: 'dusty timber attic rafters, arched window',
+          exteriorLock: 'steep shingle roof gable',
+        },
+      ],
+      paletteAccents: [{ element: 'Jacket', colors: 'olive green' }],
+      colorScript: [{ sceneIndex: 1, palette: 'warm amber', lightHue: 'golden sunlight' }],
+      events: ['Maya inspects compass'],
+      withheld: [],
+      forbidden: [],
+      worldStyle: '35mm editorial storybook photography with crisp film grain',
+      styleTag: '35mm editorial photography, crisp film grain',
+      colorPalette: 'Warm amber and olive',
+      lighting: 'Golden window beams',
+      era: 'Timeless coastal town',
+      styleFamily: 'photoreal',
+      assumptions: [],
+      beatLedger: [
+        {
+          sceneIndex: 1,
+          beatIndex: 1,
+          locationId: 'attic_room',
+          view: 'interior',
+          castIds: ['maya', 'owl'], // owl arrives Scene 3 -> spoiler must be stripped
+          visibleIds: ['brass_compass', 'silver_key'], // silver_key arrives Scene 3 -> spoiler must be stripped
+          shotType: 'Wide Shot',
+          cameraAngle: 'eye-level',
+        },
+        {
+          sceneIndex: 1,
+          beatIndex: 2,
+          locationId: 'attic_room',
+          view: 'interior',
+          castIds: ['maya'],
+          visibleIds: ['brass_compass'],
+          shotType: 'Wide Shot', // duplicate consecutive (shotType, cameraAngle)
+          cameraAngle: 'eye-level',
+        },
+        {
+          sceneIndex: 3,
+          beatIndex: 1,
+          locationId: 'attic_room',
+          view: 'interior',
+          castIds: ['maya', 'owl'],
+          visibleIds: ['silver_key'],
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+        },
+      ],
+    };
+
+    const ledgerTestPlanned = [
+      {
+        index: 1,
+        narratorLine: 'Maya opens the dusty trunk.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'Maya opens', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: 'the dusty trunk.', estimatedSeconds: 3 },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'She tears her sleeve on a nail.',
+        estimatedSeconds: 4,
+        beats: [{ beatIndex: 1, textSpan: 'She tears her sleeve on a nail.', estimatedSeconds: 4 }],
+      },
+      {
+        index: 3,
+        narratorLine: 'An owl drops a silver key.',
+        estimatedSeconds: 4,
+        beats: [{ beatIndex: 1, textSpan: 'An owl drops a silver key.', estimatedSeconds: 4 }],
+      },
+    ];
+
+    const compiledLedgerBible = compileStoryBeatLedger(ledgerTestBible, ledgerTestPlanned);
+    const s1b1Ledger = compiledLedgerBible.beatLedger?.find((e) => e.sceneIndex === 1 && e.beatIndex === 1);
+    const s1b2Ledger = compiledLedgerBible.beatLedger?.find((e) => e.sceneIndex === 1 && e.beatIndex === 2);
+    const s3b1Ledger = compiledLedgerBible.beatLedger?.find((e) => e.sceneIndex === 3 && e.beatIndex === 1);
+
+    assert(
+      s1b1Ledger?.castIds?.includes('maya') === true &&
+        !s1b1Ledger?.castIds?.includes('owl') &&
+        !s1b1Ledger?.visibleIds?.includes('silver_key') &&
+        s3b1Ledger?.castIds?.includes('owl') === true &&
+        s3b1Ledger?.visibleIds?.includes('silver_key') === true &&
+        !(
+          s1b1Ledger?.shotType === s1b2Ledger?.shotType &&
+          s1b1Ledger?.cameraAngle === s1b2Ledger?.cameraAngle
+        ),
+      'Beat State Ledger',
+      'Filters pre-arrival cast/prop spoilers out of earlier beats and rotates duplicate consecutive framing'
+    );
+
+    const compiledStillBeat = compileBeatFromSlots(
+      {
+        beatIndex: 1,
+        subjectPlacement: 'Maya stands center left near the wooden trunk Details: leaked',
+        physicalAction: 'lifts the brass compass toward golden sunlight --ar 16:9',
+        beatCue: 'dust motes drifting across rough rafters',
+      },
+      { beatIndex: 1, textSpan: 'She tears her sleeve on a nail.', estimatedSeconds: 4 },
+      compiledLedgerBible,
+      {
+        sceneIndex: 2,
+        beatIndex: 1,
+        locationId: 'attic_room',
+        view: 'interior',
+        lighting: 'golden',
+        castIds: ['maya'],
+        visibleIds: ['brass_compass'],
+        shotType: 'Medium Shot',
+        cameraAngle: 'eye-level',
+      },
+      {
+        format: 'short',
+        generationMode: 'image',
+        isI2V: false,
+        sceneIndex: 2,
+        sceneNarration: 'She tears her sleeve on a nail.',
+      }
+    );
+
+    const arMatches = compiledStillBeat.imagePrompt.match(/--ar\s+[0-9:]+/gi) || [];
+    const detailsMatches = compiledStillBeat.imagePrompt.match(/\bDetails:/g) || [];
+    assert(
+      compiledStillBeat.imagePrompt.includes('Attic Room') &&
+        compiledStillBeat.imagePrompt.includes('torn left jacket sleeve') &&
+        compiledStillBeat.imagePrompt.includes('35mm editorial photography') &&
+        arMatches.length === 1 &&
+        detailsMatches.length === 1,
+      'Slot Compiler',
+      'Assembles location anchor, slots, active stateTimeline markers, single Details block, and single --ar without leaked tokens'
+    );
+
+    const compiledI2VBeat = compileBeatFromSlots(
+      {
+        beatIndex: 1,
+        subjectPlacement: 'Maya stands beside the arched attic window',
+        physicalAction: 'holding the tarnished brass compass steady in her palm',
+        beatCue: 'warm golden sunlight catching dust motes',
+        motionAction: 'Maya slowly tilts the compass lid open while camera pushes gently forward.',
+        ambientAudio: 'Soft floorboards creaking',
+      },
+      { beatIndex: 1, textSpan: 'Maya inspects the compass.', estimatedSeconds: 3 },
+      compiledLedgerBible,
+      s1b1Ledger,
+      {
+        format: 'short',
+        generationMode: 'video',
+        isI2V: true,
+        targetVideoDuration: 3,
+        sceneIndex: 1,
+        sceneNarration: 'Maya inspects the compass.',
+      }
+    );
+    assert(
+      Boolean(compiledI2VBeat.startFramePrompt) &&
+        compiledI2VBeat.startFramePrompt!.includes('olive canvas jacket') &&
+        compiledI2VBeat.i2vMotionPrompt?.includes('(~3s clip)') === true &&
+        compiledI2VBeat.i2vMotionPrompt?.includes('Soft floorboards creaking') === true,
+      'Slot Compiler I2V',
+      'Compiles still startFramePrompt and separate i2vMotionPrompt from creative slots and audio cues'
+    );
+
+    const microSample = [
+      { index: 1, narratorLine: 'One.', estimatedSeconds: 6, beats: [{ beatIndex: 1, textSpan: 'One.', estimatedSeconds: 3 }, { beatIndex: 2, textSpan: 'Two.', estimatedSeconds: 3 }] },
+      { index: 2, narratorLine: 'Two.', estimatedSeconds: 6, beats: [{ beatIndex: 1, textSpan: 'Three.', estimatedSeconds: 3 }, { beatIndex: 2, textSpan: 'Four.', estimatedSeconds: 3 }] },
+      { index: 3, narratorLine: 'Three.', estimatedSeconds: 12, beats: [{ beatIndex: 1, textSpan: 'A.', estimatedSeconds: 3 }, { beatIndex: 2, textSpan: 'B.', estimatedSeconds: 3 }, { beatIndex: 3, textSpan: 'C.', estimatedSeconds: 3 }, { beatIndex: 4, textSpan: 'D.', estimatedSeconds: 3 }] },
+      { index: 4, narratorLine: 'Four.', estimatedSeconds: 9, beats: [{ beatIndex: 1, textSpan: 'E.', estimatedSeconds: 3 }, { beatIndex: 2, textSpan: 'F.', estimatedSeconds: 3 }, { beatIndex: 3, textSpan: 'G.', estimatedSeconds: 3 }] },
+      { index: 5, narratorLine: 'Five.', estimatedSeconds: 6, beats: [{ beatIndex: 1, textSpan: 'H.', estimatedSeconds: 3 }, { beatIndex: 2, textSpan: 'I.', estimatedSeconds: 3 }] },
+    ];
+    const packedMicro = packMicroSceneBatches(microSample, 2, 6);
+    assert(
+      packedMicro.length === 3 &&
+        packedMicro[0].length === 2 &&
+        packedMicro[1].length === 1 &&
+        packedMicro[2].length === 2,
+      'Micro-Batch Packer',
+      'Groups planned scenes into micro-batches capped at 2 scenes and 6 beats'
+    );
+
+    // Inline Self-Healing Micro-Batch Gate E2E: repairs batch 1 defect BEFORE batch 2 runs
+    const origFetchInlineGate = globalThis.fetch;
+    const inlineTaskSequence: string[] = [];
+    try {
+      const fourSceneStory = [
+        'In the sunlit attic, Maya opens an old wooden trunk.',
+        'She lifts a glowing compass from inside the velvet lining.',
+        'At the courtyard gate, Leo waits beneath tall stone arches.',
+        'Together they follow the needle toward the quiet harbor.',
+      ].join(' ');
+      const plannedInline = planNarrationClips({
+        story: fourSceneStory,
+        characterStyle: '35mm editorial storybook photography',
+        format: 'short',
+        platform: 'TikTok',
+        durationMode: 'automatic',
+        generationMode: 'image',
+        modelQuality: 'auto',
+      });
+
+      const inlineBible: StoryBible = {
+        cast: [
+          {
+            id: 'maya',
+            name: 'Maya',
+            role: 'Explorer',
+            visualLock: 'Young woman with braided dark hair and olive canvas jacket.',
+            shortLock: 'young woman, braided dark hair, olive canvas jacket',
+            detailLock: 'braided dark hair, olive canvas cuff',
+            signature: ['braided dark hair', 'olive canvas jacket'],
+          },
+          {
+            id: 'leo',
+            name: 'Leo',
+            role: 'Companion',
+            visualLock: 'Young man wearing navy wool coat and knit scarf.',
+            shortLock: 'young man, navy wool coat, knit scarf',
+            detailLock: 'navy wool cuff, knit scarf',
+            signature: ['navy wool coat', 'knit scarf'],
+          },
+        ],
+        props: [
+          {
+            id: 'brass_compass',
+            name: 'Brass Compass',
+            shortLock: 'antique tarnished brass pocket compass',
+            detailLock: 'tarnished brass bezel',
+          },
+        ],
+        motifs: ['compass needle'],
+        locations: [
+          {
+            id: 'attic_room',
+            name: 'Attic Room',
+            visualLock: 'Dusty timber attic rafters and tall window.',
+            interiorLock: 'dusty timber attic rafters, tall window',
+          },
+          {
+            id: 'courtyard_gate',
+            name: 'Courtyard Gate',
+            visualLock: 'Tall limestone archway beside harbor cobblestones.',
+            exteriorLock: 'tall limestone archway, harbor cobblestones',
+          },
+        ],
+        paletteAccents: [{ element: 'Jacket', colors: 'olive green' }],
+        colorScript: [],
+        events: ['Trunk opened', 'Gate meeting'],
+        withheld: [],
+        forbidden: [],
+        worldStyle: '35mm editorial storybook photography with natural film grain',
+        styleTag: '35mm editorial photography, natural film grain',
+        colorPalette: 'Warm amber, olive green, navy blue',
+        lighting: 'Warm daylight beams',
+        era: 'Timeless coastal town',
+        styleFamily: 'photoreal',
+        assumptions: [],
+      };
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const m = url.match(/\/models\/([^:]+):generateContent/);
+        const model = m ? m[1] : 'unknown';
+        const bodyRaw = typeof init?.body === 'string' ? init.body : '';
+        const bodyText = bodyRaw.toLowerCase();
+
+        if (bodyText.includes('produce the json story bible')) {
+          inlineTaskSequence.push(`story_bible:${model}`);
+          return new Response(
+            JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(inlineBible) }] } }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (bodyText.includes('create complete story bible location locks')) {
+          return new Response(
+            JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ locations: [] }) }] } }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (bodyText.includes('flagged beats to rewrite') || bodyText.includes('rewrite only scene')) {
+          inlineTaskSequence.push(`continuity_repair:${model}`);
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          scenes: [
+                            {
+                              sceneIndex: 2,
+                              beats: [
+                                {
+                                  beatIndex: 1,
+                                  shotType: 'Medium Shot',
+                                  cameraAngle: 'low-angle',
+                                  view: 'interior',
+                                  focusId: 'maya',
+                                  lighting: 'golden',
+                                  castIds: ['maya'],
+                                  visibleIds: ['brass_compass'],
+                                  locationId: 'attic_room',
+                                  subjectPlacement: 'Maya kneels center right beside the open velvet-lined wooden trunk',
+                                  physicalAction: 'holding the antique tarnished brass compass steadily with both hands',
+                                  beatCue: 'warm sunlit dust motes floating beneath dusty attic rafters',
+                                },
+                              ],
+                            },
+                          ],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        inlineTaskSequence.push(`scene_writer:${model}`);
+        const sceneMatches = [...bodyRaw.matchAll(/Scene\s+(\d+)\s+Narration:/g)];
+        const outScenes = sceneMatches.map((match) => {
+          const sIdx = Number(match[1]);
+          const planned = plannedInline.plannedScenes.find((p) => p.index === sIdx)!;
+          return {
+            sceneIndex: sIdx,
+            beats: planned.beats.map((b, bPos) => {
+              const isDefectiveBatch1 = sIdx === 2 && b.beatIndex === 1;
+              if (isDefectiveBatch1) {
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: 'Medium Shot',
+                  cameraAngle: 'low-angle',
+                  view: 'interior',
+                  focusId: 'maya',
+                  lighting: 'golden',
+                  castIds: ['maya'],
+                  visibleIds: ['brass_compass'],
+                  locationId: 'attic_room',
+                  imagePrompt:
+                    'A mysterious glowing shape inside a quiet room, representing hope and wonder.',
+                };
+              }
+              return {
+                beatIndex: b.beatIndex,
+                shotType: (sIdx + bPos) % 2 === 0 ? 'Wide Shot' : 'Medium Shot',
+                cameraAngle: (sIdx + bPos) % 2 === 0 ? 'eye-level' : 'high-angle',
+                view: sIdx <= 2 ? 'interior' : 'exterior',
+                focusId: sIdx <= 2 ? 'maya' : 'leo',
+                lighting: 'golden',
+                castIds: sIdx <= 2 ? ['maya'] : ['maya', 'leo'],
+                visibleIds: ['brass_compass'],
+                locationId: sIdx <= 2 ? 'attic_room' : 'courtyard_gate',
+                subjectPlacement:
+                  sIdx <= 2
+                    ? 'Maya stands foreground left beside the wooden trunk'
+                    : 'Maya and Leo stand center frame beneath the limestone archway',
+                physicalAction:
+                  sIdx <= 2
+                    ? 'checking the antique tarnished brass compass dial carefully'
+                    : 'walking steadily along harbor cobblestones toward the quiet pier',
+                beatCue: 'natural sunlight catching architectural stone edges and film texture',
+              };
+            }),
+          };
+        });
+
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ scenes: outScenes }) }] } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const inlineGateResult = await executeDirectPipeline(
+        {
+          story: fourSceneStory,
+          characterStyle: '35mm editorial storybook photography',
+          format: 'short',
+          platform: 'TikTok',
+          durationMode: 'automatic',
+          generationMode: 'image',
+          modelQuality: 'auto',
+        },
+        'AIzaSyTestInlineGateKey123'
+      );
+
+      const firstRepairIdx = inlineTaskSequence.indexOf('continuity_repair:gemini-3.5-flash-lite');
+      const secondWriterIdx = inlineTaskSequence.lastIndexOf('scene_writer:gemini-3.6-flash');
+      const repairedScene2Prompt = inlineGateResult.scenes.find((s) => s.index === 2)?.beats[0]?.imagePrompt || '';
+
+      assert(
+        firstRepairIdx !== -1 &&
+          secondWriterIdx !== -1 &&
+          firstRepairIdx < secondWriterIdx &&
+          !/representing hope/i.test(repairedScene2Prompt) &&
+          /olive canvas jacket/i.test(repairedScene2Prompt),
+        'Inline Self-Healing Micro-Batch',
+        'Repairs flagged Scene 2 defect inline via 3.5 Flash Lite BEFORE launching scene_writer for micro-batch 2',
+        `sequence=${JSON.stringify(inlineTaskSequence)}`
+      );
+    } finally {
+      globalThis.fetch = origFetchInlineGate;
       resetModelHealthCache();
     }
   } finally {

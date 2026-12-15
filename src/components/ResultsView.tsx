@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'motion/react';
 import { StoryGenerationResult, StoryFormat, Beat, Scene } from '../types';
 import BeatBottomSheet from './BeatBottomSheet';
-import CharacterReferenceModal from './CharacterReferenceModal';
-import StyleAndCharactersSection from './StyleAndCharactersSection';
 import {
   buildCopyAllPromptsText,
   generateProductionMarkdown,
@@ -17,8 +13,6 @@ import {
   Copy,
   Check,
   ArrowLeft,
-  Layers,
-  X,
   ChevronDown,
   ChevronUp,
   ChevronLeft,
@@ -43,7 +37,6 @@ import {
 import { rewriteSingleBeatPrompt } from '../services/beatRewriteService';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
-import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 
 interface ResultsViewProps {
   result: StoryGenerationResult;
@@ -167,12 +160,8 @@ export default function ResultsView({
   const [isDesktopRewriteOpen, setIsDesktopRewriteOpen] = useState<boolean>(false);
   const rewriteAbortRef = useRef<AbortController | null>(null);
 
-  // Beat filter & Modal states
+  // Beat filter state
   const [beatFilter, setBeatFilter] = useState<'all' | 'uncopied' | 'flagged'>('all');
-  const [isRefModalOpen, setIsRefModalOpen] = useState<boolean>(false);
-  const [refModalSection, setRefModalSection] = useState<'characters' | 'locations'>('characters');
-  const [isStyleModalOpen, setIsStyleModalOpen] = useState<boolean>(false);
-  const styleModalRef = useRef<HTMLDivElement | null>(null);
 
   // Mobile bottom sheet beat breakdown state (< lg)
   const [mobileActiveBeat, setMobileActiveBeat] = useState<{
@@ -181,12 +170,6 @@ export default function ResultsView({
     beat: Beat;
     allBeats: Beat[];
   } | null>(null);
-
-  useDialogAccessibility({
-    isOpen: isStyleModalOpen,
-    containerRef: styleModalRef,
-    onClose: () => setIsStyleModalOpen(false),
-  });
 
   useEffect(() => {
     rewriteAbortRef.current?.abort();
@@ -198,8 +181,6 @@ export default function ResultsView({
     setRewriteSuccess(null);
     setIsDesktopRewriteOpen(false);
     setMobileActiveBeat(null);
-    setIsRefModalOpen(false);
-    setIsStyleModalOpen(false);
     setBeatFilter('all');
   }, [storyFingerprint]);
 
@@ -331,13 +312,8 @@ export default function ResultsView({
     () => normalizeDisplaySheet(result.characterSheet),
     [result.characterSheet]
   );
-  const cleanedLocationSheet = useMemo<Record<string, string>>(
-    () => normalizeDisplaySheet(result.locationSheet),
-    [result.locationSheet]
-  );
 
   const characterEntries = Object.entries<string>(cleanedCharacterSheet);
-  const locationEntries = Object.entries<string>(cleanedLocationSheet);
   const isVideoMode = result.generationMode === 'video';
   const isI2VWorkflow = isVideoMode && result.videoWorkflow === 'i2v';
   const includeVoiceoverAudio = isVideoMode && Boolean(result.videoVoiceoverAudio);
@@ -513,7 +489,7 @@ export default function ResultsView({
       ? promptByKey.get(buildBeatCopyKey(activeInspectorPair.scene.index, activeInspectorPair.beat.beatIndex))
           ?.primaryPrompt || ''
       : '',
-    disabled: isRefModalOpen || isStyleModalOpen || Boolean(mobileActiveBeat) || flatBeatRefs.length === 0,
+    disabled: Boolean(mobileActiveBeat) || flatBeatRefs.length === 0,
     focusTarget: (target) => {
       focusBeatTarget(target, false);
       scheduleUiTimer(() => {
@@ -811,17 +787,6 @@ export default function ResultsView({
               </>
             )}
           </button>
-
-          {(result.styleProfile || characterEntries.length > 0 || locationEntries.length > 0) && (
-            <button
-              type="button"
-              id="open-style-cast-btn"
-              onClick={() => setIsStyleModalOpen(true)}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center px-2.5 sm:px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-[11px] sm:text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap cursor-pointer"
-            >
-              Style &amp; Cast
-            </button>
-          )}
 
           <button
             type="button"
@@ -1891,82 +1856,6 @@ export default function ResultsView({
           />
         );
       })()}
-
-      {/* Style & Continuity Modal */}
-      {createPortal(
-        <AnimatePresence>
-          {isStyleModalOpen && (
-            <motion.div
-              key="style-continuity-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setIsStyleModalOpen(false);
-              }}
-            >
-              <motion.div
-                ref={styleModalRef}
-                tabIndex={-1}
-                role="dialog"
-                aria-modal="true"
-                aria-label="Visual Style and Character Continuity"
-                initial={{ scale: 0.98, opacity: 0, y: 8 }}
-                animate={{ scale: 1, opacity: 1, y: 0 }}
-                exit={{ scale: 0.98, opacity: 0, y: 8 }}
-                transition={{ type: 'spring', damping: 26, stiffness: 300 }}
-                className="w-full max-w-3xl max-h-[88vh] bg-[#121210] border border-white/20 rounded-[4px] shadow-2xl flex flex-col overflow-hidden text-[#F5F5F0] focus:outline-none"
-              >
-                <div className="flex items-center justify-between px-5 py-3.5 bg-[#161614] border-b border-white/10 shrink-0">
-                  <div className="flex items-center gap-2.5">
-                    <Layers size={16} className="text-white" />
-                    <h2 className="font-display text-base font-medium text-white">
-                      Style Profile &amp; Continuity Sheets
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsStyleModalOpen(false)}
-                    className="p-1.5 text-[#9C9C96] hover:text-white hover:bg-white/10 rounded-[3px] transition-colors cursor-pointer"
-                    aria-label="Close style and cast sheets"
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-                <div className="p-5 overflow-y-auto">
-                  <StyleAndCharactersSection
-                    styleProfile={result.styleProfile}
-                    characterSheet={cleanedCharacterSheet}
-                    locationSheet={cleanedLocationSheet}
-                    modelsUsed={result.modelsUsed}
-                    copiedIndex={copiedIndex}
-                    onCopy={copyToClipboard}
-                    onOpenReferencePacket={(section = 'characters') => {
-                      setIsStyleModalOpen(false);
-                      setRefModalSection(section);
-                      setIsRefModalOpen(true);
-                    }}
-                  />
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
-
-      {/* Multi-Angle Character & Location Master Reference Modal */}
-      <CharacterReferenceModal
-        isOpen={isRefModalOpen}
-        onClose={() => setIsRefModalOpen(false)}
-        characterSheet={cleanedCharacterSheet}
-        locationSheet={cleanedLocationSheet}
-        initialSection={refModalSection}
-        styleProfile={result.styleProfile}
-        format={format}
-      />
     </div>
   );
 }

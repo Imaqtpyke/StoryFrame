@@ -6,6 +6,7 @@ import {
 } from '../utils/retryFetch';
 import { extractAndRecordGeminiUsage } from './aiUsageStorage';
 import {
+  getEarliestRecoveryCooldown,
   getModelCapabilities,
   getTaskModelChain,
   markModelUnhealthy,
@@ -484,13 +485,32 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     throw new Error('Gemini API key is required. Please apply your key under Model & API Settings.');
   }
 
-  const modelChain = getGeminiExecutionChain(
+  let modelChain = getGeminiExecutionChain(
     modelQuality,
     modelOverride,
     task,
     taskOverrides,
     stickyPreferredModel
   );
+  const isMockOrTestKey =
+    /^(?:mock|test|dummy|fake)/i.test(trimmedKey) || /^AIzaSy(?:Mock|Test|Dummy|Fake)/i.test(trimmedKey);
+  if (modelQuality === 'auto' && !modelOverride && modelChain.length > 0 && !isMockOrTestKey) {
+    const recovery = getEarliestRecoveryCooldown(modelChain);
+    if (recovery && recovery.waitMs > 0) {
+      const waitSec = Math.ceil(recovery.waitMs / 1000);
+      onStatusMessage?.(
+        `All Flash models are briefly busy. Waiting ${waitSec}s before resuming on ${getGeminiModelDisplayName(recovery.modelId)}...`
+      );
+      await abortableSleep(recovery.waitMs, userSignal);
+      modelChain = getGeminiExecutionChain(
+        modelQuality,
+        modelOverride,
+        task,
+        taskOverrides,
+        stickyPreferredModel
+      );
+    }
+  }
   let lastModelName = modelChain[0];
   const attemptNotes: string[] = [];
 

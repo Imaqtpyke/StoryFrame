@@ -113,6 +113,20 @@ export interface StoryBibleColorScriptEntry {
   forbiddenHues?: string[];
 }
 
+export interface StoryBibleBeatLedgerEntry {
+  sceneIndex: number;
+  beatIndex: number;
+  locationId?: string;
+  view?: BeatViewMode;
+  lighting?: string;
+  castIds?: string[];
+  focusId?: string;
+  visibleIds?: string[];
+  states?: string[];
+  shotType?: string;
+  cameraAngle?: string;
+}
+
 export interface StoryBible {
   cast: StoryBibleCastMember[];
   props?: StoryBibleProp[];
@@ -120,6 +134,7 @@ export interface StoryBible {
   whereabouts?: StoryBibleWhereaboutsEntry[];
   paletteAccents?: StoryBiblePaletteAccent[];
   stateTimeline?: StoryBibleCharacterStateChange[];
+  beatLedger?: StoryBibleBeatLedgerEntry[];
   threat?: string;
   locations: StoryBibleLocation[];
   spatialMap?: string;

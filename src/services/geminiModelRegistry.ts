@@ -86,19 +86,16 @@ export const TASK_LABELS: Record<GeminiPipelineTask, string> = {
 };
 
 export const AUTO_TASK_CHAINS: Record<GeminiPipelineTask, string[]> = {
-  story_bible: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash'],
-  scene_writer: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
-  continuity_repair: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash'],
-  beat_rewrite: ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'],
-  assistant_text: ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-4-hydrogen'],
-  assistant_multimodal: ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
+  story_bible: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+  scene_writer: ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+  continuity_repair: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash'],
+  beat_rewrite: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash'],
+  assistant_text: ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'],
+  assistant_multimodal: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
 };
 
-export function getTaskSelectableModels(task: GeminiPipelineTask): GeminiModelCapabilities[] {
-  const requiresComplexSchema = task === 'story_bible' || task === 'continuity_repair';
-  return Object.values(GEMINI_MODEL_CATALOG).filter((m) =>
-    requiresComplexSchema ? m.supportsComplexSchema : true
-  );
+export function getTaskSelectableModels(_task?: GeminiPipelineTask): GeminiModelCapabilities[] {
+  return Object.values(GEMINI_MODEL_CATALOG);
 }
 
 export type ModelHealthFailureReason = 'not_found' | 'zero_quota' | 'daily_quota' | 'rate_limit' | 'overloaded';
@@ -141,8 +138,8 @@ export function markModelUnhealthy(
   }
   const cooldownMs =
     typeof retryAfterMs === 'number' && retryAfterMs > 0
-      ? Math.min(Math.max(retryAfterMs, 15_000), 120_000)
-      : 45_000;
+      ? Math.min(Math.max(retryAfterMs, 10_000), 60_000)
+      : 25_000;
   sessionModelHealth.set(clean, {
     reason,
     expiresAt: now + cooldownMs,
@@ -203,6 +200,24 @@ export function prioritizeHealthyModels(
       return ea - eb;
     });
   return nonPermanent.length > 0 ? nonPermanent : [deduped[0]];
+}
+
+export function getEarliestRecoveryCooldown(
+  chain: string[]
+): { modelId: string; waitMs: number } | null {
+  if (!Array.isArray(chain) || chain.length === 0) return null;
+  const now = Date.now();
+  let best: { modelId: string; waitMs: number } | null = null;
+  for (const id of chain) {
+    const entry = getModelHealthStatus(id);
+    if (!entry) return null; // At least one model is healthy right now
+    if (entry.stickyPermanent || entry.reason === 'daily_quota') continue;
+    const waitMs = Math.max(0, entry.expiresAt - now);
+    if (waitMs > 0 && waitMs <= 45_000 && (!best || waitMs < best.waitMs)) {
+      best = { modelId: id, waitMs };
+    }
+  }
+  return best;
 }
 
 export function getModelCapabilities(modelId: string): GeminiModelCapabilities | undefined {
