@@ -824,6 +824,17 @@ export function hasInvalidSplitEnding(
   return { invalid: false, token: lastClean, reason: '' };
 }
 
+export function isStandaloneDatePhrase(text: string): boolean {
+  const clean = (text || '').trim();
+  if (!CLAUSE_END_PUNCT_RE.test(clean)) return false;
+  const bare = clean.replace(/[,;:]["'”’)\]]*$/, '').trim();
+  const words = bare.split(/\s+/).filter(Boolean);
+  if (words.length < 2 || words.length > 5) return false;
+  return /^(?:in|on|during|by|since|around|until|after|before)\s+(?:the\s+)?(?:(?:early|mid|late)[-\s]+)?(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+(?:\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{3,4})?|\d{3,4}s?)|(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)(?:,?\s*\d{3,4})?|\d{3,4}s?(?:\s*(?:bc|ad|bce|ce))?|century)$/i.test(
+    bare
+  );
+}
+
 export function isFullClauseText(text: string): boolean {
   const tokens = (text || '').trim().split(/\s+/).filter(Boolean);
   return isLikelyFullClause(tokens);
@@ -899,7 +910,9 @@ export function mergeSubSecondNonClauseBeats(beats: string[]): string[] {
   let safety = 0;
   while (out.length > 1 && safety < 20) {
     safety++;
-    const idx = out.findIndex((b) => estimateChunkSeconds(b) < 1.0 && !isFullClauseText(b));
+    const idx = out.findIndex(
+      (b) => estimateChunkSeconds(b) < 1.0 && !isFullClauseText(b) && !isStandaloneDatePhrase(b)
+    );
     if (idx === -1) break;
 
     if (idx === 0) {
@@ -1004,10 +1017,16 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       else if (len === 10) chunkCost += 560;
       else if (len >= 11) chunkCost += 680;
 
-      // Merge / avoid any beat under 1.0s (< 3 words) unless it is a full clause
+      // Merge / avoid any beat under 1.0s (< 3 words) unless it is a full clause or standalone date phrase ("In 1919,")
+      const sliceTokens = tokens.slice(i, j);
+      const sliceText = sliceTokens.join(' ');
+      const isDateBeat = isStandaloneDatePhrase(sliceText);
       const estimatedSec = Math.round((len / 2.33) * 10) / 10;
-      if (!isSingleWholeBeat && estimatedSec < 1.0 && !isLikelyFullClause(tokens.slice(i, j))) {
+      if (!isSingleWholeBeat && estimatedSec < 1.0 && !isLikelyFullClause(sliceTokens) && !isDateBeat) {
         chunkCost += 1500;
+      }
+      if (isDateBeat && j < n) {
+        chunkCost -= i === 0 ? 320 : 160;
       }
 
       // Strictly forbid ending a non-final beat on an adjective, adverb, participle, "of"-head subject, determiner, preposition, or transitive/preposition verb

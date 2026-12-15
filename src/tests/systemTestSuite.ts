@@ -7045,6 +7045,183 @@ async function runTests() {
   );
 
   // ============================================================================
+  // 21. BOSTON MOLASSES / DATE BEATS & 2D CARTOON HARDENING
+  // ============================================================================
+  const molassesSuite = '21. Boston Molasses / Date Beats & 2D Hardening';
+
+  const molassesPlan = planNarrationClips({
+    story: 'In 1919, a massive wave of molasses flooded the streets of Boston, Massachusetts.',
+    characterStyle: '1950s 2D cartoon, cel-shaded',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  });
+  const voyagerDatePlan = planNarrationClips({
+    story: 'In 1977, NASA launched the Voyager 1 and Voyager 2 space probes.',
+    characterStyle: 'Hand drawn ink',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  });
+
+  assert(
+    molassesPlan.plannedScenes[0].beats[0]?.textSpan === 'In 1919,' &&
+      molassesPlan.plannedScenes[0].beats[0]?.estimatedSeconds >= 1.0 &&
+      voyagerDatePlan.plannedScenes[0].beats[0]?.textSpan === 'In 1977,' &&
+      molassesPlan.plannedScenes[0].beats.map((b) => b.textSpan).join(' ') ===
+        molassesPlan.plannedScenes[0].narratorLine,
+    molassesSuite,
+    'Isolates opening date phrases ("In 1919,", "In 1977,") onto Scene 1 Beat 1 with >= 1.0s pacing'
+  );
+
+  const sanitizedHandsLock = sanitizePoseNeutralLock('Clenched fists, wool coat sleeve, rough texture', 15);
+  assert(
+    !/clenched\s+fists?/i.test(sanitizedHandsLock) && sanitizedHandsLock.includes('weathered knuckles'),
+    molassesSuite,
+    'Rewrites posed "clenched fists" in handsLock to neutral "weathered knuckles"'
+  );
+
+  const soundText = 'Riveted iron plates groaning as steel seams crack with metallic groaning sound.';
+  const sanitizedSound = sanitizeSoundWordsForImagePrompt(soundText);
+  assert(
+    detectSoundWordsInImagePrompt(soundText).includes('groan') &&
+      detectSoundWordsInImagePrompt(soundText).includes('sound') &&
+      detectSoundWordsInImagePrompt(sanitizedSound).length === 0,
+    molassesSuite,
+    'Detects and replaces groaning and sound nouns in still image prompts'
+  );
+
+  const molassesBible: StoryBible = {
+    era: '1919 Boston',
+    cast: [
+      {
+        id: 'boston_resident',
+        name: 'Boston Resident',
+        role: 'Eyewitness',
+        visualLock:
+          'A man wearing a 1910s woolen newsboy cap, thick overcoat with brass buttons, and high-laced leather boots. He stands firmly on the cobblestone street with a look of wide-eyed shock.',
+        shortLock: 'Wool newsboy cap, thick overcoat, brass buttons, high-laced leather boots',
+        handsLock: 'Clenched fists, wool coat sleeve, rough texture',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [],
+    locations: [
+      {
+        id: 'molasses_storage_site',
+        name: 'Molasses Storage Site',
+        visualLock: 'Large industrial lot with a massive metal tank structure and dirt ground',
+        fixedElements: ['massive metal tank', 'wooden fencing', 'dirt ground'],
+      },
+      {
+        id: 'north_end_street',
+        name: 'North End Street',
+        visualLock: 'Narrow cobblestone street bordered by brick tenement buildings and wooden window frames',
+        fixedElements: ['cobblestone street', 'brick facade', 'iron lamp post'],
+      },
+    ],
+    styleVocabulary: {
+      allowed: ['1950s 2D cel-animation', 'expressive linework'],
+      banned: ['photorealistic pores'],
+    },
+    events: ['Molasses tank ruptures and floods North End Street'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Hand-drawn 1950s cel-animation, expressive linework, nostalgic mood',
+    colorPalette: 'Deep amber, espresso brown, brick red',
+    lighting: 'warm amber light',
+    styleFamily: 'illustration_2d',
+    styleTag: 'Hand-drawn 1950s cel-animation, expressive linework, nostalgic mood',
+    assumptions: [],
+  };
+
+  const tankCloseUp = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      textSpan: 'holding over two million',
+      shotType: 'Close-Up',
+      cameraAngle: 'low-angle',
+      locationId: 'molasses_storage_site',
+      lighting: 'amber',
+      imagePrompt:
+        'Close-Up, low-angle, Inside Molasses Storage Site under amber light, midground right, center, facing the molasses wave, gaze toward the wave, Riveted iron plates groaning with metallic groaning sound, amber light shifting across 1950s cel-shaded illustration, cresting high to visually imply the specified height and speed. Hand-drawn 1950s cel-animation, expressive linework, nostalgic mood. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 2, textSpan: 'holding over two million', estimatedSeconds: 1.7 },
+    molassesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+
+  assert(
+    tankCloseUp.imagePrompt.includes('At Molasses Storage Site') &&
+      !tankCloseUp.imagePrompt.includes('Inside Molasses Storage Site') &&
+      !tankCloseUp.imagePrompt.includes('midground right, center') &&
+      !tankCloseUp.imagePrompt.includes('facing the molasses wave, gaze toward the wave') &&
+      !tankCloseUp.imagePrompt.includes('groaning') &&
+      !tankCloseUp.imagePrompt.includes('amber light shifting') &&
+      !tankCloseUp.imagePrompt.includes('1950s cel-shaded illustration') &&
+      !tankCloseUp.imagePrompt.includes('to visually imply the specified height and speed'),
+    molassesSuite,
+    'Fixes At Molasses Storage Site, strips conflicting placement/gaze/sound/motion/meta/style leaks cleanly'
+  );
+
+  const wallDetailClean = validateAndSanitizeBeat(
+    {
+      beatIndex: 5,
+      textSpan: 'in the North End neighborhood.',
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      locationId: 'north_end_street',
+      lighting: 'golden',
+      imagePrompt:
+        'Extreme Close-Up, eye-level, At North End Street under golden light, foreground center, facing the camera directly, A faint amber swirl of dried molasses stains the rough brick wall, sunlight hitting from upper-left casting sharp shadows, 1950s cel-shaded hand-drawn illustration style, thick charcoal line work, muted brick red and espresso brown palette, A faint amber swirl of dried molasses on a weathered brick wall surface, no residents present. Hand-drawn 1950s cel-animation, expressive linework, nostalgic mood. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 5, textSpan: 'in the North End neighborhood.', estimatedSeconds: 2.1 },
+    molassesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 6 }
+  );
+
+  assert(
+    !wallDetailClean.imagePrompt.includes('facing the camera directly') &&
+      !wallDetailClean.imagePrompt.includes('no residents present') &&
+      !wallDetailClean.imagePrompt.includes('thick charcoal line work') &&
+      !wallDetailClean.imagePrompt.includes('espresso brown palette') &&
+      wallDetailClean.imagePrompt.includes('Details: North End Street:') &&
+      (wallDetailClean.imagePrompt.match(/faint amber swirl/gi) || []).length === 1,
+    molassesSuite,
+    'Removes inanimate camera gaze, negative phrasing, palette dump, repeated swirl clause, and keeps North End Street Details fallback'
+  );
+
+  const assembledMolasses = assembleStoryResult({
+    req: {
+      story: 'In 1919, a massive wave of molasses flooded the streets of Boston, Massachusetts.',
+      characterStyle: '1950s 2D cartoon',
+      platform: 'TikTok',
+      format: 'short',
+      durationMode: 'automatic',
+      generationMode: 'image',
+    },
+    bible: molassesBible,
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'In 1919, a massive wave of molasses flooded Boston.',
+        estimatedSeconds: 2.0,
+        beats: [tankCloseUp],
+      },
+    ],
+  });
+
+  assert(
+    !assembledMolasses.characterSheet['Boston Resident']?.includes('He stands firmly') &&
+      /\. Fixed elements:/.test(assembledMolasses.locationSheet['North End Street'] || '') &&
+      /\. Fixed elements:/.test(assembledMolasses.locationSheet['Molasses Storage Site'] || ''),
+    molassesSuite,
+    'Strips posed narrative sentences from characterSheet and terminates locationSheet descriptions with a period before Fixed elements:'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');
