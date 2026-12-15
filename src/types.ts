@@ -312,6 +312,8 @@ export interface GenerateStoryRequest {
   customScenes?: CustomSceneDefinition[];
   openingHookPriority?: boolean;
   yearStamp?: boolean;
+  lockedStoryBible?: StoryBible;
+  lockedSourceTitle?: string;
 }
 
 export interface HistoryItem {

@@ -2284,6 +2284,106 @@ export function ensureImpliedPropsAndLocationElements(
   };
 }
 
+export function applyLockedSeriesBible(
+  generatedBible: StoryBible,
+  lockedBible: StoryBible
+): StoryBible {
+  const lockedCastByKey = new Map<string, StoryBibleCastMember>();
+  for (const c of lockedBible.cast || []) {
+    if (c.id) lockedCastByKey.set(c.id.trim().toLowerCase(), c);
+    if (c.name) lockedCastByKey.set(c.name.trim().toLowerCase(), c);
+  }
+
+  const mergedCast: StoryBibleCastMember[] = (generatedBible.cast || []).map((c) => {
+    const match =
+      lockedCastByKey.get((c.id || '').trim().toLowerCase()) ||
+      lockedCastByKey.get((c.name || '').trim().toLowerCase());
+    if (!match) return c;
+    return {
+      ...c,
+      name: match.name || c.name,
+      visualLock: match.visualLock || c.visualLock,
+      ...(match.shortLock ? { shortLock: match.shortLock } : {}),
+      ...(match.exteriorLock ? { exteriorLock: match.exteriorLock } : {}),
+      ...(match.interiorLock ? { interiorLock: match.interiorLock } : {}),
+      ...(match.detailLock ? { detailLock: match.detailLock } : {}),
+      ...(match.faceLock ? { faceLock: match.faceLock } : {}),
+      ...(match.handsLock ? { handsLock: match.handsLock } : {}),
+      ...(match.bootsLock ? { bootsLock: match.bootsLock } : {}),
+      ...(match.signature && match.signature.length > 0 ? { signature: match.signature } : {}),
+    };
+  });
+
+  const lockedLocByKey = new Map<string, StoryBibleLocation>();
+  for (const loc of lockedBible.locations || []) {
+    if (loc.id) lockedLocByKey.set(loc.id.trim().toLowerCase(), loc);
+    if (loc.name) lockedLocByKey.set(loc.name.trim().toLowerCase(), loc);
+  }
+
+  const mergedLocations: StoryBibleLocation[] = (generatedBible.locations || []).map((loc) => {
+    const match =
+      lockedLocByKey.get((loc.id || '').trim().toLowerCase()) ||
+      lockedLocByKey.get((loc.name || '').trim().toLowerCase());
+    if (!match) return loc;
+    return {
+      ...loc,
+      name: match.name || loc.name,
+      visualLock: match.visualLock || loc.visualLock,
+      ...(match.exteriorLock ? { exteriorLock: match.exteriorLock } : {}),
+      ...(match.interiorLock ? { interiorLock: match.interiorLock } : {}),
+      ...(match.detailLock ? { detailLock: match.detailLock } : {}),
+      ...(match.moodTag ? { moodTag: match.moodTag } : {}),
+      ...(match.fixedElements && match.fixedElements.length > 0
+        ? { fixedElements: match.fixedElements }
+        : {}),
+      ...(match.lightingVariants && match.lightingVariants.length > 0
+        ? { lightingVariants: match.lightingVariants }
+        : {}),
+    };
+  });
+
+  const lockedPropByKey = new Map<string, StoryBibleProp>();
+  for (const prop of lockedBible.props || []) {
+    if (prop.id) lockedPropByKey.set(prop.id.trim().toLowerCase(), prop);
+    if (prop.name) lockedPropByKey.set(prop.name.trim().toLowerCase(), prop);
+  }
+
+  const mergedProps: StoryBibleProp[] = (generatedBible.props || []).map((prop) => {
+    const match =
+      lockedPropByKey.get((prop.id || '').trim().toLowerCase()) ||
+      lockedPropByKey.get((prop.name || '').trim().toLowerCase());
+    if (!match) return prop;
+    return {
+      ...prop,
+      name: match.name || prop.name,
+      shortLock: match.shortLock || prop.shortLock,
+      ...(match.exteriorLock ? { exteriorLock: match.exteriorLock } : {}),
+      ...(match.interiorLock ? { interiorLock: match.interiorLock } : {}),
+      ...(match.detailLock ? { detailLock: match.detailLock } : {}),
+      ...(match.stateVariants && match.stateVariants.length > 0
+        ? { stateVariants: match.stateVariants }
+        : {}),
+      ...(match.outOfPlace !== undefined ? { outOfPlace: match.outOfPlace } : {}),
+    };
+  });
+
+  return {
+    ...generatedBible,
+    cast: mergedCast.length > 0 ? mergedCast : lockedBible.cast,
+    locations: mergedLocations.length > 0 ? mergedLocations : lockedBible.locations,
+    ...(mergedProps.length > 0 ? { props: mergedProps } : {}),
+    worldStyle: lockedBible.worldStyle || generatedBible.worldStyle,
+    ...(lockedBible.styleTag || generatedBible.styleTag
+      ? { styleTag: lockedBible.styleTag || generatedBible.styleTag }
+      : {}),
+    colorPalette: lockedBible.colorPalette || generatedBible.colorPalette,
+    lighting: lockedBible.lighting || generatedBible.lighting,
+    styleFamily: lockedBible.styleFamily || generatedBible.styleFamily,
+    ...(lockedBible.styleVocabulary ? { styleVocabulary: lockedBible.styleVocabulary } : {}),
+    ...(lockedBible.era || generatedBible.era ? { era: lockedBible.era || generatedBible.era } : {}),
+  };
+}
+
 /**
  * Step 2: Single Gemini call to lock cast, props, motifs, whereabouts, palette accents, spatial map, effect ladder, color script, and style.
  */
@@ -2295,10 +2395,17 @@ async function generateStoryBible(
   userSignal?: AbortSignal,
   onStatusMessage?: (msg: string) => void
 ): Promise<StoryBible> {
-  const requestedStyle = (req.characterStyle || '').trim() || 'Cinematic visual storytelling';
+  const requestedStyle =
+    (req.characterStyle || '').trim() ||
+    req.lockedStoryBible?.worldStyle ||
+    'Cinematic visual storytelling';
   const sceneOutline = plannedScenes
     .map((s) => `Scene ${s.index}: "${s.narratorLine}"`)
     .join('\n');
+
+  const lockedCanonBlock = req.lockedStoryBible
+    ? `\nLOCKED SERIES CANON (REUSE EXACTLY FOR RETURNING CAST, LOCATIONS, PROPS & ART STYLE):\n- Locked Style (${req.lockedStoryBible.styleFamily}): ${req.lockedStoryBible.worldStyle} | Palette: ${req.lockedStoryBible.colorPalette} | Lighting: ${req.lockedStoryBible.lighting}\n- Locked Cast:\n${(req.lockedStoryBible.cast || []).map((c) => `  * ${c.name} [${c.id}]: ${c.shortLock || c.visualLock}`).join('\n') || '  None'}\n- Locked Locations:\n${(req.lockedStoryBible.locations || []).map((l) => `  * ${l.name} [${l.id}]: ${l.exteriorLock || l.visualLock}`).join('\n') || '  None'}\n${(req.lockedStoryBible.props || []).length > 0 ? `- Locked Props:\n${(req.lockedStoryBible.props || []).map((p) => `  * ${p.name} [${p.id}]: ${p.shortLock}`).join('\n')}\n` : ''}Preserve exact IDs, names, and appearances above for any returning entity, and add only new entries required by the new episode.\n`
+    : '';
 
   const prompt = `You are a film director building a strict Story Bible so every generated prompt stays visually consistent, spatially grounded, and faithful to the user's style.
 
@@ -2339,7 +2446,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - Write a concrete "payoffImage" for the story's climax/ending whose physical scale matches all earlier scenes cleanly and shows the final outcome directly.
 - "era": Put ONLY time period / visual era (never location names).
 
-${authorNotes ? `AUTHOR NOTES:\n${authorNotes}\n` : ''}STORY NARRATION SCENES:
+${lockedCanonBlock}${authorNotes ? `AUTHOR NOTES:\n${authorNotes}\n` : ''}STORY NARRATION SCENES:
 ${sceneOutline}
 
 Produce the JSON Story Bible.`;
@@ -2618,7 +2725,8 @@ Produce the JSON Story Bible.`;
     ...(Array.isArray(raw?.beatLedger) ? { beatLedger: raw.beatLedger } : {}),
   };
 
-  return compileStoryBeatLedger(ensureImpliedAgentsInBible(parsedBible, plannedScenes), plannedScenes);
+  const enriched = compileStoryBeatLedger(ensureImpliedAgentsInBible(parsedBible, plannedScenes), plannedScenes);
+  return req.lockedStoryBible ? applyLockedSeriesBible(enriched, req.lockedStoryBible) : enriched;
 }
 
 const LEDGER_SHOT_ROTATION: AllowedShotType[] = [
@@ -9637,6 +9745,7 @@ export async function executeDirectPipeline(
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
+      ...(req.lockedStoryBible ? { lockedSeries: req.lockedSourceTitle || 'locked' } : {}),
     }
   );
 

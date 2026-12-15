@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { StoryGenerationResult, StoryFormat, Beat, Scene } from '../types';
 import BeatBottomSheet from './BeatBottomSheet';
+import CharacterReferenceModal from './CharacterReferenceModal';
 import {
   buildCopyAllPromptsText,
   generateProductionMarkdown,
@@ -8,7 +9,11 @@ import {
   resolveBeatClipSeconds,
 } from '../services/markdownExport';
 import { formatEntityDisplayName, normalizeUnicodeAndDashes } from '../services/textSanitizers';
-import { calculatePacing, evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
+import {
+  calculatePacing,
+  evaluateVideoClipVoiceoverPace,
+  generateSrtCaptions,
+} from '../services/timelineExport';
 import {
   Copy,
   Check,
@@ -24,6 +29,9 @@ import {
   RotateCcw,
   AlertCircle,
   MessageSquare,
+  Layers,
+  Wrench,
+  FileText,
 } from 'lucide-react';
 import { useApiKey } from '../context/ApiKeyContext';
 import {
@@ -163,6 +171,12 @@ export default function ResultsView({
   // Beat filter state
   const [beatFilter, setBeatFilter] = useState<'all' | 'uncopied' | 'flagged'>('all');
 
+  // Reference Plates modal & batch flagged-beat repair state
+  const [isReferenceModalOpen, setIsReferenceModalOpen] = useState(false);
+  const [referenceModalSection, setReferenceModalSection] = useState<'characters' | 'locations' | 'props'>('characters');
+  const [batchFixProgress, setBatchFixProgress] = useState<{ current: number; total: number } | null>(null);
+  const [batchFixStatus, setBatchFixStatus] = useState<string | null>(null);
+
   // Mobile bottom sheet beat breakdown state (< lg)
   const [mobileActiveBeat, setMobileActiveBeat] = useState<{
     sceneIndex: number;
@@ -175,6 +189,8 @@ export default function ResultsView({
     rewriteAbortRef.current?.abort();
     rewriteAbortRef.current = null;
     setRewritingBeatKey(null);
+    setBatchFixProgress(null);
+    setBatchFixStatus(null);
     setRewriteUndoMap({});
     setRewriteInstruction('');
     setRewriteError(null);
@@ -312,8 +328,16 @@ export default function ResultsView({
     () => normalizeDisplaySheet(result.characterSheet),
     [result.characterSheet]
   );
+  const cleanedLocationSheet = useMemo<Record<string, string>>(
+    () => normalizeDisplaySheet(result.locationSheet),
+    [result.locationSheet]
+  );
 
   const characterEntries = Object.entries<string>(cleanedCharacterSheet);
+  const hasReferencePlates =
+    characterEntries.length > 0 ||
+    Object.keys(cleanedLocationSheet).length > 0 ||
+    Boolean(result.storyBible?.props?.length || result.storyBible?.heroObjects?.length);
   const isVideoMode = result.generationMode === 'video';
   const isI2VWorkflow = isVideoMode && result.videoWorkflow === 'i2v';
   const includeVoiceoverAudio = isVideoMode && Boolean(result.videoVoiceoverAudio);
@@ -389,6 +413,11 @@ export default function ResultsView({
     });
     return flagged;
   }, [flatBeatRefs, includeVoiceoverAudio, result.targetVideoDuration]);
+
+  const issueFlaggedRefs = useMemo(
+    () => flatBeatRefs.filter(({ beat }) => Boolean(beat.flaggedIssue && beat.flaggedIssue.trim())),
+    [flatBeatRefs]
+  );
 
   const uncopiedBeatsCount = Math.max(0, totalBeatsCount - copiedBeatsCount);
 
@@ -712,6 +741,101 @@ export default function ResultsView({
     return `${[titleSlug || 'storyboard', platformSlug || 'storyframe'].join('-')}-storyboard.md`;
   };
 
+  const handleFixAllFlaggedBeats = async () => {
+    if (!onUpdateBeat || isGeneratingMore || batchFixProgress || rewritingBeatKey) return;
+    if (issueFlaggedRefs.length === 0) return;
+
+    if (!apiKey || !apiKey.trim()) {
+      setBatchFixStatus('Add your Gemini API key in Model & API Settings before fixing flagged beats.');
+      return;
+    }
+
+    rewriteAbortRef.current?.abort();
+    const controller = new AbortController();
+    rewriteAbortRef.current = controller;
+    const requestFingerprint = storyFingerprintRef.current;
+
+    const targets = [...issueFlaggedRefs];
+    setBatchFixProgress({ current: 0, total: targets.length });
+    setBatchFixStatus(null);
+    let repairedCount = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (
+          controller.signal.aborted ||
+          rewriteAbortRef.current !== controller ||
+          storyFingerprintRef.current !== requestFingerprint
+        ) {
+          break;
+        }
+        const { scene, beat } = targets[i];
+        const bKey = buildBeatCopyKey(scene.index, beat.beatIndex);
+        setBatchFixProgress({ current: i + 1, total: targets.length });
+        setRewritingBeatKey(bKey);
+
+        const beatPos = (scene.beats || []).findIndex((b) => b.beatIndex === beat.beatIndex);
+        const prevNeighbor = beatPos > 0 ? scene.beats[beatPos - 1] : null;
+        const nextNeighbor =
+          beatPos >= 0 && beatPos < scene.beats.length - 1 ? scene.beats[beatPos + 1] : null;
+
+        const { beat: rewrittenBeat } = await rewriteSingleBeatPrompt({
+          result,
+          scene,
+          beat,
+          prevBeat: prevNeighbor,
+          nextBeat: nextNeighbor,
+          format,
+          instruction: `Fix these continuity and prompt issues cleanly while keeping Story Bible continuity and visual clarity: ${beat.flaggedIssue}`,
+          apiKey,
+          modelQuality,
+          userSignal: controller.signal,
+        });
+
+        if (
+          controller.signal.aborted ||
+          rewriteAbortRef.current !== controller ||
+          storyFingerprintRef.current !== requestFingerprint
+        ) {
+          break;
+        }
+
+        const finalizedBeat: Beat = { ...rewrittenBeat, flaggedIssue: undefined };
+        setRewriteUndoMap((prev) => ({ ...prev, [bKey]: beat }));
+        onUpdateBeat(scene.index, beat.beatIndex, finalizedBeat);
+        repairedCount++;
+      }
+
+      if (!controller.signal.aborted) {
+        setBatchFixStatus(
+          repairedCount > 0
+            ? `Repaired ${repairedCount} flagged ${repairedCount === 1 ? 'beat' : 'beats'}.`
+            : 'No flagged beats were changed.'
+        );
+        scheduleUiTimer(() => setBatchFixStatus(null), 5000);
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError' && !controller.signal.aborted) {
+        setBatchFixStatus(err?.message || 'Unable to finish batch beat repair. Try again.');
+      }
+    } finally {
+      if (rewriteAbortRef.current === controller) {
+        rewriteAbortRef.current = null;
+        setRewritingBeatKey(null);
+      }
+      setBatchFixProgress(null);
+    }
+  };
+
+  const handleCancelBatchFix = () => {
+    rewriteAbortRef.current?.abort();
+    rewriteAbortRef.current = null;
+    setRewritingBeatKey(null);
+    setBatchFixProgress(null);
+    setBatchFixStatus('Batch repair cancelled.');
+    scheduleUiTimer(() => setBatchFixStatus(null), 3000);
+  };
+
   const downloadMarkdownExport = () => {
     const md = generateProductionMarkdown(result, format, platform);
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
@@ -719,6 +843,21 @@ export default function ResultsView({
     const downloadAnchor = document.createElement('a');
     downloadAnchor.href = url;
     downloadAnchor.download = buildMarkdownFilename();
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    downloadAnchor.remove();
+    scheduleUiTimer(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const downloadSrtExport = () => {
+    const srt = generateSrtCaptions(result);
+    if (!srt) return;
+    const baseName = buildMarkdownFilename().replace(/-storyboard\.md$/i, '');
+    const blob = new Blob([srt], { type: 'application/x-subrip;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.href = url;
+    downloadAnchor.download = `${baseName}-captions.srt`;
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -786,6 +925,27 @@ export default function ResultsView({
               </>
             )}
           </button>
+
+          {hasReferencePlates && (
+            <button
+              type="button"
+              id="open-reference-plates-top-btn"
+              onClick={() => {
+                setReferenceModalSection(
+                  characterEntries.length > 0
+                    ? 'characters'
+                    : Object.keys(cleanedLocationSheet).length > 0
+                      ? 'locations'
+                      : 'props'
+                );
+                setIsReferenceModalOpen(true);
+              }}
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center px-2.5 sm:px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-[11px] sm:text-xs font-display transition-colors rounded-[3px] whitespace-nowrap cursor-pointer"
+            >
+              <Layers size={12} className="mr-1 sm:mr-1.5 text-amber-300 shrink-0" />
+              <span>Reference Plates</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -975,8 +1135,43 @@ export default function ResultsView({
                   }`}
                 >
                   <AlertTriangle size={11} />
-                  <span>Tight Pace ({flaggedBeatKeys.size})</span>
+                  <span>Tight Pace / Flagged ({flaggedBeatKeys.size})</span>
                 </button>
+              )}
+
+              {onUpdateBeat && !isGeneratingMore && issueFlaggedRefs.length > 0 && !batchFixProgress && (
+                <button
+                  type="button"
+                  id="fix-flagged-beats-btn"
+                  onClick={handleFixAllFlaggedBeats}
+                  disabled={Boolean(rewritingBeatKey)}
+                  className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-display font-medium bg-[#1D1B14] hover:bg-[#2A261A] text-amber-200 border border-amber-500/40 rounded-[3px] transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  <Wrench size={11} className="text-amber-300 shrink-0" />
+                  <span>Fix Flagged Beats ({issueFlaggedRefs.length})</span>
+                </button>
+              )}
+
+              {batchFixProgress && (
+                <div className="ml-auto flex items-center gap-2">
+                  <span className="text-xs font-mono text-amber-300 tabular-nums">
+                    Fixing {batchFixProgress.current}/{batchFixProgress.total}...
+                  </span>
+                  <button
+                    type="button"
+                    id="cancel-fix-flagged-beats-btn"
+                    onClick={handleCancelBatchFix}
+                    className="px-2 py-1 text-[11px] font-display text-[#E5E5DF] hover:text-white bg-[#1E1E1B] border border-white/15 rounded-[3px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {batchFixStatus && !batchFixProgress && (
+                <span className="ml-auto text-xs font-narrative text-emerald-300">
+                  {batchFixStatus}
+                </span>
               )}
             </div>
           )}
@@ -1301,6 +1496,27 @@ export default function ResultsView({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
+                {hasReferencePlates && (
+                  <button
+                    type="button"
+                    id="open-reference-plates-bottom-btn"
+                    onClick={() => {
+                      setReferenceModalSection(
+                        characterEntries.length > 0
+                          ? 'characters'
+                          : Object.keys(cleanedLocationSheet).length > 0
+                            ? 'locations'
+                            : 'props'
+                      );
+                      setIsReferenceModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#1C1C1A] hover:bg-[#262624] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Layers size={13} className="text-amber-300 shrink-0" />
+                    <span>Reference Plates</span>
+                  </button>
+                )}
+
                 {onOpenAssistant && (
                   <button
                     type="button"
@@ -1312,6 +1528,16 @@ export default function ResultsView({
                     <span>Thumbnail &amp; CTA</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  id="download-srt-btn"
+                  onClick={downloadSrtExport}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#1C1C1A] hover:bg-[#262624] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileText size={13} className="text-emerald-300 shrink-0" />
+                  <span>Download Captions (.srt)</span>
+                </button>
 
                 <button
                   type="button"
@@ -1855,6 +2081,17 @@ export default function ResultsView({
           />
         );
       })()}
+
+      <CharacterReferenceModal
+        isOpen={isReferenceModalOpen}
+        onClose={() => setIsReferenceModalOpen(false)}
+        characterSheet={cleanedCharacterSheet}
+        locationSheet={cleanedLocationSheet}
+        storyBible={result.storyBible}
+        initialSection={referenceModalSection}
+        styleProfile={result.styleProfile}
+        format={format}
+      />
     </div>
   );
 }

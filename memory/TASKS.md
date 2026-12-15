@@ -12,5 +12,8 @@ One-line task history reflecting the current codebase in `src/`.
 - [x] **2026-12-05 | Google Flow I2V & Speaking-Pace Guard:** Added Start Frame + Motion pairs, `characterContinuity.ts` Reference Plates, Voiceover-in-Audio toggle, and `evaluateVideoClipVoiceoverPace` (`timelineExport.ts`).
 - [x] **2026-12-13 | Lightweight Gemini-Only 3-Step Direct Pipeline:** Replaced 5-stage pipeline, Groq, Series Roadmap, EDL/SRT/CSV, and auto Thumbnail/CTA panels with `directPipeline.ts`, `geminiApi.ts`, `textSanitizers.ts`, `.md`/`.json` import/export, and 62 passing tests in `src/tests/systemTestSuite.ts`.
 
+- [x] **2026-12-13 | Phrase-Level Image Beats, Input Hardening & Prompt Quality Upgrades:** Upgraded Text to Image beat segmentation (`beatSplitting.ts`), hardened Gemini security/retry (`x-goog-api-key`, `DEV`-only env key, Flash Lite one-click retry), and added regression hardening for Stop-Motion, Documentary, and 2D Cartoon pipelines.
+- [x] **2026-12-15 | Series Continuity Lock, SRT Captions, Rich Reference Plates & Batch Repair:** Added reusable Series Story Bible lock in `GeneratorForm`, wired StoryBible-backed Character/Location/Prop Reference Plates (`CharacterReferenceModal.tsx`), added `.srt` timed caption export (`timelineExport.ts`), and added one-click `Fix Flagged Beats` batch repair in `ResultsView.tsx`.
+
 ## Active Tasks
-- [ ] **Phrase-Level Image Beats, Input Hardening & Prompt Quality Upgrades:** Upgrade Text to Image beat segmentation (`beatSplitting.ts`), fix sentence splitting & automatic-mode `(N)` marker collisions, strengthen Story Bible & beat prompt validation, tighten Gemini security/reliability (`x-goog-api-key` header, `DEV`-only env key, explicit Flash Lite retry), and clean up repo/bundle hygiene.
+- [ ] **Optional Future Architecture Cleanup:** Modularize oversized UI components (`ResultsView.tsx`, `GeneratorForm.tsx`, `AssistantChatDrawer.tsx`) and pipeline submodules when prioritized.

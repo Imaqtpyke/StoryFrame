@@ -7,6 +7,7 @@
 
 import {
   analyzeFinalClauseOverlap,
+  applyLockedSeriesBible,
   arePlannedScenesCompatible,
   assembleStoryResult,
   buildAlternateLifeFallback,
@@ -116,6 +117,7 @@ import {
 import {
   generateCharacterReferencePacket,
   generateLocationMasterPlate,
+  generatePropReferencePlate,
 } from '../services/characterContinuity';
 import {
   buildCheckpointKey,
@@ -135,7 +137,12 @@ import {
   loadCopiedBeatsMap,
   markBeatCopied,
 } from '../services/copiedBeatsStorage';
-import { calculatePacing, evaluateVideoClipVoiceoverPace } from '../services/timelineExport';
+import {
+  calculatePacing,
+  evaluateVideoClipVoiceoverPace,
+  formatSrtTimestamp,
+  generateSrtCaptions,
+} from '../services/timelineExport';
 import {
   applyStylePresetToState,
   clearAllStylePresets,
@@ -7219,6 +7226,145 @@ async function runTests() {
       /\. Fixed elements:/.test(assembledMolasses.locationSheet['Molasses Storage Site'] || ''),
     molassesSuite,
     'Strips posed narrative sentences from characterSheet and terminates locationSheet descriptions with a period before Fixed elements:'
+  );
+
+  // ============================================================================
+  // 22. WORKFLOW UPGRADES: SRT CAPTIONS, RICH REFERENCE PLATES & SERIES LOCK
+  // ============================================================================
+  const workflowSuite = '22. SRT Captions, Rich Reference Plates & Series Lock';
+
+  const srtOutput = generateSrtCaptions({
+    ...assembledMolasses,
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'In 1919, a massive wave struck Boston.',
+        estimatedSeconds: 3.5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'In 1919,',
+            imagePrompt: 'Wide Establishing...',
+            estimatedSeconds: 1.2,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'a massive wave struck Boston.',
+            imagePrompt: 'Wide Shot...',
+            estimatedSeconds: 2.3,
+          },
+        ],
+      },
+    ],
+  });
+
+  assert(
+    formatSrtTimestamp(65.25) === '00:01:05,250' &&
+      srtOutput.includes('1\n00:00:00,000 --> 00:00:01,200\nIn 1919,') &&
+      srtOutput.includes('2\n00:00:01,200 --> 00:00:03,500\na massive wave struck Boston.'),
+    workflowSuite,
+    'Exports sequential SubRip (.srt) timestamps aligned with beat durations'
+  );
+
+  const richCharPlate = generateCharacterReferencePacket(
+    'Boston Resident',
+    'Wool newsboy cap, thick overcoat, brass buttons',
+    assembledMolasses.styleProfile,
+    'short',
+    {
+      id: 'boston_resident',
+      name: 'Boston Resident',
+      role: 'Eyewitness',
+      visualLock: 'Man in wool newsboy cap and overcoat',
+      faceLock: 'Weathered cheeks, thick dark mustache',
+      signature: ['wool newsboy cap', 'brass coat buttons'],
+    },
+    [
+      {
+        castId: 'boston_resident',
+        fromSceneIndex: 3,
+        condition: 'Molasses Splattered',
+        visibleMarkers: ['amber molasses streaks on wool sleeve', 'scuffed leather boots'],
+      },
+    ]
+  );
+
+  const richLocPlate = generateLocationMasterPlate(
+    'North End Street',
+    'Narrow cobblestone street bordered by brick tenement buildings',
+    assembledMolasses.styleProfile,
+    'short',
+    {
+      id: 'north_end_street',
+      name: 'North End Street',
+      visualLock: 'Narrow cobblestone street bordered by brick tenement buildings',
+      detailLock: 'Weathered red brick mortar and wet cobblestones',
+      fixedElements: ['cobblestone street', 'brick facade', 'iron lamp post'],
+      lightingVariants: [
+        { lighting: 'amber', lock: 'Low angled amber sunlight across brick facade' },
+      ],
+    }
+  );
+
+  const propPlate = generatePropReferencePlate(
+    {
+      name: 'Riveted Molasses Tank',
+      description: 'Tall riveted cast-iron storage tank with curved steel plates',
+      detailLock: 'Thick iron rivets along vertical seam',
+      stateVariants: [{ state: 'ruptured', lock: 'Split vertical seam oozing dark amber molasses' }],
+    },
+    assembledMolasses.styleProfile,
+    'short'
+  );
+
+  assert(
+    Boolean(richCharPlate.signatureFeatures?.includes('wool newsboy cap')) &&
+      richCharPlate.frontPortraitPrompt.includes('Weathered cheeks') &&
+      (richCharPlate.stateVariants?.length || 0) === 1 &&
+      richCharPlate.stateVariants![0].prompt.includes('amber molasses streaks on wool sleeve') &&
+      Boolean(richLocPlate.detailSurfacePrompt?.includes('Weathered red brick mortar')) &&
+      (richLocPlate.lightingVariants?.length || 0) === 1 &&
+      propPlate.isolatedPlatePrompt.includes('Riveted Molasses Tank') &&
+      (propPlate.stateVariants?.length || 0) === 1,
+    workflowSuite,
+    'Builds signature/state Character Plates, detail/lighting Location Plates, and Prop Reference Plates from StoryBible'
+  );
+
+  const lockedSeriesMerged = applyLockedSeriesBible(
+    {
+      ...molassesBible,
+      worldStyle: 'Drifted photorealistic 3D look',
+      styleFamily: 'photoreal',
+      cast: [
+        {
+          id: 'boston_resident',
+          name: 'Boston Resident',
+          role: 'Eyewitness',
+          visualLock: 'Modern hoodie and sneakers',
+          firstSceneIndex: 2,
+        },
+      ],
+    },
+    {
+      ...molassesBible,
+      cast: [
+        {
+          ...molassesBible.cast[0],
+          faceLock: 'Sharp mustache and weary eyes',
+          signature: ['wool newsboy cap', 'brass buttons'],
+        },
+      ],
+    }
+  );
+
+  assert(
+    lockedSeriesMerged.styleFamily === 'illustration_2d' &&
+      lockedSeriesMerged.worldStyle === molassesBible.worldStyle &&
+      lockedSeriesMerged.cast[0].faceLock === 'Sharp mustache and weary eyes' &&
+      lockedSeriesMerged.cast[0].firstSceneIndex === 2 &&
+      lockedSeriesMerged.cast[0].signature?.includes('wool newsboy cap') === true,
+    workflowSuite,
+    'Locks returning cast appearances, signatures, locations, and art style across series episodes'
   );
 
   // ============================================================================
