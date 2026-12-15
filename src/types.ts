@@ -69,6 +69,7 @@ export interface StoryBibleLocation {
   exteriorLock?: string;
   interiorLock?: string;
   detailLock?: string;
+  fixedElements?: string[];
   lightingVariants?: StoryBibleLocationLightingVariant[];
 }
 
@@ -119,6 +120,7 @@ export interface StoryBibleBeatLedgerEntry {
   locationId?: string;
   view?: BeatViewMode;
   lighting?: string;
+  beamState?: 'off' | 'on' | 'pulsing';
   castIds?: string[];
   focusId?: string;
   visibleIds?: string[];
@@ -165,6 +167,7 @@ export interface Beat {
   view?: BeatViewMode;
   focusId?: string;
   lighting?: string;
+  beamState?: 'off' | 'on' | 'pulsing';
   castIds?: string[];
   locationId?: string;
   visibleIds?: string[];

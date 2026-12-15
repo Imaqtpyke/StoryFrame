@@ -320,6 +320,52 @@ const TRAILING_ADJECTIVES = new Set([
   'space',
   'command',
   'signal',
+  'massive',
+  'glowing',
+  'frosted',
+  'desperate',
+  'lonely',
+  'translucent',
+  'bioluminescent',
+  'milky',
+  'tarnished',
+  'rusted',
+  'pitted',
+  'coarse',
+  'viscous',
+  'salty',
+  'ragged',
+  'tattered',
+  'curious',
+  'damp',
+  'mechanical',
+  'rotating',
+  'frozen',
+  'motionless',
+  'corroded',
+  'oily',
+  'thin',
+  'thick',
+  'stark',
+  'abyssal',
+  'iridescent',
+  'gargantuan',
+  'circular',
+  'steep',
+  'crashing',
+  'dripping',
+  'trembling',
+  'deafening',
+  'blinding',
+  'icy',
+  'frigid',
+  'quiet',
+  'silent',
+  'stormy',
+  'slick',
+  'wet',
+  'warm',
+  'cold',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -366,6 +412,37 @@ const TRAILING_ADVERBS = new Set([
   'only',
   'still',
   'already',
+  'sometimes',
+  'often',
+  'always',
+  'never',
+  'usually',
+  'seldom',
+  'rarely',
+  'forward',
+  'backward',
+  'upward',
+  'downward',
+  'inward',
+  'outward',
+  'ahead',
+  'overhead',
+  'instead',
+  'forever',
+  'now',
+  'then',
+  'here',
+  'there',
+  'soon',
+  'later',
+  'twice',
+  'once',
+  'again',
+  'also',
+  'perhaps',
+  'maybe',
+  'alone',
+  'together',
 ]);
 
 const TRAILING_TRANSITIVE_VERBS = new Set([
@@ -470,6 +547,41 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'declaring',
 ]);
 
+const NON_PARTICIPLE_ING_WORDS = new Set([
+  'ring', 'wing', 'sling', 'spring', 'string', 'thing', 'king', 'lining', 'clothing',
+  'marking', 'markings', 'ceiling', 'railing', 'grating', 'padding', 'piping', 'stitching',
+  'webbing', 'striping', 'trimming', 'lettering', 'shading', 'rendering', 'lighting',
+  'clearing', 'morning', 'evening', 'wedding', 'building', 'painting', 'carving',
+  'landing', 'homing', 'sterling', 'silvering', 'edging', 'nothing', 'anything',
+  'everything', 'something', 'being', 'housing', 'rigging',
+]);
+
+const NON_ADJECTIVE_SUFFIX_NOUNS = new Set([
+  'table', 'cable', 'stable', 'fable', 'gable', 'sable', 'marble', 'pebble', 'bible',
+  'thimble', 'handful', 'spoonful', 'pocketful', 'bucketful', 'armful',
+]);
+
+const NON_ADVERB_LY_WORDS = new Set([
+  'family', 'belly', 'jelly', 'rally', 'tally', 'ally', 'apply', 'reply', 'supply',
+  'fly', 'july', 'lily', 'folly', 'jolly', 'bully', 'holy',
+]);
+
+export function isParticipleIng(cleanWord: string): boolean {
+  return /^[a-z]{3,}ing$/.test(cleanWord) && !NON_PARTICIPLE_ING_WORDS.has(cleanWord);
+}
+
+export function isAdjectiveLike(cleanWord: string): boolean {
+  if (TRAILING_ADJECTIVES.has(cleanWord)) return true;
+  if (NON_ADJECTIVE_SUFFIX_NOUNS.has(cleanWord)) return false;
+  return /^[a-z]{4,}(?:ous|ful|less|able|ible)$/.test(cleanWord);
+}
+
+export function isAdverbLike(cleanWord: string): boolean {
+  if (TRAILING_ADVERBS.has(cleanWord)) return true;
+  if (NON_ADVERB_LY_WORDS.has(cleanWord)) return false;
+  return /^[a-z]{3,}ly$/.test(cleanWord);
+}
+
 function cleanWordToken(token: string): string {
   return token.toLowerCase().replace(/^[^a-z0-9'-]+|[^a-z0-9'-]+$/g, '');
 }
@@ -482,10 +594,10 @@ function isModifierOrPrepToken(cleanWord: string): boolean {
   return (
     STRANDED_FUNCTION_WORDS.has(cleanWord) ||
     WEAK_TRAILING_MODIFIERS.has(cleanWord) ||
-    TRAILING_ADJECTIVES.has(cleanWord) ||
-    TRAILING_ADVERBS.has(cleanWord) ||
-    TRAILING_LINKING_OR_AUX_VERBS.has(cleanWord) ||
-    /ly$/.test(cleanWord)
+    isAdjectiveLike(cleanWord) ||
+    isAdverbLike(cleanWord) ||
+    isParticipleIng(cleanWord) ||
+    TRAILING_LINKING_OR_AUX_VERBS.has(cleanWord)
   );
 }
 
@@ -608,7 +720,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
   dp[n] = 0;
 
   for (let i = n - 2; i >= 0; i--) {
-    const maxJ = Math.min(n, i + 7);
+    const maxJ = Math.min(n, i + 9);
     for (let j = i + 2; j <= maxJ; j++) {
       // Never produce a 1-word tail
       if (j < n && n - j < 2) continue;
@@ -623,13 +735,15 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       const endsWithClausePunct = hasClausePunctuation(lastToken);
       const nextClean = j < n ? cleanWordToken(tokens[j]) : '';
 
-      // Base beat cost + length preference (target 3-5 words; allow 7 only to keep modifiers with their noun)
+      // Base beat cost + length preference (target 3-5 words; allow 7-9 only to keep modifiers/of-phrases intact)
       let chunkCost = 22;
       if (len === 2) chunkCost += 8;
       else if (len === 3 || len === 4) chunkCost -= 8;
       else if (len === 5) chunkCost += 2;
       else if (len === 6) chunkCost += 32;
-      else if (len === 7) chunkCost += 46;
+      else if (len === 7) chunkCost += 95;
+      else if (len === 8) chunkCost += 240;
+      else if (len === 9) chunkCost += 450;
 
       // Merge / avoid any beat under 1.0s (< 3 words) unless it is a full clause
       const estimatedSec = Math.round((len / 2.33) * 10) / 10;
@@ -637,34 +751,34 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
         chunkCost += 1500;
       }
 
-      // Strictly forbid ending a non-final beat on a determiner, preposition, adjective, adverb, or transitive verb before its object
+      // Strictly forbid ending a non-final beat on an adjective, adverb, participle, "of"-head subject, determiner, preposition, or transitive verb
       if (j < n) {
         const isCoordinateAdjBeforeAdj =
           endsWithClausePunct &&
-          TRAILING_ADJECTIVES.has(lastClean) &&
-          TRAILING_ADJECTIVES.has(nextClean);
-        const nextIsBoundaryWord =
-          CONJUNCTIONS.has(nextClean) ||
-          CUT_PREPOSITIONS.has(nextClean) ||
-          ['that', 'which', 'who', 'where'].includes(nextClean);
+          isAdjectiveLike(lastClean) &&
+          isAdjectiveLike(nextClean);
+        const isMidProperName =
+          /^[A-Z][A-Za-z0-9'-]*$/.test(lastToken) &&
+          /^[A-Z]/.test(tokens[j]) &&
+          lastClean !== 'i';
 
         if (isCoordinateAdjBeforeAdj) {
+          chunkCost += 2200;
+        } else if (nextClean === 'of') {
+          chunkCost += 2200;
+        } else if (isAdjectiveLike(lastClean)) {
+          chunkCost += 2000;
+        } else if (isAdverbLike(lastClean)) {
+          chunkCost += 2000;
+        } else if (isParticipleIng(lastClean)) {
           chunkCost += 2000;
         } else if (!endsWithClausePunct) {
-          const isMidProperName =
-            /^[A-Z][A-Za-z0-9'-]*$/.test(lastToken) &&
-            /^[A-Z]/.test(tokens[j]) &&
-            lastClean !== 'i';
           if (isMidProperName) {
             chunkCost += 2200;
           } else if (STRANDED_FUNCTION_WORDS.has(lastClean) || WEAK_TRAILING_MODIFIERS.has(lastClean)) {
             chunkCost += 2400;
           } else if (TRAILING_LINKING_OR_AUX_VERBS.has(lastClean)) {
             chunkCost += 2200;
-          } else if (TRAILING_ADJECTIVES.has(lastClean) && !nextIsBoundaryWord) {
-            chunkCost += 1800;
-          } else if (TRAILING_ADVERBS.has(lastClean) || /ly$/.test(lastClean)) {
-            chunkCost += 1800;
           } else if (TRAILING_TRANSITIVE_VERBS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
             chunkCost += 1800;
           }
@@ -673,15 +787,10 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
 
       // Cut priority (lower cost = stronger preference)
       if (j < n) {
-        const nextIsCoordAdj =
-          TRAILING_ADJECTIVES.has(lastClean) && TRAILING_ADJECTIVES.has(nextClean);
-        const adjIsPredicateBeforeBoundary =
-          TRAILING_ADJECTIVES.has(lastClean) &&
-          (CONJUNCTIONS.has(nextClean) || CUT_PREPOSITIONS.has(nextClean));
-        const safeBeforeBoundary = !isModifierOrPrepToken(lastClean) || adjIsPredicateBeforeBoundary;
+        const safeBeforeBoundary = !isModifierOrPrepToken(lastClean);
 
-        // 1. After comma, semicolon, or colon (unless separating coordinate adjectives modifying the upcoming noun)
-        if (endsWithClausePunct && !nextIsCoordAdj) {
+        // 1. After comma, semicolon, or colon (never after adjective, adverb, or participle, or before "of")
+        if (endsWithClausePunct && safeBeforeBoundary && nextClean !== 'of') {
           chunkCost -= 120;
         }
 
@@ -690,8 +799,13 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           chunkCost -= 90;
         }
 
-        // 3. Before preposition phrase when chunk + prep phrase would exceed 4 words
-        if (CUT_PREPOSITIONS.has(nextClean) && safeBeforeBoundary && !TRAILING_TRANSITIVE_VERBS.has(lastClean)) {
+        // 3. Before preposition phrase when chunk + prep phrase would exceed 4 words (never cut before "of" or after participle/adj/adv)
+        if (
+          CUT_PREPOSITIONS.has(nextClean) &&
+          nextClean !== 'of' &&
+          safeBeforeBoundary &&
+          !TRAILING_TRANSITIVE_VERBS.has(lastClean)
+        ) {
           const remainingAfterCut = n - j;
           if (len + Math.min(remainingAfterCut, 2) > 4 || len >= 3) {
             chunkCost -= 55;

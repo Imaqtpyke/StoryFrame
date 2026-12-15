@@ -11,9 +11,11 @@ import {
   buildNeutralFallbackPrompt,
   compileBeatFromSlots,
   compileStoryBeatLedger,
+  enforcePlacementVariety,
   ensureImpliedAgentsInBible,
   ensureMissingBibleLocations,
   executeDirectPipeline,
+  extractCanonicalPlacement,
   extractQuantityCuesAndAgents,
   findConsecutiveBeatRepetitions,
   hasVerbEndingInIng,
@@ -31,6 +33,9 @@ import {
 import {
   assertSceneBeatsJoinToNarration,
   isFullClauseText,
+  isAdjectiveLike,
+  isAdverbLike,
+  isParticipleIng,
   splitSentenceIntoPhraseBeats,
   splitTextIntoSentences,
 } from '../services/beatSplitting';
@@ -2491,10 +2496,10 @@ async function runTests() {
                   const isCauseBeat = idx === 0;
                   return {
                     beatIndex: b.beatIndex,
-                    shotType: isCauseBeat ? 'Medium Shot' : 'Wide Shot',
+                    shotType: isCauseBeat ? 'Medium Shot' : idx === 1 ? 'Wide Shot' : 'Close-Up',
                     cameraAngle,
                     cameraMovement: 'Static Crisp Frame',
-                    view: 'exterior',
+                    view: idx === 2 ? 'detail' : 'exterior',
                     focusId: isCauseBeat ? 'artillery_battery_crew' : 'american_soldiers',
                     lighting: isCauseBeat ? 'amber' : 'overcast',
                     castIds: isCauseBeat ? ['artillery_battery_crew'] : ['american_soldiers'],
@@ -2504,7 +2509,9 @@ async function runTests() {
                     showsActors: true,
                     imagePrompt: isCauseBeat
                       ? 'An artillery battery crew braces in the left foreground beside an olive-drab howitzer cannon aimed right, gazes angled forward as gunners yank the lanyard and orange muzzle flash lights the gun pit from the muzzle on the right.'
-                      : 'American soldiers press low along muddy trench duckboards across the midground from left to right, faces shielded behind lifted arms while steel shells strike distant ridge earth and bright amber sparks scatter under smoky gray sky from above.',
+                      : idx === 2
+                        ? 'Muddy trench duckboards and rusted shell fragments rest in the lower center foreground under heavy smoke, while American soldiers crouch tightly against wet earthen walls with anxious gazes directed toward the sky under overcast daylight from above.'
+                        : 'American soldiers press low along muddy trench duckboards across the midground from left to right, faces shielded behind lifted arms while steel shells strike distant ridge earth and bright amber sparks scatter under smoky gray sky from above.',
                   };
                 }
                 if (ps.index === 4) {
@@ -2679,7 +2686,7 @@ async function runTests() {
                   showsKeyAction: idx >= 1,
                   showsActors: true,
                   imagePrompt:
-                    'A presenting officer stands in the left midground beside fluttering French tricolor flags in the sunlit courtyard, gaze fixed downward while leaning with extended hands to pin the bronze Croix De Guerre medal onto Cher Ami in the right foreground under warm golden sunlight from the upper right.',
+                    'A presenting officer stands in the left midground beside fluttering French tricolor flags in the sunlit courtyard, gaze fixed downward while leaning with extended hands to pin the bronze Croix De Guerre medal onto Cher Ami in the right foreground with crimson chest stain under warm golden sunlight from the upper right.',
                 };
               }),
             };
@@ -3484,6 +3491,143 @@ async function runTests() {
     } finally {
       globalThis.fetch = origFetchInlineGate;
     }
+  }
+
+  // ============================================================================
+  // TEST SUITE 14: PART 12 LIGHTHOUSE REGRESSION & SANITIZER / LEDGER VERIFICATION
+  // ============================================================================
+  console.log('--- Running Test Suite 14: Part 12 Lighthouse Regression & Sanitizer ---');
+
+  {
+    // 1. Splitter test for non-final beat ending
+    const lighthouseSplitTestSentence = "Through the frosted glass, he saw it: not a ship, but a pair of massive, glowing eyes rising from the churning water.";
+    const splitResultBeats = splitSentenceIntoPhraseBeats(lighthouseSplitTestSentence);
+    const nonFinalBeats = splitResultBeats.slice(0, -1);
+    const splitWords = nonFinalBeats.map((b) => b.trim());
+    const validEndings = splitWords.every((w) => {
+      const lastClean = w.replace(/[^a-zA-Z]/g, '').toLowerCase();
+      return (
+        !isAdjectiveLike(lastClean) &&
+        !isAdverbLike(lastClean) &&
+        !isParticipleIng(lastClean) &&
+        lastClean !== 'of' &&
+        !['massive', 'glowing', 'rising', 'sometimes', 'of'].includes(lastClean)
+      );
+    });
+
+    assert(
+      validEndings && splitResultBeats.length >= 2,
+      'Part 12 Splitter',
+      'Non-final beats never end on adjective, adverb, participle, or before "of"',
+      `Split beats: ${JSON.stringify(splitWords)}`
+    );
+
+    // 2. Prompt sanitizer & sanitizer rules unit tests
+    const dummyBible: StoryBible = {
+      worldStyle: 'photoreal dark horror',
+      styleTag: 'photoreal dark horror',
+      colorPalette: 'steel gray, kerosene yellow',
+      lighting: 'amber',
+      era: 'Late 19th Century',
+      styleFamily: 'photoreal',
+      cast: [
+        { id: 'silas', name: 'Silas', role: 'Keeper', visualLock: 'translucent skin, grease-covered hands, worn wool sweater', detailLock: 'grease-covered hands, worn sleeve cuffs' },
+      ],
+      props: [
+        { id: 'crank_handle', name: 'Crank Handle', shortLock: 'iron handle' },
+        { id: 'beam_lever', name: 'Beam Lever', shortLock: 'rust lever' },
+      ],
+      locations: [
+        { id: 'lantern_room', name: 'Lantern Room', visualLock: 'circular chamber, brass lens, iron machinery.', fixedElements: ['metal grating', 'iron railing', 'steel pillar', 'wooden stool', 'frosted windows'] },
+        { id: 'lighthouse_exterior', name: 'Lighthouse Exterior', visualLock: 'towering stone structure, jagged black sea cliffs.', exteriorLock: 'towering stone structure, jagged black sea cliffs' },
+      ],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+    };
+
+    const dirtyPrompt = "Wide Establishing, eye-level, Inside Lighthouse Exterior under overcast light, midground center, facing away, Silas stands in the center, gazing intently at frosted windows. Silas stands in the center, gazing intently at frosted windows. Interior of lanternRoom. lanternRoom, controlLever, massive glass lens.";
+    const sanitized = validateAndSanitizeBeat(
+      {
+        imagePrompt: dirtyPrompt,
+        shotType: 'Wide Establishing',
+        cameraAngle: 'eye-level',
+        view: 'exterior',
+        locationId: 'lighthouse_exterior',
+        lighting: 'overcast',
+        beamState: 'off',
+      },
+      { beatIndex: 1, textSpan: 'Silas stood', estimatedSeconds: 2 },
+      dummyBible,
+      { format: 'short', generationMode: 'image', isI2V: false }
+    );
+
+    assert(
+      !sanitized.imagePrompt.includes('lanternRoom') &&
+        !sanitized.imagePrompt.includes('controlLever') &&
+        !sanitized.imagePrompt.includes('Interior of') &&
+        !sanitized.imagePrompt.includes('Inside Lighthouse Exterior') &&
+        sanitized.imagePrompt.includes('At Lighthouse Exterior'),
+      'Part 12 Sanitizer',
+      'Strips internal names, Interior of stubs, duplicate shot labels, repeated sentences, and enforces At <Exterior>'
+    );
+
+    // 3. Hand & lever crops use hands lock, never organ lock
+    const handCropBeat = validateAndSanitizeBeat(
+      {
+        imagePrompt: 'Close-Up, high-angle, Inside Lantern Room under amber light, foreground center, Silas presses his hand into the lens housing. Details: Silas: Visible heart chambers beneath chest skin.',
+        shotType: 'Close-Up',
+        cameraAngle: 'high-angle',
+        view: 'detail',
+        locationId: 'lantern_room',
+        lighting: 'amber',
+        castIds: ['silas'],
+      },
+      { beatIndex: 2, textSpan: 'polishing the lens', estimatedSeconds: 2 },
+      dummyBible,
+      { format: 'short', generationMode: 'image', isI2V: false }
+    );
+
+    assert(
+      !handCropBeat.imagePrompt.includes('Visible heart chambers') &&
+        /grease-covered hands/i.test(handCropBeat.imagePrompt),
+      'Part 12 Lock Selection',
+      'Hand detail crops use hands lock strictly, never organ/chest lock'
+    );
+
+    // 4. Midground center 20% cap test via enforcePlacementVariety
+    const mockScenesForVariety: Scene[] = [
+      {
+        index: 1,
+        narratorLine: 'Test scene',
+        estimatedSeconds: 10.0,
+        beats: [
+          { beatIndex: 1, textSpan: 'a', imagePrompt: 'Wide Establishing, eye-level, midground center, Silas stands...', shotType: 'Wide Establishing', cameraAngle: 'eye-level', estimatedSeconds: 2.0 },
+          { beatIndex: 2, textSpan: 'b', imagePrompt: 'Medium Shot, low-angle, midground center, Silas leans...', shotType: 'Medium Shot', cameraAngle: 'low-angle', estimatedSeconds: 2.0 },
+          { beatIndex: 3, textSpan: 'c', imagePrompt: 'Close-Up, eye-level, midground center, Silas looks...', shotType: 'Close-Up', cameraAngle: 'eye-level', estimatedSeconds: 2.0 },
+          { beatIndex: 4, textSpan: 'd', imagePrompt: 'Wide Shot, high-angle, midground center, Silas stands...', shotType: 'Wide Shot', cameraAngle: 'high-angle', estimatedSeconds: 2.0 },
+          { beatIndex: 5, textSpan: 'e', imagePrompt: 'Medium Shot, low-angle, midground center, Silas walks...', shotType: 'Medium Shot', cameraAngle: 'low-angle', estimatedSeconds: 2.0 },
+        ],
+      },
+    ];
+
+    const variedScenes = enforcePlacementVariety(mockScenesForVariety);
+    const variedFlatBeats = variedScenes.flatMap((s) => s.beats);
+    const midgroundCenterTotal = variedFlatBeats.filter((b) => extractCanonicalPlacement(b.imagePrompt || '') === 'midground center').length;
+    let consecutiveRepeats = 0;
+    for (let k = 1; k < variedFlatBeats.length; k++) {
+      const pPrev = extractCanonicalPlacement(variedFlatBeats[k - 1].imagePrompt || '');
+      const pCurr = extractCanonicalPlacement(variedFlatBeats[k].imagePrompt || '');
+      if (pPrev && pCurr && pPrev === pCurr) consecutiveRepeats++;
+    }
+
+    assert(
+      midgroundCenterTotal <= Math.floor(variedFlatBeats.length * 0.2) && consecutiveRepeats === 0,
+      'Part 12 Variety & Placement',
+      'Enforces 20% midground center cap and zero consecutive neighbor placement repetitions',
+      `midgroundCenterTotal=${midgroundCenterTotal}/${variedFlatBeats.length}, consecutiveRepeats=${consecutiveRepeats}`
+    );
   }
 
   // ============================================================================
