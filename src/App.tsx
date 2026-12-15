@@ -445,7 +445,6 @@ function StoryFrameMain() {
               initialValues={lastRequest}
               openModelOptionsTrigger={openModelOptionsTrigger}
               externalCharacterStyle={assistantCharacterStyleOverride}
-              historyItems={historyItems}
             />
           )
         ) : activePage === 'ai-usage' ? (

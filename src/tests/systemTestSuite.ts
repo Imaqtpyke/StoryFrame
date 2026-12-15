@@ -7,7 +7,6 @@
 
 import {
   analyzeFinalClauseOverlap,
-  applyLockedSeriesBible,
   arePlannedScenesCompatible,
   assembleStoryResult,
   buildAlternateLifeFallback,
@@ -7229,9 +7228,9 @@ async function runTests() {
   );
 
   // ============================================================================
-  // 22. WORKFLOW UPGRADES: SRT CAPTIONS, RICH REFERENCE PLATES & SERIES LOCK
+  // 22. WORKFLOW UPGRADES: SRT CAPTIONS & REFERENCE PLATES
   // ============================================================================
-  const workflowSuite = '22. SRT Captions, Rich Reference Plates & Series Lock';
+  const workflowSuite = '22. SRT Captions & Reference Plates';
 
   const srtOutput = generateSrtCaptions({
     ...assembledMolasses,
@@ -7328,151 +7327,6 @@ async function runTests() {
       (propPlate.stateVariants?.length || 0) === 1,
     workflowSuite,
     'Builds signature/state Character Plates, detail/lighting Location Plates, and Prop Reference Plates from StoryBible'
-  );
-
-  const lockedSeriesMerged = applyLockedSeriesBible(
-    {
-      ...molassesBible,
-      worldStyle: 'Drifted photorealistic 3D look',
-      styleFamily: 'photoreal',
-      cast: [
-        {
-          id: 'boston_resident',
-          name: 'Boston Resident',
-          role: 'Eyewitness',
-          visualLock: 'Modern hoodie and sneakers',
-          firstSceneIndex: 2,
-        },
-      ],
-    },
-    {
-      ...molassesBible,
-      cast: [
-        {
-          ...molassesBible.cast[0],
-          faceLock: 'Sharp mustache and weary eyes',
-          signature: ['wool newsboy cap', 'brass buttons'],
-        },
-      ],
-    }
-  );
-
-  assert(
-    lockedSeriesMerged.styleFamily === 'illustration_2d' &&
-      lockedSeriesMerged.worldStyle === molassesBible.worldStyle &&
-      lockedSeriesMerged.cast[0].faceLock === 'Sharp mustache and weary eyes' &&
-      lockedSeriesMerged.cast[0].firstSceneIndex === 2 &&
-      lockedSeriesMerged.cast[0].signature?.includes('wool newsboy cap') === true,
-    workflowSuite,
-    'Locks returning cast appearances, signatures, locations, and art style across series episodes'
-  );
-
-  const fuzzySeriesMerged = applyLockedSeriesBible(
-    {
-      ...molassesBible,
-      cast: [
-        {
-          id: 'ep2_thomas',
-          name: 'Thomas',
-          role: 'Baker',
-          visualLock: 'New green jacket',
-          firstSceneIndex: 1,
-        },
-        {
-          id: 'ep2_elena',
-          name: 'Dr. Elena Vance',
-          role: 'Medic',
-          visualLock: 'White hoodie',
-          firstSceneIndex: 2,
-        },
-        {
-          id: 'ep2_john',
-          name: 'John',
-          role: 'Witness',
-          visualLock: 'Distinct blue cap and red vest',
-          firstSceneIndex: 3,
-        },
-      ],
-      locations: [
-        {
-          id: 'ep2_north_end',
-          name: 'North End',
-          visualLock: 'Generic modern asphalt plaza',
-        },
-        {
-          id: 'ep2_generic_street',
-          name: 'Street',
-          visualLock: 'Suburban cul-de-sac',
-        },
-      ],
-      props: [
-        {
-          id: 'ep2_tank',
-          name: 'Molasses Tank',
-          shortLock: 'Plastic barrel',
-        },
-      ],
-    },
-    {
-      ...molassesBible,
-      cast: [
-        {
-          id: 'thomas_miller',
-          name: 'Thomas Miller',
-          role: 'Baker',
-          visualLock: 'Charcoal wool apron, dusty boots, brass spectacles',
-          faceLock: 'Square jaw, grey beard',
-        },
-        {
-          id: 'elena_vance',
-          name: 'Elena Vance',
-          role: 'Medic',
-          visualLock: 'Navy wool coat and leather satchel',
-        },
-        {
-          id: 'john_smith',
-          name: 'John Smith',
-          role: 'Firefighter',
-          visualLock: 'Brass helmet and black turnout coat',
-        },
-        {
-          id: 'john_doe',
-          name: 'John Doe',
-          role: 'Dockworker',
-          visualLock: 'Tan canvas overalls',
-        },
-      ],
-      locations: [
-        {
-          id: 'north_end_street',
-          name: 'North End Street',
-          visualLock: 'Narrow cobblestone street bordered by brick tenement buildings',
-        },
-      ],
-      props: [
-        {
-          id: 'riveted_molasses_tank',
-          name: 'Riveted Molasses Tank',
-          shortLock: 'Tall riveted cast-iron storage tank',
-        },
-      ],
-    }
-  );
-
-  assert(
-    fuzzySeriesMerged.cast[0].name === 'Thomas Miller' &&
-      fuzzySeriesMerged.cast[0].visualLock === 'Charcoal wool apron, dusty boots, brass spectacles' &&
-      fuzzySeriesMerged.cast[0].faceLock === 'Square jaw, grey beard' &&
-      fuzzySeriesMerged.cast[1].name === 'Elena Vance' &&
-      fuzzySeriesMerged.cast[1].visualLock === 'Navy wool coat and leather satchel' &&
-      fuzzySeriesMerged.cast[2].name === 'John' &&
-      fuzzySeriesMerged.cast[2].visualLock === 'Distinct blue cap and red vest' &&
-      fuzzySeriesMerged.locations[0].name === 'North End Street' &&
-      fuzzySeriesMerged.locations[1].name === 'Street' &&
-      fuzzySeriesMerged.props?.[0].name === 'Riveted Molasses Tank' &&
-      fuzzySeriesMerged.props?.[0].shortLock === 'Tall riveted cast-iron storage tank',
-    workflowSuite,
-    'Matches shortened/honorific returning series names safely while blocking ambiguous or generic matches'
   );
 
   // ============================================================================

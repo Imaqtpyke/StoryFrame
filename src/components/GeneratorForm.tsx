@@ -9,11 +9,8 @@ import {
   CustomSceneDefinition,
   ActivePage,
   GeminiModelQuality,
-  HistoryItem,
-  StoryBible,
 } from '../types';
 import { stripInlineBeatMarkers } from '../services/stage0Prepare';
-import { classifyVisualStyleFamily } from '../services/textSanitizers';
 import {
   AlertCircle,
   Eye,
@@ -26,7 +23,6 @@ import {
   X,
   Dices,
   ExternalLink,
-  Lock,
 } from 'lucide-react';
 import {
   StylePreset,
@@ -45,7 +41,6 @@ interface GeneratorFormProps {
   initialValues?: GenerateStoryRequest | null;
   openModelOptionsTrigger?: number;
   externalCharacterStyle?: { style: string; nonce: number } | null;
-  historyItems?: HistoryItem[];
 }
 
 const RANDOM_STORIES: string[] = [
@@ -138,44 +133,6 @@ const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
   },
 ];
 
-function buildStoryBibleFromHistoryItem(item: HistoryItem): StoryBible | null {
-  if (item.result.storyBible) {
-    return item.result.storyBible;
-  }
-  const castEntries = Object.entries(item.result.characterSheet || {});
-  const locEntries = Object.entries(item.result.locationSheet || {});
-  if (castEntries.length === 0 && locEntries.length === 0) {
-    return null;
-  }
-  const artStyle =
-    item.result.styleProfile?.artStyle ||
-    item.request.characterStyle ||
-    'Cinematic visual storytelling';
-  return {
-    cast: castEntries.map(([name, visualLock], idx) => ({
-      id: `series_cast_${idx + 1}`,
-      name,
-      role: 'Cast',
-      visualLock,
-    })),
-    locations: locEntries.map(([name, visualLock], idx) => ({
-      id: `series_loc_${idx + 1}`,
-      name,
-      visualLock,
-    })),
-    events: [],
-    withheld: [],
-    forbidden: [],
-    worldStyle: artStyle,
-    ...(item.result.styleProfile?.styleTag ? { styleTag: item.result.styleProfile.styleTag } : {}),
-    colorPalette: item.result.styleProfile?.colorPalette || 'Consistent with story mood',
-    lighting: item.result.styleProfile?.lighting || 'Directional natural lighting',
-    ...(item.result.styleProfile?.era ? { era: item.result.styleProfile.era } : {}),
-    styleFamily: item.result.styleProfile?.styleFamily || classifyVisualStyleFamily(artStyle),
-    assumptions: [],
-  };
-}
-
 export default function GeneratorForm({
   onSubmit,
   isLoading,
@@ -184,7 +141,6 @@ export default function GeneratorForm({
   initialValues,
   openModelOptionsTrigger,
   externalCharacterStyle,
-  historyItems = [],
 }: GeneratorFormProps) {
   const {
     apiKey,
@@ -235,18 +191,6 @@ export default function GeneratorForm({
   );
   const [showDirectorControls, setShowDirectorControls] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(!hasCustomKey);
-  const [lockedSeriesItemId, setLockedSeriesItemId] = useState<string>('');
-  const [lockedCustomBible, setLockedCustomBible] = useState<{
-    bible: StoryBible;
-    title: string;
-  } | null>(() =>
-    initialValues?.lockedStoryBible
-      ? {
-          bible: initialValues.lockedStoryBible,
-          title: initialValues.lockedSourceTitle || 'Previous Episode',
-        }
-      : null
-  );
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const scheduleTimer = (fn: () => void, delayMs: number) => {
@@ -319,16 +263,6 @@ export default function GeneratorForm({
       setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
       setYearStamp(initialValues.yearStamp !== undefined ? Boolean(initialValues.yearStamp) : true);
       setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
-      if (initialValues.lockedStoryBible) {
-        setLockedCustomBible({
-          bible: initialValues.lockedStoryBible,
-          title: initialValues.lockedSourceTitle || 'Previous Episode',
-        });
-        setLockedSeriesItemId('');
-      } else {
-        setLockedCustomBible(null);
-        setLockedSeriesItemId('');
-      }
     }
   }, [initialValues, setModelQuality]);
 
@@ -677,15 +611,6 @@ export default function GeneratorForm({
     }
 
     const effectiveBeatMode = parsedCustomScenes ? 'custom' : 'automatic';
-    const matchedSeriesItem = lockedSeriesItemId
-      ? historyItems.find((h) => h.id === lockedSeriesItemId)
-      : undefined;
-    const resolvedLockedBible = matchedSeriesItem
-      ? buildStoryBibleFromHistoryItem(matchedSeriesItem) || undefined
-      : lockedCustomBible?.bible;
-    const resolvedLockedTitle = matchedSeriesItem
-      ? matchedSeriesItem.result.title || matchedSeriesItem.storyTitle
-      : lockedCustomBible?.title;
 
     onSubmit({
       story: story.trim(),
@@ -703,12 +628,6 @@ export default function GeneratorForm({
       customScenes: parsedCustomScenes,
       openingHookPriority: openingHookPriority || undefined,
       yearStamp: generationMode === 'video' ? undefined : yearStamp,
-      ...(resolvedLockedBible
-        ? {
-            lockedStoryBible: resolvedLockedBible,
-            lockedSourceTitle: resolvedLockedTitle,
-          }
-        : {}),
     });
   };
 
@@ -1069,100 +988,6 @@ export default function GeneratorForm({
                 {presetFeedback.message}
               </p>
             )}
-
-            {(() => {
-              const seriesCandidates = historyItems.filter(
-                (h) =>
-                  Boolean(h.result?.storyBible) ||
-                  Object.keys(h.result?.characterSheet || {}).length > 0 ||
-                  Object.keys(h.result?.locationSheet || {}).length > 0
-              );
-              const activeLockedItem = lockedSeriesItemId
-                ? seriesCandidates.find((h) => h.id === lockedSeriesItemId)
-                : undefined;
-              const activeLockSummary = activeLockedItem
-                ? {
-                    title: activeLockedItem.result.title || activeLockedItem.storyTitle,
-                    castCount:
-                      activeLockedItem.result.storyBible?.cast?.length ||
-                      Object.keys(activeLockedItem.result.characterSheet || {}).length,
-                    locCount:
-                      activeLockedItem.result.storyBible?.locations?.length ||
-                      Object.keys(activeLockedItem.result.locationSheet || {}).length,
-                  }
-                : lockedCustomBible
-                  ? {
-                      title: lockedCustomBible.title,
-                      castCount: lockedCustomBible.bible.cast?.length || 0,
-                      locCount: lockedCustomBible.bible.locations?.length || 0,
-                    }
-                  : null;
-
-              if (seriesCandidates.length === 0 && !activeLockSummary) return null;
-
-              return (
-                <div
-                  id="series-continuity-lock-box"
-                  className="p-3 bg-[#121211] border border-white/12 rounded-[3px] space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-display text-xs font-medium text-[#E5E5DF]">
-                      <Lock size={12} className="text-amber-300 shrink-0" />
-                      <span>Series Continuity Lock (Optional)</span>
-                    </span>
-                    {activeLockSummary && (
-                      <button
-                        type="button"
-                        id="clear-series-continuity-btn"
-                        onClick={() => {
-                          setLockedSeriesItemId('');
-                          setLockedCustomBible(null);
-                        }}
-                        disabled={isLoading}
-                        className="inline-flex items-center gap-1 text-[11px] font-display text-[#9C9C96] hover:text-white cursor-pointer"
-                      >
-                        <X size={11} />
-                        <span>Unlock</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {activeLockSummary ? (
-                    <div className="text-xs text-emerald-300 bg-emerald-950/25 border border-emerald-500/30 rounded-[3px] px-3 py-2 flex items-center justify-between gap-2">
-                      <span className="truncate">
-                        Locked cast ({activeLockSummary.castCount}), locations ({activeLockSummary.locCount}), and art style from: {activeLockSummary.title}
-                      </span>
-                    </div>
-                  ) : (
-                    <CustomDropdown
-                      id="series-continuity-select"
-                      label=""
-                      options={[
-                        { value: '', label: 'None (Create Fresh Story Bible)' },
-                        ...seriesCandidates.slice(0, 15).map((item) => ({
-                          value: item.id,
-                          label: item.result.title || item.storyTitle,
-                          sublabel: `${item.result.storyBible?.cast?.length || Object.keys(item.result.characterSheet || {}).length} cast`,
-                        })),
-                      ]}
-                      selectedValue={lockedSeriesItemId}
-                      onSelect={(val: string) => {
-                        setLockedSeriesItemId(val);
-                        const chosen = seriesCandidates.find((h) => h.id === val);
-                        if (chosen && !characterStyle.trim()) {
-                          const inferredStyle =
-                            chosen.result.styleProfile?.artStyle || chosen.request.characterStyle || '';
-                          if (inferredStyle) {
-                            setCharacterStyle(inferredStyle);
-                          }
-                        }
-                      }}
-                      disabled={isLoading}
-                    />
-                  )}
-                </div>
-              );
-            })()}
           </div>
 
           <div className="pt-2 flex justify-end border-t border-white/10">

@@ -2284,214 +2284,6 @@ export function ensureImpliedPropsAndLocationElements(
   };
 }
 
-const SERIES_NAME_HONORIFICS_RE =
-  /\b(?:mr|mrs|ms|miss|dr|prof|sir|madam|lord|lady|capt|captain|maj|major|gen|general|lt|lieutenant|col|colonel|sgt|sergeant|pvt|private)\b\.?/gi;
-
-const SERIES_GENERIC_STOPWORDS = new Set([
-  'the',
-  'a',
-  'an',
-  'and',
-  'of',
-  'in',
-  'on',
-  'at',
-  'to',
-  'for',
-  'old',
-  'young',
-  'man',
-  'woman',
-  'boy',
-  'girl',
-  'person',
-  'people',
-  'soldier',
-  'officer',
-  'guard',
-  'worker',
-  'crew',
-  'crowd',
-  'captain',
-  'doctor',
-  'street',
-  'road',
-  'alley',
-  'room',
-  'hall',
-  'house',
-  'building',
-  'city',
-  'town',
-  'village',
-  'ship',
-  'boat',
-  'car',
-  'truck',
-  'tank',
-  'box',
-  'bag',
-  'note',
-  'letter',
-  'book',
-  'map',
-  'table',
-  'door',
-  'window',
-  'wall',
-]);
-
-function normalizeSeriesEntityName(rawName: string): string {
-  return (rawName || '')
-    .toLowerCase()
-    .replace(SERIES_NAME_HONORIFICS_RE, ' ')
-    .replace(/['’]s\b/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/^(?:the|a|an)\s+/i, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function getDistinctiveSeriesTokens(normName: string): string[] {
-  return normName
-    .split(/\s+/)
-    .filter((tok) => tok.length >= 3 && !SERIES_GENERIC_STOPWORDS.has(tok));
-}
-
-function findLockedSeriesMatch<T extends { id?: string; name?: string }>(
-  target: T,
-  lockedItems: T[]
-): T | undefined {
-  if (!lockedItems || lockedItems.length === 0) return undefined;
-
-  const targetId = (target.id || '').trim().toLowerCase();
-  if (targetId) {
-    const exactIdMatch = lockedItems.find(
-      (item) => (item.id || '').trim().toLowerCase() === targetId
-    );
-    if (exactIdMatch) return exactIdMatch;
-  }
-
-  const targetRawName = (target.name || '').trim().toLowerCase();
-  if (targetRawName) {
-    const exactNameMatch = lockedItems.find(
-      (item) => (item.name || '').trim().toLowerCase() === targetRawName
-    );
-    if (exactNameMatch) return exactNameMatch;
-  }
-
-  const targetNorm = normalizeSeriesEntityName(target.name || '');
-  if (!targetNorm) return undefined;
-
-  const exactNormCandidates = lockedItems.filter(
-    (item) => normalizeSeriesEntityName(item.name || '') === targetNorm
-  );
-  if (exactNormCandidates.length === 1) return exactNormCandidates[0];
-  if (exactNormCandidates.length > 1) return undefined;
-
-  const targetTokens = getDistinctiveSeriesTokens(targetNorm);
-  if (targetTokens.length === 0) return undefined;
-
-  const partialCandidates = lockedItems.filter((item) => {
-    const lockedNorm = normalizeSeriesEntityName(item.name || '');
-    if (!lockedNorm) return false;
-    const lockedTokens = getDistinctiveSeriesTokens(lockedNorm);
-    if (lockedTokens.length === 0) return false;
-
-    const shorter = targetTokens.length <= lockedTokens.length ? targetTokens : lockedTokens;
-    const longerSet = new Set(targetTokens.length <= lockedTokens.length ? lockedTokens : targetTokens);
-    const allShorterMatch = shorter.every((tok) => longerSet.has(tok));
-    if (!allShorterMatch) return false;
-
-    // Require either 2+ shared distinctive tokens or one strong >= 4 char distinctive token
-    return shorter.length >= 2 || shorter[0].length >= 4;
-  });
-
-  return partialCandidates.length === 1 ? partialCandidates[0] : undefined;
-}
-
-export function applyLockedSeriesBible(
-  generatedBible: StoryBible,
-  lockedBible: StoryBible
-): StoryBible {
-  const lockedCast = lockedBible.cast || [];
-  const mergedCast: StoryBibleCastMember[] = (generatedBible.cast || []).map((c) => {
-    const match = findLockedSeriesMatch(c, lockedCast);
-    if (!match) return c;
-    return {
-      ...c,
-      name: match.name || c.name,
-      visualLock: match.visualLock || c.visualLock,
-      ...(match.shortLock ? { shortLock: match.shortLock } : {}),
-      ...(match.exteriorLock ? { exteriorLock: match.exteriorLock } : {}),
-      ...(match.interiorLock ? { interiorLock: match.interiorLock } : {}),
-      ...(match.detailLock ? { detailLock: match.detailLock } : {}),
-      ...(match.faceLock ? { faceLock: match.faceLock } : {}),
-      ...(match.handsLock ? { handsLock: match.handsLock } : {}),
-      ...(match.bootsLock ? { bootsLock: match.bootsLock } : {}),
-      ...(match.signature && match.signature.length > 0 ? { signature: match.signature } : {}),
-    };
-  });
-
-  const lockedLocations = lockedBible.locations || [];
-  const mergedLocations: StoryBibleLocation[] = (generatedBible.locations || []).map((loc) => {
-    const match = findLockedSeriesMatch(loc, lockedLocations);
-    if (!match) return loc;
-    return {
-      ...loc,
-      name: match.name || loc.name,
-      visualLock: match.visualLock || loc.visualLock,
-      ...(match.exteriorLock ? { exteriorLock: match.exteriorLock } : {}),
-      ...(match.interiorLock ? { interiorLock: match.interiorLock } : {}),
-      ...(match.detailLock ? { detailLock: match.detailLock } : {}),
-      ...(match.moodTag ? { moodTag: match.moodTag } : {}),
-      ...(match.fixedElements && match.fixedElements.length > 0
-        ? { fixedElements: match.fixedElements }
-        : {}),
-      ...(match.lightingVariants && match.lightingVariants.length > 0
-        ? { lightingVariants: match.lightingVariants }
-        : {}),
-    };
-  });
-
-  const lockedProps = lockedBible.props || [];
-  const mergedProps: StoryBibleProp[] = (generatedBible.props || []).map((prop) => {
-    const match = findLockedSeriesMatch(prop, lockedProps);
-    if (!match) return prop;
-    return {
-      ...prop,
-      name: match.name || prop.name,
-      shortLock: match.shortLock || prop.shortLock,
-      ...(match.exteriorLock ? { exteriorLock: match.exteriorLock } : {}),
-      ...(match.interiorLock ? { interiorLock: match.interiorLock } : {}),
-      ...(match.detailLock ? { detailLock: match.detailLock } : {}),
-      ...(match.stateVariants && match.stateVariants.length > 0
-        ? { stateVariants: match.stateVariants }
-        : {}),
-      ...(match.outOfPlace !== undefined ? { outOfPlace: match.outOfPlace } : {}),
-    };
-  });
-
-  return {
-    ...generatedBible,
-    cast: mergedCast.length > 0 ? mergedCast : lockedBible.cast,
-    locations: mergedLocations.length > 0 ? mergedLocations : lockedBible.locations,
-    ...(mergedProps.length > 0 ? { props: mergedProps } : {}),
-    worldStyle: lockedBible.worldStyle || generatedBible.worldStyle,
-    ...(lockedBible.styleTag || generatedBible.styleTag
-      ? { styleTag: lockedBible.styleTag || generatedBible.styleTag }
-      : {}),
-    colorPalette: lockedBible.colorPalette || generatedBible.colorPalette,
-    lighting: lockedBible.lighting || generatedBible.lighting,
-    styleFamily: lockedBible.styleFamily || generatedBible.styleFamily,
-    ...(lockedBible.styleVocabulary ? { styleVocabulary: lockedBible.styleVocabulary } : {}),
-    ...(lockedBible.era || generatedBible.era ? { era: lockedBible.era || generatedBible.era } : {}),
-  };
-}
-
-/**
- * Step 2: Single Gemini call to lock cast, props, motifs, whereabouts, palette accents, spatial map, effect ladder, color script, and style.
- */
 async function generateStoryBible(
   req: GenerateStoryRequest,
   plannedScenes: PlannedClipScene[],
@@ -2501,16 +2293,10 @@ async function generateStoryBible(
   onStatusMessage?: (msg: string) => void
 ): Promise<StoryBible> {
   const requestedStyle =
-    (req.characterStyle || '').trim() ||
-    req.lockedStoryBible?.worldStyle ||
-    'Cinematic visual storytelling';
+    (req.characterStyle || '').trim() || 'Cinematic visual storytelling';
   const sceneOutline = plannedScenes
     .map((s) => `Scene ${s.index}: "${s.narratorLine}"`)
     .join('\n');
-
-  const lockedCanonBlock = req.lockedStoryBible
-    ? `\nLOCKED SERIES CANON (REUSE EXACTLY FOR RETURNING CAST, LOCATIONS, PROPS & ART STYLE):\n- Locked Style (${req.lockedStoryBible.styleFamily}): ${req.lockedStoryBible.worldStyle} | Palette: ${req.lockedStoryBible.colorPalette} | Lighting: ${req.lockedStoryBible.lighting}\n- Locked Cast:\n${(req.lockedStoryBible.cast || []).map((c) => `  * ${c.name} [${c.id}]: ${c.shortLock || c.visualLock}`).join('\n') || '  None'}\n- Locked Locations:\n${(req.lockedStoryBible.locations || []).map((l) => `  * ${l.name} [${l.id}]: ${l.exteriorLock || l.visualLock}`).join('\n') || '  None'}\n${(req.lockedStoryBible.props || []).length > 0 ? `- Locked Props:\n${(req.lockedStoryBible.props || []).map((p) => `  * ${p.name} [${p.id}]: ${p.shortLock}`).join('\n')}\n` : ''}Preserve exact IDs, names, and appearances above for any returning entity, and add only new entries required by the new episode.\n`
-    : '';
 
   const prompt = `You are a film director building a strict Story Bible so every generated prompt stays visually consistent, spatially grounded, and faithful to the user's style.
 
@@ -2551,7 +2337,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - Write a concrete "payoffImage" for the story's climax/ending whose physical scale matches all earlier scenes cleanly and shows the final outcome directly.
 - "era": Put ONLY time period / visual era (never location names).
 
-${lockedCanonBlock}${authorNotes ? `AUTHOR NOTES:\n${authorNotes}\n` : ''}STORY NARRATION SCENES:
+${authorNotes ? `AUTHOR NOTES:\n${authorNotes}\n` : ''}STORY NARRATION SCENES:
 ${sceneOutline}
 
 Produce the JSON Story Bible.`;
@@ -2830,8 +2616,7 @@ Produce the JSON Story Bible.`;
     ...(Array.isArray(raw?.beatLedger) ? { beatLedger: raw.beatLedger } : {}),
   };
 
-  const enriched = compileStoryBeatLedger(ensureImpliedAgentsInBible(parsedBible, plannedScenes), plannedScenes);
-  return req.lockedStoryBible ? applyLockedSeriesBible(enriched, req.lockedStoryBible) : enriched;
+  return compileStoryBeatLedger(ensureImpliedAgentsInBible(parsedBible, plannedScenes), plannedScenes);
 }
 
 const LEDGER_SHOT_ROTATION: AllowedShotType[] = [
@@ -9850,7 +9635,6 @@ export async function executeDirectPipeline(
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
-      ...(req.lockedStoryBible ? { lockedSeries: req.lockedSourceTitle || 'locked' } : {}),
     }
   );
 
