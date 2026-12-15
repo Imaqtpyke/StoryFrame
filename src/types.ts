@@ -37,6 +37,9 @@ export interface StoryBibleCastMember {
   exteriorLock?: string;
   interiorLock?: string;
   detailLock?: string;
+  faceLock?: string;
+  handsLock?: string;
+  bootsLock?: string;
   signature?: string[];
   firstSceneIndex?: number;
 }
@@ -69,8 +72,19 @@ export interface StoryBibleLocation {
   exteriorLock?: string;
   interiorLock?: string;
   detailLock?: string;
+  moodTag?: string;
   fixedElements?: string[];
   lightingVariants?: StoryBibleLocationLightingVariant[];
+}
+
+export type ObjectLedgerStatus = 'sought' | 'seen' | 'found' | 'held' | 'wound' | 'opened';
+
+export interface StoryBibleObjectStatusEntry {
+  objectId: string;
+  objectName: string;
+  sceneIndex: number;
+  beatIndex: number;
+  status: ObjectLedgerStatus;
 }
 
 export interface StoryBibleCharacterStateChange {
@@ -137,6 +151,7 @@ export interface StoryBible {
   paletteAccents?: StoryBiblePaletteAccent[];
   stateTimeline?: StoryBibleCharacterStateChange[];
   beatLedger?: StoryBibleBeatLedgerEntry[];
+  objectStatusLedger?: StoryBibleObjectStatusEntry[];
   threat?: string;
   locations: StoryBibleLocation[];
   spatialMap?: string;

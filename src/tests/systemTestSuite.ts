@@ -6,13 +6,18 @@
  */
 
 import {
+  analyzeFinalClauseOverlap,
   arePlannedScenesCompatible,
   assembleStoryResult,
   buildNeutralFallbackPrompt,
   compileBeatFromSlots,
   compileStoryBeatLedger,
+  deduplicateLockClauses,
+  detectEraAnachronisms,
+  detectSoundWordsInImagePrompt,
   enforcePlacementVariety,
   ensureImpliedAgentsInBible,
+  ensureImpliedPropsAndLocationElements,
   ensureMissingBibleLocations,
   executeDirectPipeline,
   extractCanonicalPlacement,
@@ -26,12 +31,18 @@ import {
   packMicroSceneBatches,
   packSceneBatches,
   planNarrationClips,
+  resolveStyleTagForLocation,
+  sanitizeEraAnachronisms,
+  sanitizePlaceholderLockValue,
   sanitizePoseNeutralLock,
+  sanitizeSoundWordsForImagePrompt,
+  stripPlaceholderDetailsFromPrompt,
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
 } from '../services/directPipeline';
 import {
   assertSceneBeatsJoinToNarration,
+  hasInvalidSplitEnding,
   isFullClauseText,
   isAdjectiveLike,
   isAdverbLike,
@@ -3628,6 +3639,890 @@ async function runTests() {
       'Enforces 20% midground center cap and zero consecutive neighbor placement repetitions',
       `midgroundCenterTotal=${midgroundCenterTotal}/${variedFlatBeats.length}, consecutiveRepeats=${consecutiveRepeats}`
     );
+  }
+
+  // ============================================================================
+  // TEST SUITE 15: PART 13 ANTIQUE SHOP ENFORCEMENT (RULES 1-11 + E2E REPAIR)
+  // ============================================================================
+  console.log('\n--- Suite 15: Part 13 Antique Shop Enforcement ---');
+  {
+    // 15.1 Rule 8 Exact Splitter Unit Tests + Full Antique Shop Story
+    const s2Line = 'Clara pushed the brass bell chime aside and stepped into the dim aisle.';
+    const s6Line = 'There it sat, covered in a thin veil of neglect.';
+    const s9Line =
+      'Instead, the air in the room shimmered, and the walls began to dissolve into the hazy memory of a garden she had not visited in twenty years.';
+    const s4Line = 'The shop owner, a man with spectacles thick as bottle glass, did not look up from his ledger.';
+
+    const antiqueShopStory = [
+      'The antique shop smelled of dust and forgotten apologies.',
+      s2Line,
+      'She was looking for a specific music box, one with a cracked lid and a melody that played slightly out of tune.',
+      s4Line,
+      'He simply pointed toward a velvet-lined shelf in the back.',
+      s6Line,
+      'Clara touched the worn wood, and the shop grew unnaturally quiet.',
+      'When she wound the key, the song did not play.',
+      s9Line,
+      'She stepped forward, leaving the shop behind, finally ready to fix the mistake she had made as a child.',
+    ].join(' ');
+
+    const antiqueSentences = splitTextIntoSentences(antiqueShopStory);
+    let anyBannedSplitEnd = false;
+    let allJoinExact = true;
+    const allAntiqueBeats: string[] = [];
+
+    for (const sent of antiqueSentences) {
+      const beats = splitSentenceIntoPhraseBeats(sent);
+      try {
+        assertSceneBeatsJoinToNarration(sent, beats);
+      } catch {
+        allJoinExact = false;
+      }
+      for (let i = 0; i < beats.length; i++) {
+        allAntiqueBeats.push(beats[i]);
+        if (i < beats.length - 1) {
+          const invalid = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+          const lastWord = beats[i].toLowerCase().replace(/[^a-z]+$/g, '').split(/\s+/).pop() || '';
+          if (invalid.invalid || ['thin', 'hazy', 'thick', 'brass', 'stepped'].includes(lastWord)) {
+            anyBannedSplitEnd = true;
+          }
+        }
+      }
+    }
+    assert(
+      antiqueSentences.length === 10 && allJoinExact && !anyBannedSplitEnd,
+      'Part 13 Rule 8 Splitter',
+      'Splits all 10 antique shop sentences cleanly; zero beats end on thin, hazy, thick, brass, stepped, or invalid grammar cuts',
+      `beats=${allAntiqueBeats.join(' | ')}`
+    );
+
+    // 15.2 Deterministic helpers (Placeholders, Lock Deduplication, Sound Words, Era Anachronisms, Style Split, Restatement)
+    assert(
+      sanitizePlaceholderLockValue('N/A') === '' &&
+        sanitizePlaceholderLockValue('unknown') === '' &&
+        stripPlaceholderDetailsFromPrompt('Details: Antique Shop Exterior: N/A. Clara: messy dark hair.') ===
+          'Details: Clara: messy dark hair.',
+      'Part 13 Rule 1 Placeholders',
+      'Strips "X: N/A", "unknown", and empty lock lines deterministically'
+    );
+    assert(
+      deduplicateLockClauses('gnarled hands, thick bottle-glass spectacles, thick circular glasses') ===
+        'gnarled hands, thick bottle-glass spectacles',
+      'Part 13 Rule 7 Deduplication',
+      'Deduplicates equivalent eyewear clauses within a single cast lock'
+    );
+    assert(
+      detectSoundWordsInImagePrompt('The iron clapper swings to softly ring once while clicks echo in silence.').length === 4 &&
+        detectSoundWordsInImagePrompt(
+          sanitizeSoundWordsForImagePrompt('The iron clapper swings to softly ring once while clicks echo in silence.')
+        ).length === 0,
+      'Part 13 Rule 10 Sound Words',
+      'Replaces banned sound words (ring, click, echo, melody, silence) with visible physical effects'
+    );
+    assert(
+      detectEraAnachronisms('early 20th century', 'Gnarled hands guide a quill across paper.').includes('quill') &&
+        detectEraAnachronisms(
+          'early 20th century',
+          sanitizeEraAnachronisms('Gnarled hands guide a quill across paper.', 'early 20th century')
+        ).length === 0,
+      'Part 13 Rule 10 Era Check',
+      'Flags and replaces era anachronisms (quill -> fountain pen in early 20th century)'
+    );
+
+    const restateAnalysis = analyzeFinalClauseOverlap(
+      'Inside Antique Shop Exterior under gray light, dilapidated brick shop stands quietly on a street, dilapidated brick shop stands silently on desolate street.'
+    );
+    assert(
+      restateAnalysis.isRestatement && restateAnalysis.overlapRatio > 0.6,
+      'Part 13 Rule 4 Restatement',
+      'Detects final clauses repeating >60% of earlier body words'
+    );
+
+    // 15.3 Broken Antique Shop Fixture Detection across all Part 13 rules
+    const antiquePlan = planNarrationClips({
+      story: antiqueShopStory,
+      characterStyle: 'Gritty, decayed photorealism with dusty atmospheric tones',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+    });
+
+    const rawAntiqueBible: StoryBible = {
+      cast: [
+        {
+          id: 'clara',
+          name: 'Clara',
+          role: 'Protagonist searching for a lost memory',
+          visualLock:
+            'Woman in late twenties with pale tired skin, messy dark hair, stained tan trench coat over cotton dress, and scuffed dark brown leather boots.',
+          shortLock: 'messy dark hair, pale skin, stained tan trench coat, hollow eyes',
+          exteriorLock: 'messy dark hair, pale skin, stained tan trench coat, hollow eyes',
+          interiorLock: 'messy dark hair, pale skin, stained tan trench coat, hollow eyes',
+          detailLock: 'pale fingers, chipped fingernails, thin gold ring on left hand',
+          faceLock: 'messy dark hair, pale tired skin, hollow dark eyes',
+          handsLock: 'pale trembling fingers, chipped fingernails, thin gold ring on left hand',
+          bootsLock: 'scuffed dark brown leather lace-up boots with worn wooden heels',
+          signature: ['messy dark hair', 'tan trench coat', 'thin gold ring'],
+          firstSceneIndex: 2,
+        },
+        {
+          id: 'shop_owner',
+          name: 'Shop Owner',
+          role: 'Mysterious custodian of the antique shop',
+          visualLock:
+            'Elderly man with thin graying beard, thick circular bottle-glass spectacles, stained leather apron over threadbare shirt, gnarled liver-spotted hands.',
+          shortLock: 'elderly man, thick circular glasses, leather apron, graying beard',
+          interiorLock: 'elderly man, thick circular glasses, leather apron, hunched skeletal frame',
+          detailLock: 'thick bottle-glass spectacles, gnarled liver-spotted hands',
+          faceLock: 'thick bottle-glass spectacles, watery eyes, thin graying beard',
+          handsLock: 'gnarled liver-spotted hands, frayed threadbare shirt cuffs',
+          bootsLock: 'cracked black leather shoes with dusty soles',
+          signature: ['thick circular glasses', 'leather apron', 'gnarled liver-spotted hands'],
+          firstSceneIndex: 4,
+        },
+      ],
+      props: [
+        {
+          id: 'brass_bell_chime',
+          name: 'Brass Bell Chime',
+          shortLock: 'tarnished brass bell chime on twisted wire frame with iron clapper',
+          exteriorLock: 'tarnished brass bell chime on twisted wire frame with iron clapper',
+          interiorLock: 'verdigris tarnished brass bell chime, twisted wire frame, iron clapper',
+          detailLock: 'green oxidized brass bell chime, frayed wire, stationary iron clapper',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'music_box',
+          name: 'Music Box',
+          shortLock: 'small dark stained wooden box with cracked lid and tarnished brass hinges',
+          interiorLock: 'small dark stained wooden music box, cracked lid, tarnished brass hinges',
+          detailLock: 'jagged crack across dark wooden lid, oxidized brass key, steel comb',
+          firstSceneIndex: 6,
+        },
+      ],
+      locations: [
+        {
+          id: 'antique_shop_exterior',
+          name: 'Antique Shop Exterior',
+          visualLock: 'Decaying brick shop facade with peeling black paint door frame and crooked rusted iron sign.',
+          exteriorLock: 'decaying brick facade, peeling black door frame, crooked rusted iron sign',
+          fixedElements: ['wooden door', 'rusted iron sign', 'brick facade'],
+        },
+        {
+          id: 'antique_shop_interior',
+          name: 'Antique Shop Interior',
+          visualLock: 'Cramped narrow aisles with towering shelves of antique clocks, oddities, worn wooden floorboards, hanging lamp.',
+          interiorLock: 'cramped aisles, towering shelves of antique clocks, worn wooden floorboards',
+          fixedElements: ['shelves', 'clocks', 'hanging lamp', 'wooden floorboards', 'counter', 'ledger'],
+        },
+        {
+          id: 'memory_garden',
+          name: 'Memory Garden',
+          visualLock: 'Hazy overgrown garden with pale wilted flowers, twisted spectral trees, and soft silver grass.',
+          exteriorLock: 'overgrown garden, twisted spectral trees, pale flowers, soft silver grass',
+          moodTag: 'memory-like, ethereal',
+          fixedElements: ['twisted spectral trees', 'pale flowers', 'silver grass'],
+        },
+      ],
+      whereabouts: [
+        { sceneIndex: 1, castId: 'clara', place: 'Antique Shop Exterior', insideOutside: 'outside', suited: 'unsuited' },
+        { sceneIndex: 2, castId: 'clara', place: 'Antique Shop Interior', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 3, castId: 'clara', place: 'Antique Shop Interior', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 4, castId: 'shop_owner', place: 'Antique Shop Interior', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 5, castId: 'shop_owner', place: 'Antique Shop Interior', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 6, castId: 'clara', place: 'Antique Shop Interior', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 7, castId: 'clara', place: 'Antique Shop Interior', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 8, castId: 'clara', place: 'Antique Shop Interior', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 9, castId: 'clara', place: 'Memory Garden', insideOutside: 'outside', suited: 'unsuited' },
+        { sceneIndex: 10, castId: 'clara', place: 'Memory Garden', insideOutside: 'outside', suited: 'unsuited' },
+      ],
+      paletteAccents: [
+        { element: 'tarnished brass', colors: 'dull gold and verdigris green' },
+        { element: 'shimmering air', colors: 'pale violet and white' },
+        { element: 'garden flowers', colors: 'muted rose and dried lavender' },
+      ],
+      events: [
+        'Shop exterior in grime',
+        'Clara steps inside',
+        'Clara searches shelves',
+        'Owner ignores ledger',
+        'Owner points to velvet-lined shelf',
+        'Clara finds music box',
+        'Clara touches worn wood',
+        'Clara winds key',
+        'Walls dissolve into Memory Garden',
+        'Clara places rusted key beside cracked lid in flowers',
+      ],
+      withheld: ['Music box found only in Scene 6', 'Memory Garden revealed only in Scene 9'],
+      forbidden: ['quill', 'modern electronics'],
+      worldStyle: 'Gritty, decayed photorealism with high contrast and heavy dust textures',
+      styleTag: 'Gritty decayed photoreal, high contrast, unsettling, dusty, memory-like, ethereal',
+      colorPalette: 'Sepia, charcoal, dust brown, verdigris green, pale violet, muted rose, dried lavender',
+      lighting: 'Low-key top-down amber interior lamp and pale overcast exterior light',
+      era: 'early 20th century',
+      payoffImage:
+        'Clara kneels beside wilted muted rose and dried lavender flowers, placing the rusted brass key into the cracked lid lock of the music box among twisted spectral trees',
+      styleFamily: 'photoreal',
+      assumptions: [],
+    };
+
+    const antiqueEnrichedBible = ensureImpliedPropsAndLocationElements(rawAntiqueBible, antiquePlan.plannedScenes);
+    const hasVelvetShelfProp = (antiqueEnrichedBible.props || []).some(
+      (p) => p.id === 'velvet_lined_shelf' && /walnut|wood/i.test(p.shortLock) && /crimson\s+velvet/i.test(p.shortLock)
+    );
+    const musicBoxLedger = (antiqueEnrichedBible.objectStatusLedger || []).filter((e) => e.objectId === 'music_box');
+    const styleShop = resolveStyleTagForLocation(antiqueEnrichedBible, antiqueEnrichedBible.locations[1]);
+    const styleGarden = resolveStyleTagForLocation(antiqueEnrichedBible, antiqueEnrichedBible.locations[2]);
+
+    assert(
+      hasVelvetShelfProp &&
+        musicBoxLedger.some((e) => e.status === 'sought' && e.sceneIndex === 3) &&
+        musicBoxLedger.some((e) => e.status === 'found' && e.sceneIndex === 6) &&
+        musicBoxLedger.some((e) => e.status === 'wound' && e.sceneIndex === 8) &&
+        !/ethereal/i.test(styleShop.styleTag) &&
+        /\bmemory-like,\s*ethereal\b/i.test(styleGarden.styleTag),
+      'Part 13 Bible Enrichment',
+      'Auto-adds Velvet-Lined Shelf prop with material/color, Object Status Ledger phases, and location mood style split'
+    );
+
+    const brokenAntiqueFixtureScenes: Scene[] = [
+      {
+        index: 1,
+        narratorLine: antiqueSentences[0],
+        estimatedSeconds: 3.9,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The antique shop',
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'antique_shop_exterior',
+            lighting: 'overcast',
+            imagePrompt:
+              'Wide Establishing, eye-level, Inside Antique Shop Exterior under overcast light, centered background, a dilapidated brick antique shop stands on a desolate gray street facing the camera, crooked rusted iron sign hanging undisturbed above dusty glass while grime coats the weathered doorway, dilapidated brick shop stands quietly on desolate street under gray sky. Details: Antique Shop Exterior: Flat gray light, muted shadows, damp brick textures. Gritty decayed photoreal, high contrast, unsettling, dusty, memory-like, ethereal. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 1.3,
+          },
+        ],
+      },
+      {
+        index: 3,
+        narratorLine: antiqueSentences[2],
+        estimatedSeconds: 4.2,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'She was looking for a specific music box,',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            castIds: ['clara'],
+            locationId: 'antique_shop_exterior',
+            lighting: 'amber',
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Antique Shop Exterior under overcast light, midground right, Clara leans forward gripping the Music Box lid and winding the rusted key while clicking echoes ring out inside the aisle under amber lamp light. Details: Clara: messy dark hair, pale skin, stained tan trench coat, hollow eyes. Music Box: small dark stained wooden box with cracked lid. Antique Shop Exterior: Flat gray light, muted shadows, damp brick textures. Gritty decayed photoreal, high contrast, unsettling, dusty, memory-like, ethereal. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.1,
+          },
+        ],
+      },
+      {
+        index: 4,
+        narratorLine: antiqueSentences[3],
+        estimatedSeconds: 5.0,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'a man with spectacles thick as bottle glass,',
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'eye-level',
+            view: 'detail',
+            focusId: 'shop_owner',
+            castIds: ['shop_owner'],
+            locationId: 'antique_shop_interior',
+            lighting: 'amber',
+            imagePrompt:
+              'Extreme Close-Up, eye-level, Inside Antique Shop Interior under amber light, foreground center, Shop Owner eyes peer through thick distorted lenses toward the ink ledger while gnarled hands guide a feather quill across yellowed paper beneath warm lamp glow. Details: Shop Owner: thick bottle-glass spectacles, thick circular glasses, gnarled liver-spotted hands. Gritty decayed photoreal, high contrast, unsettling, dusty. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.5,
+          },
+        ],
+      },
+      {
+        index: 5,
+        narratorLine: antiqueSentences[4],
+        estimatedSeconds: 3.9,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'He simply pointed',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            castIds: ['shop_owner'],
+            locationId: 'antique_shop_interior',
+            lighting: 'amber',
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Antique Shop Interior under amber light, midground right, Shop Owner extends a liver-spotted finger toward the dark narrow aisle behind his counter while amber bulb light falls across his stained apron. Details: Shop Owner: elderly man, thick circular glasses, leather apron, graying beard. Gritty decayed photoreal, high contrast, unsettling, dusty. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 1.5,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'toward a velvet-lined shelf in the back.',
+            shotType: 'Close-Up',
+            cameraAngle: 'low-angle',
+            view: 'detail',
+            castIds: ['shop_owner'],
+            locationId: 'antique_shop_interior',
+            lighting: 'amber',
+            imagePrompt:
+              'Close-Up, low-angle, Inside Antique Shop Interior under amber light, foreground right, Shop Owner gnarled fingertips point straight toward the distant velvet-lined shelf under warm hanging amber light. Details: Shop Owner: gnarled liver-spotted hands. Gritty decayed photoreal, high contrast, unsettling, dusty. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.4,
+          },
+        ],
+      },
+      {
+        index: 9,
+        narratorLine: antiqueSentences[8],
+        estimatedSeconds: 4.0,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Instead, the air in the room shimmered,',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            castIds: ['clara'],
+            locationId: 'antique_shop_interior',
+            lighting: 'amber',
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Antique Shop Interior under amber light, midground left, Clara stands rigid with head tilted toward the counter as heavy silence fills the stagnant air between old wooden shelves. Air ripples. Details: Clara: messy dark hair, pale skin, stained tan trench coat. Gritty decayed photoreal, high contrast, unsettling, dusty. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.0,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'into the hazy memory of a garden',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            castIds: ['clara'],
+            locationId: 'memory_garden',
+            lighting: 'clearing',
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Memory Garden under clearing light, midground right, Clara turns slowly while scanning wilted pale flowers along silver grass beneath soft clearing daylight from above. Details: Memory Garden: N/A. Clara: messy dark hair, pale skin, stained tan trench coat. Gritty decayed photoreal, high contrast, unsettling, dusty. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.0,
+          },
+        ],
+      },
+      {
+        index: 10,
+        narratorLine: antiqueSentences[9],
+        estimatedSeconds: 6.0,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'She stepped forward,',
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'low-angle',
+            view: 'detail',
+            castIds: ['clara'],
+            locationId: 'memory_garden',
+            lighting: 'clearing',
+            imagePrompt:
+              'Extreme Close-Up, low-angle, At Memory Garden under clearing light, foreground center, Clara boots press down into bent silver grass blades facing forward as cool clearing daylight catches dust across leather toes. Grass bends. Details: Clara: pale trembling fingers, chipped fingernails, thin gold ring on left hand. Gritty decayed photoreal, high contrast, unsettling, dusty, memory-like, ethereal. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 1.5,
+          },
+          {
+            beatIndex: 4,
+            textSpan: 'the mistake she had made',
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            view: 'detail',
+            castIds: ['clara'],
+            locationId: 'memory_garden',
+            lighting: 'clearing',
+            imagePrompt:
+              'Close-Up, eye-level, At Memory Garden under clearing light, foreground left, Clara extends a trembling gloved hand toward wilted white garden flowers under bright clearing sky light. Details: Clara: pale trembling fingers, thin gold ring on left hand. Gritty decayed photoreal, high contrast, unsettling, dusty, memory-like, ethereal. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.2,
+          },
+          {
+            beatIndex: 5,
+            textSpan: 'as a child.',
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            view: 'detail',
+            castIds: ['clara'],
+            locationId: 'memory_garden',
+            lighting: 'clearing',
+            imagePrompt:
+              'Close-Up, eye-level, At Memory Garden under clearing light, foreground right, Clara reaches out toward a wilted garden flower petal with fingers trembling in clear light. Details: Clara: pale trembling fingers, thin gold ring on left hand. Gritty decayed photoreal, high contrast, unsettling, dusty, memory-like, ethereal. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.3,
+          },
+        ],
+      },
+    ];
+
+    const brokenAntiqueIssues = validateContinuityAndLedger(brokenAntiqueFixtureScenes, antiqueEnrichedBible, 'image');
+    const brokenAntiqueCodes = new Set(brokenAntiqueIssues.map((i) => i.code));
+    assert(
+      brokenAntiqueCodes.has('placeholder_wording') &&
+        brokenAntiqueCodes.has('wrong_location_preposition') &&
+        brokenAntiqueCodes.has('whereabouts_mismatch') &&
+        brokenAntiqueCodes.has('short_tail_sentence') &&
+        brokenAntiqueCodes.has('restated_final_clause') &&
+        brokenAntiqueCodes.has('premature_object_status') &&
+        brokenAntiqueCodes.has('missing_destination_setup') &&
+        brokenAntiqueCodes.has('wrong_entity_detail_lock') &&
+        brokenAntiqueCodes.has('broken_lock_or_sentence') &&
+        brokenAntiqueCodes.has('split_object_lag') &&
+        brokenAntiqueCodes.has('style_tag_count') &&
+        brokenAntiqueCodes.has('missing_sheet_specific') &&
+        brokenAntiqueCodes.has('sound_word_in_prompt') &&
+        brokenAntiqueCodes.has('era_anachronism') &&
+        brokenAntiqueCodes.has('repetitive_action_stage') &&
+        brokenAntiqueCodes.has('missing_payoff_image'),
+      'Part 13 Broken Fixture Audit',
+      'Detects all Part 13 violation codes across the broken Antique Shop storyboard',
+      `Detected codes: ${Array.from(brokenAntiqueCodes).join(', ')}`
+    );
+
+    // 15.4 Full mocked Antique Shop E2E Pipeline Run with 1 repair call per failing beat
+    let antiqueRepairCallCount = 0;
+    const origFetchForAntique = globalThis.fetch;
+    try {
+      globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        const bodyStr = String(init?.body || '');
+        let payloadObj: any = {};
+        if (bodyStr.includes('Produce the JSON Story Bible')) {
+          payloadObj = rawAntiqueBible;
+        } else if (bodyStr.includes('FLAGGED BEATS TO REWRITE')) {
+          antiqueRepairCallCount++;
+          const m = bodyStr.match(/TARGET Scene (\d+) Beat (\d+):/);
+          const sIdx = m ? Number(m[1]) : 1;
+          const bIdx = m ? Number(m[2]) : 1;
+          if (sIdx === 3) {
+            payloadObj = {
+              scenes: [
+                {
+                  sceneIndex: 3,
+                  effectLevel: 1,
+                  beats: [
+                    {
+                      beatIndex: bIdx,
+                      shotType: 'Medium Shot',
+                      cameraAngle: 'high-angle',
+                      view: 'interior',
+                      focusId: 'clara',
+                      lighting: 'amber',
+                      castIds: ['clara'],
+                      locationId: 'antique_shop_interior',
+                      visibleIds: [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt:
+                        'Inside Antique Shop Interior under amber light, foreground right, Clara leans forward gazing past towering wooden shelves packed with silent brass clocks and dusty glass jars, her left hand reaching to slide porcelain trinkets aside under flickering overhead bulb light.',
+                    },
+                  ],
+                },
+              ],
+            };
+          } else if (sIdx === 5) {
+            payloadObj = {
+              scenes: [
+                {
+                  sceneIndex: 5,
+                  effectLevel: 1,
+                  beats: [
+                    {
+                      beatIndex: bIdx,
+                      shotType: bIdx === 1 ? 'Medium Shot' : 'Close-Up',
+                      cameraAngle: bIdx === 1 ? 'eye-level' : 'low-angle',
+                      view: 'interior',
+                      focusId: 'shop_owner',
+                      lighting: 'amber',
+                      castIds: ['shop_owner'],
+                      locationId: 'antique_shop_interior',
+                      visibleIds: ['velvet_lined_shelf'],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt:
+                        'Inside Antique Shop Interior under amber light, midground right, Shop Owner extends a gnarled liver-spotted finger peering past silent wall clocks toward the dim velvet-lined shelf set into the back corridor, his stooped shoulders angled rightward under low hanging bulb light.',
+                    },
+                  ],
+                },
+              ],
+            };
+          } else if (sIdx === 10 && bIdx === 1) {
+            payloadObj = {
+              scenes: [
+                {
+                  sceneIndex: 10,
+                  effectLevel: 1,
+                  beats: [
+                    {
+                      beatIndex: 1,
+                      shotType: 'Extreme Close-Up',
+                      cameraAngle: 'low-angle',
+                      view: 'detail',
+                      focusId: 'clara',
+                      lighting: 'clearing',
+                      castIds: ['clara'],
+                      locationId: 'memory_garden',
+                      visibleIds: [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt:
+                        'At Memory Garden under clearing light, foreground right, Clara presses her left scuffed leather boot downward gazing toward twisted tree roots across silver grass as pale muted rose and dried lavender petals stir under crisp directional clearing sky light from above.',
+                    },
+                  ],
+                },
+              ],
+            };
+          } else {
+            payloadObj = {
+              scenes: [
+                {
+                  sceneIndex: sIdx,
+                  effectLevel: sIdx === 9 ? 3 : 1,
+                  beats: [
+                    {
+                      beatIndex: bIdx,
+                      shotType: 'Close-Up',
+                      cameraAngle: 'high-angle',
+                      view: sIdx === 10 ? 'detail' : 'interior',
+                      focusId: 'clara',
+                      lighting: sIdx >= 9 ? 'clearing' : 'amber',
+                      castIds: ['clara'],
+                      locationId: sIdx >= 9 ? 'memory_garden' : 'antique_shop_interior',
+                      visibleIds: sIdx >= 6 ? ['music_box'] : [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt:
+                        sIdx >= 9
+                          ? 'At Memory Garden under clearing light, foreground left, Clara kneels gazing at wilted muted rose and dried lavender flowers beneath twisted spectral trees, setting the tarnished brass key into the cracked lid lock under pale clearing sky light from above.'
+                          : 'Inside Antique Shop Interior under amber light, foreground left, Clara stands facing tall wooden shelves of idle brass clocks under warm hanging bulb light from above, extending one trembling hand slowly into the dusty aisle shadows.',
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+        } else {
+          const placementPool = [
+            'foreground left',
+            'midground right',
+            'foreground right',
+            'midground left',
+            'background left',
+            'background right',
+          ];
+          const scenesPayload = antiquePlan.plannedScenes
+            .filter((ps) => bodyStr.includes(`Scene ${ps.index} Narration:`))
+            .map((ps) => ({
+              sceneIndex: ps.index,
+              effectLevel: ps.index === 9 ? 3 : 1,
+              beats: ps.beats.map((b, idx) => {
+                const shotTypes = ['Wide Establishing', 'Medium Shot', 'Close-Up', 'Wide Shot', 'Extreme Close-Up'];
+                const angles = ['eye-level', 'low-angle', 'high-angle', 'over-the-shoulder'];
+                const shotType = idx === 0 && ps.beats.length > 1 ? 'Wide Establishing' : shotTypes[(ps.index + idx) % shotTypes.length];
+                const cameraAngle = angles[(ps.index + idx) % angles.length];
+                const priorBeatsCount = antiquePlan.plannedScenes
+                  .filter((p) => p.index < ps.index)
+                  .reduce((sum, p) => sum + p.beats.length, 0);
+                const placement = placementPool[(priorBeatsCount + idx) % placementPool.length];
+
+                // Deliberately inject 3 failing beats across batches so 1-repair-call-per-failing-beat triggers cleanly
+                if (ps.index === 3 && idx === 0) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Medium Shot',
+                    cameraAngle: 'high-angle',
+                    view: 'interior',
+                    focusId: 'clara',
+                    lighting: 'amber',
+                    castIds: ['clara'],
+                    locationId: 'antique_shop_exterior', // Deliberate defect: exterior location for interior action!
+                    visibleIds: ['music_box'], // Deliberate defect: premature music box in Scene 3!
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      'Inside Antique Shop Exterior under overcast light, midground left, Clara lifts the Music Box off the dusty shelf while amber light illuminates ticking wall clocks across the cramped shop corridor.',
+                  };
+                }
+                if (ps.index === 5 && idx === 0) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Medium Shot',
+                    cameraAngle: 'eye-level',
+                    view: 'interior',
+                    focusId: 'shop_owner',
+                    lighting: 'amber',
+                    castIds: ['shop_owner'],
+                    locationId: 'antique_shop_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      'Inside Antique Shop Interior under amber light, midground right, Shop Owner points a gnarled finger into the narrow back aisle beside hanging antique clocks under hanging bulb light from above. Shadows fall long.', // Deliberate defect: missing velvet-lined shelf + <4 word tail!
+                  };
+                }
+                if (ps.index === 10 && idx === 0) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Extreme Close-Up',
+                    cameraAngle: 'low-angle',
+                    view: 'detail',
+                    focusId: 'clara',
+                    lighting: 'clearing',
+                    castIds: ['clara'],
+                    locationId: 'memory_garden',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      'At Memory Garden under clearing light, foreground right, Clara steps her scuffed boot onto silver grass beside twisted tree roots as pale clearing daylight falls from above. Grass bends.', // Deliberate defect: <4w tail!
+                  };
+                }
+
+                if (ps.index === 1) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: 'exterior',
+                    focusId: 'brass_bell_chime',
+                    lighting: 'overcast',
+                    castIds: [],
+                    locationId: 'antique_shop_exterior',
+                    visibleIds: ['brass_bell_chime'],
+                    showsKeyAction: true,
+                    showsActors: false,
+                    imagePrompt:
+                      idx % 2 === 0
+                        ? `At Antique Shop Exterior under overcast light, ${placement}, the dilapidated brick antique shop facade faces the deserted cobblestone street with a crooked rusted iron sign above the door and brass bell chime swaying softly under cool gray overcast daylight from above.`
+                        : `At Antique Shop Exterior under overcast light, ${placement}, peeling black paint curls along the weather-beaten wooden doorframe facing the grim street beside the tarnished brass bell chime resting stationary against grimy brick beneath diffuse overcast daylight from overhead.`,
+                  };
+                }
+                if (ps.index === 2) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: idx === 1 ? 'detail' : 'interior',
+                    focusId: idx === 1 ? 'clara' : 'brass_bell_chime',
+                    lighting: 'amber',
+                    castIds: ['clara'],
+                    locationId: 'antique_shop_interior',
+                    visibleIds: ['brass_bell_chime'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      idx === 1
+                        ? `Inside Antique Shop Interior under amber light, ${placement}, Clara reaches her pale trembling hand upward facing the green-oxidized Brass Bell Chime, leaving its iron pendulum frozen mid-swing in the warm hanging lamp light from upper left.`
+                        : `Inside Antique Shop Interior under amber light, ${placement}, Clara steps past the tarnished Brass Bell Chime while gazing down the cramped dusty aisle packed with hanging antique clocks and dusty porcelain shelves under warm hanging bulb light from overhead.`,
+                  };
+                }
+                if (ps.index === 3) {
+                  const poseVerb = idx % 2 === 0 ? 'leans carefully' : 'reaches one hand';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: idx % 2 === 0 ? 'Medium Shot' : 'Close-Up',
+                    cameraAngle,
+                    view: 'interior',
+                    focusId: 'clara',
+                    lighting: 'amber',
+                    castIds: ['clara'],
+                    locationId: 'antique_shop_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `Inside Antique Shop Interior under amber light, ${placement}, Clara ${poseVerb} past dusty porcelain vases and brass candlesticks along tall shop shelves lined with idle antique clocks, eyes scanning shadowed gaps under warm hanging lamp light from upper left.`,
+                  };
+                }
+                if (ps.index === 4) {
+                  const ownerPose = ['hunches', 'leans', 'rests hands', 'stands', 'braces fingers'][idx % 5];
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: idx % 2 === 1 ? 'Close-Up' : 'Medium Shot',
+                    cameraAngle,
+                    view: idx === 1 ? 'detail' : 'interior',
+                    focusId: 'shop_owner',
+                    lighting: 'amber',
+                    castIds: ['shop_owner'],
+                    locationId: 'antique_shop_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      idx === 1
+                        ? `Inside Antique Shop Interior under amber light, ${placement}, Shop Owner peers downward behind thick circular bottle-glass spectacles toward lined ledger pages beside stationary counter clocks resting motionless under warm amber hanging lamp glow from upper right.`
+                        : `Inside Antique Shop Interior under amber light, ${placement}, Shop Owner ${ownerPose} behind his worn wooden shop counter gazing straight down at open ledger columns gripping a steel fountain pen beside old antique clocks under warm overhead bulb light from above.`,
+                  };
+                }
+                if (ps.index === 5) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: 'interior',
+                    focusId: 'shop_owner',
+                    lighting: 'amber',
+                    castIds: ['shop_owner'],
+                    locationId: 'antique_shop_interior',
+                    visibleIds: ['velvet_lined_shelf'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `Inside Antique Shop Interior under amber light, ${placement}, Shop Owner extends one gnarled finger peering past idle wall clocks toward the distant velvet-lined shelf mounted against the rear shop wall under low warm amber lamp light from above.`,
+                  };
+                }
+                if (ps.index >= 6 && ps.index <= 8) {
+                  const poseVerb6 = idx % 2 === 0 ? 'stands motionless' : 'leans forward';
+                  const poseVerb7 = idx % 2 === 0 ? 'rests trembling fingers' : 'extends her pale hand';
+                  const poseVerb8 = idx % 2 === 0 ? 'grips the small key' : 'braces her pale fingers';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: idx === ps.beats.length - 1 ? 'detail' : 'interior',
+                    focusId: 'music_box',
+                    lighting: 'amber',
+                    castIds: ['clara'],
+                    locationId: 'antique_shop_interior',
+                    visibleIds: ps.index === 6 ? ['music_box', 'velvet_lined_shelf'] : ['music_box'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      ps.index === 6
+                        ? `Inside Antique Shop Interior under amber light, ${placement}, Clara ${poseVerb6} before the dark walnut velvet-lined shelf draped in crimson velvet, gazing directly at the dust-coated Music Box beside stopped wall clocks beneath warm amber light from upper left.`
+                        : ps.index === 7
+                          ? `Inside Antique Shop Interior under amber light, ${placement}, Clara ${poseVerb7} gently over the cracked wooden lid of the Music Box while gazing downward as dust hangs still beside silent wall clocks under warm hanging lamp light from above.`
+                          : `Inside Antique Shop Interior under amber light, ${placement}, Clara ${poseVerb8} against the rusted brass key of the Music Box peering down at motionless steel comb teeth beside idle wall clocks in warm directional amber light from upper right.`,
+                  };
+                }
+                if (ps.index === 9) {
+                  const isGardenBeat = idx >= Math.floor(ps.beats.length / 2);
+                  const gardenPose = idx % 2 === 0 ? 'stands still' : 'raises her trembling hand';
+                  const shopPose = idx % 2 === 0 ? 'reaches forward' : 'braces one shoulder';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: isGardenBeat ? 'exterior' : 'interior',
+                    focusId: 'clara',
+                    lighting: isGardenBeat ? 'clearing' : 'amber',
+                    castIds: ['clara'],
+                    locationId: isGardenBeat ? 'memory_garden' : 'antique_shop_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: isGardenBeat
+                      ? `At Memory Garden under clearing light, ${placement}, Clara ${gardenPose} gazing around twisted spectral trees ringed by pale silver grass and wilted muted rose and dried lavender blossoms beneath soft pale clearing sky light from overhead.`
+                      : `Inside Antique Shop Interior under amber light, ${placement}, Clara ${shopPose} gazing ahead as tall wooden clock shelves and stained shop walls soften into pale shimmering distortion under flickering amber lamp light from upper left.`,
+                  };
+                }
+                // Scene 10 beats >= 2
+                const isLastBeat = idx === ps.beats.length - 1;
+                const midGardenPose = idx % 2 === 1 ? 'steps deliberately' : 'leans low';
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: isLastBeat ? 'Close-Up' : shotType,
+                  cameraAngle,
+                  view: isLastBeat ? 'detail' : 'exterior',
+                  focusId: isLastBeat ? 'music_box' : 'clara',
+                  lighting: 'clearing',
+                  castIds: ['clara'],
+                  locationId: 'memory_garden',
+                  visibleIds: ['music_box'],
+                  showsKeyAction: true,
+                  showsActors: true,
+                  imagePrompt: isLastBeat
+                    ? `At Memory Garden under clearing light, ${placement}, Clara kneels slowly among wilted muted rose and dried lavender flowers beneath twisted spectral trees, gazing at the cracked lid lock while setting the tarnished brass key inside the music box under crisp clearing sky light from upper left.`
+                    : `At Memory Garden under clearing light, ${placement}, Clara ${midGardenPose} cradling the small wooden music box past gnarled twisted spectral trees across pale silver grass looking toward clusters of wilted muted rose and dried lavender blossoms beneath diffuse pale clearing sky light from above.`,
+                };
+              }),
+            }));
+          payloadObj = { scenes: scenesPayload };
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payloadObj) }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const antiqueResult = await executeDirectPipeline(
+        {
+          story: antiqueShopStory,
+          characterStyle: 'Gritty, decayed photorealism with high contrast and heavy dust textures',
+          format: 'short',
+          platform: 'TikTok',
+          durationMode: 'automatic',
+          generationMode: 'image',
+          modelQuality: 'lite',
+        },
+        'AIzaSyMockAntiqueTestKey12345'
+      );
+
+      const allAntiquePrompts = antiqueResult.scenes.flatMap((s) => s.beats.map((b) => b.imagePrompt));
+      const noPlaceholders = allAntiquePrompts.every(
+        (p) => !/\bN\/A\b|\bunknown\b/i.test(p) && !/[A-Za-z0-9 '&-]+:\s*\./.test(p)
+      );
+      const noInsideExterior = allAntiquePrompts.every(
+        (p) => !/\bInside\s+Antique\s+Shop\s+Exterior\b|\bInside\s+Memory\s+Garden\b/i.test(p)
+      );
+      const allBodiesValidLength = antiqueResult.scenes.every((sc) =>
+        sc.beats.every((b) => {
+          const pure = (b.imagePrompt.split(/\bDetails:\s*/i)[0] || '')
+            .replace(/^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i, '')
+            .trim();
+          const minW = b.view === 'detail' ? 25 : 35;
+          return pure.split(/\s+/).filter(Boolean).length >= minW;
+        })
+      );
+      const scene3Clean = (antiqueResult.scenes[2]?.beats || []).every(
+        (b) => !/\bmusic\s+box\b/i.test(b.imagePrompt) && !/\b(?:lifting|gripping|winding)\b/i.test(b.imagePrompt)
+      );
+      const scene5HasVelvetShelf = (antiqueResult.scenes[4]?.beats || []).every(
+        (b) => /\bvelvet-lined\s+shelf\b/i.test(b.imagePrompt) && /\bVelvet-Lined\s+Shelf:/i.test(b.imagePrompt)
+      );
+      const etherealOnlyInGarden = antiqueResult.scenes.every((sc) =>
+        sc.beats.every((b) => {
+          const isGarden = b.locationId === 'memory_garden' || /\bAt\s+Memory\s+Garden\b/i.test(b.imagePrompt);
+          return isGarden ? /\bethereal\b/i.test(b.imagePrompt) : !/\bethereal\b/i.test(b.imagePrompt);
+        })
+      );
+      const noSoundOrQuill = allAntiquePrompts.every(
+        (p) => detectSoundWordsInImagePrompt(p).length === 0 && !/\bquill\b/i.test(p)
+      );
+      const s10Beats = antiqueResult.scenes[9]?.beats || [];
+      const s10Distinct =
+        s10Beats.length >= 2 &&
+        s10Beats[s10Beats.length - 1].imagePrompt !== s10Beats[s10Beats.length - 2].imagePrompt &&
+        /\bkey\b/i.test(s10Beats[s10Beats.length - 1].imagePrompt);
+      const remainingAntiqueIssues = validateContinuityAndLedger(
+        antiqueResult.scenes,
+        antiqueResult.storyBible!,
+        'image'
+      );
+
+      assert(
+        antiqueRepairCallCount === 3 &&
+          noPlaceholders &&
+          noInsideExterior &&
+          allBodiesValidLength &&
+          scene3Clean &&
+          scene5HasVelvetShelf &&
+          etherealOnlyInGarden &&
+          noSoundOrQuill &&
+          s10Distinct &&
+          remainingAntiqueIssues.length === 0,
+        'Part 13 Antique Shop E2E',
+        'Repairs failing beats (1 call per failing beat) and passes all 11 Part 13 enforcement checks cleanly',
+        `repairCalls=${antiqueRepairCallCount}, remaining=${JSON.stringify(remainingAntiqueIssues)}`
+      );
+    } finally {
+      globalThis.fetch = origFetchForAntique;
+    }
   }
 
   // ============================================================================

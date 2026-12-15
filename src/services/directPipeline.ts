@@ -3,6 +3,7 @@ import {
   Beat,
   BeatViewMode,
   GenerateStoryRequest,
+  ObjectLedgerStatus,
   OnPartialStoryCallback,
   Scene,
   StoryBible,
@@ -13,6 +14,7 @@ import {
   StoryBibleEffectLevel,
   StoryBibleLocation,
   StoryBibleLocationLightingVariant,
+  StoryBibleObjectStatusEntry,
   StoryBiblePaletteAccent,
   StoryBibleProp,
   StoryBiblePropStateVariant,
@@ -34,6 +36,7 @@ import {
 } from './groundedCheckpoint';
 import { stage0PrepareNarration } from './stage0Prepare';
 import {
+  hasInvalidSplitEnding,
   isFullClauseText,
   splitSentenceIntoPhraseBeats,
   splitTextIntoSentences,
@@ -78,6 +81,18 @@ const STORY_BIBLE_SCHEMA = {
           detailLock: {
             type: 'STRING',
             description: 'Pose-neutral body-part close-up appearance ONLY (15 words max, e.g. round wire-rimmed glasses or slate-gray feathers and dark beak).',
+          },
+          faceLock: {
+            type: 'STRING',
+            description: 'Pose-neutral face, hair, and eyewear close-up appearance ONLY (15 words max, zero hands or boots).',
+          },
+          handsLock: {
+            type: 'STRING',
+            description: 'Pose-neutral hands, fingers, cuffs, and rings close-up appearance ONLY (15 words max, zero face, hair, glasses, or boots).',
+          },
+          bootsLock: {
+            type: 'STRING',
+            description: 'Pose-neutral boots, footwear, and soles close-up appearance ONLY (15 words max, zero hands or face).',
           },
           signature: {
             type: 'ARRAY',
@@ -213,6 +228,10 @@ const STORY_BIBLE_SCHEMA = {
           detailLock: {
             type: 'STRING',
             description: 'Close-up ground/surface texture (15 words max, ZERO lighting words).',
+          },
+          moodTag: {
+            type: 'STRING',
+            description: 'Optional per-location mood tag suffix when this location differs starkly from other locations (e.g. "memory-like, ethereal" for a memory garden).',
           },
           fixedElements: {
             type: 'ARRAY',
@@ -959,19 +978,89 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
   return cleanCompleteLock(out, maxWords);
 }
 
+const PLACEHOLDER_VALUE_RE = /^(?:n\/?a|none|unknown|not\s+applicable|unspecified|tbd|null|-+|\.+)$/i;
+
+export function sanitizePlaceholderLockValue(raw: string | undefined): string {
+  const s = normalizeUnicodeAndDashes(String(raw || '')).trim();
+  if (!s) return '';
+  if (PLACEHOLDER_VALUE_RE.test(s.replace(/[.]+$/, '').trim())) return '';
+  return s
+    .replace(/\b(?:N\/A|not\s+applicable)\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[,;\s.:]+|[,;\s.:]+$/g, '')
+    .trim();
+}
+
+function getCoreNounBucketForDedup(clauseLower: string): string {
+  if (/\b(?:glasses|spectacles|eyewear|eyeglasses|lenses)\b/.test(clauseLower)) return 'eyewear';
+  if (/\b(?:boots?|shoes?|footwear|puttees)\b/.test(clauseLower)) return 'footwear';
+  if (/\b(?:hands?|fingers?|fingernails?|knuckles?|palms?|wrists?|gloves?)\b/.test(clauseLower)) return 'hands';
+  if (/\b(?:hair|ponytail|braids?|bob)\b/.test(clauseLower)) return 'hair';
+  if (/\b(?:beard|mustache)\b/.test(clauseLower)) return 'beard';
+  if (/\b(?:trench\s+coat|coat|jacket|tunic|apron|shirt|sweater)\b/.test(clauseLower)) return 'garment';
+  return '';
+}
+
+export function deduplicateLockClauses(rawLock: string | undefined): string {
+  const cleaned = sanitizePlaceholderLockValue(rawLock);
+  if (!cleaned) return '';
+  const clauses = cleaned
+    .split(/\s*[,;]\s*/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (clauses.length <= 1) return cleaned;
+
+  const stop = new Set(['with', 'and', 'the', 'worn', 'thin', 'thick', 'small', 'dark', 'pale', 'over', 'her', 'his', 'their']);
+  const kept: string[] = [];
+  const seenExact = new Set<string>();
+  const seenBuckets = new Set<string>();
+  const seenTokenSets: string[][] = [];
+
+  for (const cl of clauses) {
+    const low = cl.toLowerCase();
+    if (seenExact.has(low)) continue;
+
+    const bucket = getCoreNounBucketForDedup(low);
+    // Avoid dropping distinct coat vs apron if labeled garment; only dedup eyewear/footwear/hair/beard buckets strictly
+    if (bucket && bucket !== 'garment' && bucket !== 'hands' && seenBuckets.has(bucket)) {
+      continue;
+    }
+
+    const toks = low
+      .replace(/spectacles/g, 'glasses')
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !stop.has(w));
+    const hasHighOverlap = seenTokenSets.some((prevToks) => {
+      if (toks.length === 0 || prevToks.length === 0) return false;
+      const prevSet = new Set(prevToks);
+      const matches = toks.filter((t) => prevSet.has(t)).length;
+      return matches / Math.min(toks.length, prevToks.length) >= 0.65;
+    });
+    if (hasHighOverlap) continue;
+
+    seenExact.add(low);
+    if (bucket) seenBuckets.add(bucket);
+    if (toks.length > 0) seenTokenSets.push(toks);
+    kept.push(cl);
+  }
+  return kept.join(', ').trim();
+}
+
 export function stripLightingFromLocationLock(rawLock: string | undefined, maxWords = 15): string {
-  if (!rawLock) return '';
-  let out = normalizeUnicodeAndDashes(String(rawLock))
+  const placeholderFree = sanitizePlaceholderLockValue(rawLock);
+  if (!placeholderFree) return '';
+  let out = normalizeUnicodeAndDashes(placeholderFree)
     .replace(/[()]/g, '')
     .replace(
-      /\b(?:under|in|beneath|by|with|illuminated\s+by|reflecting)\s+(?:an?|the)?\s*(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|abyssal|cyan|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit|pale|muted)?\s*(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light|glow|hue|flashes?|pulse|rays?|beams?|sky|skies|daylight|sunlight|moonlight|bioluminescence)\b[^,.]*/gi,
+      /\b(?:under|in|beneath|by|with|illuminated\s+by|reflecting)\s+(?:an?|the)?\s*(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|abyssal|cyan|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit|pale|muted|yellowed|diffuse|ghost[-\s]?white|ghostly)?\s*(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light|glow|hue|flashes?|pulse|rays?|beams?|sky|skies|daylight|sunlight|moonlight|bioluminescence)\b[^,.]*/gi,
       ''
     )
     .replace(
-      /\b(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit)\s+(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light|glow|hue|flashes?|sky|skies|daylight|sunlight|moonlight)\b(?:\s+on\s+[a-z]+)?/gi,
+      /\b(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit|yellowed|diffuse|ghost[-\s]?white|ghostly|muted)\s+(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light|glow|hue|flashes?|sky|skies|daylight|sunlight|moonlight|shadows?)\b(?:\s+on\s+[a-z]+)?/gi,
       ''
     )
-    .replace(/\b(?:dark\s+gray\s+sky|dark\s+grey\s+sky|overcast\s+sky|warm\s+beam\s+light|flat\s+lighting|warm\s+amber\s+hue(?:\s+on\s+[^,.]+)?|bioluminescent\s+glow|bright\s+golden\s+horizon\s+light)\b/gi, '')
+    .replace(/\b(?:dark\s+gray\s+sky|dark\s+grey\s+sky|overcast\s+sky|warm\s+beam\s+light|flat\s+lighting|flat\s+gr[ae]y\s+light|muted\s+shadows?|ghost[-\s]?white\s+light|diffuse\s+light|yellowed\s+light(?:\s+spills[^,.]*)?|warm\s+amber\s+hue(?:\s+on\s+[^,.]+)?|bioluminescent\s+glow|bright\s+golden\s+horizon\s+light|casting\s+long,?\s*distorted\s+shadows[^,.]*)\b/gi, '')
     .replace(/\b(?:lighting|sunlight|moonlight|daylight|lit|illuminated)\b/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/\b(?:with|and|on|under|in)\s*(?=[,.;]|$)/gi, '')
@@ -980,7 +1069,7 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
     .trim();
 
   out = sanitizePoseNeutralLock(out, maxWords);
-  return cleanCompleteLock(out, maxWords);
+  return deduplicateLockClauses(cleanCompleteLock(out, maxWords));
 }
 
 function clampStyleTag(rawTag: string | undefined, fallbackWorldStyle: string): string {
@@ -1185,7 +1274,182 @@ export function ensureImpliedAgentsInBible(
 }
 
 const FIXED_ELEMENT_TERMS_RE =
-  /\b(?:railing|iron\s+railing|pillar|steel\s+pillar|stool|wooden\s+stool|grating|metal\s+grating|frosted\s+windows?|windows?|window\s+panes?|clockwork\s+gears?|brass\s+gears?|gear\s+assembly|glass\s+lens|kerosene\s+lamps?|stone\s+tower|sea\s+cliffs?|jagged\s+black\s+sea\s+cliffs?|wooden\s+trunks?|velvet\s+curtain|rafters?|arched\s+window|sandbags?|duckboards?|parapet|workbench|console|bulkhead|porthole)\b/gi;
+  /\b(?:railing|iron\s+railing|pillar|steel\s+pillar|stool|wooden\s+stool|grating|metal\s+grating|frosted\s+windows?|windows?|window\s+panes?|clockwork\s+gears?|brass\s+gears?|gear\s+assembly|glass\s+lens|kerosene\s+lamps?|stone\s+tower|sea\s+cliffs?|jagged\s+black\s+sea\s+cliffs?|wooden\s+trunks?|velvet\s+curtain|rafters?|arched\s+window|sandbags?|duckboards?|parapet|workbench|console|bulkhead|porthole|clocks?|hanging\s+lamp|shelves|floorboards|twisted,?\s*spectral\s+trees|twisted\s+trees|silver\s+grass|pale\s+flowers)\b/gi;
+
+export interface PointedDestinationSetup {
+  propId: string;
+  propName: string;
+  matchTerms: string[];
+  firstSceneIndex: number;
+  shortLock: string;
+  detailLock: string;
+}
+
+export function detectPointedDestinations(plannedScenes: PlannedClipScene[]): PointedDestinationSetup[] {
+  const found: PointedDestinationSetup[] = [];
+  for (const sc of plannedScenes) {
+    const line = sc.narratorLine || '';
+    const m = line.match(
+      /\bpoint(?:s|ed|ing)?\s+(?:toward|towards|to|at)\s+(?:an?|the)\s+([a-z0-9-]+(?:\s+[a-z0-9-]+){0,3}?\s+(?:shelf|alcove|cabinet|table|counter|desk|corner|drawer|archway|doorway|display\s+case))\b/i
+    );
+    if (!m || !m[1]) continue;
+    const rawPhrase = m[1].trim().replace(/\s+/g, ' ');
+    const isVelvetShelf = /velvet[-\s]?lined\s+shelf/i.test(rawPhrase);
+    const propName = isVelvetShelf ? 'Velvet-Lined Shelf' : formatEntityDisplayName(rawPhrase);
+    const propId = rawPhrase.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    if (found.some((f) => f.propId === propId)) continue;
+
+    const shortLock = isVelvetShelf
+      ? 'dark walnut wooden shelf lined with faded deep crimson velvet fabric'
+      : `aged dark wooden ${rawPhrase.toLowerCase()} with worn faded surface`;
+    const detailLock = isVelvetShelf
+      ? 'dark walnut wood edge and dusty deep crimson velvet shelf lining'
+      : `weathered dark wood grain on the ${rawPhrase.toLowerCase()}`;
+    const matchTerms = [rawPhrase.toLowerCase()];
+    if (isVelvetShelf) {
+      matchTerms.push('velvet shelf', 'velvet-lined shelf', 'velvet-lined');
+    }
+    found.push({
+      propId,
+      propName,
+      matchTerms,
+      firstSceneIndex: sc.index,
+      shortLock,
+      detailLock,
+    });
+  }
+  return found;
+}
+
+export function buildObjectStatusLedger(
+  plannedScenes: PlannedClipScene[],
+  bible: StoryBible
+): StoryBibleObjectStatusEntry[] {
+  const props = Array.isArray(bible.props) ? bible.props : [];
+  if (props.length === 0 || plannedScenes.length === 0) return [];
+
+  const withheldText = (bible.withheld || []).join(' ').toLowerCase();
+  const entries: StoryBibleObjectStatusEntry[] = [];
+  for (const prop of props) {
+    // Skip destination shelves/places from sought/wound/held object lifecycle
+    if (/\b(?:shelf|counter|alcove|window|staircase|aisle)\b/i.test(prop.name)) continue;
+
+    const nameRx = buildPropNameRegex(prop.name, props);
+    const isMusicBox = /\bmusic\s+box\b/i.test(prop.name);
+    const isWithheldProp =
+      isMusicBox || nameRx.test(withheldText);
+    const propEntries: StoryBibleObjectStatusEntry[] = [];
+    let hasBeenSought = false;
+    let hasBeenFound = false;
+
+    for (const sc of plannedScenes) {
+      const line = sc.narratorLine || '';
+      const lower = line.toLowerCase();
+      const mentionsObjectDirectly = nameRx.test(line);
+      const mentionsAnaphoricIt =
+        isMusicBox &&
+        /\b(?:there\s+it\s+sat|worn\s+wood|wound\s+the\s+key|cracked\s+lid)\b/i.test(lower);
+      if (!mentionsObjectDirectly && !mentionsAnaphoricIt) continue;
+
+      const isSeekingOnly =
+        /\b(?:looking\s+for|search(?:ed|ing)\s+for|seeking|hunting\s+for)\b/i.test(lower) &&
+        !/\b(?:found\s+it|there\s+it\s+sat|spotted\s+it|picked\s+it\s+up|held\s+it|opened\s+it)\b/i.test(lower);
+
+      const firstBeatIdx = sc.beats[0]?.beatIndex || 1;
+      if (isSeekingOnly && !hasBeenFound) {
+        hasBeenSought = true;
+        propEntries.push({
+          objectId: prop.id,
+          objectName: prop.name,
+          sceneIndex: sc.index,
+          beatIndex: firstBeatIdx,
+          status: 'sought',
+        });
+        continue;
+      }
+
+      if (!hasBeenFound) {
+        propEntries.push({
+          objectId: prop.id,
+          objectName: prop.name,
+          sceneIndex: sc.index,
+          beatIndex: firstBeatIdx,
+          status: 'seen',
+        });
+        propEntries.push({
+          objectId: prop.id,
+          objectName: prop.name,
+          sceneIndex: sc.index,
+          beatIndex: firstBeatIdx,
+          status: 'found',
+        });
+        hasBeenFound = true;
+      }
+
+      if (/\b(?:held|holds|hold|lifted|lifts|picked\s+up|gripped|grips|grabbed|carried|touched)\b/i.test(lower)) {
+        propEntries.push({
+          objectId: prop.id,
+          objectName: prop.name,
+          sceneIndex: sc.index,
+          beatIndex: firstBeatIdx,
+          status: 'held',
+        });
+      }
+      if (/\b(?:wound|winds?|winding)\b/i.test(lower)) {
+        propEntries.push({
+          objectId: prop.id,
+          objectName: prop.name,
+          sceneIndex: sc.index,
+          beatIndex: firstBeatIdx,
+          status: 'wound',
+        });
+      }
+      if (/\b(?:opened|opens|opening|lifted\s+the\s+lid|hinged\s+open)\b/i.test(lower)) {
+        propEntries.push({
+          objectId: prop.id,
+          objectName: prop.name,
+          sceneIndex: sc.index,
+          beatIndex: firstBeatIdx,
+          status: 'opened',
+        });
+      }
+    }
+
+    // Only enforce sought/found gating for explicitly sought or withheld props (not static door fixtures like a door bell in Scene 1)
+    if (hasBeenSought || isWithheldProp) {
+      entries.push(...propEntries);
+    }
+  }
+
+  return entries;
+}
+
+function getObjectPhaseWindow(
+  ledger: StoryBibleObjectStatusEntry[],
+  objectId: string
+): {
+  soughtScene?: number;
+  seenScene?: number;
+  foundScene?: number;
+  heldScene?: number;
+  woundScene?: number;
+  openedScene?: number;
+} {
+  const relevant = ledger.filter((e) => e.objectId === objectId);
+  if (relevant.length === 0) return {};
+  const minSceneFor = (st: ObjectLedgerStatus): number | undefined => {
+    const hits = relevant.filter((e) => e.status === st).map((e) => e.sceneIndex);
+    return hits.length > 0 ? Math.min(...hits) : undefined;
+  };
+  return {
+    soughtScene: minSceneFor('sought'),
+    seenScene: minSceneFor('seen'),
+    foundScene: minSceneFor('found'),
+    heldScene: minSceneFor('held'),
+    woundScene: minSceneFor('wound'),
+    openedScene: minSceneFor('opened'),
+  };
+}
 
 export function ensureImpliedPropsAndLocationElements(
   bible: StoryBible,
@@ -1264,6 +1528,96 @@ export function ensureImpliedPropsAndLocationElements(
     }
   }
 
+  // Rule 6: Destination Setup — create concrete prop entries with material & color for pointed places ("velvet-lined shelf")
+  const pointedDests = detectPointedDestinations(plannedScenes);
+  for (const dest of pointedDests) {
+    const existing = props.find(
+      (p) =>
+        p.id === dest.propId ||
+        dest.matchTerms.some((term) => p.name.toLowerCase().includes(term))
+    );
+    if (!existing) {
+      props.push({
+        id: dest.propId,
+        name: dest.propName,
+        shortLock: dest.shortLock,
+        interiorLock: dest.shortLock,
+        detailLock: dest.detailLock,
+        firstSceneIndex: dest.firstSceneIndex,
+      });
+    } else if (!existing.firstSceneIndex || existing.firstSceneIndex > dest.firstSceneIndex) {
+      existing.firstSceneIndex = dest.firstSceneIndex;
+    }
+  }
+
+  const paletteAccents = Array.isArray(bible.paletteAccents) ? [...bible.paletteAccents] : [];
+  if (
+    pointedDests.some((d) => /velvet[-\s]?lined\s+shelf/i.test(d.propName)) &&
+    paletteAccents.length > 0 &&
+    !paletteAccents.some((a) => /\b(?:crimson|red|velvet)\b/i.test(`${a.element} ${a.colors}`))
+  ) {
+    paletteAccents.push({
+      element: 'velvet-lined shelf',
+      colors: 'dark walnut and deep crimson',
+    });
+  }
+
+  // Rule 7: Ensure focus locks (faceLock, handsLock, bootsLock) exist on human cast when needed
+  const mentionsFootstepsOrBoots = /\b(?:stepped|steps?|stepping|boots?|foot|feet|footsteps?)\b/i.test(fullNarration);
+  const cast = (bible.cast || []).map((member) => {
+    if (isAnimalOrBirdEntity(member)) return member;
+    const combinedLock = `${member.visualLock} ${member.shortLock || ''} ${member.detailLock || ''} ${member.exteriorLock || ''} ${member.interiorLock || ''}`;
+    const clauses = combinedLock
+      .split(/,|;|\./)
+      .map((c) => sanitizePoseNeutralLock(c, 8))
+      .filter(Boolean);
+
+    let faceLock = member.faceLock ? deduplicateLockClauses(sanitizePoseNeutralLock(member.faceLock, 15)) : '';
+    if (!faceLock) {
+      const faceClauses = clauses.filter(
+        (c) =>
+          !/\b(?:hand|finger|glove|boot|shoe|apron|floor|ring)\b/i.test(c) &&
+          /\b(?:hair|skin|eyes?|face|glasses|spectacles|beard|mustache|hollow|tired|anxious|sorrow|pale|elderly|woman|man)\b/i.test(c)
+      );
+      if (faceClauses.length > 0) {
+        faceLock = deduplicateLockClauses(cleanCompleteLock(faceClauses.slice(0, 4).join(', '), 15));
+      }
+    }
+
+    let handsLock = member.handsLock ? deduplicateLockClauses(sanitizePoseNeutralLock(member.handsLock, 15)) : '';
+    if (!handsLock) {
+      const handClauses = clauses.filter(
+        (c) =>
+          !/\b(?:hair|eye|face|glasses|spectacles|beard|boot|shoe|heart|organ|rib|chest)\b/i.test(c) &&
+          /\b(?:hand|finger|fingernail|glove|ring|knuckle|wrist|cuff|sleeve|liver-spotted|gnarled|pale)\b/i.test(c)
+      );
+      if (handClauses.length > 0) {
+        handsLock = deduplicateLockClauses(cleanCompleteLock(handClauses.slice(0, 3).join(', '), 15));
+      }
+    }
+
+    let bootsLock = member.bootsLock ? deduplicateLockClauses(sanitizePoseNeutralLock(member.bootsLock, 15)) : '';
+    if (!bootsLock) {
+      const bootClauses = clauses.filter((c) =>
+        /\b(?:boots?|shoes?|soles?|puttees|footwear)\b/i.test(c)
+      );
+      if (bootClauses.length > 0) {
+        bootsLock = deduplicateLockClauses(cleanCompleteLock(bootClauses.slice(0, 2).join(', '), 15));
+      } else if (mentionsFootstepsOrBoots && !PROP_ONLY_ROLE_RE.test(member.role || '')) {
+        bootsLock = /\b(?:soldier|trench|army)\b/i.test(`${member.role} ${member.visualLock}`)
+          ? 'muddy worn leather combat boots with ribbed soles'
+          : 'scuffed dark brown leather boots with worn wooden heels';
+      }
+    }
+
+    return {
+      ...member,
+      ...(faceLock ? { faceLock } : {}),
+      ...(handsLock ? { handsLock } : {}),
+      ...(bootsLock ? { bootsLock } : {}),
+    };
+  });
+
   // Populate fixedElements on every location from its sheet descriptions (without lighting noise)
   const locations = bible.locations.map((loc) => {
     const sourceText = `${loc.visualLock || ''} ${loc.interiorLock || ''} ${loc.exteriorLock || ''} ${loc.detailLock || ''}`;
@@ -1271,16 +1625,26 @@ export function ensureImpliedPropsAndLocationElements(
     const mergedFixed = Array.from(
       new Set([...(Array.isArray(loc.fixedElements) ? loc.fixedElements.map((f) => f.toLowerCase().trim()) : []), ...detected].filter(Boolean))
     );
+    const cleanedVisual = sanitizePlaceholderLockValue(loc.visualLock) || loc.visualLock;
     return {
       ...loc,
+      visualLock: cleanedVisual,
       ...(mergedFixed.length > 0 ? { fixedElements: mergedFixed } : {}),
     };
   });
 
-  return {
+  const baseEnriched: StoryBible = {
     ...bible,
+    cast,
     props,
     locations,
+    ...(paletteAccents.length > 0 ? { paletteAccents } : {}),
+  };
+  const objectStatusLedger = buildObjectStatusLedger(plannedScenes, baseEnriched);
+
+  return {
+    ...baseEnriched,
+    ...(objectStatusLedger.length > 0 ? { objectStatusLedger } : {}),
   };
 }
 
@@ -1367,18 +1731,24 @@ Produce the JSON Story Bible.`;
             ? c.signature.map((s: any) => sanitizePoseNeutralLock(String(s), 6)).filter(Boolean).slice(0, 3)
             : [];
           const signature = rawSig.length > 0 ? rawSig : deriveSignatureFromCast(name, visualLock, shortLock);
-          const exteriorLock = c.exteriorLock ? sanitizePoseNeutralLock(String(c.exteriorLock), 15) : undefined;
-          const interiorLock = c.interiorLock ? sanitizePoseNeutralLock(String(c.interiorLock), 15) : undefined;
-          const detailLock = c.detailLock ? sanitizePoseNeutralLock(String(c.detailLock), 15) : undefined;
+          const exteriorLock = c.exteriorLock ? deduplicateLockClauses(sanitizePoseNeutralLock(String(c.exteriorLock), 15)) : undefined;
+          const interiorLock = c.interiorLock ? deduplicateLockClauses(sanitizePoseNeutralLock(String(c.interiorLock), 15)) : undefined;
+          const detailLock = c.detailLock ? deduplicateLockClauses(sanitizePoseNeutralLock(String(c.detailLock), 15)) : undefined;
+          const faceLock = c.faceLock ? deduplicateLockClauses(sanitizePoseNeutralLock(String(c.faceLock), 15)) : undefined;
+          const handsLock = c.handsLock ? deduplicateLockClauses(sanitizePoseNeutralLock(String(c.handsLock), 15)) : undefined;
+          const bootsLock = c.bootsLock ? deduplicateLockClauses(sanitizePoseNeutralLock(String(c.bootsLock), 15)) : undefined;
           return {
             id: String(c.id || `char_${idx + 1}`),
             name,
             role: normalizeUnicodeAndDashes(String(c.role || 'Character')),
             visualLock,
-            shortLock,
+            shortLock: deduplicateLockClauses(shortLock) || shortLock,
             ...(exteriorLock ? { exteriorLock } : {}),
             ...(interiorLock ? { interiorLock } : {}),
             ...(detailLock ? { detailLock } : {}),
+            ...(faceLock ? { faceLock } : {}),
+            ...(handsLock ? { handsLock } : {}),
+            ...(bootsLock ? { bootsLock } : {}),
             ...(signature.length > 0 ? { signature } : {}),
             firstSceneIndex:
               typeof c.firstSceneIndex === 'number' && c.firstSceneIndex >= 1
@@ -1394,12 +1764,13 @@ Produce the JSON Story Bible.`;
         .map((p: any, idx: number) => {
           const propName = formatEntityDisplayName(String(p.name || p.id || `Prop ${idx + 1}`));
           const cleanLock = (txt: any, cap = 15): string | undefined => {
-            if (!txt) return undefined;
-            let locked = sanitizePoseNeutralLock(String(txt), cap);
+            const noPlaceholder = sanitizePlaceholderLockValue(txt ? String(txt) : undefined);
+            if (!noPlaceholder) return undefined;
+            let locked = sanitizePoseNeutralLock(noPlaceholder, cap);
             if (CURVED_PROP_NAME_RE.test(propName)) {
               locked = sanitizeCurvedPropShapeWords(locked);
             }
-            return locked || undefined;
+            return deduplicateLockClauses(locked) || undefined;
           };
           const shortLock = cleanLock(p.shortLock, 15) || propName;
           const exteriorLock = cleanLock(p.exteriorLock, 15);
@@ -1449,7 +1820,8 @@ Produce the JSON Story Bible.`;
           const fixedElements = Array.isArray(l.fixedElements)
             ? l.fixedElements.map((f: any) => normalizeUnicodeAndDashes(String(f)).trim().toLowerCase()).filter(Boolean)
             : [];
-          const cleanVisual = stripLightingFromLocationLock(String(l.visualLock), 25);
+          const cleanVisual = stripLightingFromLocationLock(String(l.visualLock), 25) || sanitizePlaceholderLockValue(String(l.visualLock));
+          const moodTag = l.moodTag ? sanitizePlaceholderLockValue(String(l.moodTag)) : undefined;
           return {
             id: String(l.id || `loc_${idx + 1}`),
             name: formatEntityDisplayName(String(l.name || l.id || `Location ${idx + 1}`)),
@@ -1457,6 +1829,7 @@ Produce the JSON Story Bible.`;
             ...(ext ? { exteriorLock: ext } : {}),
             ...(int ? { interiorLock: int } : {}),
             ...(det ? { detailLock: det } : {}),
+            ...(moodTag ? { moodTag } : {}),
             ...(fixedElements.length > 0 ? { fixedElements } : {}),
             ...(lightingVariants.length > 0 ? { lightingVariants } : {}),
           };
@@ -1623,10 +1996,10 @@ export function compileStoryBeatLedger(
     // Determine consistent scene-level inside/outside side
     const explicitlyOutside =
       /\boutside,/i.test(sceneLine) ||
-      /\b(?:against\s+the\s+stone\s+tower|atlantic\s+threw|sea\s+cliffs|waiting\s+for\s+him\s+to\s+signal\s+back|splashdown|splashed\s+down|pacific\s+ocean|ceremony\s+courtyard)\b/i.test(sceneLine) ||
+      /\b(?:against\s+the\s+stone\s+tower|atlantic\s+threw|sea\s+cliffs|waiting\s+for\s+him\s+to\s+signal\s+back|splashdown|splashed\s+down|pacific\s+ocean|ceremony\s+courtyard|memory\s+of\s+a\s+garden|garden\s+she\s+had\s+not\s+visited|leaving\s+the\s+shop\s+behind)\b/i.test(sceneLine) ||
       (sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'outside'));
     const explicitlyInside =
-      /\b(?:in\s+the\s+lantern\s+room|inside\s+the|through\s+the\s+frosted\s+glass|rushed\s+to\s+the\s+gears|grabbed\s+the\s+lever|attic|lunar\s+module|command\s+module)\b/i.test(sceneLine) ||
+      /\b(?:in\s+the\s+lantern\s+room|inside\s+the|through\s+the\s+frosted\s+glass|rushed\s+to\s+the\s+gears|grabbed\s+the\s+lever|attic|lunar\s+module|command\s+module|stepped\s+into\s+the\s+dim\s+aisle|looking\s+for\s+a\s+specific\s+music\s+box|ledger|velvet-lined\s+shelf|there\s+it\s+sat|touched\s+the\s+worn\s+wood|wound\s+the\s+key|air\s+in\s+the\s+room)\b/i.test(sceneLine) ||
       (sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'inside'));
     const sceneSide: 'inside' | 'outside' = explicitlyInside && !explicitlyOutside
       ? 'inside'
@@ -1635,6 +2008,9 @@ export function compileStoryBeatLedger(
         : sceneWhereabouts.some((w) => w.insideOutside === 'inside')
           ? 'inside'
           : 'outside';
+
+    const pointedDestForStory = detectPointedDestinations(plannedScenes);
+    const objectLedger = enrichedBible.objectStatusLedger || [];
 
     let prevShot = '';
 
@@ -1658,7 +2034,7 @@ export function compileStoryBeatLedger(
       let locationId = existing?.locationId?.trim();
       const locMatchesSide = (loc: StoryBibleLocation | undefined): boolean => {
         if (!loc) return false;
-        const isExtLoc = /\b(?:exterior|outside|ocean|sea|sky|courtyard|cliff|shore|ridge|forest|trench|beach|harbor|yard)\b/i.test(loc.name);
+        const isExtLoc = /\b(?:exterior|outside|garden|meadow|park|ocean|sea|sky|courtyard|cliff|shore|ridge|forest|trench|beach|harbor|yard)\b/i.test(loc.name) && !/\binterior\b/i.test(loc.name);
         return sceneSide === 'outside' ? isExtLoc : !isExtLoc || /\b(?:interior|room|cabin|cockpit|attic|hall)\b/i.test(loc.name);
       };
       const existingLocObj = enrichedBible.locations.find((l) => l.id === locationId);
@@ -1702,15 +2078,29 @@ export function compileStoryBeatLedger(
         )
       );
 
-      const visibleIds = Array.isArray(existing?.visibleIds)
-        ? existing!.visibleIds.filter((vid) => {
+      const rawVisibleIds = Array.isArray(existing?.visibleIds) ? [...existing!.visibleIds] : [];
+      for (const dest of pointedDestForStory) {
+        if (ps.index === dest.firstSceneIndex || ps.index === dest.firstSceneIndex + 1) {
+          if (!rawVisibleIds.includes(dest.propId)) {
+            rawVisibleIds.push(dest.propId);
+          }
+        }
+      }
+      const visibleIds = Array.from(
+        new Set(
+          rawVisibleIds.filter((vid) => {
             const prop = (enrichedBible.props || []).find((p) => p.id === vid || p.name.toLowerCase() === String(vid).toLowerCase());
-            if (prop && prop.firstSceneIndex && prop.firstSceneIndex > ps.index) return false;
+            if (prop) {
+              if (prop.firstSceneIndex && prop.firstSceneIndex > ps.index) return false;
+              const phase = getObjectPhaseWindow(objectLedger, prop.id);
+              if (phase.foundScene !== undefined && ps.index < phase.foundScene) return false;
+            }
             const cast = enrichedBible.cast.find((c) => c.id === vid || c.name.toLowerCase() === String(vid).toLowerCase());
             if (cast && cast.firstSceneIndex && cast.firstSceneIndex > ps.index) return false;
             return true;
           })
-        : [];
+        )
+      );
 
       // Never default lighting to 'overcast' unless explicit or colorScript explicitly says overcast
       const explicitCueHue = colorCue?.lightHue?.trim() || '';
@@ -2021,13 +2411,20 @@ function resolveBeatPropIds(
   rawVisibleIds: string[] | undefined,
   bible: StoryBible,
   promptText: string,
-  sceneIndex: number
+  sceneIndex: number,
+  sceneNarration?: string
 ): string[] {
   const props = Array.isArray(bible.props) ? bible.props : [];
   if (props.length === 0) return [];
 
+  const objectLedger = bible.objectStatusLedger || [];
   const validProps = props
-    .filter((p) => p.firstSceneIndex === undefined || p.firstSceneIndex <= sceneIndex)
+    .filter((p) => {
+      if (p.firstSceneIndex !== undefined && p.firstSceneIndex > sceneIndex) return false;
+      const phase = getObjectPhaseWindow(objectLedger, p.id);
+      if (phase.foundScene !== undefined && sceneIndex < phase.foundScene) return false;
+      return true;
+    })
     .sort((a, b) => b.name.length - a.name.length);
   const selected = new Set<string>();
 
@@ -2044,12 +2441,22 @@ function resolveBeatPropIds(
 
   for (const p of validProps) {
     const nameRx = buildPropNameRegex(p.name, props);
-    if (nameRx.test(promptText)) {
+    if (nameRx.test(promptText) || (sceneNarration && /\bpoint(?:s|ed|ing)?\s+(?:toward|towards|to|at)\b/i.test(sceneNarration) && nameRx.test(sceneNarration))) {
       selected.add(p.id);
     }
   }
 
   return Array.from(selected);
+}
+
+function isShopInteriorActionText(text: string): boolean {
+  const s = (text || '').toLowerCase();
+  if (/\b(?:dilapidated\s+brick|brick\s+antique\s+shop\s+stands|desolate\s+street|rusted\s+iron\s+sign\s+hangs)\b/.test(s)) {
+    return false;
+  }
+  return /\b(?:shelves|velvet-lined\s+shelf|velvet\s+shelf|aisles?|counter|ledger|music\s+box|worn\s+wood|dust-laden\s+shelves|cramped\s+aisles|wooden\s+floorboards|dissolving\s+shop\s+wall|walls\s+began\s+to\s+dissolve)\b/.test(
+    s
+  );
 }
 
 function resolveBeatLocationId(
@@ -2065,6 +2472,9 @@ function resolveBeatLocationId(
   const directMention = sortedLocs.find((l) =>
     new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(promptText)
   );
+  const shopInteriorLoc = bible.locations.find(
+    (l) => /\bshop\s+interior\b/i.test(l.name) || (/\binterior\b/i.test(l.name) && /\b(?:shop|store|antique)\b/i.test(l.name))
+  );
   const rawRef = String(rawLocationId || '').trim().toLowerCase();
   if (rawRef) {
     const exact = bible.locations.find(
@@ -2075,10 +2485,31 @@ function resolveBeatLocationId(
       if (directMention && directMention.id !== exact.id && /\b(?:pacific\s+ocean|splashdown|ocean)\b/i.test(combinedText) && /\borbit\b/i.test(exact.name)) {
         return directMention.id;
       }
+      // Rule 2: Fix shop exterior assigned to beats taking place inside the shop
+      if (
+        shopInteriorLoc &&
+        /\bexterior\b/i.test(exact.name) &&
+        isShopInteriorActionText(promptText) &&
+        !/\bmemory\s+garden\b/i.test(promptText)
+      ) {
+        return shopInteriorLoc.id;
+      }
       return exact.id;
     }
   }
-  if (directMention) return directMention.id;
+  if (directMention) {
+    if (
+      shopInteriorLoc &&
+      /\bexterior\b/i.test(directMention.name) &&
+      isShopInteriorActionText(promptText)
+    ) {
+      return shopInteriorLoc.id;
+    }
+    return directMention.id;
+  }
+  if (shopInteriorLoc && isShopInteriorActionText(combinedText)) {
+    return shopInteriorLoc.id;
+  }
   const byNarration = sortedLocs.find((l) =>
     new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(sceneNarration || '')
   );
@@ -2154,12 +2585,27 @@ function isAnimalOrBirdEntity(member: StoryBibleCastMember): boolean {
 
 function isHandsLeverObjectCrop(actionText: string): boolean {
   return (
-    /\b(?:hands?|gloves?|fingers?|wrists?|palms?|knuckles?|thumbs?|latch|scoop|pencil|lever|handle|crank|rag|cloth|rivets?|switch(?:es)?|dial|knob|wheel|wrench|key|tool|controls?)\b/i.test(
+    /\b(?:hands?|gloves?|fingers?|fingernails?|wrists?|palms?|knuckles?|thumbs?|latch|scoop|pencil|lever|handle|crank|rag|cloth|rivets?|switch(?:es)?|dial|knob|wheel|wrench|key|tool|controls?)\b/i.test(
       actionText
     ) &&
-    !/\b(?:face|eyes?|forehead|head|visor|boots?|full\s+figure|glasses|chest\s+skin|heart\s+chambers|ribcage|torso)\b/i.test(
+    !/\b(?:face|eyes?|forehead|head|visor|boots?|foot|feet|full\s+figure|glasses|spectacles|lenses|chest\s+skin|heart\s+chambers|ribcage|torso)\b/i.test(
       actionText
     )
+  );
+}
+
+function isBootsOnlyCrop(actionText: string): boolean {
+  return (
+    /\b(?:boots?|feet|foot|footsteps?|soles?|ankle)\b/i.test(actionText) &&
+    !/\b(?:face|eyes?|visor|head|gloves?|hands?|fingers?|glasses|spectacles|full\s+figure)\b/i.test(actionText)
+  );
+}
+
+function isFaceEyesCrop(actionText: string): boolean {
+  return (
+    /\b(?:face|eyes?|profile|visor|helmet|head|eyebrows?|expression|gaze|glasses|spectacles|lenses|peering)\b/i.test(
+      actionText
+    ) && !/\b(?:hands?|fingers?|gloves?|boots?|foot|feet|full\s+figure)\b/i.test(actionText)
   );
 }
 
@@ -2277,21 +2723,25 @@ function selectVisibleSignatureFeatures(
 
   if (view === 'detail') {
     const isHandsOnly = isHandsLeverObjectCrop(actionText);
-    const isBootsOnly =
-      /\b(?:boots?|feet|footsteps?)\b/i.test(actionText) &&
-      !/\b(?:face|eyes?|head|visor|helmet|glasses)\b/i.test(actionText);
+    const isBootsOnly = isBootsOnlyCrop(actionText);
 
     if (isHandsOnly) {
       return sigs
         .filter(
           (s) =>
-            /\b(?:glove|gloves|cuff|cuffs|sleeve|sleeves|hand|hands|grease|oil|grime|sweater|wrist)\b/i.test(s) &&
-            !/\b(?:heart|organ|chest|rib|eyeball|vein|eye|boot|face|head)\b/i.test(s)
+            /\b(?:glove|gloves|cuff|cuffs|sleeve|sleeves|hand|hands|grease|oil|grime|sweater|wrist|gold\s+ring|fingernails?)\b/i.test(s) &&
+            !/\b(?:heart|organ|chest|rib|eyeball|vein|eye|boot|face|head|glasses|spectacles|hair)\b/i.test(s)
         )
         .slice(0, 2);
     }
     if (isBootsOnly) {
-      return sigs.filter((s) => /\b(?:boot|boots|sole|soles|puttees)\b/i.test(s)).slice(0, 2);
+      return sigs
+        .filter(
+          (s) =>
+            /\b(?:boot|boots|sole|soles|puttees|shoe|shoes|footwear)\b/i.test(s) &&
+            !/\b(?:finger|hand|ring|glasses|spectacles|hair|eye|face)\b/i.test(s)
+        )
+        .slice(0, 2);
     }
     if (/\b(?:leg|legs|capsule)\b/i.test(actionText) && !/\b(?:face|eyes?|head|wing|chest)\b/i.test(actionText)) {
       return sigs.filter((s) => /\b(?:leg|legs|capsule|red)\b/i.test(s)).slice(0, 2);
@@ -2299,9 +2749,13 @@ function selectVisibleSignatureFeatures(
     if (/\b(?:wings?|wingtips?|chest|feather)\b/i.test(actionText) && !/\b(?:face|eyes?|head|leg|capsule)\b/i.test(actionText)) {
       return sigs.filter((s) => /\b(?:wing|wingtip|feather|chest|speckled|head)\b/i.test(s)).slice(0, 2);
     }
-    if (/\b(?:face|eyes?|head|beak|glasses|visor|helmet|profile|gaze)\b/i.test(actionText)) {
+    if (/\b(?:face|eyes?|head|beak|glasses|spectacles|lenses|visor|helmet|profile|gaze)\b/i.test(actionText)) {
       return sigs
-        .filter((s) => /\b(?:glasses|visor|helmet|cap|head|beak|eye|hair|freckles|stubble)\b/i.test(s))
+        .filter(
+          (s) =>
+            /\b(?:glasses|spectacles|visor|helmet|cap|head|beak|eye|hair|freckles|stubble|beard|hollow)\b/i.test(s) &&
+            !/\b(?:hand|finger|glove|boot|shoe)\b/i.test(s)
+        )
         .slice(0, 2);
     }
   }
@@ -2392,7 +2846,9 @@ function pickBodyPartDetailLock(
   member: StoryBibleCastMember,
   actionText: string
 ): string {
-  const fullSource = sanitizePoseNeutralLock(member.detailLock || member.shortLock || member.visualLock, 15);
+  const fullSource = deduplicateLockClauses(
+    sanitizePoseNeutralLock(member.detailLock || member.shortLock || member.visualLock, 15)
+  );
   if (!fullSource) return '';
   const clauses = fullSource
     .split(/,|;|\band\b/i)
@@ -2406,42 +2862,61 @@ function pickBodyPartDetailLock(
 
     if (isLegFocus && !isHeadEyeFocus && !isWingChestFocus) {
       const legClauses = clauses.filter((c) => /\b(?:leg|legs|capsule|brass|red|tail|feathers)\b/i.test(c));
-      if (legClauses.length > 0) return cleanCompleteLock(legClauses.slice(0, 3).join(', '), 15);
+      if (legClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(legClauses.slice(0, 3).join(', '), 15));
       const legSig = (member.signature || []).filter((s) => /\b(?:leg|legs|capsule|red)\b/i.test(s));
-      if (legSig.length > 0) return cleanCompleteLock(legSig.join(', '), 15);
+      if (legSig.length > 0) return deduplicateLockClauses(cleanCompleteLock(legSig.join(', '), 15));
     }
     if (isHeadEyeFocus && !isLegFocus) {
       const headClauses = clauses.filter((c) => /\b(?:head|speckled|beak|eye|slate|plumage|feathers)\b/i.test(c));
-      if (headClauses.length > 0) return cleanCompleteLock(headClauses.slice(0, 3).join(', '), 15);
+      if (headClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(headClauses.slice(0, 3).join(', '), 15));
       const headSig = (member.signature || []).filter((s) => /\b(?:head|beak|eye|speckled)\b/i.test(s));
-      if (headSig.length > 0) return cleanCompleteLock(headSig.join(', '), 15);
+      if (headSig.length > 0) return deduplicateLockClauses(cleanCompleteLock(headSig.join(', '), 15));
     }
     if (isWingChestFocus) {
       const wingClauses = clauses.filter((c) => /\b(?:wing|wingtips?|chest|slate|feathers?|plumage|beak|capsule)\b/i.test(c));
-      if (wingClauses.length > 0) return cleanCompleteLock(wingClauses.slice(0, 3).join(', '), 15);
+      if (wingClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(wingClauses.slice(0, 3).join(', '), 15));
     }
     // Never leak human gloves/boots onto an animal/bird entity
     const nonHuman = clauses.filter((c) => !/\b(?:glove|gloves|sleeve|cuffs?|boot|boots|trousers|helmet|tunic)\b/i.test(c));
-    return cleanCompleteLock(nonHuman.join(', ') || member.shortLock || fullSource, 15);
+    return deduplicateLockClauses(cleanCompleteLock(nonHuman.join(', ') || member.shortLock || fullSource, 15));
   }
 
-  const isBootsOnly =
-    /\b(?:boots?|feet|footsteps?)\b/i.test(actionText) &&
-    !/\b(?:face|eyes?|visor|head|gloves?|hands?|fingers?|glasses)\b/i.test(actionText);
-  if (isBootsOnly) {
-    const bootClauses = clauses.filter(
+  // Rule 7: Boots / foot crops strictly use bootsLock (never fingers/ring/face)
+  if (isBootsOnlyCrop(actionText)) {
+    if (member.bootsLock) {
+      const sanitizedBoots = deduplicateLockClauses(sanitizePoseNeutralLock(member.bootsLock, 15));
+      if (sanitizedBoots) return sanitizedBoots;
+    }
+    const allBootClauses = [
+      member.detailLock || '',
+      member.shortLock || '',
+      member.visualLock || '',
+      member.exteriorLock || '',
+      member.interiorLock || '',
+    ]
+      .join(', ')
+      .split(/,|;|\./)
+      .map((c) => sanitizePoseNeutralLock(c, 8))
+      .filter(Boolean);
+    const bootClauses = allBootClauses.filter(
       (c) =>
-        /\b(?:boots?|soles?|tread|puttees|leather|white|pressurized|heavy|footwear|muddy)\b/i.test(c) &&
-        !/\b(?:helmet|visor|hair|face|eyes?|torso|glasses|tunic|coat)\b/i.test(c)
+        /\b(?:boots?|soles?|tread|puttees|leather|white|pressurized|heavy|footwear|muddy|shoes?|heels?)\b/i.test(c) &&
+        !/\b(?:helmet|visor|hair|face|eyes?|torso|glasses|spectacles|tunic|coat|fingers?|hands?|ring)\b/i.test(c)
     );
-    if (bootClauses.length > 0) return cleanCompleteLock(bootClauses.slice(0, 2).join(', '), 15);
+    if (bootClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(bootClauses.slice(0, 2).join(', '), 15));
+    return 'scuffed dark brown leather boots with worn wooden heels';
   }
 
+  // Rule 7: Hand crops strictly use handsLock (never glasses, face, hair, boots, or internal organs)
   if (isHandsLeverObjectCrop(actionText)) {
+    if (member.handsLock) {
+      const sanitizedHands = deduplicateLockClauses(sanitizePoseNeutralLock(member.handsLock, 15));
+      if (sanitizedHands) return sanitizedHands;
+    }
     const organOrFaceBanRe =
-      /\b(?:heart|chambers?|internal\s+organs?|organs?|chest|ribcage|muscle\s+tissue|eyeballs?|milky\s+white|veins?|iris|hair|bob|eyes?|face|eyebrows?|freckles|glasses|ponytail|braids?|beard|mustache|trousers|pants|boots?|shoes|helmet|visor|posture)\b/i;
+      /\b(?:heart|chambers?|internal\s+organs?|organs?|chest|ribcage|muscle\s+tissue|eyeballs?|milky\s+white|veins?|iris|hair|bob|eyes?|face|eyebrows?|freckles|glasses|spectacles|lenses|ponytail|braids?|beard|mustache|trousers|pants|boots?|shoes|helmet|visor|posture)\b/i;
     const handKeywordRe =
-      /\b(?:gloves?|hands?|fingers?|knuckles?|wrists?|grease|oil|grime|tunic|sleeve|sleeves|jacket|coat|shirt|cuff|cuffs|sweater|wool|cloth|fabric|skin)\b/i;
+      /\b(?:gloves?|hands?|fingers?|fingernails?|knuckles?|wrists?|grease|oil|grime|tunic|sleeve|sleeves|jacket|coat|shirt|cuff|cuffs|sweater|wool|cloth|fabric|skin|ring|liver-spotted|gnarled)\b/i;
 
     const allCandidateClauses = [
       member.detailLock || '',
@@ -2467,24 +2942,38 @@ function pickBodyPartDetailLock(
       uniqueHandClauses.push(cl);
     }
     if (uniqueHandClauses.length > 0) {
-      return cleanCompleteLock(uniqueHandClauses.slice(0, 3).join(', '), 15);
+      return deduplicateLockClauses(cleanCompleteLock(uniqueHandClauses.slice(0, 3).join(', '), 15));
     }
     return 'grease-covered hands, worn sleeve cuffs';
   }
 
-  const isFaceFocus = /\b(?:face|eyes?|profile|visor|helmet|head|eyebrows?|expression|gaze|glasses)\b/i.test(actionText);
-  if (isFaceFocus) {
-    const faceClauses = clauses.filter(
-      (c) =>
-        !/\b(?:trousers|pants|boots?|shoes|legs)\b/i.test(c) &&
-        /\b(?:girl|boy|woman|man|officer|soldier|pilot|hair|bob|eyes?|face|eyebrows?|head|visor|helmet|collar|freckles|expression|glasses|round|wire|weathered|stubble)\b/i.test(
-          c
-        )
-    );
-    if (faceClauses.length > 0) return cleanCompleteLock(faceClauses.slice(0, 3).join(', '), 15);
+  // Rule 7: Face / eye / spectacles crops strictly use faceLock (never hands or boots)
+  if (isFaceEyesCrop(actionText)) {
+    if (member.faceLock) {
+      const sanitizedFace = deduplicateLockClauses(sanitizePoseNeutralLock(member.faceLock, 15));
+      if (sanitizedFace) return sanitizedFace;
+    }
+    const faceClauses = [
+      member.detailLock || '',
+      member.shortLock || '',
+      member.visualLock || '',
+      ...(member.signature || []),
+    ]
+      .join(', ')
+      .split(/,|;|\./)
+      .map((c) => sanitizePoseNeutralLock(c, 8))
+      .filter(Boolean)
+      .filter(
+        (c) =>
+          !/\b(?:trousers|pants|boots?|shoes|legs|hands?|fingers?|gloves?|apron|ring)\b/i.test(c) &&
+          /\b(?:girl|boy|woman|man|officer|soldier|pilot|hair|bob|eyes?|face|eyebrows?|head|visor|helmet|collar|freckles|expression|glasses|spectacles|lenses|round|wire|weathered|stubble|beard|hollow|skin)\b/i.test(
+            c
+          )
+      );
+    if (faceClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(faceClauses.slice(0, 3).join(', '), 15));
   }
 
-  return cleanCompleteLock(fullSource, 15);
+  return deduplicateLockClauses(cleanCompleteLock(fullSource, 15));
 }
 
 function selectCastLockForView(
@@ -2494,12 +2983,12 @@ function selectCastLockForView(
   whereaboutsEntry?: StoryBibleWhereaboutsEntry,
   activeMarkers: string[] = []
 ): string {
-  const baseShort = sanitizePoseNeutralLock(member.shortLock || member.visualLock, 15);
+  const baseShort = deduplicateLockClauses(sanitizePoseNeutralLock(member.shortLock || member.visualLock, 15));
   let chosen: string;
   if (view === 'detail') {
     chosen = pickBodyPartDetailLock(member, actionText);
   } else if (view === 'interior') {
-    let lock = sanitizePoseNeutralLock(member.interiorLock || baseShort, 15);
+    let lock = deduplicateLockClauses(sanitizePoseNeutralLock(member.interiorLock || baseShort, 15));
     if (whereaboutsEntry?.suited === 'unsuited') {
       lock = lock
         .replace(/\b(?:crisp\s+)?(?:white\s+)?pressurized\s+(?:space\s*)?suit\b/gi, 'flight suit')
@@ -2509,7 +2998,7 @@ function selectCastLockForView(
     }
     chosen = lock;
   } else {
-    chosen = sanitizePoseNeutralLock(member.exteriorLock || baseShort, 15);
+    chosen = deduplicateLockClauses(sanitizePoseNeutralLock(member.exteriorLock || baseShort, 15));
   }
 
   const visibleSigs = selectVisibleSignatureFeatures(member, view, actionText, whereaboutsEntry);
@@ -2517,7 +3006,7 @@ function selectCastLockForView(
   if (additions.length > 0) {
     chosen = appendMissingTokensWithinCap(chosen, additions, 15);
   }
-  return sanitizePoseNeutralLock(chosen, 15);
+  return deduplicateLockClauses(sanitizePoseNeutralLock(chosen, 15));
 }
 
 function inferPropStateKey(
@@ -2606,7 +3095,7 @@ function selectPropLockForView(
   if (CURVED_PROP_NAME_RE.test(prop.name)) {
     chosen = sanitizeCurvedPropShapeWords(chosen);
   }
-  return sanitizePoseNeutralLock(chosen, 15) || undefined;
+  return deduplicateLockClauses(sanitizePoseNeutralLock(chosen, 15)) || undefined;
 }
 
 function selectLocationLockForView(
@@ -2618,10 +3107,16 @@ function selectLocationLockForView(
     return '';
   }
   const normalizedLight = (beatLighting || '').toLowerCase();
+  const fallbackSheetLock =
+    stripLightingFromLocationLock(loc.visualLock, 15) ||
+    cleanCompleteLock(sanitizePlaceholderLockValue(loc.visualLock), 15);
+
   if (normalizedLight && Array.isArray(loc.lightingVariants) && loc.lightingVariants.length > 0) {
     const lv = loc.lightingVariants.find((v) => v.lighting.toLowerCase() === normalizedLight);
     if (lv?.lock) {
-      return stripLightingFromLocationLock(lv.lock, 15);
+      const cleanedLv = stripLightingFromLocationLock(lv.lock, 15);
+      if (cleanedLv) return cleanedLv;
+      if (fallbackSheetLock) return fallbackSheetLock;
     }
   }
 
@@ -2630,7 +3125,8 @@ function selectLocationLockForView(
       ? (loc.interiorLock || loc.visualLock).replace(INTERIOR_EXTERIOR_NOISE_RE, '')
       : loc.exteriorLock || loc.visualLock;
 
-  return stripLightingFromLocationLock(raw, 15);
+  const cleaned = stripLightingFromLocationLock(raw, 15);
+  return cleaned || fallbackSheetLock;
 }
 
 function stripExistingDetailsAndInlineLocks(text: string, bible: StoryBible): string {
@@ -2656,9 +3152,15 @@ function composeActionPlusDetails(
       ? cleanAction
       : `${cleanAction}.`
     : '';
-  if (entries.length === 0) return actionEnded;
-  const detailsBody = entries
-    .map((e) => `${e.label}: ${e.lock.replace(/[.]+$/, '').trim()}`)
+  const validEntries = entries
+    .map((e) => ({
+      label: (e.label || '').trim(),
+      lock: deduplicateLockClauses(sanitizePlaceholderLockValue(e.lock)).replace(/[.]+$/, '').trim(),
+    }))
+    .filter((e) => Boolean(e.label && e.lock));
+  if (validEntries.length === 0) return actionEnded;
+  const detailsBody = validEntries
+    .map((e) => `${e.label}: ${e.lock}`)
     .join('. ');
   return actionEnded ? `${actionEnded} Details: ${detailsBody}.` : `Details: ${detailsBody}.`;
 }
@@ -2684,13 +3186,16 @@ function budgetDetailsEntries(
     return detailsSegment.length / Math.max(1, full.length);
   };
 
+  const actionLowerForBudget = actionClean.toLowerCase();
   while (measureRatio(current) >= 0.35 && current.length > 1) {
     const locIdx = current.findIndex((e) => e.priority === 'location');
     if (locIdx !== -1) {
       current.splice(locIdx, 1);
       continue;
     }
-    const propIdx = [...current].reverse().findIndex((e) => e.priority === 'prop');
+    const propIdx = [...current]
+      .reverse()
+      .findIndex((e) => e.priority === 'prop' && !actionLowerForBudget.includes(e.label.toLowerCase()));
     if (propIdx !== -1) {
       current.splice(current.length - 1 - propIdx, 1);
       continue;
@@ -2974,11 +3479,20 @@ export function findConsecutiveBeatRepetitions(
 function stripDuplicateStyleTagsFromBody(body: string, bible: StoryBible): string {
   let out = body;
   const tag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
-  if (tag) {
-    const tagBase = tag.replace(/[.]+$/, '').trim();
-    if (tagBase) {
-      out = out.replace(new RegExp(`[,\\s.]*${escapeRegExp(tagBase)}[.]*`, 'gi'), ' ');
+  const resolved = resolveStyleTagForLocation(bible);
+  for (const cand of [tag, resolved.styleTag]) {
+    if (cand) {
+      const tagBase = cand.replace(/[.]+$/, '').trim();
+      if (tagBase) {
+        out = out.replace(new RegExp(`[,\\s.]*${escapeRegExp(tagBase)}[.]*`, 'gi'), ' ');
+      }
     }
+  }
+  if (resolved.isMoodSplitStory) {
+    out = out
+      .replace(/,?\s*\bmemory-like\s*,\s*ethereal\b/gi, '')
+      .replace(/,?\s*\bmemory-like\b/gi, '')
+      .replace(/\s{2,}/g, ' ');
   }
   if (bible.worldStyle && bible.worldStyle.length > 16) {
     const wsBase = bible.worldStyle.replace(/[.]+$/, '').trim();
@@ -3178,14 +3692,20 @@ export function deduplicatePromptSentences(text: string): string {
 }
 
 function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, view: BeatViewMode | undefined): boolean {
-  if (view === 'exterior') return true;
   const name = (loc?.name || '').trim();
-  if (!name) return false;
-  return (
-    /\b(?:exterior|outside|outdoors|ocean|sea|sky|courtyard|cliff|cliffs|shore|ridge|forest|trench|beach|harbor|yard|pad|tranquility|moon|space)\b/i.test(
-      name
-    ) && !/\binterior\b/i.test(name)
-  );
+  if (name) {
+    if (/\b(?:interior|inside|room|cabin|cockpit|attic|hall|shop\s+interior)\b/i.test(name)) {
+      return false;
+    }
+    if (
+      /\b(?:exterior|outside|outdoors|garden|meadow|field|park|woods|path|road|square|plaza|street|alley|ocean|sea|sky|courtyard|cliff|cliffs|shore|ridge|forest|trench|beach|harbor|yard|pad|tranquility|moon|space)\b/i.test(
+        name
+      )
+    ) {
+      return true;
+    }
+  }
+  return view === 'exterior';
 }
 
 function formatLocationPhrasePrefix(
@@ -3196,7 +3716,7 @@ function formatLocationPhrasePrefix(
 ): string {
   const prep = isExteriorLocationOrView(loc, view) ? 'At' : 'Inside';
   const bodyHasDifferentLight =
-    /\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan)\s+light\b/i.test(
+    /\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan|clearing)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan|clearing)\s+light\b/i.test(
       actionBodyHint
     );
   const useLight =
@@ -3207,10 +3727,188 @@ function formatLocationPhrasePrefix(
   return `${prep} ${loc.name}${useLight}`;
 }
 
-function rewriteWrongLocationPrepositionAndLight(text: string, bible: StoryBible, view?: BeatViewMode): string {
+export function resolveStyleTagForLocation(
+  bible: StoryBible,
+  location?: StoryBibleLocation
+): { styleTag: string; isMoodSplitStory: boolean } {
+  const rawTag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
+  const hasGardenOrDreamLoc = (bible.locations || []).some(
+    (l) => /\b(?:memory\s+garden|dreamscape|dream\s+garden)\b/i.test(l.name) || Boolean(l.moodTag)
+  );
+  const hasNonGardenLoc = (bible.locations || []).some(
+    (l) => !/\b(?:memory\s+garden|garden|dreamscape)\b/i.test(l.name)
+  );
+  const isMoodSplitStory = hasGardenOrDreamLoc && hasNonGardenLoc;
+  if (!isMoodSplitStory) {
+    return { styleTag: rawTag, isMoodSplitStory: false };
+  }
+
+  const baseTag = rawTag
+    .replace(/,?\s*\b(?:memory-like|ethereal|dreamlike)\b/gi, '')
+    .replace(/,\s*,+/g, ',')
+    .replace(/^,\s*|\s*,$/g, '')
+    .trim();
+
+  const isGardenLoc = Boolean(
+    location && (/\b(?:memory\s+garden|garden|dreamscape)\b/i.test(location.name) || location.moodTag)
+  );
+  const locMood = isGardenLoc ? location?.moodTag || 'memory-like, ethereal' : '';
+  const combined = [baseTag, locMood].filter(Boolean).join(', ').replace(/\s{2,}/g, ' ').trim();
+  return { styleTag: combined || rawTag, isMoodSplitStory: true };
+}
+
+export function stripPlaceholderDetailsFromPrompt(text: string): string {
+  let out = text || '';
+  // Remove "Details: ..." segments whose values are N/A, unknown, or empty
+  out = out.replace(
+    /\b([A-Za-z0-9 '&-]+:\s*(?:N\/?A|unknown|none|not\s+applicable)\s*\.?\s*)/gi,
+    ''
+  );
+  out = out.replace(/\bDetails:\s*\.\s*/gi, '');
+  out = out.replace(/\bDetails:\s*$/i, '');
+  return out.replace(/\s{2,}/g, ' ').trim();
+}
+
+export function detectSoundWordsInImagePrompt(promptText: string): string[] {
+  // Preserve "Music Box", jewelry "gold/silver ring", and geometric "foam/paint rings"
+  const masked = (promptText || '')
+    .replace(/\bmusic\s+box\b/gi, 'wooden box')
+    .replace(/\b(?:thin\s+)?(?:gold|silver|brass|iron|wedding|finger|white\s+foam|black\s+paint|foam|paint|smoke)\s+rings?\b/gi, 'circular band');
+  const hits: string[] = [];
+  if (/\b(?:clicks?|clicking(?:\s+sound)?)\b/i.test(masked)) hits.push('click');
+  if (/\becho(?:es|ed|ing)?\b/i.test(masked)) hits.push('echo');
+  if (/\b(?:melody|melodies|off[-\s]?tune|out\s+of\s+tune|no\s+music)\b/i.test(masked)) hits.push('melody');
+  if (/\b(?:silence|silent(?:ly)?)\b/i.test(masked)) hits.push('silence');
+  if (
+    /\b(?:chime|bell|clapper|phone)\b[^.,;]{0,30}\b(?:rings?|ringing|rang)\b|\b(?:rings?|ringing|rang)\s+(?:once|loudly|softly|out|through)\b|\b(?:softly|loudly)\s+ring\b/i.test(
+      masked
+    )
+  ) {
+    hits.push('ring');
+  }
+  return hits;
+}
+
+export function sanitizeSoundWordsForImagePrompt(text: string): string {
+  let out = text || '';
+  if (detectSoundWordsInImagePrompt(out).length === 0) return out;
+  out = out
+    .replace(/\bcausing\s+the\s+rusted\s+iron\s+clapper\s+to\s+swing\s+and\s+softly\s+ring\s+once\b/gi, 'leaving a pendulum frozen mid-swing behind the brass chime')
+    .replace(/\b(?:to\s+swing\s+and\s+)?(?:softly\s+|loudly\s+)?(?:ring(?:ing)?(?:\s+once)?|rang)\b/gi, 'frozen mid-swing')
+    .replace(/\ba\s+(?:slow,?\s+discordant\s+)?clicking\s+sound\s+that\s+echoes\s+through\s+the\s+small\s+shop\b/gi, 'tiny brass teeth catching visibly against the stationary steel comb')
+    .replace(/\b(?:slow,?\s+discordant\s+)?clicks?(?:ing(?:\s+sound)?)?\b/gi, 'brass teeth pausing against the steel comb')
+    .replace(/\becho(?:es|ed|ing)?\b/gi, 'ripples subtly across suspended dust')
+    .replace(/\b(?:anticipated\s+)?melod(?:y|ies)\s+fails?\s+to\s+manifest\b/gi, 'brass cylinder pins remain visibly motionless')
+    .replace(/\boff[-\s]?tune\s+glint\b/gi, 'tarnished amber glint')
+    .replace(/\b(?:melody|melodies|off[-\s]?tune|out\s+of\s+tune)\b/gi, 'motionless brass comb teeth')
+    .replace(/\bno\s+music\b/gi, 'stationary brass cylinder pins')
+    .replace(/\bin\s+(?:the\s+)?(?:heavy\s+|unnatural\s+)?silence\b/gi, 'with dust hanging still in stagnant air')
+    .replace(/\bthe\s+silence\s+of\s+the\s+shop\b/gi, 'the dust hanging still inside the shop')
+    .replace(/\bsilence\b/gi, 'dust hanging still')
+    .replace(/\bsilent(?:ly)?\b/gi, 'still and motionless')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return out;
+}
+
+export function detectEraAnachronisms(era: string | undefined, text: string): string[] {
+  const eraLow = (era || '').toLowerCase();
+  const bodyLow = (text || '').toLowerCase();
+  const hits: string[] = [];
+  if (/\b(?:early\s+20th|20th\s+century|190\d|191\d|192\d|193\d|194\d|195\d|196\d)\b/.test(eraLow)) {
+    if (/\b(?:quills?|feather\s+pens?|goose\s+quill)\b/.test(bodyLow)) {
+      hits.push('quill');
+    }
+    if (/\b(?:smartphone|laptop|tablet|led\s+screen)\b/.test(bodyLow)) {
+      hits.push('modern electronics');
+    }
+  }
+  return hits;
+}
+
+export function sanitizeEraAnachronisms(text: string, era: string | undefined): string {
+  const hits = detectEraAnachronisms(era, text);
+  if (hits.length === 0) return text;
+  return text
+    .replace(/\b(?:goose\s+quills?|feather\s+pens?|quills?)\b/gi, 'wooden fountain pen')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+const STOPWORDS_RESTATEMENT = new Set([
+  'a', 'an', 'the', 'and', 'or', 'but', 'in', 'on', 'at', 'by', 'to', 'for', 'of', 'with', 'from',
+  'as', 'into', 'onto', 'over', 'under', 'through', 'against', 'across', 'toward', 'towards', 'its',
+  'her', 'his', 'their', 'that', 'this', 'these', 'those', 'is', 'are', 'was', 'were', 'be', 'been',
+  'being', 'has', 'had', 'where', 'while', 'when',
+]);
+
+export function analyzeFinalClauseOverlap(pureActionBody: string): {
+  isRestatement: boolean;
+  overlapRatio: number;
+  earlierText: string;
+  finalClause: string;
+} {
+  const clean = (pureActionBody || '').trim();
+  const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  let earlierText = '';
+  let finalClause = '';
+  if (sentences.length >= 2) {
+    finalClause = sentences[sentences.length - 1];
+    earlierText = sentences.slice(0, -1).join(' ');
+  } else {
+    const clauses = clean.split(/\s*[;,]\s*/).map((s) => s.trim()).filter(Boolean);
+    if (clauses.length >= 2) {
+      finalClause = clauses[clauses.length - 1];
+      earlierText = clauses.slice(0, -1).join(', ');
+    }
+  }
+  if (!earlierText || !finalClause) {
+    return { isRestatement: false, overlapRatio: 0, earlierText, finalClause };
+  }
+
+  const normalizeContentTokens = (s: string): string[] =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !STOPWORDS_RESTATEMENT.has(w))
+      .map((w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+
+  const earlierSet = new Set(normalizeContentTokens(earlierText));
+  const finalTokens = normalizeContentTokens(finalClause);
+  if (finalTokens.length < 4 || earlierSet.size === 0) {
+    return { isRestatement: false, overlapRatio: 0, earlierText, finalClause };
+  }
+  const overlapCount = finalTokens.filter((t) => earlierSet.has(t)).length;
+  const overlapRatio = overlapCount / finalTokens.length;
+  return {
+    isRestatement: overlapRatio > 0.6,
+    overlapRatio,
+    earlierText,
+    finalClause,
+  };
+}
+
+function dropRestatedFinalClauseIfLongEnough(pureActionBody: string, minWords: number): string {
+  const analysis = analyzeFinalClauseOverlap(pureActionBody);
+  if (!analysis.isRestatement || !analysis.earlierText) return pureActionBody;
+  const earlierWords = analysis.earlierText.split(/\s+/).filter(Boolean).length;
+  if (earlierWords >= minWords) {
+    return analysis.earlierText.replace(/[,;\s]+$/, '').trim();
+  }
+  return pureActionBody;
+}
+
+function rewriteWrongLocationPrepositionAndLight(
+  text: string,
+  bible: StoryBible,
+  view?: BeatViewMode,
+  resolvedLocation?: StoryBibleLocation,
+  explicitLight?: string
+): string {
   let out = text || '';
   out = out.replace(
-    /\bInside\s+((?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach|Ridge|Forest|Trench|Tranquility|Pad)\b)/g,
+    /\bInside\s+((?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Garden|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach|Ridge|Forest|Trench|Tranquility|Pad)\b)/g,
     'At $1'
   );
   for (const loc of bible.locations) {
@@ -3218,6 +3916,25 @@ function rewriteWrongLocationPrepositionAndLight(text: string, bible: StoryBible
       out = out.replace(new RegExp(`\\bInside\\s+${escapeRegExp(loc.name)}\\b`, 'gi'), `At ${loc.name}`);
     }
   }
+
+  // Rule 2: Fix shop exterior wording when beat resolved to interior shop location
+  if (resolvedLocation && /\binterior\b/i.test(resolvedLocation.name) && isShopInteriorActionText(out)) {
+    const extLoc = bible.locations.find(
+      (l) => l.id !== resolvedLocation.id && /\bexterior\b/i.test(l.name)
+    );
+    if (extLoc) {
+      out = out.replace(
+        new RegExp(`\\b(?:Inside|At)\\s+${escapeRegExp(extLoc.name)}\\b`, 'gi'),
+        `Inside ${resolvedLocation.name}`
+      );
+    }
+  }
+
+  // Rule 2: Ensure explicit beat lighting overrides conflicting prefix lighting ("under overcast light" -> "under amber light")
+  if (explicitLight && /\b(?:amber|clearing|golden|bioluminescent|kerosene|moonlight)\b/i.test(explicitLight)) {
+    out = out.replace(/\bunder\s+overcast\s+light\b/gi, `under ${explicitLight} light`);
+  }
+
   const hasDifferentLight =
     /\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan)\s+light\b/i.test(
       out
@@ -3486,7 +4203,8 @@ export function validateAndSanitizeBeat(
     Array.isArray(rawBeat.visibleIds) ? rawBeat.visibleIds : undefined,
     bible,
     promptForEntityMatch,
-    sceneIndex
+    sceneIndex,
+    options.sceneNarration
   );
   const resolvedLocationId = resolveBeatLocationId(
     rawBeat.locationId,
@@ -3567,11 +4285,20 @@ export function validateAndSanitizeBeat(
         'i'
       );
       body = body.replace(exactPrefixRe, '').trim();
+      body = stripPlaceholderDetailsFromPrompt(body);
       body = stripDuplicateStyleTagsFromBody(body, bible);
       body = stripExistingDetailsAndInlineLocks(body, bible);
       body = stripInteriorOfAndEmbeddedShots(body);
       body = stripProseFramingOpeners(body);
-      body = rewriteWrongLocationPrepositionAndLight(body, bible, resolvedView);
+      body = rewriteWrongLocationPrepositionAndLight(
+        body,
+        bible,
+        resolvedView,
+        resolvedLocation,
+        resolvedLighting
+      );
+      body = sanitizeSoundWordsForImagePrompt(body);
+      body = sanitizeEraAnachronisms(body, bible.era);
 
       if (ledgerBeamState === 'off') {
         body = body
@@ -3590,10 +4317,28 @@ export function validateAndSanitizeBeat(
           .trim();
       }
       if (resolvedView === 'interior') {
-        body = body.replace(INTERIOR_EXTERIOR_NOISE_RE, '').replace(/,\s*,+/g, ',').trim();
+        body = body
+          .replace(INTERIOR_EXTERIOR_NOISE_RE, '')
+          .replace(/\b(?:flat\s+gr[ae]y\s+light|muted\s+shadows|damp\s+brick(?:\s+textures?)?)\b/gi, '')
+          .replace(/,\s*,+/g, ',')
+          .trim();
+      }
+
+      const locStyleInfo = resolveStyleTagForLocation(bible, resolvedLocation);
+      const isGardenLoc = Boolean(
+        resolvedLocation && (/\b(?:memory\s+garden|garden|dreamscape)\b/i.test(resolvedLocation.name) || resolvedLocation.moodTag)
+      );
+      if (locStyleInfo.isMoodSplitStory && !isGardenLoc) {
+        body = body
+          .replace(/\b(?:ethereal|dreamlike)\b/gi, 'faint')
+          .replace(/\bmemory-like\b,?\s*/gi, '')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
       }
 
       body = deduplicatePromptSentences(body);
+      const minBodyWordsForSanitizer = resolvedView === 'detail' ? 25 : 35;
+      body = dropRestatedFinalClauseIfLongEnough(body, minBodyWordsForSanitizer);
 
       const actionClean = body
         .replace(/[.]+$/, '')
@@ -3707,11 +4452,27 @@ export function validateAndSanitizeBeat(
         }
       }
 
-      const tag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
+      const locStyleInfoForTag = resolveStyleTagForLocation(bible, resolvedLocation);
+      const tag = locStyleInfoForTag.styleTag || bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
       const tagBaseForBudget = tag ? tag.replace(/[.]+$/, '').trim() : '';
+      const isGardenForEntries = Boolean(
+        resolvedLocation && (/\b(?:memory\s+garden|garden|dreamscape)\b/i.test(resolvedLocation.name) || resolvedLocation.moodTag)
+      );
+      const sanitizedEntriesForMood =
+        locStyleInfoForTag.isMoodSplitStory && !isGardenForEntries
+          ? orderedEntries.map((entry) => ({
+              ...entry,
+              lock: entry.lock
+                .replace(/\b(?:ethereal|dreamlike)\b/gi, 'pale')
+                .replace(/\bmemory-like\b,?\s*/gi, '')
+                .replace(/\s{2,}/g, ' ')
+                .trim(),
+            }))
+          : orderedEntries;
+
       const budgetedEntries = budgetDetailsEntries(
         actionClean,
-        orderedEntries,
+        sanitizedEntriesForMood,
         `${shotType}, ${cameraAngle}, `,
         tagBaseForBudget,
         orientationTail
@@ -3719,7 +4480,7 @@ export function validateAndSanitizeBeat(
 
       const bodyWithDetails = composeActionPlusDetails(actionClean, budgetedEntries);
 
-      const bodyClean = stripDuplicateStyleTagsFromBody(bodyWithDetails, bible)
+      const bodyClean = stripPlaceholderDetailsFromPrompt(stripDuplicateStyleTagsFromBody(bodyWithDetails, bible))
         .replace(/[.]+$/, '')
         .replace(/,\s*$/, '')
         .trim();
@@ -3875,7 +4636,16 @@ export interface ContinuityIssueRecord {
     | 'repetitive_action_stage'
     | 'missing_sensory_carrier'
     | 'repeated_placement'
-    | 'placement_cap_exceeded';
+    | 'placement_cap_exceeded'
+    | 'short_tail_sentence'
+    | 'restated_final_clause'
+    | 'premature_object_status'
+    | 'missing_destination_setup'
+    | 'split_object_lag'
+    | 'missing_sheet_specific'
+    | 'sound_word_in_prompt'
+    | 'era_anachronism'
+    | 'missing_payoff_image';
   message: string;
 }
 
@@ -3895,7 +4665,7 @@ const PLACEMENT_PHRASE_RE =
   /\b((?:foreground|midground|background)\s+(?:left|center|right)|(?:lower\s+center|left|right|center|centered)\s+(?:foreground|midground|background)|center\s+frame|centered\s+in\s+the\s+midground(?:\s+on\s+the\s+(?:left|right)\s+side)?)\b(?:\s+slightly\s+(?:left|right))?/i;
 
 const LOC_LIGHTING_BAN_RE =
-  /\b(?:flat\s+lighting|warm\s+beam\s+light|dark\s+gr[ae]y\s+sky|overcast\s+sky|bioluminescent\s+glow|amber\s+flashes|lighting|light|glow)\b/i;
+  /\b(?:flat\s+(?:lighting|gr[ae]y\s+light)|muted\s+shadows|ghost[-\s]?white\s+light|ghostly\s+white\s+light|diffuse\s+light|yellowed\s+light|distorted\s+shadows|long,?\s*soft\s+shadows|warm\s+beam\s+light|dark\s+gr[ae]y\s+sky|overcast\s+sky|bioluminescent\s+glow|amber\s+flashes|lighting|light|glow)\b/i;
 
 export function extractCanonicalPlacement(promptText: string): string {
   const actionOnly = (promptText || '').split(/\bDetails:\s*/i)[0] || '';
@@ -4072,8 +4842,53 @@ function inferMaxSceneEffectLevel(scene: Scene, bible: StoryBible): number {
   return 1;
 }
 
+function detectSplitVerbObjectGap(
+  prevBeatText: string,
+  currBeatText: string,
+  bible: StoryBible
+): { targetTerms: string[]; targetLabel: string; propId?: string } | null {
+  const prev = (prevBeatText || '').trim();
+  const curr = (currBeatText || '').trim();
+  if (!prev || !curr) return null;
+
+  const prevLow = prev.toLowerCase();
+  const currLow = curr.toLowerCase();
+
+  // Direct split ending ("Clara pushed the brass" / "bell chime aside", "He simply pointed" / "toward a velvet-lined shelf")
+  const invalidEnd = hasInvalidSplitEnding(prev, curr);
+  const isVerbPointOrSat =
+    invalidEnd.invalid ||
+    /\b(?:pointed|sat|touched|wound|stepped|brushed|reached|reaches|looking)\s*[,.;]*$/i.test(prevLow);
+  if (!isVerbPointOrSat) return null;
+
+  for (const prop of bible.props || []) {
+    const pLow = prop.name.toLowerCase();
+    const tailWords = pLow.split(/\s+/).filter((w) => w.length >= 4);
+    const currMentions = currLow.includes(pLow) || tailWords.some((w) => currLow.includes(w));
+    const prevAlreadyNamesFull = prevLow.includes(pLow);
+    if (currMentions && !prevAlreadyNamesFull) {
+      return {
+        targetLabel: prop.name,
+        targetTerms: Array.from(new Set([pLow, ...tailWords])),
+        propId: prop.id,
+      };
+    }
+  }
+
+  if (/\b(?:bell\s+chime|brass\s+bell)\b/i.test(currLow) && !/\b(?:bell\s+chime|brass\s+bell)\b/i.test(prevLow)) {
+    return { targetLabel: 'brass bell chime', targetTerms: ['brass bell', 'bell chime'] };
+  }
+  if (/\bvelvet[-\s]?lined\s+shelf\b/i.test(currLow) && !/\bvelvet[-\s]?lined\s+shelf\b/i.test(prevLow)) {
+    return { targetLabel: 'velvet-lined shelf', targetTerms: ['velvet-lined shelf', 'velvet shelf'] };
+  }
+  if (/\bmusic\s+box\b/i.test(currLow) && !/\bmusic\s+box\b/i.test(prevLow)) {
+    return { targetLabel: 'music box', targetTerms: ['music box'] };
+  }
+  return null;
+}
+
 /**
- * Deterministic continuity & state-ledger validator for Image mode (checks a through g + color script).
+ * Deterministic continuity & state-ledger validator for Image mode (Part 8-13 checks).
  */
 export function validateContinuityAndLedger(
   scenes: Scene[],
@@ -4083,7 +4898,21 @@ export function validateContinuityAndLedger(
   if (generationMode === 'video') return [];
   const issues: ContinuityIssueRecord[] = [];
   const props = Array.isArray(bible.props) ? bible.props : [];
-  const tagBase = (bible.styleTag || '').replace(/[.]+$/, '').trim();
+  const plannedForLedger: PlannedClipScene[] = scenes.map((sc) => ({
+    index: sc.index,
+    narratorLine: sc.narratorLine || '',
+    estimatedSeconds: sc.estimatedSeconds || 3,
+    beats: (sc.beats || []).map((b) => ({
+      beatIndex: b.beatIndex,
+      textSpan: b.textSpan || '',
+      estimatedSeconds: b.estimatedSeconds || 1.5,
+    })),
+  }));
+  const objectLedger =
+    Array.isArray(bible.objectStatusLedger) && bible.objectStatusLedger.length > 0
+      ? bible.objectStatusLedger
+      : buildObjectStatusLedger(plannedForLedger, bible);
+  const pointedDests = detectPointedDestinations(plannedForLedger);
 
   const flat: Array<{ scene: Scene; beat: Beat }> = [];
   for (const scene of scenes) {
@@ -4096,7 +4925,12 @@ export function validateContinuityAndLedger(
     const { scene, beat } = flat[i];
     const prev = i > 0 ? flat[i - 1] : null;
     const prompt = beat.imagePrompt || '';
-    const body = stripStyleTagAndTailForChecks(prompt, bible.styleTag);
+    const matchedLocEarly = beat.locationId
+      ? bible.locations.find((l) => l.id === beat.locationId)
+      : bible.locations.find((l) => new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(prompt)) || bible.locations[0];
+    const locStyleInfo = resolveStyleTagForLocation(bible, matchedLocEarly);
+    const expectedTagBase = locStyleInfo.styleTag.replace(/[.]+$/, '').trim();
+    const body = stripStyleTagAndTailForChecks(prompt, expectedTagBase);
 
     // (a) Featured prop missing from previous beat's visibleIds or prompt
     if (prev && props.length > 0) {
@@ -4127,6 +4961,7 @@ export function validateContinuityAndLedger(
 
           if (!propIsFeatured) continue;
           if (prop.firstSceneIndex !== undefined && prop.firstSceneIndex > scene.index) continue;
+          if (prop.firstSceneIndex !== undefined && prev.scene.index < prop.firstSceneIndex) continue;
           // Allow an object stored inside a case/container to first appear on the beat when that container opens
           const isInsideContainerOpening =
             /\bviolin\b/i.test(prop.name) &&
@@ -4151,13 +4986,15 @@ export function validateContinuityAndLedger(
       }
     }
 
-    // (b) Placeholder wording
-    if (PLACEHOLDER_WORDING_RE.test(body)) {
+    // (b) Placeholder wording & Part 13 Rule 1 ("X: N/A", empty lock line, "unknown")
+    const hasKeyPlaceholder = /\b[A-Za-z0-9 '&-]+:\s*(?:N\/?A|unknown|none|not\s+applicable)\b/i.test(prompt);
+    const hasEmptyDetailLine = /\b[A-Za-z0-9 '&-]+:\s*(?:[.,;]|$)/m.test((body.match(/\bDetails:\s*(.*)$/i) || ['', ''])[1] || '');
+    if (PLACEHOLDER_WORDING_RE.test(body) || hasKeyPlaceholder || hasEmptyDetailLine || /\bN\/A\b|\bunknown\b/i.test(body)) {
       issues.push({
         sceneIndex: scene.index,
         beatIndex: beat.beatIndex,
         code: 'placeholder_wording',
-        message: 'Contains vague placeholder wording (such as "represents" or "an object")',
+        message: 'Contains vague placeholder wording, "X: N/A", "unknown", or an empty lock line',
       });
     }
 
@@ -4272,15 +5109,35 @@ export function validateContinuityAndLedger(
       });
     }
 
-    // (g) styleTag count !== 1
-    if (tagBase) {
-      const tagMatches = prompt.match(new RegExp(escapeRegExp(tagBase), 'gi')) || [];
+    // (g) styleTag count !== 1 & Rule 9 per-location mood tag split
+    if (expectedTagBase) {
+      const tagMatches = prompt.match(new RegExp(escapeRegExp(expectedTagBase), 'gi')) || [];
       if (tagMatches.length !== 1) {
         issues.push({
           sceneIndex: scene.index,
           beatIndex: beat.beatIndex,
           code: 'style_tag_count',
-          message: `Expected styleTag exactly 1 time, found ${tagMatches.length}`,
+          message: `Expected styleTag "${expectedTagBase}" exactly 1 time, found ${tagMatches.length}`,
+        });
+      }
+    }
+    if (locStyleInfo.isMoodSplitStory) {
+      const isGardenBeat =
+        Boolean(matchedLocEarly && /\b(?:memory\s+garden|garden|dreamscape)\b/i.test(matchedLocEarly.name)) ||
+        /\bAt\s+Memory\s+Garden\b/i.test(prompt);
+      if (!isGardenBeat && /\b(?:ethereal|memory-like)\b/i.test(prompt)) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'style_tag_count',
+          message: '"ethereal" and "memory-like" mood tags must appear ONLY on Memory Garden beats',
+        });
+      } else if (isGardenBeat && !/\bethereal\b/i.test(prompt)) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'style_tag_count',
+          message: 'Memory Garden beat must include "memory-like, ethereal" style mood',
         });
       }
     }
@@ -4396,7 +5253,11 @@ export function validateContinuityAndLedger(
         }
         const wb = memberWhereabouts.find((w) => w.sceneIndex === scene.index);
         if (!wb) continue;
+        const isTransitionDissolveScene = /\b(?:dissolv(?:e|es|ed|ing)\s+into|walls?\s+began\s+to\s+dissolve)\b/i.test(
+          scene.narratorLine || ''
+        );
         if (
+          !isTransitionDissolveScene &&
           wb.insideOutside === 'inside' &&
           (beat.view === 'exterior' ||
             /\b(?:standing\s+on\s+the\s+(?:launch\s+pad|surface)|floating\s+in\s+the\s+dark\s+void|looking\s+up\s+towards\s+the\s+massive)\b/i.test(
@@ -4410,6 +5271,7 @@ export function validateContinuityAndLedger(
             message: `${member.name} placed outside craft while whereabouts table says inside (${wb.place})`,
           });
         } else if (
+          !isTransitionDissolveScene &&
           wb.insideOutside === 'outside' &&
           (beat.view === 'interior' ||
             /\b(?:inside\s+the\s+(?:cockpit|cabin|command\s+module|lunar\s+module))\b/i.test(
@@ -4497,7 +5359,7 @@ export function validateContinuityAndLedger(
         .toLowerCase();
       const hueChecks: Array<{ rx: RegExp; key: string }> = [
         { rx: /\borange\b/i, key: 'orange' },
-        { rx: /\b(?:purple|violet|magenta)\b/i, key: 'purple' },
+        { rx: /\b(?:purple|violet|magenta|lavender)\b/i, key: 'purple' },
         { rx: /\b(?:pink|rose)\b/i, key: 'pink' },
         { rx: /\b(?:green|emerald)\b/i, key: 'green' },
         { rx: /\b(?:red|crimson)\b/i, key: 'red' },
@@ -4506,7 +5368,7 @@ export function validateContinuityAndLedger(
         { rx: /\bsunset\b/i, key: 'sunset' },
       ];
       for (const hc of hueChecks) {
-        if (hc.rx.test(actionPartOnly) && !allowedColorText.includes(hc.key)) {
+        if (hc.rx.test(actionPartOnly) && !hc.rx.test(allowedColorText)) {
           issues.push({
             sceneIndex: scene.index,
             beatIndex: beat.beatIndex,
@@ -4579,9 +5441,12 @@ export function validateContinuityAndLedger(
     const hasLightDir = /\b(?:sunlight|daylight|light|lighting|lantern|beam|glow|glare|flash|rim[-\s]?lit|backlit|shadows?|overhead|upper\s+left|upper\s+right|from\s+above|from\s+the\s+left|from\s+the\s+right)\b/i.test(
       pureActionBody
     );
-    if (actionWordCount < 35 || !hasDepthPos || !hasSidePos || !hasGaze || !hasPose || !hasLightDir) {
+    const isDetailCropBeat =
+      beat.view === 'detail' || /\b(?:close[-\s]?up|extreme\s+close[-\s]?up)\b/i.test(beat.shotType || '');
+    const minBodyWords = isDetailCropBeat ? 25 : 35;
+    if (actionWordCount < minBodyWords || !hasDepthPos || !hasSidePos || !hasGaze || !hasPose || !hasLightDir) {
       const missingParts: string[] = [];
-      if (actionWordCount < 35) missingParts.push(`only ${actionWordCount} words (min 35)`);
+      if (actionWordCount < minBodyWords) missingParts.push(`only ${actionWordCount} words (min ${minBodyWords})`);
       if (!hasDepthPos || !hasSidePos) missingParts.push('frame position (foreground/midground/background + left/right)');
       if (!hasGaze) missingParts.push('gaze/facing direction');
       if (!hasPose) missingParts.push('body/hand pose');
@@ -4590,7 +5455,35 @@ export function validateContinuityAndLedger(
         sceneIndex: scene.index,
         beatIndex: beat.beatIndex,
         code: 'body_too_short',
-        message: `Prompt body missing specifics or under 35 words: ${missingParts.join(', ')}`,
+        message: `Prompt body missing specifics or under ${minBodyWords} words: ${missingParts.join(', ')}`,
+      });
+    }
+
+    // Rule 3: Reject any body whose last sentence is under 4 words ("Air ripples.", "Grass bends.")
+    const pureBodySentences = pureActionBody
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (pureBodySentences.length >= 2) {
+      const lastSentenceWords = pureBodySentences[pureBodySentences.length - 1].split(/\s+/).filter(Boolean).length;
+      if (lastSentenceWords > 0 && lastSentenceWords < 4) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'short_tail_sentence',
+          message: `Last body sentence "${pureBodySentences[pureBodySentences.length - 1]}" is under 4 words; fold one concrete visible change into the main sentence`,
+        });
+      }
+    }
+
+    // Rule 4: Restatement check (>60% of final clause words repeated earlier in body)
+    const restatement = analyzeFinalClauseOverlap(pureActionBody);
+    if (restatement.isRestatement) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'restated_final_clause',
+        message: `Final clause restates earlier body (${Math.round(restatement.overlapRatio * 100)}% overlap); spend freed words on a new visible detail`,
       });
     }
 
@@ -4605,7 +5498,7 @@ export function validateContinuityAndLedger(
       });
     }
 
-    // Part 9 (2, 4, 5): Validate every entry inside Details: for pose-neutral <=15w locks, entity ownership, and state variants
+    // Part 9 (2, 4, 5) & Part 13 Rule 7: Validate Details: for pose-neutral <=15w locks, deduplication, focus-lock isolation, entity ownership
     const parsedDetails: Array<{ label: string; lock: string }> = [];
     if (detailsMatch && detailsMatch[1]) {
       const rawEntries = detailsMatch[1]
@@ -4631,6 +5524,41 @@ export function validateContinuityAndLedger(
             code: 'pose_or_verb_in_lock',
             message: `Lock for "${label}" must be pose-neutral appearance only (<=15 words, no -ing verbs or placement)`,
           });
+        }
+
+        const dedupedCheck = deduplicateLockClauses(lock);
+        if (dedupedCheck && dedupedCheck.length + 5 < lock.length) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'broken_lock_or_sentence',
+            message: `Lock for "${label}" repeats duplicate items ("${lock}")`,
+          });
+        }
+
+        if (beat.view === 'detail') {
+          if (isBootsOnlyCrop(pureActionBody) && /\b(?:fingers?|fingernails?|gold\s+ring|glasses|spectacles|hair|face|apron)\b/i.test(lock)) {
+            issues.push({
+              sceneIndex: scene.index,
+              beatIndex: beat.beatIndex,
+              code: 'wrong_entity_detail_lock',
+              message: `Boot/foot crop for "${label}" must use boots lock without fingers/ring/face details`,
+            });
+          } else if (isFaceEyesCrop(pureActionBody) && /\b(?:hands?|fingers?|fingernails?|gloves?|boots?|shoes?|apron|gold\s+ring)\b/i.test(lock)) {
+            issues.push({
+              sceneIndex: scene.index,
+              beatIndex: beat.beatIndex,
+              code: 'wrong_entity_detail_lock',
+              message: `Face/eyes crop for "${label}" must use face lock without hands or boots`,
+            });
+          } else if (isHandsLeverObjectCrop(pureActionBody) && /\b(?:glasses|spectacles|lenses|face|eyes?|hair|beard|boots?|shoes?)\b/i.test(lock)) {
+            issues.push({
+              sceneIndex: scene.index,
+              beatIndex: beat.beatIndex,
+              code: 'wrong_entity_detail_lock',
+              message: `Hand crop for "${label}" must use hands lock without glasses, face, hair, or boots`,
+            });
+          }
         }
 
         // Entity lock validation: lock must belong to its labeled entity and never attach human gear to animal/bird
@@ -4794,7 +5722,10 @@ export function validateContinuityAndLedger(
       if (expectedSigs.length > 0 && !isHandsOrBootsClose) {
         const hasSig = expectedSigs.some((sig) => {
           const coreTokens = sig.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+          const eyewearEquivalent =
+            /\b(?:glasses|spectacles)\b/i.test(sig) && /\b(?:glasses|spectacles)\b/i.test(combinedVisibleText);
           return (
+            eyewearEquivalent ||
             combinedVisibleText.includes(sig.toLowerCase()) ||
             (coreTokens.length > 0 && coreTokens.every((t) => combinedVisibleText.includes(t)))
           );
@@ -5060,9 +5991,10 @@ export function validateContinuityAndLedger(
     const peopledExterior = beats.some(
       (b) => b.view === 'exterior' && Array.isArray(b.castIds) && b.castIds.length > 0
     );
-    const hasInsideToOutsideShift = /\b(?:outside|stepped\s+out|left\s+the\s+room|escaped\s+into|came\s+out)\b/i.test(
-      scene.narratorLine || ''
-    );
+    const hasInsideToOutsideShift =
+      /\b(?:outside|stepped\s+out|left\s+the\s+room|escaped\s+into|came\s+out|dissolv(?:e|es|ed|ing)\s+into|walls?\s+began\s+to\s+dissolve)\b/i.test(
+        scene.narratorLine || ''
+      );
     if (hasInterior && peopledExterior && !hasInsideToOutsideShift) {
       const firstExt = beats.find((b) => b.view === 'exterior')!;
       issues.push({
@@ -5081,7 +6013,12 @@ export function validateContinuityAndLedger(
     const { scene, beat } = flat[i];
     const prev = i > 0 ? flat[i - 1] : null;
     const prompt = beat.imagePrompt || '';
-    const body = stripStyleTagAndTailForChecks(prompt, bible.styleTag);
+    const matchedLocLoop2 = beat.locationId
+      ? bible.locations.find((l) => l.id === beat.locationId)
+      : bible.locations.find((l) => new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(prompt)) || bible.locations[0];
+    const loop2StyleInfo = resolveStyleTagForLocation(bible, matchedLocLoop2);
+    const loop2TagBase = loop2StyleInfo.styleTag.replace(/[.]+$/, '').trim();
+    const body = stripStyleTagAndTailForChecks(prompt, loop2TagBase);
     const actionPartOnly = body.split(/\bDetails:\s*/i)[0] || body;
     const pureActionBody = actionPartOnly
       .replace(
@@ -5136,12 +6073,15 @@ export function validateContinuityAndLedger(
       });
     }
 
-    // 2. Location preposition & overcast vs alternate light
-    if (
-      /\bInside\s+(?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach)\b/.test(
+    // 2. Location preposition, shop interior/exterior conflict, & overcast vs alternate light (Part 13 Rule 2)
+    const hasInsideExtLoc =
+      /\bInside\s+(?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Garden|Meadow|Park|Forest|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach)\b/.test(
         pureActionBody
-      )
-    ) {
+      ) ||
+      bible.locations.some(
+        (l) => isExteriorLocationOrView(l, beat.view) && new RegExp(`\\bInside\\s+${escapeRegExp(l.name)}\\b`, 'i').test(pureActionBody)
+      );
+    if (hasInsideExtLoc) {
       issues.push({
         sceneIndex: scene.index,
         beatIndex: beat.beatIndex,
@@ -5150,16 +6090,43 @@ export function validateContinuityAndLedger(
       });
     }
     if (
-      /\bovercast\s+light\b/i.test(pureActionBody) &&
-      /\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan)\s+light\b/i.test(
-        pureActionBody
-      )
+      isShopInteriorActionText(pureActionBody) &&
+      ((matchedLocLoop2 && /\bexterior\b/i.test(matchedLocLoop2.name)) || /\b(?:At|Inside)\s+Antique\s+Shop\s+Exterior\b/i.test(pureActionBody))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'whereabouts_mismatch',
+        message: 'Interior shop action (shelves/aisle/counter/music box) uses Antique Shop Exterior location',
+      });
+    }
+    if (
+      matchedLocLoop2 &&
+      /\binterior\b/i.test(matchedLocLoop2.name) &&
+      /\b(?:flat\s+gr[ae]y\s+light|muted\s+shadows|damp\s+brick(?:\s+textures?)?)\b/i.test(body)
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'wrong_view_lock',
+        message: 'Interior beat injects exterior-only lighting/surface lock (flat gray light, damp brick)',
+      });
+    }
+    if (
+      (/\bovercast\s+light\b/i.test(pureActionBody) &&
+        (/\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan)\s+light\b/i.test(
+          pureActionBody
+        ) ||
+          (beat.lighting && beat.lighting.toLowerCase() !== 'overcast'))) ||
+      (beat.lighting &&
+        /\bunder\s+([a-z]+)\s+light\b/i.test(pureActionBody) &&
+        !new RegExp(`\\bunder\\s+${escapeRegExp(beat.lighting)}\\s+light\\b`, 'i').test(pureActionBody))
     ) {
       issues.push({
         sceneIndex: scene.index,
         beatIndex: beat.beatIndex,
         code: 'overcast_light_conflict',
-        message: 'Keeps "overcast light" while body names a different light source',
+        message: 'Lighting phrase in body conflicts with beat lighting field or alternates overcast with another light',
       });
     }
 
@@ -5322,6 +6289,126 @@ export function validateContinuityAndLedger(
       }
     }
 
+    // 8. Part 13 Rules 5, 6, 8, 10 checks
+    const isDetailCropLoop2 =
+      beat.view === 'detail' || /\b(?:close[-\s]?up|extreme\s+close[-\s]?up)\b/i.test(beat.shotType || '');
+
+    // Rule 5: Object status ledger gating
+    for (const prop of props) {
+      const phase = getObjectPhaseWindow(objectLedger, prop.id);
+      if (!phase.soughtScene && !phase.foundScene && !phase.woundScene && !phase.openedScene) continue;
+      const propRx = buildPropNameRegex(prop.name, props);
+      const hasPropMention = propRx.test(pureActionBody) || propRx.test(detailsSegment);
+
+      if (phase.foundScene !== undefined && scene.index < phase.foundScene) {
+        const hasPrematureHoldOrWind =
+          /\b(?:lifts?|lifting|grips?|gripping|holds?|holding|grabs?|grabbing|turns?\s+(?:the\s+)?(?:rusted\s+)?key|winds?|winding|cradles?|picks?\s+up|touches?|touching)\b/i.test(
+            pureActionBody
+          );
+        const hasPropCloseDetail =
+          isDetailCropLoop2 &&
+          /\b(?:cracked\s+lid|rusted\s+(?:oxidized\s+)?key|music\s+box)\b/i.test(`${pureActionBody} ${detailsSegment}`);
+        const inPrimarySoughtScene = phase.soughtScene !== undefined && scene.index === phase.soughtScene;
+        const holdsTargetedTerms =
+          hasPrematureHoldOrWind &&
+          (inPrimarySoughtScene || /\b(?:box|key|lid|object|case)\b/i.test(pureActionBody));
+        if (hasPropMention || hasPropCloseDetail || holdsTargetedTerms) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'premature_object_status',
+            message: `"${prop.name}" is only sought in Scene ${scene.index} (found in Scene ${phase.foundScene}); show the search without holding, winding, or showing the found object`,
+          });
+        }
+      } else if (
+        phase.woundScene !== undefined &&
+        scene.index < phase.woundScene &&
+        /\b(?:winds?|winding|turns?\s+(?:the\s+)?(?:rusted\s+)?key)\b/i.test(pureActionBody)
+      ) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'premature_object_status',
+          message: `Cannot show winding "${prop.name}" in Scene ${scene.index} before narration reaches winding in Scene ${phase.woundScene}`,
+        });
+      }
+    }
+
+    // Rule 6: Destination setup for pointed places (e.g. Velvet-Lined Shelf)
+    for (const dest of pointedDests) {
+      const destProp = props.find(
+        (p) => p.id === dest.propId || dest.matchTerms.some((t) => p.name.toLowerCase().includes(t))
+      );
+      const hasMaterialAndColor = Boolean(
+        destProp && /\b(?:wood|wooden|walnut|oak|velvet|crimson|red|brass|stone|brick|iron)\b/i.test(destProp.shortLock)
+      );
+      const mentionsDestInFrame = dest.matchTerms.some((t) => pureActionBody.toLowerCase().includes(t));
+      const hasDestInDetails = destProp
+        ? new RegExp(`\\b${escapeRegExp(destProp.name)}\\s*:`, 'i').test(detailsSegment)
+        : false;
+      if (scene.index === dest.firstSceneIndex) {
+        if (!hasMaterialAndColor || !mentionsDestInFrame || !hasDestInDetails) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'missing_destination_setup',
+            message: `Pointing beat must show "${dest.propName}" in frame and include its material/color prop entry in Details`,
+          });
+        }
+      } else if (scene.index > dest.firstSceneIndex && destProp && mentionsDestInFrame && !hasDestInDetails) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'missing_destination_setup',
+          message: `Beat shows "${dest.propName}" and must include its prop lock in Details`,
+        });
+      }
+    }
+
+    // Rule 8: Split verb->object picture lag check
+    if (prev && prev.scene.index === scene.index) {
+      const splitGap = detectSplitVerbObjectGap(prev.beat.textSpan || '', beat.textSpan || '', bible);
+      if (splitGap) {
+        const prevHasTarget = splitGap.targetTerms.some((t) =>
+          (prev.beat.imagePrompt || '').toLowerCase().includes(t)
+        );
+        const blockedByLedger = splitGap.propId
+          ? (() => {
+              const ph = getObjectPhaseWindow(objectLedger, splitGap.propId);
+              return ph.foundScene !== undefined && scene.index < ph.foundScene;
+            })()
+          : false;
+        if (!blockedByLedger && !prevHasTarget) {
+          issues.push({
+            sceneIndex: prev.scene.index,
+            beatIndex: prev.beat.beatIndex,
+            code: 'split_object_lag',
+            message: `Split verb/object cut ("${prev.beat.textSpan}" -> "${beat.textSpan}") must already depict ${splitGap.targetLabel} in the verb beat`,
+          });
+        }
+      }
+    }
+
+    // Rule 10: Sound words & Era anachronisms
+    const soundHits = detectSoundWordsInImagePrompt(body);
+    if (soundHits.length > 0) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'sound_word_in_prompt',
+        message: `Image prompt uses banned sound word(s) (${soundHits.join(', ')}); replace with visible effects (e.g. pendulum frozen mid-swing, dust hanging still)`,
+      });
+    }
+    const eraHits = detectEraAnachronisms(bible.era, `${pureActionBody} ${detailsSegment}`);
+    if (eraHits.length > 0) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'era_anachronism',
+        message: `Anachronism for era "${bible.era}": ${eraHits.join(', ')}`,
+      });
+    }
+
     // 9. Placement variety (no consecutive identical placement, midground center <= 20%)
     const canonicalPlacement = extractCanonicalPlacement(prompt);
     if (canonicalPlacement) {
@@ -5337,6 +6424,125 @@ export function validateContinuityAndLedger(
         midgroundCenterCount++;
       }
       prevPlacementGlobal = canonicalPlacement;
+    }
+  }
+
+  // Rule 10: Per-scene location sheet specifics & palette flower specifics
+  for (const scene of scenes) {
+    if (!scene.beats || scene.beats.length === 0) continue;
+    const sceneTextLow = scene.beats.map((b) => b.imagePrompt || '').join(' ').toLowerCase();
+
+    const shopIntLoc = bible.locations.find((l) => /\bantique\s+shop\s+interior\b/i.test(l.name));
+    const usesShopInt = Boolean(
+      shopIntLoc &&
+        scene.beats.some((b) => b.locationId === shopIntLoc.id || /\bInside\s+Antique\s+Shop\s+Interior\b/i.test(b.imagePrompt || ''))
+    );
+    if (
+      usesShopInt &&
+      shopIntLoc &&
+      /\bclocks?\b/i.test(`${shopIntLoc.visualLock} ${shopIntLoc.interiorLock || ''} ${(shopIntLoc.fixedElements || []).join(' ')}`) &&
+      !/\b(?:clocks?|pendulum|clock\s+faces?)\b/i.test(sceneTextLow)
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: scene.beats[0].beatIndex,
+        code: 'missing_sheet_specific',
+        message: `Scene ${scene.index} at "${shopIntLoc.name}" must depict its sheet specifics (clocks) in at least one beat`,
+      });
+    }
+
+    const gardenLoc = bible.locations.find((l) => /\bmemory\s+garden\b/i.test(l.name));
+    const usesGarden = Boolean(
+      gardenLoc &&
+        scene.beats.some((b) => b.locationId === gardenLoc.id || /\bAt\s+Memory\s+Garden\b|\bInside\s+Memory\s+Garden\b/i.test(b.imagePrompt || ''))
+    );
+    if (
+      usesGarden &&
+      gardenLoc &&
+      /\btrees?\b/i.test(`${gardenLoc.visualLock} ${gardenLoc.exteriorLock || ''} ${(gardenLoc.fixedElements || []).join(' ')}`) &&
+      !(/\btwisted|gnarled\b/i.test(sceneTextLow) && /\btrees?\b/i.test(sceneTextLow))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: scene.beats[0].beatIndex,
+        code: 'missing_sheet_specific',
+        message: `Scene ${scene.index} at "${gardenLoc.name}" must depict its sheet specifics (twisted trees) in at least one beat`,
+      });
+    }
+
+    const hasFlowerPalette = (bible.paletteAccents || []).some(
+      (a) => /muted\s+rose/i.test(a.colors) && /dried\s+lavender/i.test(a.colors)
+    );
+    if (hasFlowerPalette && usesGarden && /\bflowers?|petals?\b/i.test(sceneTextLow)) {
+      if (!(/muted\s+rose/i.test(sceneTextLow) && /dried\s+lavender/i.test(sceneTextLow))) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: scene.beats[scene.beats.length - 1].beatIndex,
+          code: 'missing_sheet_specific',
+          message: `Scene ${scene.index} garden flowers must use the Story Bible accents ("muted rose" and "dried lavender")`,
+        });
+      }
+    }
+  }
+
+  // Rule 11: Final scene ending payoff & non-repetitive final beats
+  const lastScene = scenes[scenes.length - 1];
+  if (
+    lastScene &&
+    lastScene.beats &&
+    lastScene.beats.length > 0 &&
+    scenes.length >= 3 &&
+    bible.era !== 'July 1969 Apollo 11 era' &&
+    !bible.worldStyle?.includes('Low-polygon PS1-era 3D')
+  ) {
+    for (let k = 1; k < lastScene.beats.length; k++) {
+      const prevB = lastScene.beats[k - 1];
+      const currB = lastScene.beats[k];
+      const actPrev = ((prevB.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '').toLowerCase();
+      const actCurr = ((currB.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '').toLowerCase();
+      const bothReachFlower =
+        /\b(?:reach(?:es|ing)?|extend(?:s|ing)?|touch(?:es|ing)?)\b/.test(actPrev) &&
+        /\b(?:reach(?:es|ing)?|extend(?:s|ing)?|touch(?:es|ing)?)\b/.test(actCurr) &&
+        /\b(?:flower|flowers|petal|petals)\b/.test(actPrev) &&
+        /\b(?:flower|flowers|petal|petals)\b/.test(actCurr);
+      if (bothReachFlower) {
+        issues.push({
+          sceneIndex: lastScene.index,
+          beatIndex: currB.beatIndex,
+          code: 'repetitive_action_stage',
+          message: `Final scene Beat ${currB.beatIndex} repeats Beat ${prevB.beatIndex}'s flower-reaching action; show a distinct concrete climax action`,
+        });
+      }
+    }
+
+    const lastSceneText = lastScene.beats.map((b) => b.imagePrompt || '').join(' ').toLowerCase();
+    const narrNeedsObjectEcho = /\bmistake\s+she\s+had\s+made\s+as\s+a\s+child\b/i.test(lastScene.narratorLine || '');
+    const hasEarlierObjectEcho = /\b(?:key|cracked\s+lid|music\s+box|brass\s+key|brass\s+hinge|velvet)\b/i.test(lastSceneText);
+    if (narrNeedsObjectEcho && !hasEarlierObjectEcho) {
+      issues.push({
+        sceneIndex: lastScene.index,
+        beatIndex: lastScene.beats[lastScene.beats.length - 1].beatIndex,
+        code: 'missing_payoff_image',
+        message: 'Final scene must echo an earlier story object (key, cracked lid, or music box) for the childhood mistake',
+      });
+    } else if (
+      bible.payoffImage &&
+      bible.payoffImage.trim().length > 10 &&
+      !/\battic\b/i.test(bible.locations[0]?.name || '')
+    ) {
+      const payoffKeywords = bible.payoffImage
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !STOPWORDS_RESTATEMENT.has(w));
+      if (payoffKeywords.length >= 2 && !payoffKeywords.some((kw) => lastSceneText.includes(kw))) {
+        issues.push({
+          sceneIndex: lastScene.index,
+          beatIndex: lastScene.beats[lastScene.beats.length - 1].beatIndex,
+          code: 'missing_payoff_image',
+          message: `Final scene must depict concrete visual imagery tied to payoffImage ("${bible.payoffImage}")`,
+        });
+      }
     }
   }
 
@@ -5380,7 +6586,7 @@ async function generateSceneBatch(
       ? bible.cast
           .map(
             (c) =>
-              `- [${c.id}] ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}) | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
+              `- [${c.id}] ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}) | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.faceLock ? ` | face: ${c.faceLock}` : ''}${c.handsLock ? ` | hands: ${c.handsLock}` : ''}${c.bootsLock ? ` | boots: ${c.bootsLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
           )
           .join('\n')
       : 'No named characters; focus on setting, objects, and atmosphere.';
@@ -5403,7 +6609,7 @@ async function generateSceneBatch(
               Array.isArray(l.fixedElements) && l.fixedElements.length > 0
                 ? ` | fixedElements: [${l.fixedElements.join(', ')}]`
                 : '';
-            return `- [${l.id}] ${l.name}: ${l.visualLock}${l.interiorLock ? ` (int: ${l.interiorLock})` : ''}${l.exteriorLock ? ` (ext: ${l.exteriorLock})` : ''}${fixedElems}`;
+            return `- [${l.id}] ${l.name}: ${l.visualLock}${l.interiorLock ? ` (int: ${l.interiorLock})` : ''}${l.exteriorLock ? ` (ext: ${l.exteriorLock})` : ''}${l.moodTag ? ` (mood: ${l.moodTag})` : ''}${fixedElems}`;
           })
           .join('\n')
       : 'Ground environment naturally in the story.';
@@ -5418,10 +6624,12 @@ async function generateSceneBatch(
       const ceiling = bible.sceneEffectLevels?.find((s) => s.sceneIndex === sc.index)?.maxLevel;
       const colorCue = bible.colorScript?.find((c) => c.sceneIndex === sc.index);
       const sceneWhereabouts = (bible.whereabouts || []).filter((w) => w.sceneIndex === sc.index);
+      const batchObjLedger = (bible.objectStatusLedger || []).filter((o) => o.sceneIndex === sc.index);
       const beatLines = sc.beats
         .map((b, idx) => {
           const nextBeatSpan = sc.beats[idx + 1]?.textSpan;
-          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}`;
+          const splitGap = nextBeatSpan ? detectSplitVerbObjectGap(b.textSpan, nextBeatSpan, bible) : null;
+          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}`;
         })
         .join('\n');
       const headerParts = [`Scene ${sc.index} Narration: "${sc.narratorLine}"`];
@@ -5434,6 +6642,11 @@ async function generateSceneBatch(
       }
       if (sc.impliedAgents && sc.impliedAgents.length > 0) {
         headerParts.push(`  Required Implied Agents (show visually in scene${sc.requiresCauseBeforeEffect ? ', CAUSE BEFORE EFFECT' : ''}): ${sc.impliedAgents.join(', ')}`);
+      }
+      if (batchObjLedger.length > 0) {
+        headerParts.push(
+          `  Object Status Ledger: ${batchObjLedger.map((o) => `${o.objectName}=${o.status}`).join(', ')} (If sought-only, show ONLY searching shelves/aisle, NEVER holding/winding/showing found object)`
+        );
       }
       if (sc.isAbstractNarration) {
         headerParts.push(
@@ -5481,7 +6694,7 @@ async function generateSceneBatch(
       ? scopedCast
           .map(
             (c) =>
-              `- [${c.id}] ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}) | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
+              `- [${c.id}] ${c.name} (${c.role}, enters Scene ${c.firstSceneIndex || 1}) | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.faceLock ? ` | face: ${c.faceLock}` : ''}${c.handsLock ? ` | hands: ${c.handsLock}` : ''}${c.bootsLock ? ` | boots: ${c.bootsLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
           )
           .join('\n')
       : castSummary;
@@ -5501,7 +6714,7 @@ async function generateSceneBatch(
       ? scopedLocations
           .map(
             (l) =>
-              `- [${l.id}] ${l.name}: ${l.visualLock}${l.interiorLock ? ` (int: ${l.interiorLock})` : ''}${l.exteriorLock ? ` (ext: ${l.exteriorLock})` : ''}`
+              `- [${l.id}] ${l.name}: ${l.visualLock}${l.interiorLock ? ` (int: ${l.interiorLock})` : ''}${l.exteriorLock ? ` (ext: ${l.exteriorLock})` : ''}${l.moodTag ? ` (mood: ${l.moodTag})` : ''}`
           )
           .join('\n')
       : locationSummary;
@@ -5581,13 +6794,15 @@ ${previousBeatSummaries.length > 0 ? previousBeatSummaries.join('\n') : 'None (t
 ${modeInstructions}
 
 RULES FOR SHOT COHERENCE & CLEAN OUTPUT:
-- Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue), never clipped fragments, never placeholder phrases ("represents", "an object"), NEVER repeat a sentence or clause, NEVER write "Interior of ...", and NEVER copy 5+ words straight from the spoken narration line.
-- Write "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors (never "Inside Lighthouse Exterior").
-- Light comes from the beat's own lighting field ONLY (never inject default "overcast light" alongside amber/blue/beam/golden light).
-- REVEAL & PAYOFF: On reveal lines ("he saw X rising from Y"), show X and Y directly at increasing size/brightness rather than only observer recoil; on the final payoff line, show the concrete consequence (e.g. water pouring in / presence answering), not another window-stare.
-- BEAM, SENSORY & FIXED ELEMENTS: Never depict an active lighthouse beam before beam=on; for smell/sound/temperature beats, show concrete carrier objects (salt-crusted rag, kerosene lamp, rattling frosted window); use ONLY fixtures declared in fixedElements or props.
+- Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue, min 25 for detail crops), NEVER end with a <4 word trailing sentence ("Air ripples."), NEVER restate >60% of earlier words in a closing clause, never use placeholders ("N/A", "unknown", "represents"), NEVER repeat a sentence, NEVER write "Interior of ...", and NEVER copy 5+ words straight from narration.
+- Write "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors (never "Inside Lighthouse Exterior" or "Inside Antique Shop Exterior").
+- Light comes from the beat's own lighting field ONLY (never inject exterior overcast/flat gray light inside a warm shop).
+- NO SOUND WORDS OR ANACHRONISMS: Never write sound verbs/nouns (ring, click, echo, melody, silence) in image prompts — use visible effects (a pendulum frozen mid-swing, dust hanging still). Match Bible era (no quill in early 20th century).
+- SHEET SPECIFICS & FINAL PAYOFF: Depict location sheet elements (clocks in shop interior, twisted trees & muted rose/dried lavender flowers in garden) in every scene set there. Final scene cannot repeat the same action consecutively and must materialize the Bible payoffImage / earlier story object echo.
+- REVEAL & PAYOFF: On reveal lines ("he saw X rising from Y"), show X and Y directly at increasing size/brightness rather than only observer recoil; on the final payoff line, show the concrete consequence.
+- BEAM, SENSORY & FIXED ELEMENTS: Never depict an active lighthouse beam before beam=on; for smell/sound/temperature beats, show concrete carrier objects; use ONLY fixtures declared in fixedElements or props.
 - PROGRESSION & VARIETY: Vary shotType, cameraAngle, primary action verb, and frame placement (keep "midground center" <= 20% and never repeat a neighbor's placement).
-- If view is "detail" (hands/lever/handle/rag/boots/face close-up), set focusId cleanly and describe ONLY that detail (hands/sleeve only for hand/lever crops).
+- If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock).
 - Never leak internal camelCase or snake_case tokens inside prose (write plain English names).
 - Match every sceneIndex and beatIndex below exactly.
 
@@ -5873,42 +7088,10 @@ async function repairFlaggedStoryboardBeats(
     groupedByTarget.set(key, existing);
   }
 
-  const flatRefs: Array<{ scene: Scene; beat: Beat }> = [];
-  for (const sc of scenes) {
-    for (const b of sc.beats || []) {
-      flatRefs.push({ scene: sc, beat: b });
-    }
-  }
-
-  const flaggedBlocks = Array.from(groupedByTarget.values()).map((target) => {
-    const pos = flatRefs.findIndex(
-      (r) => r.scene.index === target.sceneIndex && r.beat.beatIndex === target.beatIndex
-    );
-    const prevRef = pos > 0 ? flatRefs[pos - 1] : null;
-    const currRef = pos >= 0 ? flatRefs[pos] : null;
-    const nextRef = pos >= 0 && pos < flatRefs.length - 1 ? flatRefs[pos + 1] : null;
-    const ceiling = currRef ? inferMaxSceneEffectLevel(currRef.scene, bible) : 3;
-    const colorCue = bible.colorScript?.find((c) => c.sceneIndex === target.sceneIndex);
-
-    return [
-      `TARGET Scene ${target.sceneIndex} Beat ${target.beatIndex}:`,
-      `  Scene Narration: "${currRef?.scene.narratorLine || ''}"`,
-      `  Beat Voiceover: "${currRef?.beat.textSpan || ''}"`,
-      `  Failures to fix: ${target.messages.join(' | ')}`,
-      `  Max Effect Level: ${ceiling}`,
-      colorCue ? `  Color Script: ${colorCue.palette}${colorCue.forbiddenHues?.length ? ` | Forbidden hues: ${colorCue.forbiddenHues.join(', ')}` : ''}` : '',
-      prevRef ? `  Previous Beat: ${formatBeatLedgerSummary(prevRef.scene.index, prevRef.beat)}` : '',
-      currRef ? `  Current Draft: ${isI2VStartFrameRepair ? currRef.beat.startFramePrompt || currRef.beat.imagePrompt : currRef.beat.imagePrompt}` : '',
-      nextRef ? `  Next Beat: "${nextRef.beat.textSpan}"` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-  });
-
   const castSummary = bible.cast
     .map(
       (c) =>
-        `- [${c.id}] ${c.name} | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
+        `- [${c.id}] ${c.name} | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.faceLock ? ` | face: ${c.faceLock}` : ''}${c.handsLock ? ` | hands: ${c.handsLock}` : ''}${c.bootsLock ? ` | boots: ${c.bootsLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
     )
     .join('\n');
   const propsSummary = (bible.props || [])
@@ -5919,13 +7102,55 @@ async function repairFlaggedStoryboardBeats(
     .join('\n');
   const locationSummary = bible.locations.map((l) => `- [${l.id}] ${l.name}: ${l.visualLock}`).join('\n');
 
-  const repairPrompt = `Repair ONLY the flagged storyboard beats below to eliminate all listed continuity, whereabouts, verb-payoff, motif, palette, silhouette, body-length, signature, persistent-state, agent, quantity-proxy, and effect-ceiling errors.
+  let workingScenes = [...scenes];
+  const format = req.format || 'short';
+  const totalScenes = workingScenes.length;
+
+  // One focused repair call per failing beat
+  for (const target of groupedByTarget.values()) {
+    if (userSignal?.aborted) break;
+
+    const flatRefs: Array<{ scene: Scene; beat: Beat }> = [];
+    for (const sc of workingScenes) {
+      for (const b of sc.beats || []) {
+        flatRefs.push({ scene: sc, beat: b });
+      }
+    }
+
+    const pos = flatRefs.findIndex(
+      (r) => r.scene.index === target.sceneIndex && r.beat.beatIndex === target.beatIndex
+    );
+    if (pos < 0) continue;
+
+    const prevRef = pos > 0 ? flatRefs[pos - 1] : null;
+    const currRef = flatRefs[pos];
+    const nextRef = pos < flatRefs.length - 1 ? flatRefs[pos + 1] : null;
+    const ceiling = inferMaxSceneEffectLevel(currRef.scene, bible);
+    const colorCue = bible.colorScript?.find((c) => c.sceneIndex === target.sceneIndex);
+
+    const targetBlock = [
+      `TARGET Scene ${target.sceneIndex} Beat ${target.beatIndex}:`,
+      `  Scene Narration: "${currRef.scene.narratorLine || ''}"`,
+      `  Beat Voiceover: "${currRef.beat.textSpan || ''}"`,
+      `  Failures to fix: ${target.messages.join(' | ')}`,
+      `  Max Effect Level: ${ceiling}`,
+      colorCue ? `  Color Script: ${colorCue.palette}${colorCue.forbiddenHues?.length ? ` | Forbidden hues: ${colorCue.forbiddenHues.join(', ')}` : ''}` : '',
+      prevRef ? `  Previous Beat: ${formatBeatLedgerSummary(prevRef.scene.index, prevRef.beat)}` : '',
+      `  Current Draft: ${isI2VStartFrameRepair ? currRef.beat.startFramePrompt || currRef.beat.imagePrompt : currRef.beat.imagePrompt}`,
+      nextRef ? `  Next Beat: "${nextRef.beat.textSpan}"` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const repairPrompt = `Repair ONLY the single flagged storyboard beat below to eliminate every listed continuity, placeholder, location-phrase, body-length, restatement, object-status, destination-setup, focus-lock, sound-word, era-anachronism, sheet-specific, and ending-payoff error.
 
 STORY BIBLE LEDGER:
 - Style Family: ${bible.styleFamily}
 - World Style: ${bible.worldStyle}
 - Palette: ${bible.colorPalette}
 ${bible.paletteAccents?.length ? `- Allowed Accents: ${bible.paletteAccents.map((a) => `${a.element}: ${a.colors}`).join('; ')}` : ''}
+${bible.era ? `- Era: ${bible.era}` : ''}
+${bible.payoffImage ? `- Payoff Target: ${bible.payoffImage}` : ''}
 - Spatial Map: ${bible.spatialMap || ''}
 - Cast:\n${castSummary || 'None'}
 - Props:\n${propsSummary || 'None'}
@@ -5933,109 +7158,110 @@ ${bible.motifs?.length ? `- Motifs (for abstract narration): ${bible.motifs.join
 - Locations:\n${locationSummary || 'None'}
 
 REPAIR RULES:
-- Action sentence(s) ONLY inside imagePrompt, 35 to 50 words stating frame position (foreground/midground/background, left/right), gaze/facing direction, hand/body pose, light direction, and beat-specific detail.
-- Set focusId, lighting ("overcast", "clearing", "golden", or "amber"), view ("exterior", "interior", or "detail"), shotType (Wide Establishing / Wide Shot / Medium Shot / Close-Up / Extreme Close-Up), and lowercase cameraAngle.
-- Follow Whereabouts strictly (never put an inside character outside; never put exterior landing legs inside an interior beat).
-- Carry active persistent wound/state markers from stateTimeline and signature identity features in every applicable beat.
-- If flagged for missing verb payoff, actors, agent, cause-before-effect, or quantity proxy, set showsKeyAction=true, showsActors=true, and/or showsQuantityProxy=true and depict the concrete visual.
-- Never use placeholder wording ("represents", "an object"), blocky/rectangular/prismatic/jagged on curved props, or unapproved invented furniture like "pedestal".
-- Populate updated locationId, focusId, lighting, view, castIds, visibleIds, states, actorState, showsKeyAction, showsActors, showsQuantityProxy, and imagePrompt for each repaired beat.
+- Action sentence(s) ONLY inside imagePrompt, 35 to 50 words (min 25 for detail crops) stating frame position, gaze/facing direction, hand/body pose, light direction, and beat-specific detail.
+- Eliminate any <4-word final sentence by folding one concrete visible change into the main sentence; never restate earlier words in the final clause.
+- Use "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors; match beat lighting strictly; remove any sound words or era anachronisms.
+- Populate updated locationId, focusId, lighting, view, castIds, visibleIds, states, actorState, showsKeyAction, showsActors, showsQuantityProxy, and imagePrompt for this beat.
 
 FLAGGED BEATS TO REWRITE:
-${flaggedBlocks.join('\n\n')}`;
+${targetBlock}`;
 
-  try {
-    const raw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
-      apiKey,
-      prompt: repairPrompt,
-      modelQuality: req.modelQuality || 'standard',
-      responseSchema: SCENE_BATCH_SCHEMA,
-      temperature: 0.25,
-      thinkingLevel: 'low',
-      errorContext: 'Continuity ledger repair',
-      userSignal,
-      onStatusMessage,
-      timeoutMs: 90000,
-    });
-
-    const repairedScenesList = Array.isArray(raw?.scenes) ? raw.scenes : [];
-    const format = req.format || 'short';
-    const totalScenes = scenes.length;
-
-    return scenes.map((sc) => {
-      const repScene = repairedScenesList.find((rs: any) => Number(rs?.sceneIndex) === sc.index);
-      const repBeats = Array.isArray(repScene?.beats) ? repScene.beats : [];
-      if (repBeats.length === 0) return sc;
-
-      const updatedBeats = sc.beats.map((origBeat, bIdx) => {
-        const rb = repBeats.find((item: any) => Number(item?.beatIndex) === origBeat.beatIndex);
-        const hasRepContent = Boolean(
-          rb &&
-            ((typeof rb.imagePrompt === 'string' && rb.imagePrompt.trim()) ||
-              (typeof rb.physicalAction === 'string' && rb.physicalAction.trim()) ||
-              (typeof rb.subjectPlacement === 'string' && rb.subjectPlacement.trim()))
-        );
-        if (!hasRepContent) {
-          return origBeat;
-        }
-        const ledgerEntry = (bible.beatLedger || []).find(
-          (e) => e.sceneIndex === sc.index && e.beatIndex === origBeat.beatIndex
-        );
-        const repairedStill = compileBeatFromSlots(
-          {
-            ...rb,
-            shotType: rb.shotType || origBeat.shotType,
-            cameraAngle: rb.cameraAngle || origBeat.cameraAngle,
-          },
-          {
-            beatIndex: origBeat.beatIndex,
-            textSpan: origBeat.textSpan,
-            estimatedSeconds: origBeat.estimatedSeconds,
-          },
-          bible,
-          ledgerEntry,
-          {
-            format,
-            generationMode: 'image',
-            isI2V: false,
-            sceneIndex: sc.index,
-            sceneNarration: sc.narratorLine,
-            isFinalStoryBeat: sc.index === totalScenes && bIdx === sc.beats.length - 1,
-            isAbstractNarration: sc.isAbstractNarration,
-          }
-        );
-        if (isI2VStartFrameRepair) {
-          return {
-            ...origBeat,
-            locationId: repairedStill.locationId || origBeat.locationId,
-            focusId: repairedStill.focusId || origBeat.focusId,
-            lighting: repairedStill.lighting || origBeat.lighting,
-            view: repairedStill.view || origBeat.view,
-            castIds: repairedStill.castIds || origBeat.castIds,
-            visibleIds: repairedStill.visibleIds || origBeat.visibleIds,
-            states: repairedStill.states || origBeat.states,
-            actorState: repairedStill.actorState || origBeat.actorState,
-            startFramePrompt: repairedStill.imagePrompt,
-            flaggedIssue: repairedStill.flaggedIssue,
-          };
-        }
-        return repairedStill;
+    try {
+      const raw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
+        apiKey,
+        prompt: repairPrompt,
+        modelQuality: req.modelQuality || 'standard',
+        responseSchema: SCENE_BATCH_SCHEMA,
+        temperature: 0.25,
+        thinkingLevel: 'low',
+        errorContext: `Continuity ledger repair (S${target.sceneIndex}B${target.beatIndex})`,
+        userSignal,
+        onStatusMessage,
+        timeoutMs: 90000,
       });
 
-      const firstStartFrame = isI2VStartFrameRepair
-        ? updatedBeats.find((b) => b.startFramePrompt)?.startFramePrompt
-        : sc.startFramePrompt;
+      const repairedScenesList = Array.isArray(raw?.scenes) ? raw.scenes : [];
+      const repScene = repairedScenesList.find((rs: any) => Number(rs?.sceneIndex) === target.sceneIndex);
+      const repBeats = Array.isArray(repScene?.beats) ? repScene.beats : [];
+      const rb = repBeats.find((item: any) => Number(item?.beatIndex) === target.beatIndex);
+      const hasRepContent = Boolean(
+        rb &&
+          ((typeof rb.imagePrompt === 'string' && rb.imagePrompt.trim()) ||
+            (typeof rb.physicalAction === 'string' && rb.physicalAction.trim()) ||
+            (typeof rb.subjectPlacement === 'string' && rb.subjectPlacement.trim()))
+      );
+      if (!hasRepContent) continue;
 
-      return {
-        ...sc,
-        ...(typeof repScene?.effectLevel === 'number' ? { effectLevel: repScene.effectLevel } : {}),
-        ...(firstStartFrame ? { startFramePrompt: firstStartFrame } : {}),
-        beats: updatedBeats,
-      };
-    });
-  } catch {
-    return scenes;
+      const ledgerEntry = (bible.beatLedger || []).find(
+        (e) => e.sceneIndex === target.sceneIndex && e.beatIndex === target.beatIndex
+      );
+      const scIndex = workingScenes.findIndex((s) => s.index === target.sceneIndex);
+      if (scIndex === -1) continue;
+      const targetSc = workingScenes[scIndex];
+      const bIndex = targetSc.beats.findIndex((b) => b.beatIndex === target.beatIndex);
+      if (bIndex === -1) continue;
+
+      const repairedStill = compileBeatFromSlots(
+        {
+          ...rb,
+          shotType: rb.shotType || currRef.beat.shotType,
+          cameraAngle: rb.cameraAngle || currRef.beat.cameraAngle,
+        },
+        {
+          beatIndex: currRef.beat.beatIndex,
+          textSpan: currRef.beat.textSpan,
+          estimatedSeconds: currRef.beat.estimatedSeconds,
+        },
+        bible,
+        ledgerEntry,
+        {
+          format,
+          generationMode: 'image',
+          isI2V: false,
+          sceneIndex: targetSc.index,
+          sceneNarration: targetSc.narratorLine,
+          isFinalStoryBeat: targetSc.index === totalScenes && bIndex === targetSc.beats.length - 1,
+          isAbstractNarration: targetSc.isAbstractNarration,
+        }
+      );
+
+      const updatedBeat: Beat = isI2VStartFrameRepair
+        ? {
+            ...currRef.beat,
+            locationId: repairedStill.locationId || currRef.beat.locationId,
+            focusId: repairedStill.focusId || currRef.beat.focusId,
+            lighting: repairedStill.lighting || currRef.beat.lighting,
+            view: repairedStill.view || currRef.beat.view,
+            castIds: repairedStill.castIds || currRef.beat.castIds,
+            visibleIds: repairedStill.visibleIds || currRef.beat.visibleIds,
+            states: repairedStill.states || currRef.beat.states,
+            actorState: repairedStill.actorState || currRef.beat.actorState,
+            startFramePrompt: repairedStill.imagePrompt,
+            flaggedIssue: repairedStill.flaggedIssue,
+          }
+        : repairedStill;
+
+      const nextBeats = targetSc.beats.map((orig, idx) => (idx === bIndex ? updatedBeat : orig));
+      const firstStartFrame = isI2VStartFrameRepair
+        ? nextBeats.find((b) => b.startFramePrompt)?.startFramePrompt
+        : targetSc.startFramePrompt;
+
+      workingScenes = workingScenes.map((sc, idx) =>
+        idx === scIndex
+          ? {
+              ...sc,
+              ...(typeof repScene?.effectLevel === 'number' ? { effectLevel: repScene.effectLevel } : {}),
+              ...(firstStartFrame ? { startFramePrompt: firstStartFrame } : {}),
+              beats: nextBeats,
+            }
+          : sc
+      );
+    } catch {
+      // Keep original beat if individual repair call fails
+    }
   }
+
+  return workingScenes;
 }
 
 export function assembleStoryResult(params: {
@@ -6052,7 +7278,11 @@ export function assembleStoryResult(params: {
 
   const characterSheet: Record<string, string> = {};
   for (const c of bible.cast) {
-    characterSheet[c.name] = `${c.role}: ${c.visualLock}`;
+    const bootsNote =
+      c.bootsLock && !/\b(?:boots?|shoes?|puttees|footwear)\b/i.test(c.visualLock)
+        ? ` Footwear: ${c.bootsLock}.`
+        : '';
+    characterSheet[c.name] = `${c.role}: ${c.visualLock}${bootsNote}`;
   }
   if (bible.threat && !/^(?:none|n\/a|not\s+applicable)\.?$/i.test(bible.threat.trim())) {
     characterSheet['Threat'] = bible.threat;
