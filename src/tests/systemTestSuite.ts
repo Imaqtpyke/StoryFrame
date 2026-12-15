@@ -9,11 +9,14 @@ import {
   analyzeFinalClauseOverlap,
   arePlannedScenesCompatible,
   assembleStoryResult,
+  buildAlternateLifeFallback,
   buildNeutralFallbackPrompt,
+  buildObjectStatusLedger,
   compileBeatFromSlots,
   compileStoryBeatLedger,
   type ContinuityIssueRecord,
   deduplicateLockClauses,
+  deriveStyleVocabulary,
   detectEraAnachronisms,
   detectMentalStateWords,
   detectSoundWordsInImagePrompt,
@@ -25,6 +28,7 @@ import {
   ensureMissingBibleLocations,
   executeDirectPipeline,
   extractCanonicalPlacement,
+  extractHeroObjectsFromNarration,
   extractMomentInsetsFromNarration,
   extractQuantityCuesAndAgents,
   findConsecutiveBeatRepetitions,
@@ -32,6 +36,9 @@ import {
   hasVerbEndingInIng,
   injectCastVisualLocks,
   injectPropVisualLocks,
+  isConcreteAlternateLife,
+  isLightWordAllowedInPalette,
+  isPropHoldingStateChange,
   mergeDuplicateLocations,
   normalizeCameraAngle,
   normalizeShotType,
@@ -44,6 +51,8 @@ import {
   sanitizePlaceholderLockValue,
   sanitizePoseNeutralLock,
   sanitizeSoundWordsForImagePrompt,
+  scrubBannedStyleVocabulary,
+  stripNonAllowedLightWords,
   stripPlaceholderDetailsFromPrompt,
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
@@ -5099,9 +5108,9 @@ async function runTests() {
             const isRain = spanText.includes('rain') || spanText.includes('pavement') || spanText.includes('scent') || bIdx <= 4;
             const isNewborn = spanText.includes('newborn') || spanText.includes('laugh') || bIdx === 5;
             const promptText = isRain
-              ? 'Inside Clockmaker Tower Interior under amber light, foreground right, Arthur tilts an open brass watch crystal upward with ink-stained fingers, revealing misting rain droplets steaming off dark hot stone pavement framed inside the curved glass beside motionless wall clocks illuminated from the upper left.'
+              ? 'Inside Clockmaker Tower Interior under amber light, foreground right, Arthur cradles an open brass watch crystal upward with ink-stained fingers, revealing misting rain droplets steaming off dark hot stone pavement framed inside the curved glass beside motionless wall clocks illuminated from the upper left.'
               : isNewborn
-                ? 'Inside Clockmaker Tower Interior under amber light, foreground right, Arthur tilts an open brass watch crystal upward with ink-stained fingers, revealing a smiling swaddled newborn laughing inside the curved glass beside motionless wall clocks illuminated from the upper left.'
+                ? 'Inside Clockmaker Tower Interior under amber light, foreground right, Arthur cradles an open brass watch crystal upward with ink-stained fingers, revealing a smiling swaddled newborn laughing inside the curved glass beside motionless wall clocks illuminated from the upper left.'
                 : 'Inside Clockmaker Tower Interior under amber light, foreground right, Arthur gazes down into an open glass timepiece housing two young profiles leaning inches apart before a first kiss trapped inside the crystal beside brass gears under warm light.';
             payloadObj = {
               scenes: [
@@ -5290,7 +5299,8 @@ async function runTests() {
                   } else if (/kiss|hesitation|before|quiet/i.test(spanLow)) {
                     actionBody = `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur steadies an engraved timepiece lens in ink-stained fingertips while gazing toward the dial, showing two young profiles leaning inches apart before a first kiss trapped inside the curved crystal under warm directional amber glow from the right.`;
                   } else {
-                    actionBody = `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur tilts a curved brass lens downward while gazing toward hanging brass clock pendulums along the circular granite wall under concentrated warm amber light from the upper left.`;
+                    const s4Verb = idx % 2 === 0 ? 'lifts' : 'turns';
+                    actionBody = `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur ${s4Verb} a curved brass lens downward while gazing toward hanging brass clock pendulums along the circular granite wall under concentrated warm amber light from the upper left.`;
                   }
                   return {
                     beatIndex: b.beatIndex,
@@ -5487,6 +5497,1120 @@ async function runTests() {
       );
     } finally {
       globalThis.fetch = origFetchClock;
+    }
+  }
+
+  // ============================================================================
+  // SUITE 17: PART 15 MIDNIGHT TRAIN ENFORCEMENT
+  // ============================================================================
+  {
+    const suite = '17. PART 15 MIDNIGHT TRAIN';
+    const animeStyle =
+      'Hand-drawn anime style featuring clean line work, vibrant cell shading, and an expressive, cinematic atmosphere consistent with classic mid-century animation.';
+    const animeTag = '2D hand-drawn anime, cel-shaded, sharp lines, cinematic, melancholic mood.';
+    const midnightSentences = [
+      'The midnight train to nowhere never arrived at the scheduled station.',
+      'Elias stood on the platform, his luggage packed with only a journal and a single silver key.',
+      'The tracks hummed with a low, vibrating rhythm that shook the marrow in his bones.',
+      'When the engine finally appeared, it was made of translucent steel and bathed in a pale blue light that cast no shadows.',
+      'He boarded, finding the cabin empty except for a mirror hanging on the back wall.',
+      'As the train gathered speed, Elias looked into the glass and saw not his reflection, but the life he had chosen not to live.',
+      'He sat down, realized the train was not moving across land but across time, and placed the silver key into the lock that appeared on the cabin door.',
+    ];
+    const midnightStoryText = midnightSentences.join(' ');
+
+    const midnightBibleBase: StoryBible = {
+      cast: [
+        {
+          id: 'elias',
+          name: 'Elias',
+          role: 'Protagonist',
+          visualLock: 'young man with messy dark hair, sharp jaw line, wearing a high-collared tan trench coat, charcoal scarf, dark trousers, sturdy leather boots',
+          shortLock: 'Tan trench coat, charcoal scarf, dark trousers, sturdy leather boots',
+          detailLock: 'Messy dark hair, sharp jaw line, cel-shaded collar, gloved sleeve cuff',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        {
+          id: 'leather_journal',
+          name: 'Journal',
+          shortLock: 'rectangular brown leather journal with gold-edged pages',
+          detailLock: 'embossed brown leather journal with frayed ribbon bookmark',
+          firstSceneIndex: 2,
+        },
+        {
+          id: 'silver_key',
+          name: 'Silver Key',
+          shortLock: 'polished silver key with ornate bow',
+          detailLock: 'narrow silver key blade with crisp cel highlights',
+          stateVariants: [
+            { state: 'in_satchel', lock: 'polished silver key tucked inside leather satchel pocket' },
+            { state: 'in_hand', lock: 'polished silver key gripped in Elias right hand' },
+            { state: 'inserted', lock: 'polished silver key inserted in brass cabin door keyhole' },
+          ],
+          firstSceneIndex: 2,
+        },
+        {
+          id: 'translucent_steel_engine',
+          name: 'Translucent Steel Engine',
+          shortLock: 'locomotive engine of translucent steel with faint inner boiler gears glowing pale blue',
+          detailLock: 'translucent steel casing showing internal rods and glowing pale blue core',
+          firstSceneIndex: 4,
+        },
+        {
+          id: 'wall_mirror',
+          name: 'Mirror',
+          shortLock: 'antique wooden-framed silver glass wall mirror',
+          detailLock: 'carved wood mirror frame holding glowing silver glass',
+          firstSceneIndex: 5,
+        },
+        {
+          id: 'cabin_door_lock',
+          name: 'Cabin Door Lock',
+          shortLock: 'circular brass lock plate mounted on wooden cabin door',
+          detailLock: 'circular brass lock plate with centered keyhole',
+          stateVariants: [
+            { state: 'plain_door', lock: 'plain unbroken dark wooden cabin door planks with no lock plate' },
+            { state: 'lock_revealed', lock: 'circular brass lock plate materialized flush on wooden cabin door' },
+            { state: 'inserted', lock: 'circular brass lock plate with silver key seated in keyhole' },
+          ],
+          firstSceneIndex: 7,
+        },
+      ],
+      heroObjects: [
+        {
+          id: 'translucent_steel_engine',
+          name: 'Translucent Steel Engine',
+          sceneIndex: 4,
+          requiredFeatures: ['translucent steel', 'inner mechanical parts', 'pale blue glow', 'vanishing shadows'],
+          shadowProxyRequired: true,
+        },
+      ],
+      alternateLife:
+        'Warm sunlit kitchen where an older Elias laughs beside a dark-haired woman and young daughter setting ceramic bowls across an oak table beside steaming copper kettles.',
+      styleVocabulary: deriveStyleVocabulary('illustration_2d', animeStyle),
+      whereabouts: [
+        { sceneIndex: 1, castId: 'elias', castName: 'Elias', locationId: 'station_platform', place: 'Station Platform', insideOutside: 'outside', suited: 'unsuited' },
+        { sceneIndex: 2, castId: 'elias', castName: 'Elias', locationId: 'station_platform', place: 'Station Platform', insideOutside: 'outside', suited: 'unsuited' },
+        { sceneIndex: 3, castId: 'elias', castName: 'Elias', locationId: 'station_platform', place: 'Station Platform', insideOutside: 'outside', suited: 'unsuited' },
+        { sceneIndex: 4, castId: 'elias', castName: 'Elias', locationId: 'station_platform', place: 'Station Platform', insideOutside: 'outside', suited: 'unsuited' },
+        { sceneIndex: 5, castId: 'elias', castName: 'Elias', locationId: 'train_cabin', place: 'Train Cabin', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 6, castId: 'elias', castName: 'Elias', locationId: 'train_cabin', place: 'Train Cabin', insideOutside: 'inside', suited: 'unsuited' },
+        { sceneIndex: 7, castId: 'elias', castName: 'Elias', locationId: 'train_cabin', place: 'Train Cabin', insideOutside: 'inside', suited: 'unsuited' },
+      ],
+      locations: [
+        {
+          id: 'station_platform',
+          name: 'Station Platform',
+          visualLock: 'Weathered concrete platform, black iron pillars, wooden benches, vintage ceiling station clock',
+          fixedElements: ['concrete floor', 'iron support pillars', 'wooden benches', 'metal station clock'],
+        },
+        {
+          id: 'train_cabin',
+          name: 'Train Cabin',
+          visualLock: 'Narrow train cabin with upholstered seats, small window, plain wooden door, antique wall mirror',
+          fixedElements: ['upholstered seats', 'small window', 'wooden door', 'wall mirror'],
+        },
+      ],
+      events: midnightSentences,
+      withheld: ['cabin door lock'],
+      forbidden: ['neon pink', 'modern digital screen'],
+      worldStyle: animeStyle,
+      styleTag: animeTag,
+      colorPalette: 'Midnight blue, charcoal, silver, pale blue, earthy tan, ethereal violet, gold',
+      lighting: 'cool moonlight and pale blue glow',
+      era: 'Mid-twentieth century industrial period',
+      styleFamily: 'illustration_2d',
+      assumptions: ['Alternate life depicts sunlit family kitchen with dark-haired woman and young daughter.'],
+    };
+
+    // --- Test 17.1: Unit checks for Code Bugs 7a-7e, Prop State, Style Vocabulary, Hero Objects & Alternate Life ---
+    {
+      // 7a: Preserve "Narrow space", drop lowercase broken fragment "rrow space..." and N/A
+      const cleanedNarrow = stripPlaceholderDetailsFromPrompt(
+        'Details: Train Cabin: Narrow space, wooden door. Antique Shop Exterior: N/A. rrow space, upholstered seats. Station Platform: Concrete ground.'
+      );
+      const hasIntactNarrow = /Train Cabin:\s*Narrow space,\s*wooden door\./i.test(cleanedNarrow);
+      const droppedBroken = !/\brrow space\b/i.test(cleanedNarrow) && !/\bN\/A\b/i.test(cleanedNarrow);
+
+      // 7b, 7c, 7d, 7e + Req 3 & Req 8 via validateAndSanitizeBeat
+      const sanitizedDirtyBeat = validateAndSanitizeBeat(
+        {
+          beatIndex: 1,
+          shotType: 'Extreme Close-Up',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'station_platform',
+          castIds: ['elias'],
+          focusId: 'elias',
+          lighting: 'cool moonlight light',
+          imagePrompt:
+            'Extreme Close-Up, eye-level, foreground left, facing down, Inside Station Platform under cool moonlight light, Close-up on Elias with neck muscles tense and pale skin tone, hairline scratch details, clean fingernails under bioluminescent light, Elias bears silver key in hand. Details: Elias: silver key in hand, pale skin tone. rrow space, broken tail',
+        },
+        { beatIndex: 1, textSpan: 'The tracks hummed with a low rhythm.', estimatedSeconds: 2.0 },
+        midnightBibleBase,
+        {
+          format: 'short',
+          generationMode: 'image',
+          isI2V: false,
+          sceneIndex: 3,
+          sceneNarration: midnightSentences[2],
+        }
+      );
+      const sp = sanitizedDirtyBeat.imagePrompt;
+      const fixedLightLight = !/\blight\s+light\b|\bmoonlight\s+light\b/i.test(sp);
+      const fixedInsidePlatform = /\bAt Station Platform\b/.test(sp) && !/\bInside Station Platform\b/i.test(sp);
+      const fixedFieldOrder =
+        /^Extreme Close-Up,\s*eye-level,\s*At Station Platform under [^,]+,\s*foreground left,\s*[^,]+,\s*/.test(sp);
+      const strippedProseFraming = !/\bClose-up on\b/i.test(sp.split('Details:')[0].replace(/^[^,]+,\s*[^,]+,\s*/, ''));
+      const strippedStandingKey = !/bears silver key in hand/i.test(sp) && !/silver key in hand/i.test(sp);
+      const scrubbedAnimeWords =
+        !/\b(?:neck muscles|skin tone|clean fingernails|hairline scratch details|bioluminescent|rrow space)\b/i.test(sp);
+
+      // Helper checks
+      const holdingCheck =
+        isPropHoldingStateChange('holding silver key in hand', ['silver key in hand']) &&
+        !isPropHoldingStateChange('drenched coat hem', ['soaked tan trench coat hem']);
+      const plannedForHero = planNarrationClips({
+        story: midnightStoryText,
+        characterStyle: animeStyle,
+        format: 'short',
+        platform: 'TikTok',
+        durationMode: 'automatic',
+        generationMode: 'image',
+      }).plannedScenes;
+      const extractedHeroes = extractHeroObjectsFromNarration(plannedForHero);
+      const concreteAltValid =
+        isConcreteAlternateLife(midnightBibleBase.alternateLife) &&
+        !isConcreteAlternateLife('A glowing golden city scene at sunset.');
+      const fallbackAltValid = isConcreteAlternateLife(buildAlternateLifeFallback(plannedForHero, midnightBibleBase.cast));
+      const paletteLightReject = !isLightWordAllowedInPalette('bioluminescent', midnightBibleBase, undefined, midnightStoryText);
+      const scrubbedUnit = scrubBannedStyleVocabulary('neck muscles tense, clean fingernails, hairline scratch details', midnightBibleBase);
+      const strippedLightUnit = stripNonAllowedLightWords('under bioluminescent light', midnightBibleBase, undefined, midnightStoryText);
+      const ledgerEntries = buildObjectStatusLedger(plannedForHero, midnightBibleBase);
+      const ledgerHasStates =
+        ledgerEntries.some((e) => e.objectId === 'silver_key' && e.status === 'in_satchel') &&
+        ledgerEntries.some((e) => e.objectId === 'silver_key' && e.status === 'inserted');
+
+      assert(
+        hasIntactNarrow &&
+          droppedBroken &&
+          fixedLightLight &&
+          fixedInsidePlatform &&
+          fixedFieldOrder &&
+          strippedProseFraming &&
+          strippedStandingKey &&
+          scrubbedAnimeWords &&
+          holdingCheck &&
+          extractedHeroes.length === 1 &&
+          extractedHeroes[0].shadowProxyRequired === true &&
+          concreteAltValid &&
+          fallbackAltValid &&
+          paletteLightReject &&
+          !/neck muscles|clean fingernails|hairline scratch details/i.test(scrubbedUnit) &&
+          !/bioluminescent/i.test(strippedLightUnit) &&
+          ledgerHasStates,
+        suite,
+        '17.1 Unit checks for Bugs 7a-7e, Prop State, Hero Object & Anime Vocabulary',
+        `narrow=${hasIntactNarrow}, drop=${droppedBroken}, noLightLight=${fixedLightLight}, atPlat=${fixedInsidePlatform}, order=${fixedFieldOrder}, noProseFraming=${strippedProseFraming}, noStanding=${strippedStandingKey}, cleanAnime=${scrubbedAnimeWords}, heroes=${extractedHeroes.length}, ledger=${ledgerHasStates}, prompt=${sp}`
+      );
+    }
+
+    // --- Test 17.2: Audit Broken Midnight Train Fixture Against validateContinuityAndLedger ---
+    {
+      const brokenScenes: Scene[] = [
+        {
+          index: 1,
+          narratorLine: midnightSentences[0],
+          estimatedSeconds: 4.5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'The midnight train to nowhere never arrived at the scheduled station.',
+              estimatedSeconds: 4.5,
+              shotType: 'Wide Establishing',
+              cameraAngle: 'eye-level',
+              view: 'exterior',
+              locationId: 'station_platform',
+              lighting: 'cool moonlight',
+              imagePrompt: `Wide Establishing, eye-level, At Station Platform under cool moonlight light, background center, looking toward empty tracks, Empty concrete platform beneath iron support pillars and dark tracks stretching away. Details: Station Platform: Concrete ground. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+          ],
+        },
+        {
+          index: 2,
+          narratorLine: midnightSentences[1],
+          estimatedSeconds: 4.5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'Elias stood on the platform,',
+              estimatedSeconds: 2.2,
+              shotType: 'Medium Shot',
+              cameraAngle: 'eye-level',
+              view: 'exterior',
+              locationId: 'station_platform',
+              castIds: ['elias'],
+              lighting: 'moonlight',
+              imagePrompt: `Medium Shot, eye-level, At Station Platform under moonlight, midground center, facing forward, Elias stands beside an iron pillar holding his worn satchel, Elias bears silver key in hand. Details: Elias: Tan trench coat, clean fingernails, silver key in hand. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+            {
+              beatIndex: 2,
+              textSpan: 'his luggage packed with only a journal and a single silver key.',
+              estimatedSeconds: 2.3,
+              shotType: 'Close-Up',
+              cameraAngle: 'high-angle',
+              view: 'exterior',
+              locationId: 'station_platform',
+              castIds: ['elias'],
+              lighting: 'moonlight',
+              imagePrompt: `Close-Up, high-angle, At Station Platform under moonlight, foreground center, looking down, Elias stands checking his open satchel containing a leather journal. Details: Elias: Slender fingers. rrow space, upholstered seats. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+          ],
+        },
+        {
+          index: 3,
+          narratorLine: midnightSentences[2],
+          estimatedSeconds: 3.0,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'The tracks hummed with a low, vibrating rhythm that shook the marrow in his bones.',
+              estimatedSeconds: 3.0,
+              shotType: 'Extreme Close-Up',
+              cameraAngle: 'eye-level',
+              view: 'exterior',
+              locationId: 'station_platform',
+              castIds: ['elias'],
+              lighting: 'moonlight',
+              imagePrompt: `Extreme Close-Up, eye-level, Inside Station Platform under moonlight, foreground center, looking ahead, Elias braces as neck muscles tense with pale skin tone under bioluminescent light. Details: Elias: Messy dark hair. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+          ],
+        },
+        {
+          index: 4,
+          narratorLine: midnightSentences[3],
+          estimatedSeconds: 4.5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'When the engine finally appeared,',
+              estimatedSeconds: 2.2,
+              shotType: 'Wide Shot',
+              cameraAngle: 'eye-level',
+              view: 'interior',
+              locationId: 'train_cabin',
+              castIds: ['elias'],
+              focusId: 'elias',
+              lighting: 'pale blue',
+              imagePrompt: `Wide Shot, eye-level, Inside Train Cabin under pale blue light, midground right, facing window, Elias stands gripping the silver key to the brass cabin door lock as translucent steel patterns ripple across the door lock. Details: Elias: Tan trench coat. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+            {
+              beatIndex: 2,
+              textSpan: 'it was made of translucent steel and bathed in a pale blue light that cast no shadows.',
+              estimatedSeconds: 2.3,
+              shotType: 'Medium Shot',
+              cameraAngle: 'low-angle',
+              view: 'interior',
+              locationId: 'train_cabin',
+              castIds: ['elias'],
+              focusId: 'elias',
+              lighting: 'pale blue',
+              imagePrompt: `Medium Shot, low-angle, midground right, facing wall, Inside Train Cabin under pale blue light, Elias presses the wall panels glowing pale blue. Details: Elias: Tan trench coat. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+          ],
+        },
+        {
+          index: 5,
+          narratorLine: midnightSentences[4],
+          estimatedSeconds: 3.0,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'He boarded, finding the cabin empty except for a mirror hanging on the back wall.',
+              estimatedSeconds: 3.0,
+              shotType: 'Wide Establishing',
+              cameraAngle: 'eye-level',
+              view: 'interior',
+              locationId: 'train_cabin',
+              castIds: ['elias'],
+              visibleIds: ['wall_mirror'],
+              lighting: 'pale blue',
+              imagePrompt: `Wide Establishing, eye-level, Inside Train Cabin under pale blue light, midground center, facing mirror, Elias steps inside seeing an antique mirror on the back wall. Details: Mirror: Carved wooden frame. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+          ],
+        },
+        {
+          index: 6,
+          narratorLine: midnightSentences[5],
+          estimatedSeconds: 4.5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'As the train gathered speed, Elias looked into the glass',
+              estimatedSeconds: 2.2,
+              shotType: 'Close-Up',
+              cameraAngle: 'eye-level',
+              view: 'interior',
+              locationId: 'train_cabin',
+              castIds: ['elias'],
+              visibleIds: ['wall_mirror', 'silver_key'],
+              lighting: 'ethereal violet',
+              imagePrompt: `Close-Up, eye-level, Inside Train Cabin under ethereal violet light, foreground center, facing mirror, Elias stands pressing the silver key against the mirror glass reflecting a golden city scene. Details: Mirror: Silver glass. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+            {
+              beatIndex: 2,
+              textSpan: 'and saw not his reflection, but the life he had chosen not to live.',
+              estimatedSeconds: 2.3,
+              shotType: 'Close-Up',
+              cameraAngle: 'eye-level',
+              view: 'interior',
+              locationId: 'train_cabin',
+              castIds: ['elias'],
+              visibleIds: ['wall_mirror'],
+              lighting: 'ethereal violet',
+              imagePrompt: `Close-Up, eye-level, Inside Train Cabin under ethereal violet light, foreground center, facing mirror, Elias stands peering into a golden-hued city reflection. Details: Mirror: Silver glass. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+          ],
+        },
+        {
+          index: 7,
+          narratorLine: midnightSentences[6],
+          estimatedSeconds: 6.0,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'He sat down,',
+              estimatedSeconds: 2.0,
+              shotType: 'Medium Shot',
+              cameraAngle: 'eye-level',
+              view: 'interior',
+              locationId: 'train_cabin',
+              castIds: ['elias'],
+              lighting: 'pale blue',
+              imagePrompt: `Medium Shot, eye-level, Inside Train Cabin under pale blue light, midground left, facing forward, Elias sits on the upholstered passenger seat resting his coat collar. Details: Elias: Tan trench coat. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+            {
+              beatIndex: 2,
+              textSpan: 'realized the train was not moving across land but across time,',
+              estimatedSeconds: 2.0,
+              shotType: 'Medium Shot',
+              cameraAngle: 'eye-level',
+              view: 'interior',
+              locationId: 'train_cabin',
+              castIds: ['elias'],
+              lighting: 'pale blue',
+              imagePrompt: `Medium Shot, eye-level, Inside Train Cabin under pale blue light, midground right, facing window, Elias sits gazing out into blue void mist. Details: Elias: Tan trench coat. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+            {
+              beatIndex: 3,
+              textSpan: 'and placed the silver key into the lock that appeared on the cabin door.',
+              estimatedSeconds: 2.0,
+              shotType: 'Medium Shot',
+              cameraAngle: 'eye-level',
+              view: 'interior',
+              locationId: 'train_cabin',
+              castIds: ['elias'],
+              visibleIds: ['silver_key', 'cabin_door_lock'],
+              lighting: 'pale blue',
+              imagePrompt: `Medium Shot, eye-level, Inside Train Cabin under pale blue light, foreground right, facing door, Elias sits holding the silver key inserted in the brass cabin door lock. Details: Cabin Door Lock: Circular brass plate. ${animeTag} Vertical 9:16 portrait composition. --ar 9:16`,
+            },
+          ],
+        },
+      ];
+
+      const brokenBible: StoryBible = {
+        ...midnightBibleBase,
+        alternateLife: 'A glowing golden city scene reflected inside the glass.',
+      };
+      const auditIssues = validateContinuityAndLedger(brokenScenes, brokenBible, 'image');
+      const issueCodes = new Set(auditIssues.map((i) => i.code));
+      const expectedCodes = [
+        'duplicate_light_word',
+        'wrong_location_preposition',
+        'broken_lock_or_sentence',
+        'broken_field_order',
+        'standing_prop_clause',
+        'banned_style_vocabulary',
+        'palette_out_of_bounds',
+        'hero_object_missing_or_transferred',
+        'whereabouts_mismatch',
+        'unintroduced_interaction',
+        'generic_alternate_life',
+        'missing_motion_cue',
+        'reveal_sequence_error',
+        'duplicate_action_run',
+      ];
+      const missingAuditCodes = expectedCodes.filter((c) => !issueCodes.has(c as ContinuityIssueRecord['code']));
+      assert(
+        missingAuditCodes.length === 0,
+        suite,
+        '17.2 Broken Midnight Train fixture audit flags all Part 15 defects',
+        `missing=[${missingAuditCodes.join(', ')}], got=[${Array.from(issueCodes).join(', ')}]`
+      );
+    }
+
+    // --- Test 17.3: Full Mocked Midnight Train E2E via executeDirectPipeline ---
+    const origFetchMidnight = globalThis.fetch;
+    let midnightRepairCalls = 0;
+    try {
+      const midnightPlan = planNarrationClips({
+        story: midnightStoryText,
+        characterStyle: animeStyle,
+        format: 'short',
+        platform: 'TikTok',
+        durationMode: 'automatic',
+        generationMode: 'image',
+      });
+      const styleT = animeTag;
+      const tail9 = 'Vertical 9:16 portrait composition. --ar 9:16';
+
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const bodyStr = typeof init?.body === 'string' ? init.body : '';
+        const isStage1 = bodyStr.includes('Produce the JSON Story Bible');
+        const isRepair = bodyStr.includes('Repair ONLY the single flagged storyboard beat');
+        let payloadObj: unknown;
+
+        if (isStage1) {
+          payloadObj = {
+            cast: midnightBibleBase.cast,
+            props: midnightBibleBase.props,
+            heroObjects: midnightBibleBase.heroObjects,
+            alternateLife: midnightBibleBase.alternateLife,
+            styleVocabulary: midnightBibleBase.styleVocabulary,
+            motifs: ['platform clock', 'silver key', 'translucent steel'],
+            whereabouts: midnightBibleBase.whereabouts,
+            stateTimeline: [],
+            objectStatusLedger: [
+              { objectId: 'silver_key', objectName: 'Silver Key', sceneIndex: 2, beatIndex: 2, status: 'in_satchel' },
+              { objectId: 'silver_key', objectName: 'Silver Key', sceneIndex: 7, beatIndex: 5, status: 'in_hand' },
+              { objectId: 'silver_key', objectName: 'Silver Key', sceneIndex: 7, beatIndex: 6, status: 'inserted' },
+            ],
+            locations: midnightBibleBase.locations,
+            events: midnightSentences,
+            withheld: midnightBibleBase.withheld,
+            forbidden: midnightBibleBase.forbidden,
+            worldStyle: animeStyle,
+            styleTag: animeTag,
+            colorPalette: midnightBibleBase.colorPalette,
+            lighting: midnightBibleBase.lighting,
+            era: midnightBibleBase.era,
+            styleFamily: 'illustration_2d',
+            payoffImage: 'Close-up of silver key turning inside the circular brass cabin lock under pale blue glow',
+            assumptions: midnightBibleBase.assumptions,
+          };
+        } else if (isRepair) {
+          midnightRepairCalls++;
+          const sMatch = bodyStr.match(/TARGET Scene (\d+) Beat (\d+):/);
+          const sIdx = Number(sMatch?.[1] || 7);
+          const bIdx = Number(sMatch?.[2] || 1);
+          const spanLow = (bodyStr.match(/Beat Voiceover:\s*"([^"]*)"/i)?.[1] || '').toLowerCase();
+          if (sIdx === 7) {
+            if (/placed|silver key/.test(spanLow) || bIdx === 5) {
+              payloadObj = {
+                scenes: [
+                  {
+                    sceneIndex: 7,
+                    beats: [
+                      {
+                        beatIndex: bIdx,
+                        shotType: 'Medium Shot',
+                        cameraAngle: 'eye-level',
+                        view: 'interior',
+                        focusId: 'train_cabin',
+                        lighting: 'pale blue',
+                        castIds: ['elias'],
+                        locationId: 'train_cabin',
+                        visibleIds: ['silver_key'],
+                        states: ['in_hand'],
+                        showsKeyAction: true,
+                        showsActors: true,
+                        imagePrompt: `Medium Shot, eye-level, Inside Train Cabin under pale blue light, background center, facing toward the rear bulkhead, Elias unbuckles his leather satchel and pauses holding the polished silver key in his right hand before a plain unbroken wooden cabin door without any metal hardware under glow from the upper left.`,
+                      },
+                    ],
+                  },
+                ],
+              };
+            } else if (/sat/.test(spanLow) || bIdx === 1) {
+              payloadObj = {
+                scenes: [
+                  {
+                    sceneIndex: 7,
+                    beats: [
+                      {
+                        beatIndex: bIdx,
+                        shotType: 'Medium Shot',
+                        cameraAngle: 'high-angle',
+                        view: 'interior',
+                        focusId: 'elias',
+                        lighting: 'pale blue',
+                        castIds: ['elias'],
+                        locationId: 'train_cabin',
+                        visibleIds: [],
+                        showsKeyAction: true,
+                        showsActors: true,
+                        imagePrompt: `Medium Shot, high-angle, Inside Train Cabin under pale blue light, foreground left, facing toward the frosted cabin window, Elias sits on the worn upholstered passenger seat with both hands resting calmly beside his buckled satchel under pale blue ceiling light from above.`,
+                      },
+                    ],
+                  },
+                ],
+              };
+            } else if (/not moving|realized/.test(spanLow) || bIdx === 2) {
+              payloadObj = {
+                scenes: [
+                  {
+                    sceneIndex: 7,
+                    beats: [
+                      {
+                        beatIndex: bIdx,
+                        shotType: 'Close-Up',
+                        cameraAngle: 'over-the-shoulder',
+                        view: 'interior',
+                        focusId: 'elias',
+                        lighting: 'pale blue',
+                        castIds: ['elias'],
+                        locationId: 'train_cabin',
+                        visibleIds: [],
+                        showsKeyAction: true,
+                        showsActors: true,
+                        imagePrompt: `Close-Up, over-the-shoulder, Inside Train Cabin under pale blue light, midground right, peering through the dark glass pane, Elias leans forward gripping his trench coat lapel as still mist hangs outside the carriage lit softly by pale blue light from the upper left.`,
+                      },
+                    ],
+                  },
+                ],
+              };
+            } else if (/across time|across land/.test(spanLow) || bIdx === 3 || bIdx === 4) {
+              payloadObj = {
+                scenes: [
+                  {
+                    sceneIndex: 7,
+                    beats: [
+                      {
+                        beatIndex: bIdx,
+                        shotType: 'Close-Up',
+                        cameraAngle: 'high-angle',
+                        view: 'interior',
+                        focusId: 'elias',
+                        lighting: 'pale blue',
+                        castIds: ['elias'],
+                        locationId: 'train_cabin',
+                        visibleIds: [],
+                        showsKeyAction: true,
+                        showsActors: true,
+                        imagePrompt: `Close-Up, high-angle, Inside Train Cabin under pale blue light, midground right, gazing through the frosted window frame, Elias steadies his gloved hands by the window sill as spinning clock hands and day and night flicker rapidly past the glass lit from upper right.`,
+                      },
+                    ],
+                  },
+                ],
+              };
+            } else if (/appeared/.test(spanLow) || bIdx === 6) {
+              payloadObj = {
+                scenes: [
+                  {
+                    sceneIndex: 7,
+                    beats: [
+                      {
+                        beatIndex: bIdx,
+                        shotType: 'Extreme Close-Up',
+                        cameraAngle: 'eye-level',
+                        view: 'detail',
+                        focusId: 'cabin_door_lock',
+                        lighting: 'pale blue',
+                        castIds: [],
+                        locationId: 'train_cabin',
+                        visibleIds: ['cabin_door_lock'],
+                        states: ['lock_revealed'],
+                        showsKeyAction: true,
+                        showsActors: false,
+                        imagePrompt: `Extreme Close-Up, eye-level, Inside Train Cabin under pale blue light, foreground center, facing the dark door timber, A circular brass lock plate gleams and materializes flush onto the wooden cabin door planks illuminated from upper right.`,
+                      },
+                    ],
+                  },
+                ],
+              };
+            } else {
+              payloadObj = {
+                scenes: [
+                  {
+                    sceneIndex: 7,
+                    beats: [
+                      {
+                        beatIndex: bIdx,
+                        shotType: 'Close-Up',
+                        cameraAngle: 'low-angle',
+                        view: 'detail',
+                        focusId: 'silver_key',
+                        lighting: 'pale blue',
+                        castIds: ['elias'],
+                        locationId: 'train_cabin',
+                        visibleIds: ['silver_key', 'cabin_door_lock'],
+                        states: ['inserted'],
+                        showsKeyAction: true,
+                        showsActors: true,
+                        imagePrompt: `Close-Up, low-angle, Inside Train Cabin under pale blue light, foreground right, facing the keyhole, Elias inserts the polished silver key with steady right fingers into the newly emerged circular brass lock plate on the cabin door lit softly from the left.`,
+                      },
+                    ],
+                  },
+                ],
+              };
+            }
+          } else {
+            const isExteriorLoc = sIdx <= 4;
+            const repVerbs = ['shifts', 'leans', 'stands', 'braces', 'raises', 'holds'];
+            const rv = repVerbs[(sIdx + bIdx) % repVerbs.length];
+            payloadObj = {
+              scenes: [
+                {
+                  sceneIndex: sIdx,
+                  beats: [
+                    {
+                      beatIndex: bIdx,
+                      shotType: bIdx % 2 === 0 ? 'Medium Shot' : 'Wide Shot',
+                      cameraAngle: bIdx % 2 === 0 ? 'low-angle' : 'eye-level',
+                      view: isExteriorLoc ? 'exterior' : 'interior',
+                      focusId: sIdx === 4 ? 'translucent_steel_engine' : 'elias',
+                      lighting: sIdx <= 3 ? 'moonlight' : sIdx === 6 ? 'ethereal violet' : 'pale blue',
+                      castIds: ['elias'],
+                      locationId: isExteriorLoc ? 'station_platform' : 'train_cabin',
+                      visibleIds: sIdx === 4 ? ['translucent_steel_engine'] : sIdx >= 5 ? ['wall_mirror'] : [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt: isExteriorLoc
+                        ? `Wide Shot, eye-level, At Station Platform under ${sIdx === 4 ? 'pale blue' : 'cool moonlight'} light, midground right, facing toward the iron railway tracks, Elias ${rv} slowly across the weathered stone edge while resting gloved hands steadily on his satchel beside heavy metal pillars lit down from above.`
+                        : `Medium Shot, low-angle, Inside Train Cabin under ${sIdx === 6 ? 'ethereal violet' : 'pale blue'} light, midground right, facing the rear wall mirror, Elias ${rv} gripping the carved wooden mirror molding softly while watching an older dark-haired woman and daughter set ceramic bowls beside oak tables lit from upper left.`,
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+        } else {
+          const placements = [
+            'foreground left',
+            'midground right',
+            'foreground right',
+            'midground left',
+            'background left',
+            'background right',
+          ];
+          const scenesPayload = midnightPlan.plannedScenes
+            .filter((ps) => bodyStr.includes(`Scene ${ps.index} Narration:`))
+            .map((ps) => ({
+              sceneIndex: ps.index,
+              beats: ps.beats.map((b, idx) => {
+                const prior = midnightPlan.plannedScenes
+                  .filter((p) => p.index < ps.index)
+                  .reduce((sum, p) => sum + p.beats.length, 0);
+                const placement = placements[(prior + idx) % placements.length];
+                const angles = ['eye-level', 'low-angle', 'high-angle', 'over-the-shoulder'];
+                const angle = angles[(ps.index + idx) % angles.length];
+
+                if (ps.index === 1) {
+                  const s1Verbs = ['stretches', 'hangs', 'points'];
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: idx === 0 ? 'Wide Establishing' : idx === 1 ? 'Medium Shot' : 'Close-Up',
+                    cameraAngle: angle,
+                    view: 'exterior',
+                    focusId: 'station_platform',
+                    lighting: 'moonlight',
+                    castIds: [],
+                    locationId: 'station_platform',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: false,
+                    // Deliberate "cool moonlight light" + "Close-up on" to prove sanitizer cleans Bugs 7b & 7e
+                    imagePrompt: `At Station Platform under cool moonlight light, ${placement}, looking down the deserted rails, ${idx === 2 ? 'Close-up on ' : ''}the empty weathered concrete station ${s1Verbs[idx % s1Verbs.length]} quietly past black iron support pillars, vacant wooden benches, and frozen clock hands pointed straight to midnight beneath cool silver moonlight streaming from above. ${styleT} ${tail9}`,
+                  };
+                }
+                if (ps.index === 2) {
+                  const s2Body =
+                    idx === 0
+                      ? `At Station Platform under cool moonlight, ${placement}, looking down empty dark rails, Elias pauses near a black iron support pillar in his tan trench coat and dark scarf, gripping his worn leather satchel strap firmly while cool lunar light falls from above.`
+                      : idx === 1
+                        ? `At Station Platform under cool moonlight, ${placement}, gazing downward into his bag, Elias unbuckles the worn leather satchel resting against his trench coat hip, revealing a brown leather journal and silver key tucked neatly inside the pocket under crisp moonlight from above.`
+                        : idx === 2
+                          ? `At Station Platform under cool moonlight, ${placement}, peering at embossed covers, Elias opens the brown leather journal carefully with slender cel-shaded fingers while a single silver key glints inside the shadowed leather satchel flap lit cleanly from the upper left.`
+                          : `At Station Platform under cool moonlight, ${placement}, gazing down into his satchel pocket, Elias lifts the brown leather journal corner gently beside the glinting silver key nested inside the opened leather bag under moonlight from above.`;
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: idx === 1 ? 'Close-Up' : 'Medium Shot',
+                    cameraAngle: angle,
+                    view: 'exterior',
+                    focusId: idx >= 2 ? 'leather_journal' : 'elias',
+                    lighting: 'moonlight',
+                    castIds: ['elias'],
+                    locationId: 'station_platform',
+                    visibleIds: idx >= 1 ? ['leather_journal', 'silver_key'] : ['elias'],
+                    states: idx >= 1 ? ['in_satchel'] : [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    // Inject "Elias bears silver key in hand." to prove sanitizer strips Req 3 standing clause
+                    imagePrompt: `${s2Body}, Elias bears silver key in hand. Details: Elias: Tan trench coat, silver key in hand, neck muscles tense. rrow space, broken fragment.`,
+                  };
+                }
+                if (ps.index === 3) {
+                  const s3Prompts = [
+                    `Inside Station Platform under cool moonlight, ${placement}, looking down toward vibrating steel rails, Elias presses both sturdy leather boots firmly onto trembling concrete slabs while gripping his satchel edge beside iron pillars lit from above.`,
+                    `Inside Station Platform under cool moonlight, ${placement}, gazing across empty benches, Elias plants his right boot steadily across shaking platform stone with pale skin tone while dark wood slats shimmer softly from above.`,
+                    `Inside Station Platform under cool moonlight, ${placement}, facing toward dark railway lines, Elias braces taut shoulders beside an iron pillar resting gloved hands at his trench collar under cool lunar rays falling from above.`,
+                    `Inside Station Platform under cool moonlight, ${placement}, peering along glistening steel tracks, Elias raises his gloved chin above the charcoal scarf while sturdy boots feel subtle vibrations beneath pale overhead light from upper left.`,
+                  ];
+                  const s3Shots = ['Extreme Close-Up', 'Medium Shot', 'Wide Shot', 'Medium Shot'];
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: s3Shots[idx % s3Shots.length],
+                    cameraAngle: angle,
+                    view: 'exterior',
+                    focusId: 'elias',
+                    lighting: 'moonlight',
+                    castIds: ['elias'],
+                    locationId: 'station_platform',
+                    visibleIds: ['elias'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    // Inject "Inside Station Platform" and "pale skin tone" to verify Bug 7d + Req 8 scrubbing
+                    imagePrompt: s3Prompts[idx % s3Prompts.length],
+                  };
+                }
+                if (ps.index === 4) {
+                  const s4Prompts = [
+                    `At Station Platform under pale blue light, ${placement}, facing approaching steel rails, The translucent steel engine pulls silently beside the platform edge, internal mechanical pistons and boiler rods faintly visible behind clear steel walls glowing pale blue from within while wooden benches lose their shadows beside Elias standing alertly.`,
+                    `At Station Platform under pale blue light, ${placement}, gazing along the glowing locomotive, The translucent steel engine halts beside the concrete edge radiating a steady pale blue glow over intricate visible inner gears as Elias stands outside on stone slabs where shadows vanish completely from above.`,
+                    `At Station Platform under pale blue light, ${placement}, looking toward the engine cab, Elias raises one gloved hand beside his charcoal scarf on the open concrete platform facing the radiant translucent steel engine whose pale blue glow erases shadows along nearby wooden benches.`,
+                    `At Station Platform under pale blue light, ${placement}, facing the bright steel nose, Translucent steel plating across the engine body reveals turning copper boiler parts inside a pale blue halo as Elias rests steady fingers on his satchel while weathered concrete flagstones lose all shadows under overhead glow.`,
+                  ];
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: idx === 0 ? 'Wide Establishing' : idx === 1 ? 'Medium Shot' : 'Wide Shot',
+                    cameraAngle: angle,
+                    view: 'exterior',
+                    focusId: idx <= 1 || idx === 3 ? 'translucent_steel_engine' : 'elias',
+                    lighting: 'pale blue',
+                    castIds: ['elias'],
+                    locationId: 'station_platform',
+                    visibleIds: ['translucent_steel_engine'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: s4Prompts[idx % s4Prompts.length],
+                  };
+                }
+                if (ps.index === 5) {
+                  const s5Prompts = [
+                    `Inside Train Cabin under pale blue light, ${placement}, facing down the empty aisle, Elias boards calmly across the steel doorway threshold gripping his leather satchel strap beside his tan trench coat beneath pale blue ceiling light from above.`,
+                    `Inside Train Cabin under pale blue light, ${placement}, looking past empty benches, Elias walks steadily past vacant upholstered passenger seats brushing one gloved hand over crisp wood trim lit smoothly from overhead ceiling fixtures.`,
+                    `Inside Train Cabin under pale blue light, ${placement}, gazing toward the rear bulkhead, Elias halts standing straight with clasped hands in front of an antique wooden-framed silver mirror hanging alone on the back cabin wall lit from upper left.`,
+                  ];
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: idx === 0 ? 'Medium Shot' : idx === 1 ? 'Wide Shot' : 'Medium Shot',
+                    cameraAngle: angle,
+                    view: 'interior',
+                    focusId: idx === 2 ? 'wall_mirror' : 'elias',
+                    lighting: 'pale blue',
+                    castIds: ['elias'],
+                    locationId: 'train_cabin',
+                    visibleIds: idx === 2 ? ['wall_mirror'] : [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: s5Prompts[idx % s5Prompts.length],
+                  };
+                }
+                if (ps.index === 6) {
+                  const s6Config = [
+                    {
+                      shotType: 'Wide Shot',
+                      cameraAngle: 'eye-level',
+                      body: `Inside Train Cabin under ethereal violet light, ${placement}, looking toward the rear mirror, Elias braces small in the cabin as blurred platform lights streak past the window, a swaying overhead lamp swings gently, his trailing charcoal scarf lifts, and a faint glimpse of a dark-haired woman in a warm kitchen glimmers in the glass under violet light from above.`,
+                    },
+                    {
+                      shotType: 'Medium Shot',
+                      cameraAngle: 'over-the-shoulder',
+                      body: `Inside Train Cabin under ethereal violet light, ${placement}, peering over his shoulder, Elias leans close beside the carved frame as streaking lights blur outside and the mirror reveals a dark-haired woman smiling beside an oak kitchen table and steaming copper kettles under overhead violet glow.`,
+                    },
+                    {
+                      shotType: 'Close-Up',
+                      cameraAngle: 'low-angle',
+                      body: `Inside Train Cabin under ethereal violet light, ${placement}, focused on the wooden frame, Elias rests both steady hands gently on the carved frame as his scarf trails behind him and the mirror expands to show an older Elias laughing with a woman and young daughter setting ceramic bowls lit from the left.`,
+                    },
+                    {
+                      shotType: 'Medium Shot',
+                      cameraAngle: 'high-angle',
+                      body: `Inside Train Cabin under ethereal violet light, ${placement}, gazing across the sunlit glass, Elias grips the trembling seat rail with one gloved hand as the large mirror depicts his alternate-life daughter pouring tea beside copper kettles and wooden chairs illuminated warmly from the right.`,
+                    },
+                    {
+                      shotType: 'Extreme Close-Up',
+                      cameraAngle: 'eye-level',
+                      body: `Inside Train Cabin under ethereal violet light, ${placement}, gazing straight into the mirror reflection, The sunlit kitchen reflection fills the mirror frame with crisp detail showing a dark-haired woman and daughter beside ceramic bowls and copper kettles while Elias stands reflected small in the glass lit from upper right.`,
+                    },
+                  ];
+                  const cfg = s6Config[idx % s6Config.length];
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: cfg.shotType,
+                    cameraAngle: cfg.cameraAngle,
+                    view: 'interior',
+                    focusId: 'wall_mirror',
+                    lighting: 'ethereal violet',
+                    castIds: ['elias'],
+                    locationId: 'train_cabin',
+                    visibleIds: ['wall_mirror'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: cfg.body,
+                  };
+                }
+                // Scene 7 beats: match by beat textSpan / index so every beat has a distinct verb & clean reveal cadence, with idx===2 injected as deliberate defect for repair!
+                if (ps.index === 7) {
+                  const totalS7 = ps.beats.length;
+                  if (idx === 0) {
+                    return {
+                      beatIndex: b.beatIndex,
+                      shotType: 'Medium Shot',
+                      cameraAngle: 'high-angle',
+                      view: 'interior',
+                      focusId: 'elias',
+                      lighting: 'pale blue',
+                      castIds: ['elias'],
+                      locationId: 'train_cabin',
+                      visibleIds: [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt: `Inside Train Cabin under bioluminescent light, ${placement}, looking toward the frosted window, Elias sits on the worn upholstered passenger seat with his hands resting beside his buckled leather satchel beneath pale blue ceiling light from above.`,
+                    };
+                  }
+                  if (idx === 1) {
+                    return {
+                      beatIndex: b.beatIndex,
+                      shotType: 'Close-Up',
+                      cameraAngle: 'over-the-shoulder',
+                      view: 'interior',
+                      focusId: 'elias',
+                      lighting: 'pale blue',
+                      castIds: ['elias'],
+                      locationId: 'train_cabin',
+                      visibleIds: [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, peering through the glass pane, Elias leans forward gripping his trench coat lapel as blurred platform shadows dissolve outside the carriage lit softly by pale blue light from the upper left.`,
+                    };
+                  }
+                  if (idx === 2) {
+                    return {
+                      beatIndex: b.beatIndex,
+                      shotType: 'Medium Shot',
+                      cameraAngle: 'eye-level',
+                      view: 'interior',
+                      focusId: 'elias',
+                      lighting: 'pale blue',
+                      castIds: ['elias'],
+                      locationId: 'train_cabin',
+                      visibleIds: [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, staring across empty seats, Elias braces his gloved hand against the seat back scanning the empty platform shadow outside illuminated gently from overhead.`,
+                    };
+                  }
+                  if (idx === 3) {
+                    return {
+                      beatIndex: b.beatIndex,
+                      shotType: 'Close-Up',
+                      cameraAngle: 'high-angle',
+                      view: 'interior',
+                      focusId: 'elias',
+                      lighting: 'pale blue',
+                      castIds: ['elias'],
+                      locationId: 'train_cabin',
+                      visibleIds: [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, gazing across the window frame, Elias steadies his shoulder gripping his scarf collar as spinning clock hands and day and night flicker rapidly past the dark cabin glass lit from upper right.`,
+                    };
+                  }
+                  if (idx === totalS7 - 3) {
+                    // Deliberate defect on beat 5 (touches metal latch early without plain wooden door) -> repaired cleanly by repairFlaggedStoryboardBeats!
+                    return {
+                      beatIndex: b.beatIndex,
+                      shotType: 'Medium Shot',
+                      cameraAngle: 'eye-level',
+                      view: 'interior',
+                      focusId: 'train_cabin',
+                      lighting: 'pale blue',
+                      castIds: ['elias'],
+                      locationId: 'train_cabin',
+                      visibleIds: ['silver_key'],
+                      states: ['in_hand'],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, facing the rear bulkhead, Elias reaches early with his right hand toward an unmarked latch beside dark timber planks under pale blue light from above.`,
+                    };
+                  }
+                  if (idx === totalS7 - 2) {
+                    return {
+                      beatIndex: b.beatIndex,
+                      shotType: 'Extreme Close-Up',
+                      cameraAngle: 'eye-level',
+                      view: 'detail',
+                      focusId: 'cabin_door_lock',
+                      lighting: 'pale blue',
+                      castIds: [],
+                      locationId: 'train_cabin',
+                      visibleIds: ['cabin_door_lock'],
+                      states: ['lock_revealed'],
+                      showsKeyAction: true,
+                      showsActors: false,
+                      imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, facing dark timber planks, A circular brass lock plate gleams and materializes flush into the grain of the wooden cabin door illuminated crisply from the upper left.`,
+                    };
+                  }
+                  if (idx === totalS7 - 1) {
+                    return {
+                      beatIndex: b.beatIndex,
+                      shotType: 'Close-Up',
+                      cameraAngle: 'low-angle',
+                      view: 'detail',
+                      focusId: 'silver_key',
+                      lighting: 'pale blue',
+                      castIds: ['elias'],
+                      locationId: 'train_cabin',
+                      visibleIds: ['silver_key', 'cabin_door_lock'],
+                      states: ['inserted'],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, focused on the brass keyhole, Elias inserts the polished silver key steadily with his right hand into the newly emerged circular brass lock plate on the cabin door lit softly from above.`,
+                    };
+                  }
+                  const midVerbs = ['unclasps', 'retrieves', 'steps'];
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Medium Shot',
+                    cameraAngle: 'eye-level',
+                    view: 'interior',
+                    focusId: 'elias',
+                    lighting: 'pale blue',
+                    castIds: ['elias'],
+                    locationId: 'train_cabin',
+                    visibleIds: ['silver_key'],
+                    states: ['in_hand'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, facing toward the rear wooden door, Elias ${midVerbs[idx % midVerbs.length]} the polished silver key cleanly from his satchel pocket with calm fingers under directional pale blue light from the left.`,
+                  };
+                }
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType: 'Medium Shot',
+                  cameraAngle: 'eye-level',
+                  view: 'exterior',
+                  focusId: 'elias',
+                  lighting: 'moonlight',
+                  castIds: ['elias'],
+                  locationId: 'station_platform',
+                  visibleIds: [],
+                  showsKeyAction: true,
+                  showsActors: true,
+                  imagePrompt: `At Station Platform under cool moonlight, ${placement}, facing dark iron tracks, Elias stands steady on weathered concrete slabs waiting patiently beneath silver moonlight shining down from above.`,
+                };
+              }),
+            }));
+          payloadObj = { scenes: scenesPayload };
+        }
+
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payloadObj) }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const midnightResult = await executeDirectPipeline(
+        {
+          story: midnightStoryText,
+          characterStyle: animeStyle,
+          format: 'short',
+          platform: 'TikTok',
+          durationMode: 'automatic',
+          generationMode: 'image',
+          modelQuality: 'lite',
+        },
+        'AIzaSyMockMidnightTestKey12345'
+      );
+
+      const allMidnightPrompts = midnightResult.scenes.flatMap((s) => s.beats.map((b) => b.imagePrompt));
+      const s4Scene = midnightResult.scenes.find((s) => s.index === 4)!;
+      const s4EngineSubjectBeats = s4Scene.beats.filter(
+        (b) => b.focusId === 'translucent_steel_engine' || /\btranslucent\s+steel\s+engine\b/i.test(b.imagePrompt)
+      );
+      const s4JoinedAct = s4Scene.beats.map((b) => b.imagePrompt.split('Details:')[0]).join(' ');
+      const s4HasAllFeatures =
+        s4EngineSubjectBeats.length >= 2 &&
+        /\btranslucent\s+steel\b/i.test(s4JoinedAct) &&
+        /\b(?:inner|internal)\b[^.]{0,30}\b(?:pistons?|gears?|boiler|rods?|parts?)\b/i.test(s4JoinedAct) &&
+        /\bpale\s+blue\b[^.]{0,20}\b(?:light|glow|halo)\b/i.test(s4JoinedAct) &&
+        /\b(?:lose\s+(?:their\s+)?shadows?|shadows?\s+(?:vanish|erase))\b/i.test(s4JoinedAct);
+      const noTranslucentOnLocksOrWalls = allMidnightPrompts.every(
+        (p) => !/\btranslucent\s+steel\b[^.]{0,60}\b(?:lock|wall|mirror)\b/i.test(p.split('Details:')[0])
+      );
+      const s4AllOnPlatform = s4Scene.beats.every(
+        (b) => b.view !== 'interior' && /\bAt\s+Station\s+Platform\b/.test(b.imagePrompt) && !/\bInside\s+Train\s+Cabin\b/i.test(b.imagePrompt)
+      );
+      const s5To7InCabin = midnightResult.scenes
+        .filter((s) => s.index >= 5)
+        .every((s) => s.beats.every((b) => /\bInside\s+Train\s+Cabin\b/.test(b.imagePrompt)));
+      const noStandingKeyAnywhere = allMidnightPrompts.every(
+        (p) => !/Elias\s+bears\s+silver\s+key\s+in\s+hand/i.test(p) && !/silver\s+key\s+in\s+hand/i.test(p)
+      );
+      const noEarlyKeyAtLock = midnightResult.scenes
+        .filter((s) => s.index < 7)
+        .every((s) => s.beats.every((b) => !/\b(?:door\s+lock|brass\s+lock|keyhole)\b/i.test(b.imagePrompt.split('Details:')[0])));
+      const noKeyAtMirror = allMidnightPrompts.every(
+        (p) => !/\bkey\b[^.]{0,55}\b(?:against|onto|pressed\s+to|toward)\b[^.]{0,40}\bmirror\b/i.test(p.split('Details:')[0])
+      );
+      const s6JoinedAct = (midnightResult.scenes.find((s) => s.index === 6)?.beats || [])
+        .map((b) => b.imagePrompt.split('Details:')[0])
+        .join(' ');
+      const s6ShowsPeopleAndMotion =
+        /\b(?:woman|daughter|elias)\b/i.test(s6JoinedAct) &&
+        !/\bgolden[-\s]?hued\s+city|\bcity\s+scene|\bgeneric\s+city/i.test(s6JoinedAct) &&
+        /\b(?:streaking\s+lights?|swaying\s+overhead\s+lamp|trailing\s+charcoal\s+scarf)\b/i.test(s6JoinedAct);
+      const s7ActList = (midnightResult.scenes.find((s) => s.index === 7)?.beats || []).map(
+        (b) => b.imagePrompt.split('Details:')[0]
+      );
+      const s7PlainDoorBeforeLock =
+        s7ActList.findIndex((a) => /\bplain\s+unbroken\s+wooden\b|\bplain\b[^.]{0,20}\bwood(?:en)?\s+cabin\s+door\b/i.test(a)) <
+        s7ActList.findIndex((a) => /\bcircular\s+brass\s+lock\b/i.test(a));
+      const noBugStrings = allMidnightPrompts.every(
+        (p) =>
+          !/\blight\s+light\b|\bmoonlight\s+light\b|\brrow\s+space\b|\bInside\s+Station\s+Platform\b/i.test(p) &&
+          !/\b(?:neck\s+muscles|skin\s+tone|clean\s+fingernails|bioluminescent)\b/i.test(p)
+      );
+      const remainingMidnightIssues = validateContinuityAndLedger(
+        midnightResult.scenes,
+        midnightResult.storyBible!,
+        'image'
+      );
+
+      assert(
+        midnightRepairCalls >= 1 &&
+          isConcreteAlternateLife(midnightResult.storyBible!.alternateLife) &&
+          s4HasAllFeatures &&
+          noTranslucentOnLocksOrWalls &&
+          s4AllOnPlatform &&
+          s5To7InCabin &&
+          noStandingKeyAnywhere &&
+          noEarlyKeyAtLock &&
+          noKeyAtMirror &&
+          s6ShowsPeopleAndMotion &&
+          s7PlainDoorBeforeLock &&
+          noBugStrings &&
+          remainingMidnightIssues.length === 0,
+        suite,
+        '17.3 Full Mocked Midnight Train E2E passes every Part 15 requirement & zero residual issues',
+        `repairs=${midnightRepairCalls}, altLife=${isConcreteAlternateLife(midnightResult.storyBible!.alternateLife)}, s4Hero=${s4HasAllFeatures}, noTransfer=${noTranslucentOnLocksOrWalls}, s4Plat=${s4AllOnPlatform}, s5_7Cab=${s5To7InCabin}, noStandingKey=${noStandingKeyAnywhere}, noEarlyLock=${noEarlyKeyAtLock}, noMirrorKey=${noKeyAtMirror}, s6=${s6ShowsPeopleAndMotion}, s7Reveal=${s7PlainDoorBeforeLock}, noBugs=${noBugStrings}, remaining=${JSON.stringify(remainingMidnightIssues)}`
+      );
+    } finally {
+      globalThis.fetch = origFetchMidnight;
     }
   }
 

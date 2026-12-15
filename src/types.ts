@@ -78,7 +78,31 @@ export interface StoryBibleLocation {
   lightingVariants?: StoryBibleLocationLightingVariant[];
 }
 
-export type ObjectLedgerStatus = 'sought' | 'seen' | 'found' | 'held' | 'wound' | 'opened';
+export type ObjectLedgerStatus =
+  | 'sought'
+  | 'seen'
+  | 'found'
+  | 'held'
+  | 'wound'
+  | 'opened'
+  | 'in_satchel'
+  | 'in_hand'
+  | 'inserted'
+  | 'plain_door'
+  | 'lock_revealed';
+
+export interface StoryBibleHeroObject {
+  id?: string;
+  name: string;
+  sceneIndex: number;
+  requiredFeatures: string[];
+  shadowProxyRequired?: boolean;
+}
+
+export interface StoryBibleStyleVocabulary {
+  allowed: string[];
+  banned: string[];
+}
 
 export interface StoryBibleObjectStatusEntry {
   objectId: string;
@@ -147,6 +171,9 @@ export interface StoryBibleBeatLedgerEntry {
 export interface StoryBible {
   cast: StoryBibleCastMember[];
   props?: StoryBibleProp[];
+  heroObjects?: StoryBibleHeroObject[];
+  alternateLife?: string;
+  styleVocabulary?: StoryBibleStyleVocabulary;
   motifs?: string[];
   whereabouts?: StoryBibleWhereaboutsEntry[];
   paletteAccents?: StoryBiblePaletteAccent[];
