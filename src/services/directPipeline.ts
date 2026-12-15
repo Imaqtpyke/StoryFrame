@@ -907,6 +907,7 @@ function sanitizeCurvedPropShapeWords(text: string): string {
 function cleanCompleteLock(rawText: string | undefined, maxWords = 15): string {
   const cleaned = normalizeUnicodeAndDashes(String(rawText || ''))
     .replace(/[()]/g, '')
+    .replace(/^(?:and|or|with|of)\s+/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
   if (!cleaned) return '';
@@ -984,6 +985,11 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
     .replace(/\bhoming\s+(?=pigeon\b)/gi, '')
     .replace(/\blanding\s+(?=craft\b)/gi, '');
 
+  // Preserve grammatical connectors when replacing "featuring/containing/including" instead of deleting them mid-sentence
+  out = out
+    .replace(/\b(?:featuring|containing|housing|including)\b/gi, 'with')
+    .replace(/\b(?:lack\s+of|no)\s+fingernail\s+details?\b/gi, 'smooth unlined fingertips');
+
   // Remove remaining finite/gerund action verbs inside appearance locks
   const tokens = out.split(/\s+/).filter(Boolean);
   const cleanedTokens = tokens.filter((tok) => {
@@ -1005,9 +1011,12 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
   out = cleanedTokens
     .join(' ')
     .replace(/\b(?:with|and|in|on|at|from|of|along)\s+(?=[,.;]|$)/gi, '')
+    .replace(/,\s*(?:and|or)\s*,/gi, ', ')
     .replace(/\bwith\s+and\b/gi, 'with')
+    .replace(/\bwith\s+with\b/gi, 'with')
     .replace(/,\s*,+/g, ',')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
+    .replace(/^(?:and|or|with|of)\s+/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -1030,6 +1039,7 @@ export function sanitizePlaceholderLockValue(raw: string | undefined): string {
 function getCoreNounBucketForDedup(clauseLower: string): string {
   if (/\b(?:glasses|spectacles|eyewear|eyeglasses|lenses)\b/.test(clauseLower)) return 'eyewear';
   if (/\b(?:boots?|shoes?|footwear|puttees)\b/.test(clauseLower)) return 'footwear';
+  if (/\b(?:cap|caps|hat|hats|helmet|beanie|beret|fedora|flat[-\s]?pressed\s+cap)\b/.test(clauseLower)) return 'headgear';
   if (/\b(?:hands?|fingers?|fingernails?|knuckles?|palms?|wrists?|gloves?)\b/.test(clauseLower)) return 'hands';
   if (/\b(?:hair|ponytail|braids?|bob)\b/.test(clauseLower)) return 'hair';
   if (/\b(?:beard|mustache)\b/.test(clauseLower)) return 'beard';
@@ -1042,14 +1052,14 @@ export function deduplicateLockClauses(rawLock: string | undefined): string {
   if (!cleaned) return '';
   const clauses = cleaned
     .split(/\s*[,;]\s*/)
-    .map((c) => c.trim())
+    .map((c) => c.replace(/^(?:and|or)\s+/i, '').trim())
     .filter(Boolean);
-  if (clauses.length <= 1) return cleaned;
+  if (clauses.length <= 1) return clauses[0] || cleaned;
 
   const stop = new Set(['with', 'and', 'the', 'worn', 'thin', 'thick', 'small', 'dark', 'pale', 'over', 'her', 'his', 'their']);
   const kept: string[] = [];
   const seenExact = new Set<string>();
-  const seenBuckets = new Set<string>();
+  const seenBucketIndex = new Map<string, number>();
   const seenTokenSets: string[][] = [];
 
   for (const cl of clauses) {
@@ -1057,8 +1067,12 @@ export function deduplicateLockClauses(rawLock: string | undefined): string {
     if (seenExact.has(low)) continue;
 
     const bucket = getCoreNounBucketForDedup(low);
-    // Avoid dropping distinct coat vs apron if labeled garment; only dedup eyewear/footwear/hair/beard buckets strictly
-    if (bucket && bucket !== 'garment' && bucket !== 'hands' && seenBuckets.has(bucket)) {
+    // Avoid dropping distinct coat vs apron if labeled garment; dedup eyewear/footwear/headgear/hair/beard buckets strictly
+    if (bucket && bucket !== 'garment' && bucket !== 'hands' && seenBucketIndex.has(bucket)) {
+      const existingIdx = seenBucketIndex.get(bucket)!;
+      if (cl.length > kept[existingIdx].length + 2) {
+        kept[existingIdx] = cl;
+      }
       continue;
     }
 
@@ -1076,7 +1090,7 @@ export function deduplicateLockClauses(rawLock: string | undefined): string {
     if (hasHighOverlap) continue;
 
     seenExact.add(low);
-    if (bucket) seenBuckets.add(bucket);
+    if (bucket) seenBucketIndex.set(bucket, kept.length);
     if (toks.length > 0) seenTokenSets.push(toks);
     kept.push(cl);
   }
@@ -1368,29 +1382,46 @@ export function scrubBannedStyleVocabulary(text: string, bible?: StoryBible): st
   let out = text || '';
   if (!out) return out;
   const anime = bible ? isAnimeStyle(bible.styleFamily, bible.worldStyle) : false;
+  const stopMotion = bible?.styleFamily === 'stop_motion';
   const bannedList = new Set<string>([
     ...(anime ? ANIME_BANNED_DESCRIPTORS : []),
     ...((bible?.styleVocabulary?.banned || []).map((s) => s.trim()).filter(Boolean)),
   ]);
   if (bannedList.size === 0) return out;
 
-  const replacements: Array<{ rx: RegExp; rep: string }> = [
-    { rx: /\bneck\s+muscles\s+tense\b/gi, rep: 'taut collar line' },
-    { rx: /\bneck\s+muscles\b/gi, rep: 'collar line' },
-    { rx: /\bpale\s+skin\s+tone\b/gi, rep: 'pale cel-shaded face' },
-    { rx: /\bskin\s+tone\b/gi, rep: 'cel-shaded complexion' },
-    { rx: /\bhairline\s+scratch\s+details\b/gi, rep: 'crisp etched line markings' },
-    { rx: /\bclean\s+fingernails\b/gi, rep: 'crisp fingertip lines' },
-    { rx: /\bskin\s+pores\b|\bpores\b/gi, rep: 'smooth cel surface' },
-    { rx: /\btexture\s+grain\b/gi, rep: 'clean cel fill' },
-  ];
-  for (const r of replacements) {
-    out = out.replace(r.rx, r.rep);
+  if (anime) {
+    const animeReplacements: Array<{ rx: RegExp; rep: string }> = [
+      { rx: /\bneck\s+muscles\s+tense\b/gi, rep: 'taut collar line' },
+      { rx: /\bneck\s+muscles\b/gi, rep: 'collar line' },
+      { rx: /\bpale\s+skin\s+tone\b/gi, rep: 'pale cel-shaded face' },
+      { rx: /\bskin\s+tone\b/gi, rep: 'cel-shaded complexion' },
+      { rx: /\bhairline\s+scratch\s+details\b/gi, rep: 'crisp etched line markings' },
+      { rx: /\bclean\s+fingernails\b/gi, rep: 'crisp fingertip lines' },
+      { rx: /\bskin\s+pores\b|\bpores\b/gi, rep: 'smooth cel surface' },
+      { rx: /\btexture\s+grain\b/gi, rep: 'clean cel fill' },
+    ];
+    for (const r of animeReplacements) {
+      out = out.replace(r.rx, r.rep);
+    }
+  } else {
+    // Strip cel-shaded leaks if they slipped into non-anime styles like claymation/stop-motion
+    if (stopMotion) {
+      out = out
+        .replace(/\bmatte\s+cel-shaded\s+complexion\b/gi, 'matte clay surface')
+        .replace(/\bcel-shaded\s+complexion\b/gi, 'sculpted clay surface')
+        .replace(/\b(?:lack\s+of|no)\s+fingernail\s+details?\b/gi, 'smooth unlined clay fingertips');
+    }
   }
+
+  const neutralFallback = anime
+    ? 'clean line detail'
+    : stopMotion
+      ? 'matte sculpted surface'
+      : 'clean surface detail';
   for (const b of bannedList) {
     const rx = new RegExp(`\\b${escapeRegExp(b)}\\b`, 'gi');
     if (rx.test(out)) {
-      out = out.replace(rx, 'clean line detail');
+      out = out.replace(rx, neutralFallback);
     }
   }
   return out
@@ -2273,16 +2304,16 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - MISSING LOCATIONS RULE: Create a separate locations[] entry for EVERY distinct physical setting AND vehicle interior needed by ANY scene. Never reuse the nearest existing location for a distinct room or exterior zone.
 - LIGHTING VARIANTS (locations[].lightingVariants[]): For exterior/ceremony locations, provide pose-neutral locks per lighting ("overcast", "clearing", "golden", "amber") without sky/lighting clichés.
 - PROP STATE VARIANTS (props[].stateVariants[]): Provide pose-neutral locks per state (e.g. note: blank / written / in_capsule; medal: on_chest / held; beam: off / on / pulsing). Never put "tucked inside capsule" in blank/written crate beats, and never invent "display stand" or "pedestal" when a medal is worn on the chest.
-- PROPS SHEET (props[]): Include EVERY recurring object. Real-world silhouette comes from the real object; style words describe rendering only. NEVER use blocky, rectangular, prismatic, or jagged as shape words for curved objects.
+- PROPS SHEET (props[]): Include EVERY recurring object. Real-world silhouette comes from the real object; style words describe rendering only (never call light/lasers "clay laser" — lasers are glowing light). NEVER use blocky, rectangular, prismatic, or jagged as shape words for curved objects.
 - MOTIFS (motifs[]): List 3 to 6 concrete recurring visual motifs already established in the story for abstract narration scenes.
 - WHEREABOUTS TABLE (whereabouts[]): Derive chronologically from the narration for EVERY scene (1..${plannedScenes.length}) and every active cast member: place, insideOutside ("inside" or "outside"), and suited ("suited" or "unsuited"). Keep each scene consistently inside OR outside, and NEVER show characters before their first narrated arrival.
 - PALETTE & ACCENTS (colorPalette + paletteAccents[]): List allowed accent colors per element. NEVER write "monochrome" if colored accents exist.
 - SPATIAL MAP (spatialMap): One concise paragraph fixing where each major object sits relative to the others and where the primary light source is.
 - EFFECT LADDER & SCENE CEILINGS: Define a 5-level intensity ladder (1..5) and assign sceneEffectLevels[].maxLevel matching each scene's narration wording.
-- COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues.
+- COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues. Keep lighting consistent with the base lighting across continuous scenes unless narration shifts time or location.
 - HERO OBJECTS (heroObjects[]): Whenever narration introduces a major object with explicit visual features ("the engine ... made of translucent steel and bathed in a pale blue light that cast no shadows"), register it in heroObjects[] with its sceneIndex and all requiredFeatures[] (including shadow proxy if shadows disappear).
 - THE LIFE NOT LIVED (alternateLife): When narration mentions a reflection of an alternate life ("the life he had chosen not to live"), write a concrete 20 to 30 word scene with identifiable people, room, and objects built from story clues (NEVER a generic city scene).
-- STYLE VOCABULARY (styleVocabulary): Specify allowed and banned descriptors for the art style. For anime / 2D hand-drawn animation, BAN photoreal descriptors ("neck muscles", "skin tone", "hairline scratch details", "clean fingernails", "pores", "texture grain") and prefer line, shading, and color descriptors ("sharp jaw line", "large expressive eyes", "flat cel shadows", "clean line work").
+- STYLE VOCABULARY (styleVocabulary): Specify allowed and banned descriptors for the art style. For anime / 2D hand-drawn animation, BAN photoreal descriptors ("neck muscles", "skin tone", "hairline scratch details", "clean fingernails", "pores", "texture grain") and prefer line, shading, and color descriptors ("sharp jaw line", "large expressive eyes", "flat cel shadows", "clean line work"). For stop-motion/claymation, never inject 2D/cel-shaded terms.
 - PROP STATE VS STATE TIMELINE: NEVER place held props ("silver key in hand", "bears key") in stateTimeline[]. StateTimeline is ONLY for injuries/clothing changes; props track holding state via props[].stateVariants[] (in_satchel, in_hand, inserted).
 - ARRIVAL BEFORE BOARDING: For vehicle arrivals (e.g. a train arriving before the character boards), whereabouts[] keeps the protagonist OUTSIDE on the platform/station during the arrival scene and inside only from the boarding scene onward.
 - LAUNCH ORIGIN & TIMELINE PROGRESSION: When Scene 1 opens with "<YEAR>, <AGENCY> launched <craft>", create a Launch Pad / NASA Complex location and Launch Rocket prop for Scene 1 (NEVER start launch scenes already in orbit), distinguish twin craft with explicit markings (never "identical to its twin"), keep secondary props like a Phonograph Record in their own props[] entry starting at their introduction scene (never duplicated inside probe detailLock), and enter Interstellar Space ONLY from the scene crossing beyond the sun.
@@ -3294,13 +3325,15 @@ function isBootsOnlyCrop(actionText: string): boolean {
 
 function isHandsLeverObjectCrop(actionText: string): boolean {
   if (isBootsOnlyCrop(actionText)) return false;
-  return (
-    /\b(?:hands?|gloves?|fingers?|fingernails?|wrists?|palms?|knuckles?|thumbs?|latch|scoop|pencil|lever|handle|crank|rag|cloth|rivets?|switch(?:es)?|dial|knob|wheel|wrench|key|tool|controls?|tweezers?|escapement|spring)\b/i.test(
+  const hasHandFocus =
+    /\b(?:hands?|gloves?|fingers?|fingernails?|wrists?|palms?|knuckles?|thumbs?|activation\s+button|latch|scoop|pencil|lever|handle|crank|rag|cloth|rivets?|switch(?:es)?|dial|knob|wheel|wrench|key|tool|controls?|tweezers?|escapement|spring)\b/i.test(
       actionText
-    ) &&
-    !/\b(?:face|eyes?|forehead|head|visor|boots?|foot|feet|full\s+figure|glasses|spectacles|lenses|chest\s+skin|heart\s+chambers|ribcage|torso)\b/i.test(
-      actionText
-    )
+    );
+  if (!hasHandFocus) return false;
+  // Strip bare gaze-slot directions like "gazing downward" so a thumb/button close-up still picks handsLock
+  const withoutDirectionSlot = actionText.replace(/\b(?:gazing|looking|facing)\s+(?:downward|down|upward|up|left|right|forward|ahead|into\s+distance)\b/gi, '');
+  return !/\b(?:face|eyes?|forehead|head|visor|boots?|foot|feet|full\s+figure|glasses|spectacles|lenses|chest\s+skin|heart\s+chambers|ribcage|torso|earlobes?)\b/i.test(
+    withoutDirectionSlot
   );
 }
 
@@ -3308,7 +3341,7 @@ function isFaceEyesCrop(actionText: string): boolean {
   return (
     /\b(?:face|eyes?|profile|visor|helmet|head|eyebrows?|expression|gaze|glasses|spectacles|lenses|peering)\b/i.test(
       actionText
-    ) && !/\b(?:hands?|fingers?|gloves?|boots?|foot|feet|full\s+figure)\b/i.test(actionText)
+    ) && !/\b(?:hands?|fingers?|gloves?|boots?|foot|feet|full\s+figure|thumbs?|activation\s+button)\b/i.test(actionText)
   );
 }
 
@@ -4163,7 +4196,7 @@ function stripProseFramingOpeners(text: string): string {
   return out.replace(/,\s*,+/g, ',').replace(/\s{2,}/g, ' ').replace(/\s+([.,])/g, '$1').trim();
 }
 
-function detectFramingContradiction(shotType: string, rawText: string): string | null {
+function detectFramingContradiction(shotType: string, rawText: string, cameraAngle?: string): string | null {
   if (
     /\bclose[-\s]?up\b/i.test(shotType) &&
     /\b(?:wide\s+landscape|horizon|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart)\b/i.test(
@@ -4185,6 +4218,13 @@ function detectFramingContradiction(shotType: string, rawText: string): string |
     /\b(?:tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close\s+perspective\s+on)\b/i.test(rawText)
   ) {
     return `Shot label "${shotType}" conflicts with framing prose`;
+  }
+  if (
+    cameraAngle &&
+    /\blow-angle\b/i.test(cameraAngle) &&
+    /\b(?:looking|facing)\s+down(?:ward|wards)?\b/i.test(rawText)
+  ) {
+    return 'Low-angle camera conflicts with downward floor-looking framing';
   }
   return null;
 }
@@ -4317,7 +4357,13 @@ function stripDuplicateStyleTagsFromBody(body: string, bible: StoryBible): strin
     if (cand) {
       const tagBase = cand.replace(/[.]+$/, '').trim();
       if (tagBase) {
-        out = out.replace(new RegExp(`[,\\s.]*${escapeRegExp(tagBase)}[.]*`, 'gi'), ' ');
+        out = out.replace(new RegExp(`[,\\s.]*(?:The\\s+)?${escapeRegExp(tagBase)}[.]*`, 'gi'), ' ');
+        // Strip partial 2+ clause runs of the styleTag that sometimes leak as truncated sentences
+        const tagClauses = tagBase.split(/\s*,\s*/).map((c) => c.trim()).filter((c) => c.split(/\s+/).length >= 2);
+        if (tagClauses.length >= 2) {
+          const partialPrefix = `${escapeRegExp(tagClauses[0])}\\s*,\\s*${escapeRegExp(tagClauses[1])}(?:\\s*,\\s*(?:The|A|An|[a-z]+)){0,3}[.,\\s]*`;
+          out = out.replace(new RegExp(`(?:^|[.,]\\s*)(?:The\\s+)?${partialPrefix}`, 'gi'), '. ');
+        }
       }
     }
   }
@@ -4330,17 +4376,19 @@ function stripDuplicateStyleTagsFromBody(body: string, bible: StoryBible): strin
   if (bible.worldStyle && bible.worldStyle.length > 16) {
     const wsBase = bible.worldStyle.replace(/[.]+$/, '').trim();
     if (wsBase) {
-      out = out.replace(new RegExp(`[,\\s.]*${escapeRegExp(wsBase)}[.]*`, 'gi'), ' ');
+      out = out.replace(new RegExp(`[,\\s.]*(?:The\\s+)?${escapeRegExp(wsBase)}[.]*`, 'gi'), ' ');
     }
   }
   out = out.replace(WRITER_STYLE_PHRASES_RE, ' ');
-  // Remove legacy ", set in <Location>" stubs
+  // Remove legacy ", set in <Location>" stubs and orphaned trailing articles like ", The." or ". The."
   out = out.replace(/,\s*set\s+in\s+[^.,;]+(?=[.,;]|$)/gi, '');
+  out = out.replace(/(?:,\s*|\.\s*)(?:The|A|An)\s*[.]?\s*$/i, '');
   return out
     .replace(/,\s*,+/g, ',')
+    .replace(/\.\s*\./g, '.')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([.,])/g, '$1')
-    .replace(/^[,\s]+/, '')
+    .replace(/^[,\s.]+/, '')
     .trim();
 }
 
@@ -4356,9 +4404,12 @@ const CAMEL_CASE_ALLOWLIST = new Set([
   'OpenAI',
   'StoryFrame',
   'midShip',
+  'LiDAR',
+  'WiFi',
 ]);
 
 function splitCamelCaseWords(token: string): string {
+  if (CAMEL_CASE_ALLOWLIST.has(token)) return token;
   return token
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
@@ -4378,7 +4429,9 @@ function toCamelCaseKey(name: string): string {
 }
 
 function replaceInternalTokensAndCamelCase(txt: string, bible: StoryBible): string {
-  let out = txt || '';
+  let out = (txt || '')
+    .replace(/\bLi\s+DAR\b/g, 'LiDAR')
+    .replace(/\bWi\s+Fi\b/g, 'WiFi');
   const entities: Array<{ id?: string; name: string }> = [
     ...bible.cast.map((c) => ({ id: c.id, name: c.name })),
     ...(bible.props || []).map((p) => ({ id: p.id, name: p.name })),
@@ -4527,16 +4580,20 @@ export function deduplicatePromptSentences(text: string): string {
 function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, view: BeatViewMode | undefined): boolean {
   const name = (loc?.name || '').trim();
   if (name) {
-    if (/\b(?:interior|inside|room|cabin|cockpit|attic|hall|carriage|compartment|waiting\s+room|shop\s+interior)\b/i.test(name)) {
+    if (/\b(?:interior|inside|room|cabin|cockpit|attic|hall|carriage|compartment|waiting\s+room|shop\s+interior|trailer|tent|bunker|laboratory|vault|chamber|cellar|basement|study|office|library|kitchen|workshop|warehouse|corridor|tunnel|cave)\b/i.test(name)) {
       return false;
     }
     if (
-      /\b(?:exterior|outside|outdoors|station|platform|tracks?|rail(?:way|road)?|depot|quay|pier|dock|garden|meadow|field|park|woods|path|road|square|plaza|street|alley|ocean|sea|sky|courtyard|cliff|cliffs|shore|ridge|forest|trench|beach|harbor|yard|pad|tranquility|moon|space|orbit|launch\s*pad|launchpad|launch\s*complex|space\s*center|void|cosmos|galaxy|universe|horizon)\b/i.test(
+      /\b(?:exterior|outside|outdoors|station|platform|tracks?|rail(?:way|road)?|depot|quay|pier|dock|garden|meadow|field|park|woods|woodland|path|road|square|plaza|street|alley|ocean|sea|sky|courtyard|cliff|cliffs|shore|ridge|forest|rainforest|jungle|amazon|wilderness|canyon|desert|valley|savanna|swamp|marsh|clearing|excavation(?:\s+site)?|campsite|outpost|mountain|island|river|lagoon|glacier|tundra|ruins|trench|beach|harbor|yard|pad|tranquility|moon|space|orbit|launch\s*pad|launchpad|launch\s*complex|space\s*center|void|cosmos|galaxy|universe|horizon)\b/i.test(
         name
       )
     ) {
       return true;
     }
+  }
+  if (view === 'detail' && loc) {
+    if (loc.exteriorLock && !loc.interiorLock) return true;
+    if (loc.interiorLock && !loc.exteriorLock) return false;
   }
   return view === 'exterior';
 }
@@ -4877,13 +4934,13 @@ function rewriteWrongLocationPrepositionAndLight(
   let out = text || '';
   // 7d. Fix "Inside <Platform/Station/Orbit/Outdoor>" -> "At ..."
   out = out.replace(
-    /\bInside\s+((?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Station(?:\s+Platform)?|Platform|Depot|Quay|Pier|Dock|Garden|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach|Ridge|Forest|Trench|Tranquility|Pad|Orbit|Space|Void|Complex)\b)/g,
+    /\bInside\s+((?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Station(?:\s+Platform)?|Platform|Depot|Quay|Pier|Dock|Garden|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach|Ridge|Forest|Rainforest|Jungle|Wilderness|Clearing|Canyon|Desert|Ruins|Trench|Tranquility|Pad|Orbit|Space|Void|Complex)\b)/g,
     'At $1'
   );
   for (const loc of bible.locations) {
     if (isExteriorLocationOrView(loc, view)) {
       out = out.replace(new RegExp(`\\bInside\\s+${escapeRegExp(loc.name)}\\b`, 'gi'), `At ${loc.name}`);
-    } else if (/\b(?:interior|workshop|attic|room|cabin|cockpit|carriage|compartment)\b/i.test(loc.name)) {
+    } else if (/\b(?:interior|workshop|attic|room|cabin|cockpit|carriage|compartment|trailer|tent|bunker|cave)\b/i.test(loc.name)) {
       out = out.replace(new RegExp(`\\bAt\\s+${escapeRegExp(loc.name)}\\b`, 'gi'), `Inside ${loc.name}`);
     }
   }
@@ -5225,13 +5282,22 @@ function enforceCanonicalFieldOrder(
       `,?\\s*${PLACEMENT_PHRASE_RE.source}\\s*(?:,\\s*)?`,
       'gi'
     );
-    tailPart = tailPart.replace(extraPlacementRx, ', ');
+    tailPart = tailPart
+      .replace(extraPlacementRx, ', ')
+      // Strip stray standalone depth tokens ("background", "midground", "foreground") right after a full placement phrase
+      .replace(/^\s*(?:,\s*)?(?:foreground|midground|background)\s*(?:,\s*)?/i, ', ');
     work = `${headPart}${tailPart}`
       .replace(/,\s*,+/g, ',')
       .replace(/^,\s*|\s*,$/g, '')
       .replace(/\s{2,}/g, ' ')
       .trim();
   }
+
+  // Collapse duplicate consecutive gaze clauses like "looking straight down background, looking down at the canopy"
+  work = work.replace(
+    /\b((?:looking|gazing|facing|staring|peering)\s+(?:straight\s+)?(?:down(?:ward)?|up(?:ward)?|forward|ahead|left|right)(?:\s+(?:background|foreground|midground))?)\s*,\s*(?:looking|gazing|facing)\s+(?:down(?:ward)?|up(?:ward)?|forward|ahead)\b/gi,
+    '$1'
+  );
 
   return work ? `${locPrefix}, ${work}` : locPrefix;
 }
@@ -5357,7 +5423,7 @@ export function validateAndSanitizeBeat(
 
   if (options.generationMode === 'image') {
     const rawForContradiction = imagePrompt;
-    const framingIssue = detectFramingContradiction(shotType, rawForContradiction);
+    const framingIssue = detectFramingContradiction(shotType, rawForContradiction, cameraAngle);
     if (framingIssue) {
       issues.push(framingIssue);
     }
@@ -5384,6 +5450,9 @@ export function validateAndSanitizeBeat(
       // Part 15 Req 3 & 8: Strip standing "bears ... in hand" clause, banned anime/style words, non-allowed light words, & duplicate light
       body = body
         .replace(/,?\s*\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+bears\s+[^.,]*\bin\s+hand\.?/gi, '')
+        // Projected laser light should never be rendered as solid sculpted clay ("red clay laser grid" -> "red laser grid")
+        .replace(/\b(red|green|blue|amber|bright)\s+clay\s+(laser(?:\s+(?:grid|lines?|pulses?|beams?))?)\b/gi, '$1 $2')
+        .replace(/\bclay\s+(laser(?:\s+(?:grid|lines?|pulses?|beams?))?)\b/gi, '$1')
         .replace(/,\s*,+/g, ',')
         .trim();
       const beatSceneColor = bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex);
@@ -8737,14 +8806,14 @@ ${modeInstructions}
 RULES FOR SHOT COHERENCE & CLEAN OUTPUT:
 - Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue, min 25 for detail crops), NEVER end with a <4 word trailing sentence ("Air ripples."), NEVER restate >60% of earlier words in a closing clause, never use placeholders ("N/A", "unknown", "represents"), NEVER repeat a sentence, NEVER write "Interior of ...", and NEVER copy 5+ words straight from narration.
 - Write "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors (never "Inside Leaning Tower Exterior" or "At Clockmaker Tower Interior").
-- Light comes from the beat's own lighting field ONLY (never overcast on interior beats); keep one lighting state per scene unless narration shifts lighting. Do not contradict location lock masonry material (no "iron tower" when lock says granite).
+- Light comes from the beat's own lighting field ONLY (never overcast on interior beats); keep lighting consistent with the Story Bible's base lighting across continuous scenes unless narration shifts time or setting. Do not contradict location lock masonry material (no "iron tower" when lock says granite), and never describe projected light/lasers as solid clay ("clay laser").
 - NO SOUND WORDS, ANACHRONISMS, OR MENTAL STATES: Never write sound verbs/nouns (ring, click, echo, melody, silence) or mental-state/abstract words (realizes, contemplates, accepting, profound, hypnotic, signaling, emphasizing, permanence, transience, melancholy) in prompt bodies — show visible posture, gesture, or facial detail instead.
 - MOMENT INSETS & KEY OBJECTS: When narration lists concrete moments/memories ("rain on hot pavement", "first laugh of a newborn", "hesitation before a first kiss"), show EACH inside the trapping watch crystal/housing (never a workshop chore). Every scene naming an object (the watch) must visibly depict it; out-of-place objects show foreign machined steel & clear crystal with ZERO runic/archaic motifs.
 - VISUAL PUNCHLINES & THEME ENDING: Depict slight leftward lean vs a vertical door frame/plumb line (never "sharply"), official zoning notice on the door, and tiny gear next to a grain of sand. Final theme endings show story clock/pendulum/shelf motifs in >=2 beats and <=2 consecutive beats with same subject/placement/state.
 - SHEET SPECIFICS & FINAL PAYOFF: Depict location sheet elements (clocks in shop/workshop interior, twisted trees & muted rose/dried lavender flowers in garden) in every scene set there. Final scene cannot repeat the same action consecutively and must materialize the Bible payoffImage / earlier story object echo.
-- REVEAL & PAYOFF: On reveal lines ("he saw X rising from Y"), show X and Y directly at increasing size/brightness rather than only observer recoil; on the final payoff line, show the concrete consequence.
+- REVEAL & PAYOFF: On reveal lines ("he saw X rising from Y"), show X and Y directly at increasing size/brightness rather than only observer recoil; on the final payoff line, show the concrete consequence. For historical/civilization narration scenes, show concrete environmental scale, earthwork layouts, or diagrams instead of repeating the same character pose across scenes.
 - BEAM, SENSORY & FIXED ELEMENTS: Never depict an active lighthouse beam before beam=on; for smell/sound/temperature beats, show concrete carrier objects; use ONLY fixtures declared in fixedElements or props.
-- PROGRESSION & VARIETY: Vary shotType, cameraAngle, primary action verb, and frame placement (keep "midground center" <= 20% and never repeat a neighbor's placement).
+- PROGRESSION & VARIETY: Vary shotType, cameraAngle, primary action verb, and frame placement (keep "midground center" <= 20% and never repeat a neighbor's placement). Never pair "low-angle" with looking downward at the floor.
 - If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock — never hand locks on boots).
 - NEVER repeat "light" twice (never write "moonlight light" or "light light") and NEVER slice Details lock words mid-word; every Details lock starts with uppercase and ends with a period.
 - FIELD ORDER & LOCATION PREPOSITION: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Use "At" for Station Platform and outdoor settings; "Inside" only for enclosed interiors. Never include framing prose ("Wide shot of", "Close-up on") inside bodies.

@@ -15,19 +15,48 @@ export function normalizeUnicodeAndDashes(text: string): string {
     .trim();
 }
 
+const PRESERVED_MIXED_CASE_TOKENS: Record<string, string> = {
+  lidar: 'LiDAR',
+  wifi: 'WiFi',
+  ios: 'iOS',
+  ipad: 'iPad',
+  iphone: 'iPhone',
+  imac: 'iMac',
+  macos: 'macOS',
+  ebay: 'eBay',
+  youtube: 'YouTube',
+  tiktok: 'TikTok',
+  openai: 'OpenAI',
+  storyframe: 'StoryFrame',
+};
+
 /**
  * Converts internal snake_case or camelCase identifiers into clean human-readable names.
  */
 export function formatEntityDisplayName(rawId: string): string {
-  const cleaned = (rawId || '')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+  const repaired = (rawId || '')
+    .replace(/\bLi\s+DAR\b/g, 'LiDAR')
+    .replace(/\bWi\s+Fi\b/g, 'WiFi')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!cleaned) return '';
-  return cleaned
+  if (!repaired) return '';
+
+  return repaired
     .split(' ')
-    .map((word) => (word.length > 0 ? word[0].toUpperCase() + word.slice(1) : ''))
+    .flatMap((token) => {
+      const preserved = PRESERVED_MIXED_CASE_TOKENS[token.toLowerCase()];
+      if (preserved) return [preserved];
+      return token
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .split(' ')
+        .filter(Boolean)
+        .map((word) => {
+          const innerPreserved = PRESERVED_MIXED_CASE_TOKENS[word.toLowerCase()];
+          if (innerPreserved) return innerPreserved;
+          return word.length > 0 ? word[0].toUpperCase() + word.slice(1) : '';
+        });
+    })
     .join(' ');
 }
 

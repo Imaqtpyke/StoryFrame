@@ -6672,6 +6672,185 @@ async function runTests() {
   );
 
   // ============================================================================
+  // 19. STOP-MOTION / AMAZON RAINFOREST HARDENING
+  // ============================================================================
+  const amazonSuite = '19. STOP-MOTION / AMAZON HARDENING';
+
+  assert(
+    formatEntityDisplayName('LiDAR_Scanner') === 'LiDAR Scanner' &&
+      formatEntityDisplayName('Li DAR Scanner') === 'LiDAR Scanner',
+    amazonSuite,
+    'Preserves LiDAR acronym without splitting into Li DAR'
+  );
+
+  const clayBible: StoryBible = {
+    cast: [
+      {
+        id: 'elena',
+        name: 'Dr. Elena',
+        role: 'Archaeologist Lead',
+        visualLock: 'Clay figure, khaki shirt, cargo pants, sturdy brown boots, rounded clay face, sculpted brown clay hair',
+        shortLock: 'Khaki shirt, cargo pants, sturdy brown boots, rounded clay face',
+        handsLock: 'Small clay fingers, molded knuckles, smooth clay skin tone, lack of fingernail detail',
+        detailLock: 'and neatly sculpted brown clay hair, rounded clay face, visible thumbprints on cheeks',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'mark',
+        name: 'Mark',
+        role: 'Archaeologist Assistant',
+        visualLock: 'Green utility vest, beige shirt, dark pants, clay boots, flat cap, clay skin',
+        shortLock: 'Green utility vest, beige shirt, clay boots, flat cap, clay skin',
+        signature: ['flat-pressed cap'],
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'lidar_scanner',
+        name: formatEntityDisplayName('LiDAR_Scanner'),
+        shortLock: 'Handheld plastic device, small screen, red laser light, matte finish',
+        detailLock: 'Textured plastic singular red light bead, molded control buttons',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'amazon_rainforest',
+        name: 'Amazon Rainforest',
+        visualLock: 'Dense clay foliage, tangled vines, uneven soil ground, dark brown earth',
+      },
+      {
+        id: 'basecamp_trailer',
+        name: 'Basecamp Trailer',
+        visualLock: sanitizePoseNeutralLock(
+          'A cramped, boxy clay interior featuring a small metal desk and a computer monitor made of molded clay blocks',
+          25
+        ),
+      },
+    ],
+    styleVocabulary: {
+      allowed: ['hand-molded clay', 'visible thumbprints'],
+      banned: ['photorealistic pores'],
+    },
+    events: ['Elena and Mark scan geoglyphs in the Amazon Rainforest'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Hand-molded clay animation, matte thumbprint texture, rhythmic tactile feel',
+    colorPalette: 'Terracotta brown, forest green, clay beige',
+    lighting: 'overhead light',
+    styleFamily: 'stop_motion',
+    styleTag: 'Hand-molded clay animation, matte thumbprint texture, rhythmic tactile feel',
+    assumptions: [],
+  };
+
+  assert(
+    clayBible.locations[1].visualLock.includes('with a small metal desk'),
+    amazonSuite,
+    'Preserves grammatical connector when rewriting "featuring" in location locks'
+  );
+
+  const clayDetailLockClean = sanitizePoseNeutralLock(clayBible.cast[0].detailLock, 15);
+  assert(
+    !/^and\b/i.test(clayDetailLockClean),
+    amazonSuite,
+    'Strips dangling leading "and" from cast detailLock'
+  );
+
+  const nonAnimeScrubbed = scrubBannedStyleVocabulary(
+    'Small clay fingers, molded knuckles, skin tone, matte cel-shaded complexion, lack of fingernail detail',
+    clayBible
+  );
+  assert(
+    !/cel-shaded/i.test(nonAnimeScrubbed) && !/lack of fingernail detail/i.test(nonAnimeScrubbed),
+    amazonSuite,
+    'Never injects anime cel-shaded terms or negative fingernail phrasing into stop-motion claymation'
+  );
+
+  const ecuGripBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'The discovery challenges the long-held',
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      locationId: 'amazon_rainforest',
+      castIds: ['elena'],
+      visibleIds: ['elena', 'lidar_scanner'],
+      lighting: 'overhead',
+      imagePrompt:
+        'Extreme Close-Up, eye-level, Inside Amazon Rainforest under overhead light, foreground center, gazing downward, Elena presses her thumb onto the Li DAR Scanner activation button, projecting a bright red clay laser grid across the dark terracotta earth. Hand-molded clay animation, matte thumbprint texture, The. Hand-molded clay animation, matte thumbprint texture, rhythmic tactile feel. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 1, textSpan: 'The discovery challenges the long-held', estimatedSeconds: 2.1 },
+    clayBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 5 }
+  );
+
+  assert(
+    ecuGripBeat.imagePrompt.includes('At Amazon Rainforest') &&
+      !ecuGripBeat.imagePrompt.includes('Inside Amazon Rainforest') &&
+      ecuGripBeat.imagePrompt.includes('LiDAR Scanner') &&
+      !ecuGripBeat.imagePrompt.includes('Li DAR') &&
+      !ecuGripBeat.imagePrompt.includes('clay laser') &&
+      ecuGripBeat.imagePrompt.includes('red laser grid') &&
+      !ecuGripBeat.imagePrompt.includes('cel-shaded') &&
+      !ecuGripBeat.imagePrompt.includes(', The.') &&
+      ecuGripBeat.imagePrompt.includes('Small clay fingers'),
+    amazonSuite,
+    'Detail shot in Amazon Rainforest uses At, preserves LiDAR, picks handsLock, strips clay laser and cel-shaded/fragment leaks'
+  );
+
+  const canopyDupBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      textSpan: 'by ancient indigenous cultures.',
+      shotType: 'Wide Establishing',
+      cameraAngle: 'high-angle',
+      locationId: 'amazon_rainforest',
+      castIds: ['mark'],
+      visibleIds: ['mark', 'amazon_rainforest'],
+      lighting: 'overhead',
+      imagePrompt:
+        'Wide Establishing, high-angle, At Amazon Rainforest under overhead light, midground left, background, looking straight down background, looking down at the forest canopy, Mark points across the terracotta clearing beneath thick clay jungle foliage. Hand-molded clay animation, matte thumbprint texture, The. Hand-molded clay animation, matte thumbprint texture, rhythmic tactile feel. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 2, textSpan: 'by ancient indigenous cultures.', estimatedSeconds: 1.7 },
+    clayBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 5 }
+  );
+
+  assert(
+    !canopyDupBeat.imagePrompt.includes('midground left, background') &&
+      !canopyDupBeat.imagePrompt.includes(', looking down at') &&
+      !canopyDupBeat.imagePrompt.includes('flat cap, clay skin, flat-pressed cap') &&
+      canopyDupBeat.imagePrompt.includes('flat-pressed cap') &&
+      !canopyDupBeat.imagePrompt.includes(', The.'),
+    amazonSuite,
+    'Collapses duplicate placement/gaze tokens, deduplicates flat cap vs flat-pressed cap, and drops trailing style fragment'
+  );
+
+  const lowAngleDownwardBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 3,
+      textSpan: 'These structures indicate',
+      shotType: 'Wide Shot',
+      cameraAngle: 'low-angle',
+      locationId: 'amazon_rainforest',
+      castIds: ['elena'],
+      lighting: 'overhead',
+      imagePrompt:
+        'Wide Shot, low-angle, At Amazon Rainforest under overhead light, foreground left, looking downward, Elena aims the LiDAR Scanner at the muddy ground below. Hand-molded clay animation, matte thumbprint texture, rhythmic tactile feel. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 3, textSpan: 'These structures indicate', estimatedSeconds: 1.3 },
+    clayBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 4 }
+  );
+
+  assert(
+    Boolean(lowAngleDownwardBeat.flaggedIssue?.includes('Low-angle camera conflicts with downward floor-looking framing')),
+    amazonSuite,
+    'Flags low-angle camera paired with downward floor-looking framing'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');
