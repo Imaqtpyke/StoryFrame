@@ -114,7 +114,7 @@ export default function ResultsView({
   onUpdateBeat,
   onOpenAssistant,
 }: ResultsViewProps) {
-  const { apiKey, modelQuality, taskModelOverrides } = useApiKey();
+  const { apiKey, modelQuality } = useApiKey();
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
   const uiTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -605,7 +605,6 @@ export default function ResultsView({
         instruction: trimmed,
         apiKey,
         modelQuality,
-        taskOverrides: modelQuality === 'auto' ? taskModelOverrides : undefined,
         userSignal: controller.signal,
       });
 

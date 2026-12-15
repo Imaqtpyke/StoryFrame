@@ -1,28 +1,56 @@
-import { GeminiModelQuality, GeminiPipelineTask, TaskModelOverrides } from '../types';
+import { GeminiModelQuality } from '../types';
 import {
   abortableSleep,
   fetchWithExponentialBackoff,
   parseRetryAfterMs,
 } from '../utils/retryFetch';
 import { extractAndRecordGeminiUsage } from './aiUsageStorage';
-import {
-  getEarliestRecoveryCooldown,
-  getModelCapabilities,
-  getTaskModelChain,
-  markModelUnhealthy,
-  ModelHealthFailureReason,
-} from './geminiModelRegistry';
 
-export function resolveGeminiModelId(
-  modelQuality?: GeminiModelQuality,
-  task?: GeminiPipelineTask,
-  taskOverrides?: TaskModelOverrides
-): string {
-  if (modelQuality === 'auto') {
-    return getTaskModelChain('auto', task, taskOverrides)[0] || 'gemini-4-hydrogen';
-  }
+export interface SingleModelInfo {
+  displayName: string;
+  supportsThinking: boolean;
+  allowedThinkingLevels: Array<'minimal' | 'low' | 'medium' | 'high'>;
+}
+
+const SINGLE_MODEL_INFO: Record<string, SingleModelInfo> = {
+  'gemini-4-hydrogen': {
+    displayName: 'Gemini 4 Hydrogen',
+    supportsThinking: true,
+    allowedThinkingLevels: ['low', 'medium', 'high'],
+  },
+  'gemini-3.8-flash': {
+    displayName: 'Gemini 3.8 Flash',
+    supportsThinking: true,
+    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
+  },
+  'gemini-3.6-flash': {
+    displayName: 'Gemini 3.6 Flash',
+    supportsThinking: true,
+    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
+  },
+  'gemini-3.5-flash-lite': {
+    displayName: 'Gemini 3.5 Flash Lite',
+    supportsThinking: true,
+    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
+  },
+  'gemini-3.1-flash-lite': {
+    displayName: 'Gemini 3.1 Flash Lite',
+    supportsThinking: true,
+    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
+  },
+  'gemini-3.1-pro-preview': {
+    displayName: 'Gemini 3.1 Pro Preview',
+    supportsThinking: true,
+    allowedThinkingLevels: ['low', 'medium', 'high'],
+  },
+};
+
+export function resolveGeminiModelId(modelQuality?: GeminiModelQuality): string {
   if (modelQuality === 'high') return 'gemini-3.1-pro-preview';
   if (modelQuality === 'lite') return 'gemini-3.1-flash-lite';
+  if (modelQuality === 'flash35lite') return 'gemini-3.5-flash-lite';
+  if (modelQuality === 'flash36') return 'gemini-3.6-flash';
+  if (modelQuality === 'flash38') return 'gemini-3.8-flash';
   return 'gemini-4-hydrogen';
 }
 
@@ -31,9 +59,9 @@ export function resolveThinkingLevelForModel(
   requested?: 'minimal' | 'low' | 'medium' | 'high'
 ): 'minimal' | 'low' | 'medium' | 'high' {
   const level = requested || 'minimal';
-  const caps = getModelCapabilities(modelId);
-  if (caps && caps.allowedThinkingLevels.length > 0 && !caps.allowedThinkingLevels.includes(level)) {
-    return caps.allowedThinkingLevels[0];
+  const info = SINGLE_MODEL_INFO[(modelId || '').trim()];
+  if (info && info.allowedThinkingLevels.length > 0 && !info.allowedThinkingLevels.includes(level)) {
+    return info.allowedThinkingLevels[0];
   }
   if ((modelId === 'gemini-3.1-pro-preview' || modelId === 'gemini-4-hydrogen') && level === 'minimal') {
     return 'low';
@@ -43,35 +71,24 @@ export function resolveThinkingLevelForModel(
 
 export function getGeminiModelDisplayName(modelId?: string): string {
   if (!modelId) return 'the selected Gemini model';
-  const caps = getModelCapabilities(modelId);
-  if (caps?.displayName) return caps.displayName;
-  return modelId;
+  const info = SINGLE_MODEL_INFO[(modelId || '').trim()];
+  return info?.displayName || modelId;
 }
 
 export function isGeminiThinkingModel(modelId: string): boolean {
-  const caps = getModelCapabilities(modelId);
-  if (caps) return caps.supportsThinking;
-  return (
-    modelId === 'gemini-4-hydrogen' ||
-    modelId === 'gemini-3.8-flash' ||
-    modelId === 'gemini-3.6-flash' ||
-    modelId === 'gemini-3.5-flash-lite' ||
-    modelId === 'gemini-3.1-pro-preview' ||
-    modelId === 'gemini-3.1-flash-lite'
-  );
+  const info = SINGLE_MODEL_INFO[(modelId || '').trim()];
+  if (info) return info.supportsThinking;
+  return Boolean(modelId && modelId.trim());
 }
 
 export function getGeminiExecutionChain(
   modelQuality?: GeminiModelQuality,
-  modelOverride?: string,
-  task?: GeminiPipelineTask,
-  taskOverrides?: TaskModelOverrides,
-  stickyPreferredModel?: string
+  modelOverride?: string
 ): string[] {
   if (modelOverride && modelOverride.trim()) {
     return [modelOverride.trim()];
   }
-  return getTaskModelChain(modelQuality, task, taskOverrides, stickyPreferredModel);
+  return [resolveGeminiModelId(modelQuality)];
 }
 
 function buildGeminiGeneratePayload(opts: {
@@ -248,50 +265,6 @@ export async function fetchGeminiWithThinkingFallback(opts: {
   return resp;
 }
 
-function isRetryableBusyStatusOrError(status?: number, errMessage?: string): boolean {
-  if (typeof status === 'number') {
-    if (status === 503 || status === 429 || status === 404 || status >= 500) return true;
-  }
-  const msg = String(errMessage || '').toLowerCase();
-  return (
-    msg.includes('503') ||
-    msg.includes('429') ||
-    msg.includes('404') ||
-    msg.includes('not_found') ||
-    msg.includes('overloaded') ||
-    msg.includes('service unavailable') ||
-    msg.includes('temporarily busy') ||
-    msg.includes('timed out') ||
-    msg.includes('network') ||
-    msg.includes('failed to fetch') ||
-    msg.includes('resource_exhausted')
-  );
-}
-
-export function classifyModelHealthFailure(
-  status?: number,
-  errText?: string
-): { reason: ModelHealthFailureReason; retryAfterMs?: number } | null {
-  const lower = String(errText || '').toLowerCase();
-  if (status === 404 || lower.includes('not_found') || lower.includes('is not found')) {
-    return { reason: 'not_found' };
-  }
-  if (status === 429 || lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
-    if (/\blimit:\s*0\b/i.test(lower) || /"quotavalue"\s*:\s*"?0"?/i.test(lower)) {
-      return { reason: 'zero_quota' };
-    }
-    if (/(?:perday|requestsperday|tokensperday|generaterequestsperday|daily quota|per[- ]day limit|permonth)/i.test(lower)) {
-      return { reason: 'daily_quota' };
-    }
-    const retryMs = parseRetryAfterMs(undefined, errText);
-    return { reason: 'rate_limit', retryAfterMs: retryMs ?? undefined };
-  }
-  if (status === 503 || (typeof status === 'number' && status >= 500) || lower.includes('503') || lower.includes('overloaded')) {
-    return { reason: 'overloaded' };
-  }
-  return null;
-}
-
 export async function paceGeminiStep(params: {
   apiKey: string;
   delayMs?: number;
@@ -444,11 +417,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
   prompt: string;
   systemInstruction?: string;
   modelQuality?: GeminiModelQuality;
-  task?: GeminiPipelineTask;
-  taskOverrides?: TaskModelOverrides;
-  stickyPreferredModel?: string;
   modelOverride?: string;
-  onModelUsed?: (modelId: string) => void;
   responseSchema?: Record<string, any>;
   responseMimeType?: string;
   temperature?: number;
@@ -464,11 +433,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     prompt,
     systemInstruction,
     modelQuality = 'standard',
-    task,
-    taskOverrides,
-    stickyPreferredModel,
     modelOverride,
-    onModelUsed,
     responseSchema,
     responseMimeType = 'application/json',
     temperature = 0.2,
@@ -485,149 +450,60 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     throw new Error('Gemini API key is required. Please apply your key under Model & API Settings.');
   }
 
-  let modelChain = getGeminiExecutionChain(
-    modelQuality,
-    modelOverride,
-    task,
-    taskOverrides,
-    stickyPreferredModel
-  );
-  const isMockOrTestKey =
-    /^(?:mock|test|dummy|fake)/i.test(trimmedKey) || /^AIzaSy(?:Mock|Test|Dummy|Fake)/i.test(trimmedKey);
-  if (modelQuality === 'auto' && !modelOverride && modelChain.length > 0 && !isMockOrTestKey) {
-    const recovery = getEarliestRecoveryCooldown(modelChain);
-    if (recovery && recovery.waitMs > 0) {
-      const waitSec = Math.ceil(recovery.waitMs / 1000);
-      onStatusMessage?.(
-        `All Flash models are briefly busy. Waiting ${waitSec}s before resuming on ${getGeminiModelDisplayName(recovery.modelId)}...`
-      );
-      await abortableSleep(recovery.waitMs, userSignal);
-      modelChain = getGeminiExecutionChain(
-        modelQuality,
-        modelOverride,
-        task,
-        taskOverrides,
-        stickyPreferredModel
-      );
-    }
-  }
-  let lastModelName = modelChain[0];
-  const attemptNotes: string[] = [];
+  const modelName = getGeminiExecutionChain(modelQuality, modelOverride)[0];
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
+  const requestedLevel = resolveThinkingLevelForModel(modelName, thinkingLevel);
 
-  for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
-    const modelName = modelChain[mIdx];
-    lastModelName = modelName;
-    const hasFallbackNext = mIdx < modelChain.length - 1;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
-    const requestedLevel = resolveThinkingLevelForModel(modelName, thinkingLevel);
-
-    try {
-      const response = await fetchGeminiWithThinkingFallback({
-        endpoint: url,
-        apiKey: trimmedKey,
-        modelId: modelName,
-        promptText: prompt,
-        systemInstruction,
-        requestedLevel,
-        responseMimeType,
-        responseSchema,
-        temperature,
-        userSignal,
-        hasFallbackNext,
-        maxAttempts,
-        timeoutMs,
-        onRetry: (attempt, maxAttemptsCount, delayMs, err) => {
-          if (onStatusMessage) {
-            const sec = Math.ceil(delayMs / 1000);
-            const reason = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
-            onStatusMessage(`${reason} on ${getGeminiModelDisplayName(modelName)}. Retrying in ${sec}s (${attempt}/${maxAttemptsCount})...`);
-          }
-        },
-        formatBadRequestError: (status, bodyText) =>
-          sanitizeGeminiErrorMessage(`${errorContext} (${status}): ${bodyText}`, trimmedKey, modelName),
-      });
-
-      if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        if (hasFallbackNext && isRetryableBusyStatusOrError(response.status, errText)) {
-          const healthFailure = classifyModelHealthFailure(response.status, errText);
-          if (healthFailure) {
-            markModelUnhealthy(modelName, healthFailure.reason, healthFailure.retryAfterMs);
-          }
-          attemptNotes.push(`${getGeminiModelDisplayName(modelName)} (${response.status})`);
-          if (onStatusMessage) {
-            onStatusMessage(
-              `${getGeminiModelDisplayName(modelName)} returned ${response.status}. Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
-            );
-          }
-          continue;
-        }
-        const formatted = sanitizeGeminiErrorMessage(
-          `${errorContext} (${response.status}): ${errText}`,
-          trimmedKey,
-          modelName
-        );
-        if (attemptNotes.length > 0) {
-          throw new Error(`${errorContext} failed after trying ${[...attemptNotes, `${getGeminiModelDisplayName(modelName)} (${response.status})`].join(' -> ')}. ${formatted}`);
-        }
-        throw new Error(formatted);
-      }
-
-      const json = await response.json();
-      extractAndRecordGeminiUsage(json, modelName);
-      const rawText = extractGeminiResponseText(json);
-      if (!rawText) {
-        if (hasFallbackNext) {
-          attemptNotes.push(`${getGeminiModelDisplayName(modelName)} (empty)`);
-          continue;
-        }
-        throw new Error(`Empty response from ${errorContext}`);
-      }
-
-      if (responseMimeType === 'application/json') {
-        try {
-          const parsed = robustJsonParse<T>(rawText);
-          onModelUsed?.(modelName);
-          return parsed;
-        } catch (parseErr: any) {
-          if (hasFallbackNext) {
-            attemptNotes.push(`${getGeminiModelDisplayName(modelName)} (invalid JSON)`);
-            if (onStatusMessage) {
-              onStatusMessage(
-                `${getGeminiModelDisplayName(modelName)} returned malformed JSON. Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
-              );
-            }
-            continue;
-          }
-          throw parseErr;
-        }
-      }
-      onModelUsed?.(modelName);
-      return rawText as unknown as T;
-    } catch (err: any) {
-      if (userSignal?.aborted || err?.name === 'AbortError') {
-        throw new DOMException('Generation request was cancelled by user.', 'AbortError');
-      }
-      if (hasFallbackNext && isRetryableBusyStatusOrError(undefined, err?.message)) {
-        const healthFailure = classifyModelHealthFailure(undefined, err?.message);
-        if (healthFailure) {
-          markModelUnhealthy(modelName, healthFailure.reason, healthFailure.retryAfterMs);
-        }
-        attemptNotes.push(`${getGeminiModelDisplayName(modelName)} (busy)`);
+  try {
+    const response = await fetchGeminiWithThinkingFallback({
+      endpoint: url,
+      apiKey: trimmedKey,
+      modelId: modelName,
+      promptText: prompt,
+      systemInstruction,
+      requestedLevel,
+      responseMimeType,
+      responseSchema,
+      temperature,
+      userSignal,
+      hasFallbackNext: false,
+      maxAttempts,
+      timeoutMs,
+      onRetry: (attempt, maxAttemptsCount, delayMs, err) => {
         if (onStatusMessage) {
-          onStatusMessage(
-            `${getGeminiModelDisplayName(modelName)} is busy or timed out. Switching to ${getGeminiModelDisplayName(modelChain[mIdx + 1])}...`
-          );
+          const sec = Math.ceil(delayMs / 1000);
+          const reason = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
+          onStatusMessage(`${reason} on ${getGeminiModelDisplayName(modelName)}. Retrying in ${sec}s (${attempt}/${maxAttemptsCount})...`);
         }
-        continue;
-      }
-      const baseMsg = sanitizeGeminiErrorMessage(err?.message || `${errorContext} failed`, trimmedKey, lastModelName);
-      if (attemptNotes.length > 0 && !baseMsg.includes('failed after trying')) {
-        throw new Error(`${errorContext} failed after trying ${[...attemptNotes, getGeminiModelDisplayName(lastModelName)].join(' -> ')}. ${baseMsg}`);
-      }
-      throw new Error(baseMsg);
-    }
-  }
+      },
+      formatBadRequestError: (status, bodyText) =>
+        sanitizeGeminiErrorMessage(`${errorContext} (${status}): ${bodyText}`, trimmedKey, modelName),
+    });
 
-  throw new Error(sanitizeGeminiErrorMessage(`${errorContext} failed`, trimmedKey, lastModelName));
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      throw new Error(
+        sanitizeGeminiErrorMessage(`${errorContext} (${response.status}): ${errText}`, trimmedKey, modelName)
+      );
+    }
+
+    const json = await response.json();
+    extractAndRecordGeminiUsage(json, modelName);
+    const rawText = extractGeminiResponseText(json);
+    if (!rawText) {
+      throw new Error(`Empty response from ${errorContext}`);
+    }
+
+    if (responseMimeType === 'application/json') {
+      return robustJsonParse<T>(rawText);
+    }
+    return rawText as unknown as T;
+  } catch (err: any) {
+    if (userSignal?.aborted || err?.name === 'AbortError') {
+      throw new DOMException('Generation request was cancelled by user.', 'AbortError');
+    }
+    throw new Error(
+      sanitizeGeminiErrorMessage(err?.message || `${errorContext} failed`, trimmedKey, modelName)
+    );
+  }
 }

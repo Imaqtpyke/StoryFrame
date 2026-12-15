@@ -9,14 +9,7 @@ import {
   CustomSceneDefinition,
   ActivePage,
   GeminiModelQuality,
-  GeminiPipelineTask,
 } from '../types';
-import {
-  AUTO_TASK_CHAINS,
-  getAutoRoutingSummaryText,
-  getTaskSelectableModels,
-  TASK_LABELS,
-} from '../services/geminiModelRegistry';
 import { stripInlineBeatMarkers } from '../services/stage0Prepare';
 import {
   AlertCircle,
@@ -102,16 +95,28 @@ const VIDEO_DURATIONS: DropdownOption[] = [
 
 const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
   {
-    value: 'auto',
-    label: 'Auto Multi-Model',
-    sublabel: 'Task-routed + fallback',
-    badge: 'Free Tier Best',
+    value: 'standard',
+    label: 'Gemini 4 Hydrogen',
+    sublabel: 'Balanced single model',
+    badge: 'Recommended',
     badgeColor: 'emerald',
   },
   {
-    value: 'standard',
-    label: 'Gemini 4 Hydrogen',
-    badge: 'Single Model',
+    value: 'flash38',
+    label: 'Gemini 3.8 Flash',
+    badge: 'Single Flash',
+    badgeColor: 'default',
+  },
+  {
+    value: 'flash36',
+    label: 'Gemini 3.6 Flash',
+    badge: 'Single Flash',
+    badgeColor: 'default',
+  },
+  {
+    value: 'flash35lite',
+    label: 'Gemini 3.5 Flash Lite',
+    badge: 'Single Lite',
     badgeColor: 'default',
   },
   {
@@ -123,18 +128,9 @@ const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
   {
     value: 'high',
     label: 'Gemini 3.1 Pro Preview',
-    badge: 'Pro / Billed',
+    badge: 'Pro Reasoning',
     badgeColor: 'amber',
   },
-];
-
-const ROUTABLE_TASKS: GeminiPipelineTask[] = [
-  'story_bible',
-  'scene_writer',
-  'continuity_repair',
-  'beat_rewrite',
-  'assistant_text',
-  'assistant_multimodal',
 ];
 
 export default function GeneratorForm({
@@ -153,10 +149,7 @@ export default function GeneratorForm({
     setCustomApiKey,
     clearCustomApiKey,
     modelQuality,
-    taskModelOverrides,
     setModelQuality,
-    setTaskModelOverride,
-    resetTaskModelOverrides,
   } = useApiKey();
 
   const [generationMode, setGenerationMode] = useState<GenerationMode>(
@@ -198,7 +191,6 @@ export default function GeneratorForm({
   );
   const [showDirectorControls, setShowDirectorControls] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(!hasCustomKey);
-  const [showTaskRouting, setShowTaskRouting] = useState(false);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const scheduleTimer = (fn: () => void, delayMs: number) => {
@@ -262,7 +254,12 @@ export default function GeneratorForm({
         setVideoDurationValue('5');
         setCustomVideoSeconds('');
       }
-      setModelQuality(initialValues.modelQuality ?? 'auto');
+      const loadedQuality = initialValues.modelQuality as string | undefined;
+      setModelQuality(
+        loadedQuality && loadedQuality !== 'auto'
+          ? (loadedQuality as GeminiModelQuality)
+          : 'standard'
+      );
       setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
       setYearStamp(initialValues.yearStamp !== undefined ? Boolean(initialValues.yearStamp) : true);
       setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
@@ -615,11 +612,6 @@ export default function GeneratorForm({
 
     const effectiveBeatMode = parsedCustomScenes ? 'custom' : 'automatic';
 
-    const activeTaskOverrides =
-      modelQuality === 'auto' && Object.keys(taskModelOverrides).length > 0
-        ? taskModelOverrides
-        : undefined;
-
     onSubmit({
       story: story.trim(),
       characterStyle: characterStyle.trim(),
@@ -628,7 +620,6 @@ export default function GeneratorForm({
       durationMode,
       durationSeconds,
       modelQuality,
-      taskModelOverrides: activeTaskOverrides,
       generationMode,
       videoWorkflow: generationMode === 'video' ? videoWorkflow : undefined,
       videoVoiceoverAudio: generationMode === 'video' ? videoVoiceoverAudio : undefined,
@@ -651,13 +642,17 @@ export default function GeneratorForm({
       ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s ${videoWorkflow === 'i2v' ? 'Flow I2V' : 'Standard'}`
       : `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
   const activeModelSummary =
-    modelQuality === 'auto'
-      ? 'Auto Multi-Model (Free Tier)'
-      : modelQuality === 'high'
-        ? 'Gemini 3.1 Pro Preview'
-        : modelQuality === 'lite'
-          ? 'Gemini 3.1 Flash Lite'
-          : 'Gemini 4 Hydrogen';
+    modelQuality === 'high'
+      ? 'Gemini 3.1 Pro Preview'
+      : modelQuality === 'flash38'
+        ? 'Gemini 3.8 Flash'
+        : modelQuality === 'flash36'
+          ? 'Gemini 3.6 Flash'
+          : modelQuality === 'flash35lite'
+            ? 'Gemini 3.5 Flash Lite'
+            : modelQuality === 'lite'
+              ? 'Gemini 3.1 Flash Lite'
+              : 'Gemini 4 Hydrogen';
 
   return (
     <div className="w-full space-y-5 lg:space-y-6">
@@ -1251,92 +1246,20 @@ export default function GeneratorForm({
               <div className="px-4 sm:px-5 pb-5 pt-4 border-t border-white/10 space-y-4">
                 <CustomDropdown
                   id="gemini-model"
-                  label="Gemini Routing"
+                  label="Gemini Model"
                   options={GEMINI_MODEL_OPTIONS}
                   selectedValue={modelQuality}
                   onSelect={(val: string) => setModelQuality(val as GeminiModelQuality)}
                   headerBadge={
-                    modelQuality === 'auto'
-                      ? 'MULTI-MODEL FREE'
-                      : modelQuality === 'high'
-                        ? 'PRO REASONING'
-                        : modelQuality === 'lite'
-                          ? 'SINGLE LITE'
+                    modelQuality === 'high'
+                      ? 'PRO REASONING'
+                      : modelQuality === 'lite' || modelQuality === 'flash35lite'
+                        ? 'SINGLE LITE'
+                        : modelQuality === 'flash38' || modelQuality === 'flash36'
+                          ? 'SINGLE FLASH'
                           : 'SINGLE STANDARD'
                   }
                 />
-
-                {modelQuality === 'auto' && (
-                  <div className="bg-[#0C0C0B] border border-white/10 rounded-[3px] p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="font-editorial-meta text-[10px] text-[#8C8C86]">
-                          TASK-ROUTED PIPELINE (1 KEY · AUTO FALLBACK)
-                        </div>
-                        <p className="text-[11px] font-mono text-[#D4D4D0] truncate">
-                          {getAutoRoutingSummaryText(taskModelOverrides)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        id="toggle-task-routing-btn"
-                        onClick={() => setShowTaskRouting(!showTaskRouting)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-display text-[#D4D4D0] hover:text-white bg-[#171715] hover:bg-[#1E1E1B] border border-white/15 rounded-[3px] shrink-0 cursor-pointer transition-colors"
-                      >
-                        <span>{showTaskRouting ? 'Hide Task Routing' : 'Customize Tasks'}</span>
-                        {showTaskRouting ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                      </button>
-                    </div>
-
-                    {showTaskRouting && (
-                      <div className="pt-2.5 border-t border-white/10 space-y-2.5">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          {ROUTABLE_TASKS.map((taskKey) => {
-                            const defaultPrimary = AUTO_TASK_CHAINS[taskKey][0];
-                            const currentVal = taskModelOverrides[taskKey] || 'auto';
-                            const selectable = getTaskSelectableModels(taskKey);
-                            const options: DropdownOption[] = [
-                              {
-                                value: 'auto',
-                                label: `Auto (${selectable.find((m) => m.id === defaultPrimary)?.displayName || defaultPrimary})`,
-                              },
-                              ...selectable.map((m) => ({
-                                value: m.id,
-                                label: m.displayName,
-                                badge: m.freeTier ? 'Free' : 'Billed',
-                                badgeColor: (m.freeTier ? 'emerald' : 'amber') as 'emerald' | 'amber',
-                              })),
-                            ];
-                            return (
-                              <CustomDropdown
-                                key={taskKey}
-                                id={`task-model-${taskKey}`}
-                                label={TASK_LABELS[taskKey]}
-                                options={options}
-                                selectedValue={currentVal}
-                                onSelect={(val: string) => setTaskModelOverride(taskKey, val)}
-                              />
-                            );
-                          })}
-                        </div>
-                        <div className="flex items-center justify-between gap-2 pt-1">
-                          <span className="text-[11px] text-[#8E8E88]">
-                            If any selected model hits a rate limit or retires, StoryFrame switches automatically to the next healthy free model.
-                          </span>
-                          {Object.keys(taskModelOverrides).length > 0 && (
-                            <button
-                              type="button"
-                              onClick={resetTaskModelOverrides}
-                              className="px-2.5 py-1 text-[11px] font-display text-[#D4D4D0] hover:text-white bg-[#171715] border border-white/15 rounded-[3px] shrink-0 cursor-pointer"
-                            >
-                              Reset Defaults
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 <div className="space-y-3 pt-3 border-t border-white/10">
                   <div className="flex items-center justify-between">

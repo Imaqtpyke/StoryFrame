@@ -52,15 +52,6 @@ import {
   sanitizeGeminiErrorMessage,
 } from '../services/geminiApi';
 import {
-  AUTO_TASK_CHAINS,
-  getEarliestRecoveryCooldown,
-  getModelHealthStatus,
-  getTaskSelectableModels,
-  markModelUnhealthy,
-  prioritizeHealthyModels,
-  resetModelHealthCache,
-} from '../services/geminiModelRegistry';
-import {
   buildSingleBeatRewritePrompt,
   normalizeRewrittenBeat,
 } from '../services/beatRewriteService';
@@ -563,14 +554,21 @@ async function runTests() {
   console.log('--- Running Test Suite 4: Gemini API Helpers & Errors ---');
 
   assert(resolveGeminiModelId('lite') === 'gemini-3.1-flash-lite', 'Gemini API', 'Maps lite tier to Gemini 3.1 Flash Lite');
+  assert(resolveGeminiModelId('flash35lite') === 'gemini-3.5-flash-lite', 'Gemini API', 'Maps flash35lite tier to Gemini 3.5 Flash Lite');
+  assert(resolveGeminiModelId('flash36') === 'gemini-3.6-flash', 'Gemini API', 'Maps flash36 tier to Gemini 3.6 Flash');
+  assert(resolveGeminiModelId('flash38') === 'gemini-3.8-flash', 'Gemini API', 'Maps flash38 tier to Gemini 3.8 Flash');
   assert(resolveGeminiModelId('standard') === 'gemini-4-hydrogen', 'Gemini API', 'Maps standard tier to Gemini 4 Hydrogen');
   assert(resolveGeminiModelId('high') === 'gemini-3.1-pro-preview', 'Gemini API', 'Maps high tier to Gemini 3.1 Pro Preview');
 
   const chain = getGeminiExecutionChain('standard');
+  const liteChain = getGeminiExecutionChain('flash35lite');
   assert(
-    chain.length === 1 && chain[0] === 'gemini-4-hydrogen',
+    chain.length === 1 &&
+      chain[0] === 'gemini-4-hydrogen' &&
+      liteChain.length === 1 &&
+      liteChain[0] === 'gemini-3.5-flash-lite',
     'Gemini API',
-    'Uses single selected Gemini model without silent fallback'
+    'Uses single selected Gemini model without multi-model fallback'
   );
 
   // Verify x-goog-api-key header and absence of ?key= query parameter
@@ -2800,469 +2798,26 @@ async function runTests() {
   }
 
   // ============================================================================
-  // 13. MULTI-MODEL TASK ROUTER, HEALTH CACHE & AUTO PIPELINE E2E
+  // 13. SINGLE-MODEL PIPELINE, LEDGER, SLOT COMPILER & INLINE SELF-HEALING GATE
   // ============================================================================
-  console.log('--- Running Test Suite 13: Multi-Model Task Router & Auto Pipeline ---');
+  console.log('--- Running Test Suite 13: Single-Model Pipeline, Ledger & Inline Repair ---');
 
-  resetModelHealthCache();
-  try {
-    assert(
-      getGeminiExecutionChain('auto', undefined, 'story_bible')[0] === 'gemini-3.8-flash' &&
-        getGeminiExecutionChain('auto', undefined, 'scene_writer')[0] === 'gemini-3.6-flash' &&
-        getGeminiExecutionChain('auto', undefined, 'continuity_repair')[0] === 'gemini-3.5-flash-lite' &&
-        getGeminiExecutionChain('auto', undefined, 'beat_rewrite')[0] === 'gemini-3.5-flash-lite' &&
-        getGeminiExecutionChain('auto', undefined, 'assistant_text')[0] === 'gemini-3.1-flash-lite' &&
-        getGeminiExecutionChain('auto', undefined, 'assistant_multimodal')[0] === 'gemini-3.8-flash',
-      'Auto Router',
-      'Routes sequential StoryFrame tasks across distinct Flash and Flash Lite Gemini models'
-    );
-
-    const overriddenWriterChain = getGeminiExecutionChain(
-      'auto',
-      undefined,
-      'scene_writer',
-      { scene_writer: 'gemini-3.8-flash' }
-    );
-    assert(
-      overriddenWriterChain[0] === 'gemini-3.8-flash' &&
-        overriddenWriterChain.includes('gemini-3.6-flash') &&
-        overriddenWriterChain.includes('gemini-3.5-flash-lite') &&
-        overriddenWriterChain.includes('gemini-3.1-flash-lite'),
-      'Auto Router',
-      'Promotes taskModelOverrides primary while keeping Flash/Flash Lite fallbacks in the chain'
-    );
-
-    const stickyChain = getGeminiExecutionChain(
-      'auto',
-      undefined,
-      'scene_writer',
-      undefined,
-      'gemini-3.8-flash'
-    );
-    assert(
-      stickyChain[0] === 'gemini-3.8-flash' && stickyChain[1] === 'gemini-3.6-flash',
-      'Auto Router',
-      'Prioritizes stickyPreferredModel across scene micro-batches to prevent mid-story drift'
-    );
-
-    const bibleChoices = getTaskSelectableModels('story_bible').map((m) => m.id);
-    const repairChoices = getTaskSelectableModels('continuity_repair').map((m) => m.id);
-    const rewriteChoices = getTaskSelectableModels('beat_rewrite').map((m) => m.id);
-    assert(
-      bibleChoices.includes('gemini-3.5-flash-lite') &&
-        bibleChoices.includes('gemini-3.1-flash-lite') &&
-        bibleChoices.includes('gemini-3.8-flash') &&
-        repairChoices.includes('gemini-3.5-flash-lite') &&
-        repairChoices.includes('gemini-3.1-flash-lite') &&
-        rewriteChoices.includes('gemini-3.5-flash-lite'),
-      'Auto Router',
-      'Includes Flash and Flash Lite models (3.5-flash-lite, 3.1-flash-lite) across Story Bible & Locks, repair, and rewrite'
-    );
-
+  {
     assert(
       resolveThinkingLevelForModel('gemini-3.8-flash', 'minimal') === 'minimal' &&
         resolveThinkingLevelForModel('gemini-4-hydrogen', 'minimal') === 'low',
-      'Auto Router',
+      'Gemini API',
       'Applies model-specific thinking level constraints cleanly'
     );
 
-    // Circuit-breaker health & recovery cooldown tests
-    markModelUnhealthy('gemini-3.6-flash', 'rate_limit', 30_000);
-    markModelUnhealthy('gemini-3.8-flash', 'not_found');
-    const healthAfterFailures = prioritizeHealthyModels(AUTO_TASK_CHAINS.scene_writer);
-    assert(
-      healthAfterFailures[0] === 'gemini-3.5-flash-lite' &&
-        healthAfterFailures[healthAfterFailures.length - 1] === 'gemini-3.6-flash' &&
-        !healthAfterFailures.includes('gemini-3.8-flash') &&
-        getModelHealthStatus('gemini-3.8-flash')?.stickyPermanent === true &&
-        getEarliestRecoveryCooldown(AUTO_TASK_CHAINS.scene_writer) === null,
-      'Model Health Cache',
-      'Demotes temporary rate-limited models, excludes 404/zero-quota models, and returns null recovery wait while healthy fallbacks remain'
-    );
-
-    // All-busy temporary recovery wait check
-    markModelUnhealthy('gemini-3.5-flash-lite', 'overloaded', 12_000);
-    markModelUnhealthy('gemini-3.1-flash-lite', 'daily_quota');
-    const allBusyRecovery = getEarliestRecoveryCooldown(AUTO_TASK_CHAINS.scene_writer);
-    assert(
-      allBusyRecovery !== null &&
-        allBusyRecovery.modelId === 'gemini-3.5-flash-lite' &&
-        allBusyRecovery.waitMs > 0 &&
-        allBusyRecovery.waitMs <= 12_500,
-      'Cooldown Recovery',
-      'Identifies the shortest temporary cooldown across busy Flash/Flash Lite models while ignoring permanent/daily entries'
-    );
-
-    resetModelHealthCache();
-    assert(
-      prioritizeHealthyModels(AUTO_TASK_CHAINS.scene_writer)[0] === 'gemini-3.6-flash',
-      'Model Health Cache',
-      'Restores default Flash model ordering after resetModelHealthCache()'
-    );
-
-    // Checkpoint routing key isolation
-    const autoKeyDefault = buildCheckpointKey('story a', '', 'short', 'image', 'auto', 'stickman');
-    const autoKeyEmptyOverrides = buildCheckpointKey(
-      'story a',
-      '',
-      'short',
-      'image',
-      'auto',
-      'stickman',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { taskModelOverrides: {} }
-    );
-    const autoKeyCustom = buildCheckpointKey(
-      'story a',
-      '',
-      'short',
-      'image',
-      'auto',
-      'stickman',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { taskModelOverrides: { scene_writer: 'gemini-3.8-flash' } }
-    );
-    const standardKeyIgnoredOverrides = buildCheckpointKey(
-      'story a',
-      '',
-      'short',
-      'image',
-      'standard',
-      'stickman',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { taskModelOverrides: { scene_writer: 'gemini-3.8-flash' } }
-    );
-    const standardKeyPlain = buildCheckpointKey('story a', '', 'short', 'image', 'standard', 'stickman');
-    assert(
-      autoKeyDefault === autoKeyEmptyOverrides &&
-        autoKeyCustom !== autoKeyDefault &&
-        standardKeyIgnoredOverrides === standardKeyPlain,
-      'Checkpoint Routing',
-      'Isolates auto checkpoints with custom taskModelOverrides while keeping empty/single-model keys compatible'
-    );
-
-    // executeGeminiSchemaCall fallback on 404 + malformed JSON + onModelUsed callback
-    const origFetchAuto = globalThis.fetch;
-    const hitModels: string[] = [];
-    const usedCallbacks: string[] = [];
+    const origFetchAssistantSingle = globalThis.fetch;
+    const assistantSingleModelsHit: string[] = [];
     try {
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
         const m = url.match(/\/models\/([^:]+):generateContent/);
         const model = m ? m[1] : 'unknown';
-        hitModels.push(model);
-
-        if (model === 'gemini-3.6-flash') {
-          return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
-        }
-        if (model === 'gemini-3.8-flash') {
-          return new Response(
-            JSON.stringify({
-              candidates: [{ content: { parts: [{ text: '{"unterminated": ' }] } }],
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } }
-          );
-        }
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: '{"ok":true,"fallback":"flash-lite"}' }] } }],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }) as typeof fetch;
-
-      const schemaFallback = await executeGeminiSchemaCall<{ ok: boolean; fallback: string }>({
-        apiKey: 'AIzaSyAutoFallbackTest123',
-        prompt: 'Return ok true',
-        modelQuality: 'auto',
-        task: 'scene_writer',
-        onModelUsed: (id) => usedCallbacks.push(id),
-      });
-      assert(
-        schemaFallback.ok === true &&
-          schemaFallback.fallback === 'flash-lite' &&
-          JSON.stringify(hitModels) === JSON.stringify(['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']) &&
-          usedCallbacks[0] === 'gemini-3.5-flash-lite' &&
-          getModelHealthStatus('gemini-3.6-flash')?.stickyPermanent === true,
-        'Auto Router Fallback',
-        'Falls back cleanly across 404 and malformed JSON in auto mode to Flash Lite, records 404 in health cache, and notifies onModelUsed'
-      );
-    } finally {
-      globalThis.fetch = origFetchAuto;
-      resetModelHealthCache();
-    }
-
-    // End-to-End mocked executeDirectPipeline in 'auto' mode with 2 scene batches + primary writer 429 sticky fallback
-    const origFetchAutoE2E = globalThis.fetch;
-    const pipelineCallLog: Array<{ model: string; task: string }> = [];
-    let writerFallbackTriggered = false;
-    try {
-      const multiBatchStory = [
-        'In a sunlit workshop, Maya winds an antique brass compass on her wooden table.',
-        'At dusk, Leo carries a glowing blue lantern across the wet stone courtyard.',
-        'Inside the narrow clocktower, golden gears turn beside a cracked stained glass window.',
-        'Outside in the rain, Maya holds the brass compass steady under a dark oak tree.',
-        'At dawn, Leo unlocks the heavy iron gate as warm light spills across the garden.',
-        'On the stone steps, Maya and Leo compare the compass needle against an old parchment map.',
-      ].join(' ');
-
-      const plannedAuto = planNarrationClips({
-        story: multiBatchStory,
-        characterStyle: '35mm editorial storybook photography',
-        format: 'short',
-        platform: 'TikTok',
-        durationMode: 'automatic',
-        generationMode: 'image',
-        modelQuality: 'auto',
-      });
-
-      const autoBible: StoryBible = {
-        cast: [
-          {
-            id: 'maya',
-            name: 'Maya',
-            role: 'Explorer',
-            visualLock: 'Young woman with braided dark hair, olive canvas jacket, scuffed leather boots.',
-            shortLock: 'young woman, braided dark hair, olive canvas jacket, leather boots',
-            detailLock: 'braided dark hair, olive canvas sleeve cuff',
-            signature: ['braided dark hair', 'olive canvas jacket'],
-          },
-          {
-            id: 'leo',
-            name: 'Leo',
-            role: 'Companion',
-            visualLock: 'Young man in navy wool coat, knit scarf, dark trousers.',
-            shortLock: 'young man, navy wool coat, knit scarf, dark trousers',
-            detailLock: 'navy wool sleeve cuff, knit scarf edge',
-            signature: ['navy wool coat', 'knit scarf'],
-          },
-        ],
-        props: [
-          {
-            id: 'brass_compass',
-            name: 'Brass Compass',
-            shortLock: 'antique tarnished brass pocket compass with glass lid',
-            detailLock: 'tarnished brass compass bezel and blued steel needle',
-          },
-          {
-            id: 'blue_lantern',
-            name: 'Blue Lantern',
-            shortLock: 'dark iron frame lantern glowing with steady cobalt blue flame',
-            detailLock: 'iron lantern handle and cobalt blue glass pane',
-          },
-          {
-            id: 'parchment_map',
-            name: 'Parchment Map',
-            shortLock: 'weathered cream parchment map with dark ink compass lines',
-            detailLock: 'cream parchment paper corner with dark ink lines',
-          },
-        ],
-        motifs: ['compass needle', 'lantern glow'],
-        locations: [
-          {
-            id: 'sunlit_workshop',
-            name: 'Sunlit Workshop',
-            visualLock: 'Warm timber workbench, shelves of glass jars, tall mullioned window with sunlight.',
-            interiorLock: 'warm timber workbench, tall mullioned window, soft daylight beams',
-          },
-          {
-            id: 'wet_courtyard',
-            name: 'Wet Stone Courtyard',
-            visualLock: 'Damp gray flagstones, low limestone wall, dark oak tree at dusk.',
-            exteriorLock: 'damp gray flagstones, low limestone wall, dark oak tree silhouette',
-          },
-          {
-            id: 'clocktower_interior',
-            name: 'Clocktower Interior',
-            visualLock: 'Interlocking golden brass gears, timber beams, cracked stained glass window.',
-            interiorLock: 'interlocking golden brass gears, timber beams, stained glass window',
-          },
-          {
-            id: 'iron_garden_gate',
-            name: 'Iron Garden Gate',
-            visualLock: 'Tall wrought-iron gate, stone steps, damp moss along brick pillars at dawn.',
-            exteriorLock: 'tall wrought-iron gate, stone steps, damp moss brick pillars',
-          },
-        ],
-        paletteAccents: [
-          { element: 'Maya jacket', colors: 'olive green' },
-          { element: 'Lantern light', colors: 'cobalt blue' },
-        ],
-        colorScript: [],
-        events: ['Compass wound', 'Courtyard crossed', 'Gears inspect', 'Gate unlocked'],
-        withheld: [],
-        forbidden: [],
-        worldStyle: '35mm editorial storybook photography with natural film grain and crisp daylight optics',
-        styleTag: '35mm editorial photography, natural film grain',
-        colorPalette: 'Warm amber, olive green, slate gray, cobalt blue',
-        lighting: 'Sunlit workshop, moody dusk blue, golden dawn rays',
-        era: 'Timeless coastal town',
-        styleFamily: 'photoreal',
-        assumptions: [],
-      };
-
-      const shotCycle = [
-        ['Wide Shot', 'eye-level'],
-        ['Medium Shot', 'low-angle'],
-        ['Close-Up', 'high-angle'],
-        ['Wide Establishing', 'eye-level'],
-      ];
-
-      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const m = url.match(/\/models\/([^:]+):generateContent/);
-        const model = m ? m[1] : 'unknown';
-        const bodyRaw = typeof init?.body === 'string' ? init.body : '';
-        const bodyText = bodyRaw.toLowerCase();
-
-        const isBibleCall = bodyText.includes('produce the json story bible');
-        const isMissingLocCall = bodyText.includes('create complete story bible location locks');
-        const isRepairCall =
-          bodyText.includes('flagged beats to rewrite') || bodyText.includes('rewrite only scene');
-        const taskType = isBibleCall
-          ? 'story_bible'
-          : isMissingLocCall
-          ? 'story_bible_loc'
-          : isRepairCall
-          ? 'continuity_repair'
-          : 'scene_writer';
-
-        pipelineCallLog.push({ model, task: taskType });
-
-        // Simulate 429 on primary scene_writer (gemini-3.6-flash) first attempt -> expect fallback to gemini-3.8-flash and sticky reuse on later micro-batches
-        if (taskType === 'scene_writer' && model === 'gemini-3.6-flash') {
-          writerFallbackTriggered = true;
-          return new Response(JSON.stringify({ error: { message: '429 rate limit exceeded' } }), { status: 429 });
-        }
-
-        if (isBibleCall) {
-          return new Response(
-            JSON.stringify({
-              candidates: [{ content: { parts: [{ text: JSON.stringify(autoBible) }] } }],
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } }
-          );
-        }
-
-        if (isMissingLocCall) {
-          return new Response(
-            JSON.stringify({
-              candidates: [{ content: { parts: [{ text: JSON.stringify({ locations: [] }) }] } }],
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } }
-          );
-        }
-
-        // Match requested scenes from the prompt text ("Scene N Narration:")
-        const sceneMatches = [...bodyRaw.matchAll(/Scene\s+(\d+)\s+Narration:/g)];
-        const outScenes = sceneMatches.map((match) => {
-          const sIdx = Number(match[1]);
-          const planned = plannedAuto.plannedScenes.find((p) => p.index === sIdx)!;
-          return {
-            sceneIndex: sIdx,
-            beats: planned.beats.map((b, bPos) => {
-              const pair = shotCycle[(sIdx + bPos) % shotCycle.length];
-              const isDark = sIdx === 2 || sIdx === 4;
-              const locName =
-                sIdx === 1
-                  ? 'Sunlit Workshop'
-                  : sIdx === 2 || sIdx === 4
-                  ? 'Wet Stone Courtyard'
-                  : sIdx === 3
-                  ? 'Clocktower Interior'
-                  : 'Iron Garden Gate';
-              return {
-                beatIndex: b.beatIndex,
-                shotType: pair[0],
-                cameraAngle: pair[1],
-                view: sIdx === 1 || sIdx === 3 ? 'interior' : 'exterior',
-                focusId: sIdx === 2 || sIdx === 5 ? 'leo' : 'maya',
-                lighting: isDark ? 'overcast' : 'golden',
-                castIds: sIdx === 2 || sIdx === 5 ? ['leo'] : sIdx === 6 ? ['maya', 'leo'] : ['maya'],
-                visibleIds: sIdx === 2 ? ['blue_lantern'] : sIdx === 6 ? ['brass_compass', 'parchment_map'] : ['brass_compass'],
-                locationId:
-                  sIdx === 1
-                    ? 'sunlit_workshop'
-                    : sIdx === 2 || sIdx === 4
-                    ? 'wet_courtyard'
-                    : sIdx === 3
-                    ? 'clocktower_interior'
-                    : 'iron_garden_gate',
-                imagePrompt: `Centered inside ${locName} under ${
-                  isDark ? 'cool evening dusk light' : 'crisp warm daylight from upper left'
-                }, ${
-                  sIdx === 2 || sIdx === 5 ? 'Leo' : 'Maya'
-                } stands with steady posture in the foreground left while gripping a detailed historical object, crisp textures catching natural reflections across stone and timber edges.`,
-              };
-            }),
-          };
-        });
-
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify({ scenes: outScenes }) }] } }],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }) as typeof fetch;
-
-      const autoResult = await executeDirectPipeline(
-        {
-          story: multiBatchStory,
-          characterStyle: '35mm editorial storybook photography',
-          format: 'short',
-          platform: 'TikTok',
-          durationMode: 'automatic',
-          generationMode: 'image',
-          modelQuality: 'auto',
-        },
-        'AIzaSyTestAutoE2EKey99999'
-      );
-
-      const bibleCalls = pipelineCallLog.filter((c) => c.task === 'story_bible');
-      const writerSuccessCalls = pipelineCallLog.filter(
-        (c) => c.task === 'scene_writer' && c.model === 'gemini-3.8-flash'
-      );
-
-      assert(
-        bibleCalls.length >= 1 &&
-          bibleCalls[0].model === 'gemini-3.8-flash' &&
-          writerFallbackTriggered &&
-          writerSuccessCalls.length >= 2 &&
-          autoResult.modelsUsed?.story_bible?.includes('gemini-3.8-flash') === true &&
-          autoResult.modelsUsed?.scene_writer?.includes('gemini-3.8-flash') === true &&
-          autoResult.scenes.length === plannedAuto.plannedScenes.length,
-        'Auto Pipeline E2E',
-        'Executes Story Bible on 3.8 Flash, falls back 3.6 Flash -> 3.8 Flash on 429, keeps 3.8 Flash sticky across later micro-batches, and records modelsUsed',
-        `microBatches=${packMicroSceneBatches(plannedAuto.plannedScenes, 2, 6).length}, totalBeats=${plannedAuto.plannedScenes.reduce((s, p) => s + p.beats.length, 0)}, log=${JSON.stringify(pipelineCallLog)}, modelsUsed=${JSON.stringify(autoResult.modelsUsed)}`
-      );
-    } finally {
-      globalThis.fetch = origFetchAutoE2E;
-      resetModelHealthCache();
-    }
-
-    // Assistant text vs multimodal auto routing + fallback
-    const origFetchAssistant = globalThis.fetch;
-    const assistantHitModels: string[] = [];
-    try {
-      globalThis.fetch = (async (input: RequestInfo | URL) => {
-        const url = String(input);
-        const m = url.match(/\/models\/([^:]+):generateContent/);
-        const model = m ? m[1] : 'unknown';
-        assistantHitModels.push(model);
-
-        if (model === 'gemini-3.8-flash') {
-          return new Response(JSON.stringify({ error: { message: '503 overloaded' } }), { status: 503 });
-        }
+        assistantSingleModelsHit.push(model);
         return new Response(
           JSON.stringify({
             candidates: [{ content: { parts: [{ text: `Handled cleanly by ${model}.` }] } }],
@@ -3271,48 +2826,26 @@ async function runTests() {
         );
       }) as typeof fetch;
 
-      const textChatReply = await sendChatMessage(
+      const reply = await sendChatMessage(
         [],
         'Tighten Scene 1 pacing.',
-        'AIzaSyTestAssistantKey123',
-        'auto'
+        'AIzaSyTestSingleAssistant123',
+        'flash35lite'
       );
-
-      const multimodalChatReply = await sendChatMessage(
-        [],
-        'Extract style from this frame.',
-        'AIzaSyTestAssistantKey123',
-        'auto',
-        undefined,
-        [
-          {
-            id: 'att-1',
-            name: 'frame.png',
-            mimeType: 'image/png',
-            base64Data: 'AAAA',
-            dataUrl: 'data:image/png;base64,AAAA',
-            role: 'style',
-            kind: 'image',
-          },
-        ]
-      );
-
       assert(
-        textChatReply.includes('gemini-3.1-flash-lite') &&
-          multimodalChatReply.includes('gemini-3.6-flash') &&
-          JSON.stringify(assistantHitModels) ===
-            JSON.stringify(['gemini-3.1-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash']),
-        'Auto Assistant Routing',
-        'Routes text chat to 3.1 Flash Lite and multimodal attachments to 3.8 Flash with 503 fallback to 3.6 Flash'
+        reply.includes('gemini-3.5-flash-lite') &&
+          JSON.stringify(assistantSingleModelsHit) === JSON.stringify(['gemini-3.5-flash-lite']),
+        'Single-Model Assistant',
+        'Calls the selected single Gemini model directly for assistant chat'
       );
     } finally {
-      globalThis.fetch = origFetchAssistant;
-      resetModelHealthCache();
+      globalThis.fetch = origFetchAssistantSingle;
     }
 
-    // Flow I2V Start Frame continuity audit & repair
+    // Flow I2V Start Frame continuity audit & repair with single selected model
     const origFetchI2V = globalThis.fetch;
     let i2vRepairModelHit = '';
+    const i2vModelsHit: string[] = [];
     try {
       const i2vBible: StoryBible = {
         cast: [
@@ -3361,6 +2894,7 @@ async function runTests() {
         const url = String(input);
         const m = url.match(/\/models\/([^:]+):generateContent/);
         const model = m ? m[1] : 'unknown';
+        i2vModelsHit.push(model);
         const bodyRaw = typeof init?.body === 'string' ? init.body : '';
         const bodyText = bodyRaw.toLowerCase();
 
@@ -3470,25 +3004,25 @@ async function runTests() {
           generationMode: 'video',
           videoWorkflow: 'i2v',
           targetVideoDuration: 3,
-          modelQuality: 'auto',
+          modelQuality: 'standard',
         },
         'AIzaSyTestI2VStartFrameKey123'
       );
 
       const firstBeat = i2vResult.scenes[0]?.beats[0];
       assert(
-        i2vRepairModelHit === 'gemini-3.5-flash-lite' &&
+        i2vRepairModelHit === 'gemini-4-hydrogen' &&
+          i2vModelsHit.length > 0 &&
+          i2vModelsHit.every((m) => m === 'gemini-4-hydrogen') &&
           Boolean(firstBeat?.startFramePrompt) &&
           !/representing discovery|mysterious object/i.test(firstBeat?.startFramePrompt || '') &&
           /olive canvas jacket/i.test(firstBeat?.startFramePrompt || '') &&
-          /maya tilts the brass compass/i.test(firstBeat?.i2vMotionPrompt || '') &&
-          i2vResult.modelsUsed?.continuity_repair?.includes('gemini-3.5-flash-lite') === true,
+          /maya tilts the brass compass/i.test(firstBeat?.i2vMotionPrompt || ''),
         'Flow I2V Start Frame Audit',
-        'Audits and repairs broken I2V startFramePrompt using Gemini 3.5 Flash Lite while preserving i2vMotionPrompt'
+        'Audits and repairs broken I2V startFramePrompt on the selected single model while preserving i2vMotionPrompt'
       );
     } finally {
       globalThis.fetch = origFetchI2V;
-      resetModelHealthCache();
     }
 
     // Beat State Ledger + Slot Compiler + Micro-Batch Packing unit checks
@@ -3743,7 +3277,7 @@ async function runTests() {
         platform: 'TikTok',
         durationMode: 'automatic',
         generationMode: 'image',
-        modelQuality: 'auto',
+        modelQuality: 'standard',
       });
 
       const inlineBible: StoryBible = {
@@ -3928,13 +3462,13 @@ async function runTests() {
           platform: 'TikTok',
           durationMode: 'automatic',
           generationMode: 'image',
-          modelQuality: 'auto',
+          modelQuality: 'standard',
         },
         'AIzaSyTestInlineGateKey123'
       );
 
-      const firstRepairIdx = inlineTaskSequence.indexOf('continuity_repair:gemini-3.5-flash-lite');
-      const secondWriterIdx = inlineTaskSequence.lastIndexOf('scene_writer:gemini-3.6-flash');
+      const firstRepairIdx = inlineTaskSequence.indexOf('continuity_repair:gemini-4-hydrogen');
+      const secondWriterIdx = inlineTaskSequence.lastIndexOf('scene_writer:gemini-4-hydrogen');
       const repairedScene2Prompt = inlineGateResult.scenes.find((s) => s.index === 2)?.beats[0]?.imagePrompt || '';
 
       assert(
@@ -3944,15 +3478,12 @@ async function runTests() {
           !/representing hope/i.test(repairedScene2Prompt) &&
           /olive canvas jacket/i.test(repairedScene2Prompt),
         'Inline Self-Healing Micro-Batch',
-        'Repairs flagged Scene 2 defect inline via 3.5 Flash Lite BEFORE launching scene_writer for micro-batch 2',
+        'Repairs flagged Scene 2 defect inline using single selected model BEFORE launching scene_writer for micro-batch 2',
         `sequence=${JSON.stringify(inlineTaskSequence)}`
       );
     } finally {
       globalThis.fetch = origFetchInlineGate;
-      resetModelHealthCache();
     }
-  } finally {
-    resetModelHealthCache();
   }
 
   // ============================================================================

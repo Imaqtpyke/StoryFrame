@@ -6,7 +6,6 @@ import {
   StoryBible,
   StoryFormat,
   StoryGenerationResult,
-  TaskModelOverrides,
   VisualStyleFamily,
 } from '../types';
 import { validateAndSanitizeBeat } from './directPipeline';
@@ -33,7 +32,6 @@ export interface SingleBeatRewriteParams {
   instruction: string;
   apiKey: string;
   modelQuality?: GeminiModelQuality;
-  taskOverrides?: TaskModelOverrides;
   userSignal?: AbortSignal;
 }
 
@@ -298,7 +296,6 @@ export async function rewriteSingleBeatPrompt(
     instruction,
     apiKey,
     modelQuality = 'standard',
-    taskOverrides,
     userSignal,
   } = params;
 
@@ -334,8 +331,6 @@ export async function rewriteSingleBeatPrompt(
       apiKey,
       prompt,
       modelQuality,
-      task: 'beat_rewrite',
-      taskOverrides,
       responseSchema: REWRITE_RESPONSE_SCHEMA,
       temperature: 0.25,
       thinkingLevel: 'minimal',
@@ -350,7 +345,7 @@ export async function rewriteSingleBeatPrompt(
       formatRewriteError(
         err,
         apiKey,
-        resolveGeminiModelId(modelQuality, 'beat_rewrite', taskOverrides)
+        resolveGeminiModelId(modelQuality)
       )
     );
   }

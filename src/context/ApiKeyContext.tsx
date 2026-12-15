@@ -1,20 +1,15 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { GeminiModelQuality, GeminiPipelineTask, TaskModelOverrides } from '../types';
-import { resetModelHealthCache } from '../services/geminiModelRegistry';
+import { GeminiModelQuality } from '../types';
 
 const GEMINI_STORAGE_KEY = 'byok_gemini_key';
 const MODEL_QUALITY_STORAGE_KEY = 'storyframe_model_quality_tier';
-const TASK_OVERRIDES_STORAGE_KEY = 'storyframe_task_model_overrides';
 
 interface ApiKeyContextType {
   apiKey: string;
   hasCustomKey: boolean;
   rememberInSession: boolean;
   modelQuality: GeminiModelQuality;
-  taskModelOverrides: TaskModelOverrides;
   setModelQuality: (quality: GeminiModelQuality) => void;
-  setTaskModelOverride: (task: GeminiPipelineTask, modelId: string) => void;
-  resetTaskModelOverrides: () => void;
   setCustomApiKey: (key: string, remember: boolean) => void;
   clearCustomApiKey: () => void;
 }
@@ -23,14 +18,20 @@ const ApiKeyContext = createContext<ApiKeyContextType>({
   apiKey: '',
   hasCustomKey: false,
   rememberInSession: false,
-  modelQuality: 'auto',
-  taskModelOverrides: {},
+  modelQuality: 'standard',
   setModelQuality: () => {},
-  setTaskModelOverride: () => {},
-  resetTaskModelOverrides: () => {},
   setCustomApiKey: () => {},
   clearCustomApiKey: () => {},
 });
+
+const VALID_SINGLE_MODEL_TIERS: GeminiModelQuality[] = [
+  'standard',
+  'flash38',
+  'flash36',
+  'flash35lite',
+  'lite',
+  'high',
+];
 
 export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const envGeminiKey =
@@ -42,8 +43,7 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [apiKey, setApiKey] = useState<string>(envGeminiKey);
   const [rememberInSession, setRememberInSession] = useState<boolean>(false);
-  const [modelQuality, setModelQualityState] = useState<GeminiModelQuality>('auto');
-  const [taskModelOverrides, setTaskModelOverrides] = useState<TaskModelOverrides>({});
+  const [modelQuality, setModelQualityState] = useState<GeminiModelQuality>('standard');
 
   useEffect(() => {
     try {
@@ -56,21 +56,8 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       const storedQuality = sessionStorage.getItem(MODEL_QUALITY_STORAGE_KEY);
-      if (
-        storedQuality === 'auto' ||
-        storedQuality === 'lite' ||
-        storedQuality === 'high' ||
-        storedQuality === 'standard'
-      ) {
-        setModelQualityState(storedQuality);
-      }
-
-      const storedOverrides = sessionStorage.getItem(TASK_OVERRIDES_STORAGE_KEY);
-      if (storedOverrides) {
-        const parsed = JSON.parse(storedOverrides);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          setTaskModelOverrides(parsed as TaskModelOverrides);
-        }
+      if (storedQuality && VALID_SINGLE_MODEL_TIERS.includes(storedQuality as GeminiModelQuality)) {
+        setModelQualityState(storedQuality as GeminiModelQuality);
       }
     } catch {
       // Ignore sessionStorage access errors
@@ -78,36 +65,10 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [envGeminiKey]);
 
   const setModelQuality = (quality: GeminiModelQuality) => {
-    setModelQualityState(quality);
+    const nextQuality = VALID_SINGLE_MODEL_TIERS.includes(quality) ? quality : 'standard';
+    setModelQualityState(nextQuality);
     try {
-      sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, quality);
-    } catch {
-      // Ignore storage errors
-    }
-  };
-
-  const setTaskModelOverride = (task: GeminiPipelineTask, modelId: string) => {
-    setTaskModelOverrides((prev) => {
-      const next = { ...prev };
-      const clean = (modelId || '').trim();
-      if (!clean || clean === 'auto') {
-        delete next[task];
-      } else {
-        next[task] = clean;
-      }
-      try {
-        sessionStorage.setItem(TASK_OVERRIDES_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  };
-
-  const resetTaskModelOverrides = () => {
-    setTaskModelOverrides({});
-    try {
-      sessionStorage.removeItem(TASK_OVERRIDES_STORAGE_KEY);
+      sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, nextQuality);
     } catch {
       // Ignore storage errors
     }
@@ -115,7 +76,6 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const setCustomApiKey = (newKey: string, remember: boolean) => {
     const trimmed = newKey.trim();
-    resetModelHealthCache();
     setRememberInSession(remember);
     setApiKey(trimmed);
     try {
@@ -130,7 +90,6 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const clearCustomApiKey = () => {
-    resetModelHealthCache();
     setApiKey('');
     setRememberInSession(false);
     try {
@@ -147,10 +106,7 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         hasCustomKey: Boolean(apiKey && apiKey.trim().length > 0),
         rememberInSession,
         modelQuality,
-        taskModelOverrides,
         setModelQuality,
-        setTaskModelOverride,
-        resetTaskModelOverrides,
         setCustomApiKey,
         clearCustomApiKey,
       }}

@@ -225,7 +225,6 @@ export interface StoryGenerationResult {
   assumptions?: string[];
   authorNotes?: string;
   timingSource?: 'actual' | 'estimated';
-  modelsUsed?: Partial<Record<GeminiPipelineTask, string[]>>;
   progress?: PartialGenerationProgress;
 }
 
@@ -243,17 +242,13 @@ export interface CustomSceneDefinition {
   beats: CustomBeatDefinition[];
 }
 
-export type GeminiModelQuality = 'auto' | 'lite' | 'standard' | 'high';
-
-export type GeminiPipelineTask =
-  | 'story_bible'
-  | 'scene_writer'
-  | 'continuity_repair'
-  | 'beat_rewrite'
-  | 'assistant_text'
-  | 'assistant_multimodal';
-
-export type TaskModelOverrides = Partial<Record<GeminiPipelineTask, string>>;
+export type GeminiModelQuality =
+  | 'lite'
+  | 'flash35lite'
+  | 'flash36'
+  | 'flash38'
+  | 'standard'
+  | 'high';
 
 export interface GenerateStoryRequest {
   story: string;
@@ -263,7 +258,6 @@ export interface GenerateStoryRequest {
   durationMode: 'preset' | 'custom' | 'automatic';
   durationSeconds?: number;
   modelQuality?: GeminiModelQuality;
-  taskModelOverrides?: TaskModelOverrides;
   generationMode: GenerationMode;
   videoWorkflow?: VideoWorkflowMode;
   videoVoiceoverAudio?: boolean;

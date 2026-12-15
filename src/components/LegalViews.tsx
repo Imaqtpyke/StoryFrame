@@ -356,8 +356,8 @@ export default function LegalView({
                       },
                       {
                         num: '03',
-                        title: 'Select Gemini Routing Mode',
-                        body: 'Use Auto Multi-Model (recommended for Free Tier keys) to rotate tasks across Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash Lite, and Gemini 3.1 Flash Lite with automatic fallback, or pick a single model override under Model & API Settings.',
+                        title: 'Select Gemini Model',
+                        body: 'Pick one Gemini model under Model & API Settings (such as Gemini 4 Hydrogen, Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash Lite, Gemini 3.1 Flash Lite, or Gemini 3.1 Pro Preview) to run your full breakdown consistently.',
                       },
                       {
                         num: '04',
@@ -466,7 +466,7 @@ export default function LegalView({
                       },
                       {
                         q: 'Why did I hit a rate limit error?',
-                        a: 'Gemini free tiers enforce per-model requests-per-minute quotas. Auto Multi-Model routes across multiple free models automatically to reduce rate-limit stalls, or you can wait briefly and click Resume Breakdown.',
+                        a: 'Gemini free tiers enforce per-model requests-per-minute quotas. Wait briefly and click Resume Breakdown, or switch to a faster Flash Lite model under Model & API Settings.',
                       },
                     ].map((item) => (
                       <div

@@ -50,7 +50,7 @@ function isForbiddenError(msg: string | null): boolean {
 }
 
 function StoryFrameMain() {
-  const { apiKey, modelQuality, taskModelOverrides, setModelQuality } = useApiKey();
+  const { apiKey, modelQuality, setModelQuality } = useApiKey();
   const [activePage, setActivePage] = useState<ActivePage>('generator');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -405,21 +405,10 @@ function StoryFrameMain() {
               onRetry={() => {
                 if (lastRequest) handleGenerateStory(lastRequest);
               }}
-              onSwitchToAutoRetry={() => {
-                setModelQuality('auto');
-                if (lastRequest) {
-                  handleGenerateStory({
-                    ...lastRequest,
-                    modelQuality: 'auto',
-                    taskModelOverrides:
-                      Object.keys(taskModelOverrides).length > 0 ? taskModelOverrides : undefined,
-                  });
-                }
-              }}
               onSwitchToFlashLiteRetry={() => {
                 setModelQuality('lite');
                 if (lastRequest) {
-                  handleGenerateStory({ ...lastRequest, modelQuality: 'lite', taskModelOverrides: undefined });
+                  handleGenerateStory({ ...lastRequest, modelQuality: 'lite' });
                 }
               }}
               onStartFresh={() => {
