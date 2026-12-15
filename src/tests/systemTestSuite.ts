@@ -6615,6 +6615,63 @@ async function runTests() {
   }
 
   // ============================================================================
+  // SUITE 18: VOYAGER / NASA LAUNCH CONTINUITY
+  // ============================================================================
+  const voyagerSuite = '18. VOYAGER / NASA LAUNCH CONTINUITY';
+  const voyagerBible: StoryBible = {
+    cast: [
+      { id: 'voyager_1', name: 'Voyager 1', role: 'Space Probe', visualLock: 'Decagonal gold-foiled bus, parabolic dish antenna', shortLock: 'Decagonal gold-foiled bus', exteriorLock: 'Decagonal gold-foiled bus' },
+    ],
+    props: [
+      { id: 'phonograph_record', name: 'Gold Plated Phonograph Record', shortLock: '12-inch copper phonograph record', firstSceneIndex: 2 },
+    ],
+    locations: [
+      { id: 'nasa_launch_pad', name: 'NASA Launch Pad', visualLock: 'Concrete launch complex, red steel service gantry', exteriorLock: 'Concrete launch complex' },
+    ],
+    styleVocabulary: { allowed: ['cinematic lighting', 'gold foil'], banned: ['bioluminescent'] },
+    events: ['Launch Voyager 1'],
+    withheld: ['Interstellar space'],
+    forbidden: ['bioluminescent'],
+    worldStyle: 'Photorealistic cinematic sci-fi',
+    colorPalette: 'Deep space black, amber launch glow',
+    lighting: 'amber launch glow',
+    styleFamily: 'photoreal',
+    styleTag: 'Photorealistic cinematic sci-fi',
+    assumptions: [],
+  };
+  const voyagerScenes = [
+    {
+      index: 1,
+      narratorLine: 'In 1977, NASA launched the Voyager 1 and Voyager 2 space probes.',
+      estimatedSeconds: 5.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'In 1977, NASA launched the Voyager 1 and Voyager 2 space probes.',
+          shotType: 'Wide Shot' as any,
+          cameraAngle: 'eye-level',
+          view: 'exterior' as any,
+          lighting: 'amber launch glow',
+          locationId: 'nasa_launch_pad',
+          castIds: ['voyager_1'],
+          visibleIds: ['voyager_1'],
+          imagePrompt: 'Wide Shot, eye-level, At NASA Launch Pad under amber launch glow light from above, foreground center, facing upward toward the red steel service gantry, Voyager 1 holds steady on the tall white multi-stage Titan launch rocket fairing with dark NASA stencil while bright orange exhaust flames ignite from below. Photorealistic cinematic sci-fi.',
+          estimatedSeconds: 2.1,
+        },
+      ],
+    },
+  ];
+  const voyagerIssues = validateContinuityAndLedger(voyagerScenes, voyagerBible, 'image');
+  if (voyagerIssues.length > 0) {
+    throw new Error(JSON.stringify(voyagerIssues, null, 2));
+  }
+  assert(
+    voyagerIssues.length === 0,
+    voyagerSuite,
+    'Voyager NASA launch scene passes continuity ledger with zero issues'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

@@ -602,6 +602,12 @@ export function extractQuantityCuesAndAgents(sentence: string): {
   if (/\bmessage\s+arrived\b/i.test(s)) {
     impliedAgents.push('receiving officer');
   }
+  if (
+    /\b(?:19\d\d|20\d\d)\b[^.]{0,40}\b(?:NASA|[A-Z]{2,})\s+launch(?:ed|es)?\b|\bNASA\s+launch(?:ed|es)?\b/i.test(s)
+  ) {
+    impliedAgents.push('nasa launch pad');
+    requiresCauseBeforeEffect = true;
+  }
 
   return { quantityCues, impliedAgents, requiresCauseBeforeEffect };
 }
@@ -1886,6 +1892,37 @@ export function ensureImpliedPropsAndLocationElements(
     }
   }
 
+  // Agency / Space-probe launch origin (e.g. "In 1977, NASA launched the Voyager 1 and Voyager 2 space probes.")
+  const launchOriginScene = plannedScenes.find((s) =>
+    /\b(?:NASA|[A-Z]{2,})\s+launch(?:ed|es)?\b[^.]{0,60}\b(?:probes?|spacecraft|satellites?|voyager)\b/i.test(
+      s.narratorLine || ''
+    )
+  );
+  if (launchOriginScene) {
+    if (!props.some((p) => /\b(?:rocket|titan|saturn|booster|launch\s+vehicle)\b/i.test(p.name))) {
+      props.push({
+        id: 'titan_launch_rocket',
+        name: 'Titan Launch Rocket',
+        shortLock: 'tall white multi-stage Titan launch rocket on gantry with NASA stencil and orange exhaust flame',
+        exteriorLock: 'tall white multi-stage Titan launch rocket on gantry with NASA stencil and orange exhaust flame',
+        detailLock: 'white cylindrical rocket fairing with dark NASA stencil and bright ignition flame',
+        firstSceneIndex: launchOriginScene.index,
+      });
+    }
+    const recordFirstScene = plannedScenes.find((s) =>
+      /\b(?:phonograph\s+record|golden\s+record|copper\s+(?:phonograph\s+)?record|this\s+disk|this\s+disc)\b/i.test(
+        s.narratorLine || ''
+      )
+    );
+    if (recordFirstScene) {
+      for (const p of props) {
+        if (/\b(?:phonograph|golden|copper)?\s*record\b/i.test(p.name)) {
+          p.firstSceneIndex = Math.max(p.firstSceneIndex || 1, recordFirstScene.index);
+        }
+      }
+    }
+  }
+
   // Part 15 Req 1: Extract heroObjects with described physical features (e.g. translucent steel engine)
   const existingHeroObjects = Array.isArray(bible.heroObjects) ? [...bible.heroObjects] : [];
   const extractedHeroes = extractHeroObjectsFromNarration(plannedScenes);
@@ -2008,6 +2045,55 @@ export function ensureImpliedPropsAndLocationElements(
     };
   });
 
+  const isSpaceLaunchStory =
+    plannedScenes.some((s) =>
+      /\b(?:NASA|[A-Z]{2,})\s+launch(?:ed|es)?\b[^.]{0,60}\b(?:probes?|spacecraft|satellites?|voyager)\b/i.test(
+        s.narratorLine || ''
+      )
+    );
+  const recordPropExists = props.some((p) => /\b(?:phonograph|golden|copper)?\s*record\b/i.test(p.name));
+  const finalCast = isSpaceLaunchStory
+    ? cast.map((member) => {
+        if (!/\b(?:voyager|probe|craft|spacecraft)\b/i.test(`${member.name} ${member.role}`)) {
+          return member;
+        }
+        const numMatch = member.name.match(/\b([12])\b/);
+        const stencilClause = numMatch ? `VOYAGER ${numMatch[1]} stencil on gold-foiled bus` : '';
+        const cleanTwinAndRecord = (txt?: string, isDetail = false): string | undefined => {
+          if (!txt) return undefined;
+          let out = txt
+            .replace(/\bidentical\s+to\s+its\s+twin,?\s*/gi, '')
+            .replace(/\bidentical\s+twin\s+of[^.,;]+/gi, '')
+            .replace(/\s{2,}/g, ' ')
+            .replace(/^[,;\s]+|[,;\s]+$/g, '')
+            .trim();
+          if (isDetail && recordPropExists) {
+            out = out
+              .replace(/,?\s*\b(?:gold[-\s]?plated\s+copper\s+phonograph\s+record|circular\s+grooves|etched\s+surface\s+texture|gold-plated\s+record)\b/gi, '')
+              .replace(/,\s*,+/g, ',')
+              .replace(/^[,;\s]+|[,;\s]+$/g, '')
+              .trim();
+            if (!out || out.split(/\s+/).length < 3) {
+              out = 'gold-foiled decagonal bus, exposed wire harness, parabolic dish antenna';
+            }
+          }
+          if (stencilClause && !new RegExp(`voyager\\s+${numMatch?.[1] || ''}`, 'i').test(out)) {
+            out = deduplicateLockClauses(cleanCompleteLock(`${out}, ${stencilClause}`, 15));
+          }
+          return out || undefined;
+        };
+        return {
+          ...member,
+          visualLock: cleanTwinAndRecord(member.visualLock) || member.visualLock,
+          ...(member.shortLock ? { shortLock: cleanTwinAndRecord(member.shortLock) } : {}),
+          ...(member.exteriorLock ? { exteriorLock: cleanTwinAndRecord(member.exteriorLock) } : {}),
+          ...(member.detailLock || recordPropExists
+            ? { detailLock: cleanTwinAndRecord(member.detailLock || member.shortLock, true) }
+            : {}),
+        };
+      })
+    : cast;
+
   // Populate fixedElements on every location from its sheet descriptions (without lighting noise)
   const locations = bible.locations.map((loc) => {
     const sourceText = `${loc.visualLock || ''} ${loc.interiorLock || ''} ${loc.exteriorLock || ''} ${loc.detailLock || ''}`;
@@ -2022,6 +2108,19 @@ export function ensureImpliedPropsAndLocationElements(
       ...(mergedFixed.length > 0 ? { fixedElements: mergedFixed } : {}),
     };
   });
+
+  if (
+    isSpaceLaunchStory &&
+    !locations.some((l) => /\b(?:launch\s*pad|launchpad|launch\s*complex|kennedy|cape\s+canaveral|gantry)\b/i.test(l.name))
+  ) {
+    locations.unshift({
+      id: 'nasa_launch_pad',
+      name: 'NASA Launch Pad',
+      visualLock: 'Concrete launch complex, red steel service gantry, white NASA emblem sign',
+      exteriorLock: 'Concrete launch complex, red steel service gantry, white NASA emblem sign',
+      fixedElements: ['concrete launch pad', 'steel service gantry', 'NASA emblem sign'],
+    });
+  }
 
   // Part 15 Req 2: Arrival before boarding — arrival scene keeps protagonist outside on platform
   const arrivalScene = plannedScenes.find((s) =>
@@ -2046,11 +2145,11 @@ export function ensureImpliedPropsAndLocationElements(
       }
       return w;
     });
-    if (!whereabouts.some((w) => w.sceneIndex === arrivalScene.index) && cast[0]) {
+    if (!whereabouts.some((w) => w.sceneIndex === arrivalScene.index) && finalCast[0]) {
       whereabouts.push({
         sceneIndex: arrivalScene.index,
-        castId: cast[0].id,
-        castName: cast[0].name,
+        castId: finalCast[0].id,
+        castName: finalCast[0].name,
         locationId: platformLoc.id,
         place: platformLoc.name,
         insideOutside: 'outside',
@@ -2059,10 +2158,58 @@ export function ensureImpliedPropsAndLocationElements(
     }
   }
 
+  // Chronological launch -> Earth Orbit -> Interstellar Space whereabouts for probe launch stories
+  if (isSpaceLaunchStory) {
+    const launchSceneIdx =
+      plannedScenes.find((s) => /\bNASA\s+launch(?:ed|es)?\b/i.test(s.narratorLine || ''))?.index || 1;
+    const interstellarSceneIdx =
+      plannedScenes.find((s) =>
+        /\b(?:beyond\s+the\s+influence\s+of\s+the\s+sun|into\s+interstellar\s+space)\b/i.test(
+          s.narratorLine || ''
+        )
+      )?.index;
+    const launchLoc = locations.find((l) =>
+      /\b(?:launch\s*pad|launchpad|launch\s*complex|kennedy|gantry)\b/i.test(l.name)
+    );
+    const orbitLoc = locations.find((l) => /\bearth\s+orbit\b/i.test(l.name));
+    const interstellarLoc = locations.find((l) => /\binterstellar\s+space\b/i.test(l.name));
+
+    if (launchLoc && finalCast[0]) {
+      whereabouts = whereabouts ? [...whereabouts] : [];
+      for (const sc of plannedScenes) {
+        const targetLoc =
+          sc.index === launchSceneIdx
+            ? launchLoc
+            : interstellarSceneIdx !== undefined && sc.index >= interstellarSceneIdx
+              ? interstellarLoc || orbitLoc || launchLoc
+              : orbitLoc || interstellarLoc || launchLoc;
+        const existingIdx = whereabouts.findIndex((w) => w.sceneIndex === sc.index);
+        if (existingIdx >= 0) {
+          whereabouts[existingIdx] = {
+            ...whereabouts[existingIdx],
+            locationId: targetLoc.id,
+            place: targetLoc.name,
+            insideOutside: 'outside',
+          };
+        } else {
+          whereabouts.push({
+            sceneIndex: sc.index,
+            castId: finalCast[0].id,
+            castName: finalCast[0].name,
+            locationId: targetLoc.id,
+            place: targetLoc.name,
+            insideOutside: 'outside',
+            suited: 'unsuited',
+          });
+        }
+      }
+    }
+  }
+
   // Part 15 Req 5: Concrete alternateLife when narration mentions life chosen not to live
   const alternateLife = isConcreteAlternateLife(bible.alternateLife)
     ? bible.alternateLife!.trim()
-    : buildAlternateLifeFallback(plannedScenes, cast) || bible.alternateLife;
+    : buildAlternateLifeFallback(plannedScenes, finalCast) || bible.alternateLife;
 
   // Part 15 Req 3: Filter out standing prop clauses from stateTimeline
   const cleanedTimeline = (bible.stateTimeline || []).filter(
@@ -2071,7 +2218,7 @@ export function ensureImpliedPropsAndLocationElements(
 
   const baseEnriched: StoryBible = {
     ...bible,
-    cast,
+    cast: finalCast,
     props,
     locations,
     styleVocabulary,
@@ -2138,6 +2285,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - STYLE VOCABULARY (styleVocabulary): Specify allowed and banned descriptors for the art style. For anime / 2D hand-drawn animation, BAN photoreal descriptors ("neck muscles", "skin tone", "hairline scratch details", "clean fingernails", "pores", "texture grain") and prefer line, shading, and color descriptors ("sharp jaw line", "large expressive eyes", "flat cel shadows", "clean line work").
 - PROP STATE VS STATE TIMELINE: NEVER place held props ("silver key in hand", "bears key") in stateTimeline[]. StateTimeline is ONLY for injuries/clothing changes; props track holding state via props[].stateVariants[] (in_satchel, in_hand, inserted).
 - ARRIVAL BEFORE BOARDING: For vehicle arrivals (e.g. a train arriving before the character boards), whereabouts[] keeps the protagonist OUTSIDE on the platform/station during the arrival scene and inside only from the boarding scene onward.
+- LAUNCH ORIGIN & TIMELINE PROGRESSION: When Scene 1 opens with "<YEAR>, <AGENCY> launched <craft>", create a Launch Pad / NASA Complex location and Launch Rocket prop for Scene 1 (NEVER start launch scenes already in orbit), distinguish twin craft with explicit markings (never "identical to its twin"), keep secondary props like a Phonograph Record in their own props[] entry starting at their introduction scene (never duplicated inside probe detailLock), and enter Interstellar Space ONLY from the scene crossing beyond the sun.
 - Write a compact "styleTag" (6 to 12 words) containing ONLY medium, rendering feel, and mood with ZERO scene-specific props.
 - Write a concrete "payoffImage" for the story's climax/ending whose physical scale matches all earlier scenes cleanly and shows the final outcome directly.
 - "era": Put ONLY time period / visual era (never location names).
@@ -2524,7 +2672,7 @@ export function compileStoryBeatLedger(
       const locMatchesSide = (loc: StoryBibleLocation | undefined): boolean => {
         if (!loc) return false;
         const isExtLoc =
-          /\b(?:exterior|outside|garden|meadow|park|ocean|sea|sky|courtyard|cliff|shore|ridge|forest|trench|beach|harbor|yard|station|platform|tracks?|rail(?:way|road)?|depot|quay|pier|dock)\b/i.test(
+          /\b(?:exterior|outside|garden|meadow|park|ocean|sea|sky|courtyard|cliff|shore|ridge|forest|trench|beach|harbor|yard|station|platform|tracks?|rail(?:way|road)?|depot|quay|pier|dock|orbit|space|launch\s*pad|launchpad|launch\s*complex|void|cosmos)\b/i.test(
             loc.name
           ) && !/\b(?:interior|cabin|room|carriage|compartment)\b/i.test(loc.name);
         return sceneSide === 'outside' ? isExtLoc : !isExtLoc || /\b(?:interior|room|cabin|cockpit|attic|hall|carriage|compartment)\b/i.test(loc.name);
@@ -3854,16 +4002,20 @@ function budgetDetailsEntries(
         if (clauses.length > 2) {
           const sigClause =
             clauses.find((c) =>
-              /\b(?:glasses|wingtips|speckled|helmet|belt|tunic|cap|visor|puttees|beard|headband|cloak|apron|crystal|machined)\b/i.test(c)
-            ) || clauses[1];
+              /\b(?:glasses|wingtips|speckled|helmet|belt|tunic|cap|visor|puttees|beard|headband|cloak|apron|crystal|machined|record|disc|grooves?|stencil|rocket)\b/i.test(c)
+            ) || clauses[0];
           const tailClause = clauses[clauses.length - 1];
-          const kept = Array.from(new Set([clauses[0], sigClause, tailClause])).filter(Boolean);
+          const isOrphanModifier = (c: string): boolean =>
+            /^(?:secured|mounted|attached|wrapped|etched|painted|set|resting|tucked)\s+/i.test(c);
+          const coreFirst = clauses[0];
+          const safeTail = isOrphanModifier(tailClause) ? clauses.find((c) => c !== coreFirst && !isOrphanModifier(c)) || tailClause : tailClause;
+          const kept = Array.from(new Set([coreFirst, sigClause, safeTail])).filter(Boolean);
           let compactedStr =
             kept.length > 2 && kept.join(', ').split(/\s+/).length > 9
-              ? [sigClause, tailClause].filter(Boolean).join(', ')
+              ? [coreFirst, sigClause !== coreFirst ? sigClause : safeTail].filter(Boolean).join(', ')
               : kept.join(', ');
           if (compactedStr.length >= current[i].lock.length && clauses.length >= 2) {
-            compactedStr = [sigClause, clauses.find((c) => c !== sigClause) || ''].filter(Boolean).slice(0, 2).join(', ');
+            compactedStr = [coreFirst, clauses.find((c) => c !== coreFirst && !isOrphanModifier(c)) || clauses[1]].filter(Boolean).slice(0, 2).join(', ');
           }
           if (compactedStr && compactedStr !== current[i].lock) {
             current[i] = { ...current[i], lock: compactedStr };
@@ -3874,10 +4026,11 @@ function budgetDetailsEntries(
         const wCount = current[i].lock.split(/\s+/).filter(Boolean).length;
         if (wCount > 7) {
           const sigClause = clauses.find((c) =>
-            /\b(?:glasses|wingtips|speckled|helmet|belt|tunic|cap|visor|puttees|beard|headband|cloak|apron|crystal|machined)\b/i.test(c)
+            /\b(?:glasses|wingtips|speckled|helmet|belt|tunic|cap|visor|puttees|beard|headband|cloak|apron|crystal|machined|record|disc|grooves?|stencil|rocket)\b/i.test(c)
           );
+          const coreFirst = clauses[0] || '';
           const compactedHead = sigClause && clauses.length >= 2
-            ? [sigClause, clauses.find((c) => c !== sigClause) || ''].filter(Boolean).join(', ')
+            ? Array.from(new Set([coreFirst, sigClause !== coreFirst ? sigClause : clauses[1]])).filter(Boolean).join(', ')
             : cleanCompleteLock(current[i].lock, 6);
           const nextVal = compactedHead.split(/\s+/).length <= 7 ? compactedHead : cleanCompleteLock(compactedHead, 6);
           if (nextVal && nextVal !== current[i].lock) {
@@ -3992,10 +4145,10 @@ export function injectPropVisualLocks(
 }
 
 const WRITER_STYLE_PHRASES_RE =
-  /\b(?:1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel)\b[,;\s]*/gi;
+  /\b(?:1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel|intricate\s+hand[-\s]?drawn\s+ink\s+lines\s+and\s+watercolor\s+texture|hand[-\s]?drawn\s+(?:pen\s+and\s+ink|ink)(?:\s+and\s+watercolor)?\s+style|textured\s+parchment\s+paper\s+aesthetic(?:\s+throughout)?|archival\s+quality(?:\s+\d{4}s)?\s+(?:parchment\s+texture|illustration\s+style)|meticulous\s+line\s+work)\b[,;\s]*/gi;
 
 const INLINE_CONFLICTING_FRAMING_RE =
-  /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:close\s+perspective\s+on|a\s+close\s+view\s+of|close\s+view\s+of|wide\s+cinematic\s+shot\s+(?:on|of)|wide\s+establishing\s+shot\s+(?:on|of)|wide\s+landscape\s+view\s+(?:of|across)?|wide\s+shot\s+(?:on|of)|establishing\s+shot\s+(?:on|of)|long\s+shot\s+(?:on|of)|extreme\s+close[-\s]?up\s+(?:on|of)|tight\s+close[-\s]?up\s+(?:on|of)|medium\s+close[-\s]?up\s+(?:on|of)|medium\s+shot\s+(?:on|of)|close[-\s]?up\s+(?:on|of)|over[-\s]?the[-\s]?shoulder\s+(?:shot|view)\s+(?:on|of)|from\s+a\s+(?:low|high)[-\s]?angle(?:\s+perspective)?)\b[,:\s]*/gi;
+  /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:close\s+perspective\s+on|a\s+close\s+view\s+of|close\s+view\s+of|wide\s+cinematic\s+shot\s+(?:on|of)|wide\s+establishing\s+shot\s+(?:on|of)|wide\s+landscape\s+view\s+(?:of|across)?|wide\s+shot\s+(?:on|of)|establishing\s+shot\s+(?:on|of)|long\s+shot\s+(?:on|of)|extreme\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|tight\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+shot\s+(?:on|of)|close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|over[-\s]?the[-\s]?shoulder\s+(?:shot|view)\s+(?:on|of)|from\s+a\s+(?:low|high)[-\s]?angle(?:\s+perspective)?)\b[,:\s]*/gi;
 
 function stripProseFramingOpeners(text: string): string {
   let out = text.trim();
@@ -4378,7 +4531,7 @@ function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, view: Bea
       return false;
     }
     if (
-      /\b(?:exterior|outside|outdoors|station|platform|tracks?|rail(?:way|road)?|depot|quay|pier|dock|garden|meadow|field|park|woods|path|road|square|plaza|street|alley|ocean|sea|sky|courtyard|cliff|cliffs|shore|ridge|forest|trench|beach|harbor|yard|pad|tranquility|moon|space)\b/i.test(
+      /\b(?:exterior|outside|outdoors|station|platform|tracks?|rail(?:way|road)?|depot|quay|pier|dock|garden|meadow|field|park|woods|path|road|square|plaza|street|alley|ocean|sea|sky|courtyard|cliff|cliffs|shore|ridge|forest|trench|beach|harbor|yard|pad|tranquility|moon|space|orbit|launch\s*pad|launchpad|launch\s*complex|space\s*center|void|cosmos|galaxy|universe|horizon)\b/i.test(
         name
       )
     ) {
@@ -4722,9 +4875,9 @@ function rewriteWrongLocationPrepositionAndLight(
   sceneNarration?: string
 ): string {
   let out = text || '';
-  // 7d. Fix "Inside <Platform/Station/Outdoor>" -> "At ..."
+  // 7d. Fix "Inside <Platform/Station/Orbit/Outdoor>" -> "At ..."
   out = out.replace(
-    /\bInside\s+((?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Station(?:\s+Platform)?|Platform|Depot|Quay|Pier|Dock|Garden|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach|Ridge|Forest|Trench|Tranquility|Pad)\b)/g,
+    /\bInside\s+((?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Station(?:\s+Platform)?|Platform|Depot|Quay|Pier|Dock|Garden|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach|Ridge|Forest|Trench|Tranquility|Pad|Orbit|Space|Void|Complex)\b)/g,
     'At $1'
   );
   for (const loc of bible.locations) {
@@ -5049,7 +5202,14 @@ function enforceCanonicalFieldOrder(
   const prep = isExteriorLocationOrView(resolvedLocation, resolvedView) ? 'At' : 'Inside';
   const locPrefix = `${prep} ${resolvedLocation.name} under ${lightSuffix}`;
 
-  // Deduplicate immediate repeated placement token (e.g. "Foreground center, looking down, Foreground center, ...")
+  // Normalize hyphenated/prose placements ("center-frame", "foreground left-frame", "In the midground center")
+  work = work
+    .replace(/\bIn\s+the\s+((?:foreground|midground|background)\s+(?:left|center|right))\b/gi, '$1')
+    .replace(/\b((?:foreground|midground|background)\s+(?:left|center|right))-frame\b/gi, '$1')
+    .replace(/\b(?:foreground|midground|background)\s*,\s*center-frame\b/gi, 'midground center')
+    .replace(/\bcenter-frame\b/gi, 'midground center');
+
+  // Deduplicate immediate or secondary repeated placement tokens across work
   const pMatch = work.match(PLACEMENT_PHRASE_RE);
   if (pMatch && pMatch[1]) {
     const dupPlacementRx = new RegExp(
@@ -5057,6 +5217,20 @@ function enforceCanonicalFieldOrder(
       'i'
     );
     work = work.replace(dupPlacementRx, '$1, ');
+
+    const firstEnd = (pMatch.index || 0) + pMatch[0].length;
+    const headPart = work.slice(0, firstEnd);
+    let tailPart = work.slice(firstEnd);
+    const extraPlacementRx = new RegExp(
+      `,?\\s*${PLACEMENT_PHRASE_RE.source}\\s*(?:,\\s*)?`,
+      'gi'
+    );
+    tailPart = tailPart.replace(extraPlacementRx, ', ');
+    work = `${headPart}${tailPart}`
+      .replace(/,\s*,+/g, ',')
+      .replace(/^,\s*|\s*,$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   }
 
   return work ? `${locPrefix}, ${work}` : locPrefix;
@@ -5285,7 +5459,7 @@ export function validateAndSanitizeBeat(
         .replace(/[.]+$/, '')
         .replace(/,\s*$/, '')
         .trim();
-      const actionClean = enforceCanonicalFieldOrder(
+      let actionClean = enforceCanonicalFieldOrder(
         actionCleanRaw,
         resolvedLocation,
         resolvedView,
@@ -5293,6 +5467,26 @@ export function validateAndSanitizeBeat(
         bible,
         options.sceneNarration
       );
+
+      // Guard against header-only stubs with zero subject/action after "<Loc> under <light>, <placement>, <gaze>"
+      const afterLocPlacementCheck = actionClean
+        .replace(/^(?:At|Inside)\s+[^,]+(?:,\s*)?/i, '')
+        .replace(PLACEMENT_PHRASE_RE, '')
+        .replace(/^[,\s]+/, '')
+        .replace(/^(?:gazing|looking|facing|staring|glancing|watching|peering|angled)[^,]*,?\s*/i, '')
+        .trim();
+      if (!afterLocPlacementCheck) {
+        const focusMember = bible.cast.find((c) => c.id === resolvedFocusId) || bible.cast[0];
+        const focusProp = (bible.props || []).find((p) => p.id === resolvedFocusId) || (bible.props || [])[0];
+        const subjectLabel = focusProp?.name || focusMember?.name || resolvedLocation?.name || 'The main subject';
+        const hasSpaceLaunch = /\b(?:rocket|voyager|probe|record|disk|disc)\b/i.test(
+          `${subjectLabel} ${plannedBeat.textSpan}`
+        );
+        const synthesizedAction = hasSpaceLaunch
+          ? `${subjectLabel} holds crisp silhouette alignment across directional starlight from the upper left while fine surface contours remain clearly defined`
+          : `${subjectLabel} holds steady position in directional light from the upper left with clear physical contours and grounded environment detail`;
+        actionClean = actionClean ? `${actionClean}, ${synthesizedAction}` : synthesizedAction;
+      }
 
       const focusAfterClean = resolveBeatFocusId(
         resolvedFocusId,
@@ -5329,6 +5523,10 @@ export function validateAndSanitizeBeat(
         focusAfterClean &&
           sortedCastMembers.some((m) => m.id === focusAfterClean && isAnimalOrBirdEntity(m))
       );
+      const hasSeparateRecordPropInBeat = resolvedPropIds.some((pid) => {
+        const pr = (bible.props || []).find((p) => p.id === pid);
+        return Boolean(pr && /\b(?:phonograph|golden|copper)?\s*record\b/i.test(pr.name) && (!pr.firstSceneIndex || pr.firstSceneIndex <= sceneIndex));
+      });
 
       for (const member of sortedCastMembers) {
         // In detail view, focusId determines which cast member gets the detail lock (never stamp another character's hands onto a bird close-up)
@@ -5355,7 +5553,14 @@ export function validateAndSanitizeBeat(
           resolvedView,
           actionClean
         );
-        const cLock = selectCastLockForView(member, resolvedView, actionClean, wb, activeMarkers);
+        let cLock = selectCastLockForView(member, resolvedView, actionClean, wb, activeMarkers);
+        if (cLock && hasSeparateRecordPropInBeat && /\b(?:voyager|probe|spacecraft)\b/i.test(member.name)) {
+          cLock = cLock
+            .replace(/,?\s*\b(?:gold[-\s]?plated\s+copper\s+phonograph\s+record|circular\s+grooves|etched\s+surface\s+texture|gold-plated\s+copper\s+record)\b/gi, '')
+            .replace(/,\s*,+/g, ',')
+            .replace(/^[,;\s]+|[,;\s]+$/g, '')
+            .trim();
+        }
         if (cLock) {
           orderedEntries.push({
             label: member.name,
@@ -5638,7 +5843,7 @@ export const CANONICAL_PLACEMENTS = [
 ] as const;
 
 const PLACEMENT_PHRASE_RE =
-  /\b((?:foreground|midground|background)\s+(?:left|center|right)|(?:lower\s+center|left|right|center|centered)\s+(?:foreground|midground|background)|center\s+frame|centered\s+in\s+the\s+midground(?:\s+on\s+the\s+(?:left|right)\s+side)?)\b(?:\s+slightly\s+(?:left|right))?/i;
+  /\b((?:foreground|midground|background)\s+(?:left|center|right)(?:-frame)?|(?:lower\s+center|left|right|center|centered)\s+(?:foreground|midground|background)|(?:foreground|midground|background)\s*,\s*center(?:-frame)?|center[-\s]?frame|centered\s+in\s+the\s+midground(?:\s+on\s+the\s+(?:left|right)\s+side)?)\b(?:\s+slightly\s+(?:left|right))?/i;
 
 const LOC_LIGHTING_BAN_RE =
   /\b(?:flat\s+(?:lighting|gr[ae]y\s+light)|muted\s+shadows|ghost[-\s]?white\s+light|ghostly\s+white\s+light|diffuse\s+light|yellowed\s+light|distorted\s+shadows|long,?\s*soft\s+shadows|warm\s+beam\s+light|dark\s+gr[ae]y\s+sky|overcast\s+sky|bioluminescent\s+glow|amber\s+flashes|lighting|light|glow)\b/i;
@@ -7235,6 +7440,31 @@ export function validateContinuityAndLedger(
         code: 'mental_state_in_prompt',
         message: `Prompt body contains banned mental-state word(s) (${mentalHits.join(', ')}); rewrite into visible posture, gesture, or facial detail`,
       });
+    }
+
+    // Space launch story timeline & whereabouts validation
+    const isSpaceLaunchStoryVal = scenes.some((s) =>
+      /\b(?:NASA|[A-Z]{2,})\s+launch(?:ed|es)?\b/i.test(s.narratorLine || '')
+    );
+    if (isSpaceLaunchStoryVal) {
+      const launchSceneIdx = scenes.find((s) => /\bNASA\s+launch(?:ed|es)?\b/i.test(s.narratorLine || ''))?.index || 1;
+      const interstellarIdx = scenes.find((s) => /\b(?:beyond\s+the\s+influence\s+of\s+the\s+sun|into\s+interstellar\s+space)\b/i.test(s.narratorLine || ''))?.index;
+      if (scene.index === launchSceneIdx && /\b(?:orbit|interstellar\s+space)\b/i.test(matchedLocLoop2?.name || '')) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'missing_cause_or_agent',
+          message: 'Scene 1 launch origin must take place at the NASA Launch Pad, not in orbit or interstellar space',
+        });
+      }
+      if (interstellarIdx !== undefined && scene.index < interstellarIdx && /\binterstellar\s+space\b/i.test(matchedLocLoop2?.name || '')) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'whereabouts_mismatch',
+          message: `Scene ${scene.index} cannot reach Interstellar Space before Scene ${interstellarIdx} crosses beyond the sun`,
+        });
+      }
     }
 
     // 3. Organ lock on hand/lever/object crop & lighting words inside location locks
