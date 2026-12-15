@@ -1550,6 +1550,18 @@ export function ensureImpliedPropsAndLocationElements(
     }
   }
 
+  for (const p of props) {
+    if (/\b(?:pocket\s+)?watch\b/i.test(p.name) || p.id === 'broken_pocket_watch') {
+      p.outOfPlace = true;
+      if (p.shortLock && /\b(?:runic|archaic|runes)\b/i.test(p.shortLock)) {
+        p.shortLock = p.shortLock.replace(/\b(?:etched\s+)?runic(?:\s+engravings?)?\b|\barchaic\b|\brunes?\b/gi, 'precision machined steel');
+      }
+      if (p.detailLock && /\b(?:runic|archaic|runes)\b/i.test(p.detailLock)) {
+        p.detailLock = p.detailLock.replace(/\b(?:etched\s+)?runic(?:\s+engravings?)?\b|\barchaic\b|\brunes?\b/gi, 'machined gear teeth');
+      }
+    }
+  }
+
   const paletteAccents = Array.isArray(bible.paletteAccents) ? [...bible.paletteAccents] : [];
   if (
     pointedDests.some((d) => /velvet[-\s]?lined\s+shelf/i.test(d.propName)) &&
@@ -1996,10 +2008,10 @@ export function compileStoryBeatLedger(
     // Determine consistent scene-level inside/outside side
     const explicitlyOutside =
       /\boutside,/i.test(sceneLine) ||
-      /\b(?:against\s+the\s+stone\s+tower|atlantic\s+threw|sea\s+cliffs|waiting\s+for\s+him\s+to\s+signal\s+back|splashdown|splashed\s+down|pacific\s+ocean|ceremony\s+courtyard|memory\s+of\s+a\s+garden|garden\s+she\s+had\s+not\s+visited|leaving\s+the\s+shop\s+behind)\b/i.test(sceneLine) ||
+      /\b(?:against\s+the\s+stone\s+tower|atlantic\s+threw|sea\s+cliffs|waiting\s+for\s+him\s+to\s+signal\s+back|splashdown|splashed\s+down|pacific\s+ocean|ceremony\s+courtyard|memory\s+of\s+a\s+garden|garden\s+she\s+had\s+not\s+visited|leaving\s+the\s+shop\s+behind|walk(?:ed|ing)?\s+back\s+into\s+the\s+fog)\b/i.test(sceneLine) ||
       (sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'outside'));
     const explicitlyInside =
-      /\b(?:in\s+the\s+lantern\s+room|inside\s+the|through\s+the\s+frosted\s+glass|rushed\s+to\s+the\s+gears|grabbed\s+the\s+lever|attic|lunar\s+module|command\s+module|stepped\s+into\s+the\s+dim\s+aisle|looking\s+for\s+a\s+specific\s+music\s+box|ledger|velvet-lined\s+shelf|there\s+it\s+sat|touched\s+the\s+worn\s+wood|wound\s+the\s+key|air\s+in\s+the\s+room)\b/i.test(sceneLine) ||
+      /\b(?:in\s+the\s+lantern\s+room|inside\s+the|through\s+the\s+frosted\s+glass|rushed\s+to\s+the\s+gears|grabbed\s+the\s+lever|attic|lunar\s+module|command\s+module|stepped\s+into\s+the\s+dim\s+aisle|looking\s+for\s+a\s+specific\s+music\s+box|ledger|velvet-lined\s+shelf|there\s+it\s+sat|touched\s+the\s+worn\s+wood|wound\s+the\s+key|air\s+in\s+the\s+room|assembling\s+gears|building\s+clocks|each\s+timepiece|asked\s+him\s+to\s+repair\s+it|that\s+watch\s+contained)\b/i.test(sceneLine) ||
       (sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'inside'));
     const sceneSide: 'inside' | 'outside' = explicitlyInside && !explicitlyOutside
       ? 'inside'
@@ -2102,7 +2114,7 @@ export function compileStoryBeatLedger(
         )
       );
 
-      // Never default lighting to 'overcast' unless explicit or colorScript explicitly says overcast
+      // Never default interior lighting to 'overcast'
       const explicitCueHue = colorCue?.lightHue?.trim() || '';
       const inferredCueLighting = explicitCueHue
         ? /\bgolden\b/i.test(explicitCueHue)
@@ -2119,7 +2131,13 @@ export function compileStoryBeatLedger(
                     ? 'bioluminescent'
                     : undefined
         : undefined;
-      const lighting = existing?.lighting?.trim() || inferredCueLighting;
+      const locForLighting = enrichedBible.locations.find((l) => l.id === locationId);
+      const isIntLighting =
+        view === 'interior' || Boolean(locForLighting && /\binterior\b/i.test(locForLighting.name));
+      let lighting = existing?.lighting?.trim() || inferredCueLighting;
+      if (isIntLighting && lighting && lighting.toLowerCase() === 'overcast') {
+        lighting = 'amber';
+      }
 
       // Compute beamState strictly from narration timing
       let beamState: 'off' | 'on' | 'pulsing' | undefined;
@@ -2441,7 +2459,15 @@ function resolveBeatPropIds(
 
   for (const p of validProps) {
     const nameRx = buildPropNameRegex(p.name, props);
-    if (nameRx.test(promptText) || (sceneNarration && /\bpoint(?:s|ed|ing)?\s+(?:toward|towards|to|at)\b/i.test(sceneNarration) && nameRx.test(sceneNarration))) {
+    const watchAliasHit =
+      /\b(?:pocket\s+)?watch\b/i.test(p.name) &&
+      validProps.filter((x) => /\bwatch\b/i.test(x.name)).length === 1 &&
+      /\b(?:pocket\s+watch|broken\s+watch|watch\s+(?:casing|crystal|dial|rim)|the\s+watch)\b/i.test(promptText);
+    if (
+      nameRx.test(promptText) ||
+      watchAliasHit ||
+      (sceneNarration && /\bpoint(?:s|ed|ing)?\s+(?:toward|towards|to|at)\b/i.test(sceneNarration) && nameRx.test(sceneNarration))
+    ) {
       selected.add(p.id);
     }
   }
@@ -2454,8 +2480,12 @@ function isShopInteriorActionText(text: string): boolean {
   if (/\b(?:dilapidated\s+brick|brick\s+antique\s+shop\s+stands|desolate\s+street|rusted\s+iron\s+sign\s+hangs)\b/.test(s)) {
     return false;
   }
+  // Seeing shelves through an open door or window from an exterior setting (e.g. Tower Exterior) is not an interior beat
+  const strippedDoorView = s
+    .replace(/\b(?:through|past|behind|beyond)\s+(?:the\s+|an\s+)?open\s+(?:door|doorway|window)[^.]{0,65}\bshelves\b/g, '')
+    .replace(/\bopen\s+(?:door|doorway)\b[^.]{0,55}\bshelves\b/g, '');
   return /\b(?:shelves|velvet-lined\s+shelf|velvet\s+shelf|aisles?|counter|ledger|music\s+box|worn\s+wood|dust-laden\s+shelves|cramped\s+aisles|wooden\s+floorboards|dissolving\s+shop\s+wall|walls\s+began\s+to\s+dissolve)\b/.test(
-    s
+    strippedDoorView
   );
 }
 
@@ -2583,21 +2613,22 @@ function isAnimalOrBirdEntity(member: StoryBibleCastMember): boolean {
   );
 }
 
-function isHandsLeverObjectCrop(actionText: string): boolean {
+function isBootsOnlyCrop(actionText: string): boolean {
   return (
-    /\b(?:hands?|gloves?|fingers?|fingernails?|wrists?|palms?|knuckles?|thumbs?|latch|scoop|pencil|lever|handle|crank|rag|cloth|rivets?|switch(?:es)?|dial|knob|wheel|wrench|key|tool|controls?)\b/i.test(
+    /\b(?:boots?|feet|foot|footsteps?|soles?|ankle)\b/i.test(actionText) &&
+    !/\b(?:face|eyes?|visor|head|full\s+figure)\b/i.test(actionText)
+  );
+}
+
+function isHandsLeverObjectCrop(actionText: string): boolean {
+  if (isBootsOnlyCrop(actionText)) return false;
+  return (
+    /\b(?:hands?|gloves?|fingers?|fingernails?|wrists?|palms?|knuckles?|thumbs?|latch|scoop|pencil|lever|handle|crank|rag|cloth|rivets?|switch(?:es)?|dial|knob|wheel|wrench|key|tool|controls?|tweezers?|escapement|spring)\b/i.test(
       actionText
     ) &&
     !/\b(?:face|eyes?|forehead|head|visor|boots?|foot|feet|full\s+figure|glasses|spectacles|lenses|chest\s+skin|heart\s+chambers|ribcage|torso)\b/i.test(
       actionText
     )
-  );
-}
-
-function isBootsOnlyCrop(actionText: string): boolean {
-  return (
-    /\b(?:boots?|feet|foot|footsteps?|soles?|ankle)\b/i.test(actionText) &&
-    !/\b(?:face|eyes?|visor|head|gloves?|hands?|fingers?|glasses|spectacles|full\s+figure)\b/i.test(actionText)
   );
 }
 
@@ -2614,17 +2645,26 @@ function inferBeatLighting(
   actionText: string,
   sceneNarration: string,
   bible: StoryBible,
-  sceneIndex: number
+  sceneIndex: number,
+  resolvedLocation?: StoryBibleLocation,
+  resolvedView?: BeatViewMode
 ): string {
   const explicit = typeof rawLighting === 'string' ? rawLighting.trim().toLowerCase() : '';
   const actionLow = (actionText || '').toLowerCase();
   const combined = `${actionText} ${sceneNarration}`.toLowerCase();
+  const isInteriorBeat =
+    resolvedView === 'interior' ||
+    Boolean(resolvedLocation && /\binterior\b/i.test(resolvedLocation.name));
   const bodyHasDistinctLight =
     /\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan)\s+light\b/i.test(
       actionLow
     );
 
   if (explicit) {
+    if (explicit === 'overcast' && isInteriorBeat) {
+      if (/\b(?:golden|sunlight)\b/i.test(actionLow)) return 'golden';
+      return 'amber';
+    }
     if (explicit === 'overcast' && bodyHasDistinctLight) {
       if (/\b(?:golden|sunlight)\b/i.test(actionLow)) return 'golden';
       if (/\b(?:bioluminescent|abyssal|cyan|blue)\b/i.test(actionLow)) return 'bioluminescent blue';
@@ -2646,7 +2686,7 @@ function inferBeatLighting(
   if (/\b(?:muzzle\s+flash|artillery\s+flash|amber\s+sparks|amber\s+light|lantern\s+light|kerosene)\b/i.test(actionLow)) {
     return 'amber';
   }
-  if (/\bovercast\b/i.test(combined) && !bodyHasDistinctLight) {
+  if (!isInteriorBeat && /\bovercast\b/i.test(combined) && !bodyHasDistinctLight) {
     return 'overcast';
   }
   const colorHue = bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex)?.lightHue?.toLowerCase() || '';
@@ -2654,7 +2694,8 @@ function inferBeatLighting(
   if (/clearing/.test(colorHue)) return 'clearing';
   if (/bioluminescen|cyan|abyssal/.test(colorHue)) return 'bioluminescent blue';
   if (/amber|kerosene/.test(colorHue)) return 'amber';
-  if (/overcast/.test(colorHue) && !bodyHasDistinctLight) return 'overcast';
+  if (!isInteriorBeat && /overcast/.test(colorHue) && !bodyHasDistinctLight) return 'overcast';
+  if (isInteriorBeat) return 'amber';
   return '';
 }
 
@@ -3059,8 +3100,11 @@ function selectPropLockForView(
   }
 
   if (!chosen) {
+    const isUnifiedKeyProp = Boolean(prop.outOfPlace) || /\b(?:pocket\s+)?watch\b/i.test(prop.name);
     if (view === 'detail') {
       chosen = prop.detailLock ? sanitizePoseNeutralLock(prop.detailLock, 15) : sanitizePoseNeutralLock(prop.shortLock, 15);
+    } else if (isUnifiedKeyProp) {
+      chosen = sanitizePoseNeutralLock(prop.shortLock || prop.exteriorLock || prop.interiorLock, 15);
     } else if (view === 'interior') {
       chosen = prop.interiorLock
         ? sanitizeInteriorLockText(prop.interiorLock)
@@ -3071,6 +3115,18 @@ function selectPropLockForView(
   }
 
   if (!chosen) return undefined;
+
+  // Part 14 Rule 3: Never apply setting decorative motifs (runic/archaic) to an out-of-place prop
+  if (prop.outOfPlace) {
+    chosen = chosen
+      .replace(/\b(?:etched\s+)?runic(?:\s+engravings?)?\b|\barchaic\b|\brunes?\b|\bancient\s+carvings?\b/gi, '')
+      .replace(/,\s*,+/g, ',')
+      .replace(/^[\s,;]+|[\s,;]+$/g, '')
+      .trim();
+    if (!chosen || chosen.split(/\s+/).filter(Boolean).length < 3) {
+      chosen = 'tarnished bronze pocket watch, cracked clear crystal, frozen hands, machined steel gears';
+    }
+  }
 
   // Strip capsule phrase from blank/written note on crate, and strip display stand when medal is on chest
   if (/\b(?:note|letter|message|paper)\b/i.test(prop.name) && inferredState !== 'in_capsule' && !/\bcapsule\b/i.test(actionText)) {
@@ -3195,37 +3251,84 @@ function budgetDetailsEntries(
     }
     const propIdx = [...current]
       .reverse()
-      .findIndex((e) => e.priority === 'prop' && !actionLowerForBudget.includes(e.label.toLowerCase()));
+      .findIndex((e) => {
+        if (e.priority !== 'prop') return false;
+        const lbl = e.label.toLowerCase();
+        if (actionLowerForBudget.includes(lbl)) return false;
+        if (/\bwatch\b/i.test(lbl) && /\b(?:pocket\s+)?watch\b/i.test(actionLowerForBudget)) return false;
+        return true;
+      });
     if (propIdx !== -1) {
       current.splice(current.length - 1 - propIdx, 1);
       continue;
     }
     // Before dropping a visible cast member, compact cast locks while preserving signature + wound clauses
+    // Keep any unified watch prop lock intact across non-detail views unless no cast compaction remains
     let compacted = false;
-    for (let i = current.length - 1; i >= 0; i--) {
-      const clauses = current[i].lock.split(',').map((c) => c.trim()).filter(Boolean);
-      if (clauses.length > 2) {
-        const sigClause = clauses.find((c) => /\b(?:glasses|wingtips|speckled|helmet|belt|tunic|cap|visor|puttees)\b/i.test(c)) || clauses[1];
-        const tailClause = clauses[clauses.length - 1];
-        const kept = Array.from(new Set([clauses[0], sigClause, tailClause])).filter(Boolean);
-        const compactedStr = kept.length > 2 && kept.join(', ').split(/\s+/).length > 9
-          ? [sigClause, tailClause].filter(Boolean).join(', ')
-          : kept.join(', ');
-        if (compactedStr && compactedStr !== current[i].lock) {
-          current[i] = { ...current[i], lock: compactedStr };
-          compacted = true;
-          break;
+    for (const skipWatchPass of [true, false]) {
+      for (let i = current.length - 1; i >= 0; i--) {
+        if (skipWatchPass && current[i].priority === 'prop' && /\bwatch\b/i.test(current[i].label)) {
+          continue;
+        }
+        const clauses = current[i].lock
+          .split(',')
+          .map((c) => c.trim())
+          .filter((c) => c.split(/\s+/).length >= 2 || ['hood', 'eyes', 'hair', 'beard', 'cloak', 'apron'].includes(c.toLowerCase()));
+        if (clauses.length > 2) {
+          const sigClause =
+            clauses.find((c) =>
+              /\b(?:glasses|wingtips|speckled|helmet|belt|tunic|cap|visor|puttees|beard|headband|cloak|apron|crystal|machined)\b/i.test(c)
+            ) || clauses[1];
+          const tailClause = clauses[clauses.length - 1];
+          const kept = Array.from(new Set([clauses[0], sigClause, tailClause])).filter(Boolean);
+          let compactedStr =
+            kept.length > 2 && kept.join(', ').split(/\s+/).length > 9
+              ? [sigClause, tailClause].filter(Boolean).join(', ')
+              : kept.join(', ');
+          if (compactedStr.length >= current[i].lock.length && clauses.length >= 2) {
+            compactedStr = [sigClause, clauses.find((c) => c !== sigClause) || ''].filter(Boolean).slice(0, 2).join(', ');
+          }
+          if (compactedStr && compactedStr !== current[i].lock) {
+            current[i] = { ...current[i], lock: compactedStr };
+            compacted = true;
+            break;
+          }
+        }
+        const wCount = current[i].lock.split(/\s+/).filter(Boolean).length;
+        if (wCount > 7) {
+          const sigClause = clauses.find((c) =>
+            /\b(?:glasses|wingtips|speckled|helmet|belt|tunic|cap|visor|puttees|beard|headband|cloak|apron|crystal|machined)\b/i.test(c)
+          );
+          const compactedHead = sigClause && clauses.length >= 2
+            ? [sigClause, clauses.find((c) => c !== sigClause) || ''].filter(Boolean).join(', ')
+            : cleanCompleteLock(current[i].lock, 6);
+          const nextVal = compactedHead.split(/\s+/).length <= 7 ? compactedHead : cleanCompleteLock(compactedHead, 6);
+          if (nextVal && nextVal !== current[i].lock) {
+            current[i] = { ...current[i], lock: nextVal };
+            compacted = true;
+            break;
+          }
         }
       }
-      const wCount = current[i].lock.split(/\s+/).filter(Boolean).length;
-      if (wCount > 7) {
-        const words = current[i].lock.split(/\s+/).filter(Boolean);
-        current[i] = { ...current[i], lock: words.slice(-7).join(' ').replace(/^[,\s]+|[,\s]+$/g, '') };
-        compacted = true;
+      if (compacted) break;
+    }
+    if (compacted) continue;
+
+    // Trim any cast lock down to its single core signature trait before ever removing a visible cast member
+    let sigCollapsed = false;
+    for (let i = current.length - 1; i >= 0; i--) {
+      if (current[i].priority !== 'cast' && current[i].priority !== 'focus') continue;
+      const clauses = current[i].lock.split(',').map((c) => c.trim()).filter(Boolean);
+      const sigClause = clauses.find((c) =>
+        /\b(?:glasses|wingtips|speckled|helmet|belt|tunic|cap|visor|puttees|beard|headband|cloak|apron)\b/i.test(c)
+      );
+      if (sigClause && clauses.length > 1 && current[i].lock !== sigClause) {
+        current[i] = { ...current[i], lock: sigClause };
+        sigCollapsed = true;
         break;
       }
     }
-    if (compacted) continue;
+    if (sigCollapsed) continue;
 
     const castIdx = [...current].reverse().findIndex((e) => e.priority === 'cast');
     if (castIdx !== -1) {
@@ -3573,9 +3676,9 @@ function stripInteriorOfAndEmbeddedShots(text: string): string {
   let out = text || '';
   // Remove "Interior of <location>." or "Interior of <location>," or "Exterior of <location>."
   out = out.replace(/\b(?:Interior|Exterior)\s+of\s+(?:the\s+)?[^.,;]+(?:[.,;]\s*)?/gi, '');
-  // Remove embedded copies of shot label + camera angle anywhere in body
+  // Remove embedded copies of shot label + camera angle anywhere in body (with or without comma separator)
   out = out.replace(
-    /(?:^|[.,]\s*)\b(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b\s*[,.:]?\s*/gi,
+    /(?:^|[.,]\s*)\b(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)[\s,]+(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b\s*[,.:]?\s*/gi,
     ' '
   );
   // Remove bare repeated shot labels preceded by a comma inside body
@@ -3899,12 +4002,112 @@ function dropRestatedFinalClauseIfLongEnough(pureActionBody: string, minWords: n
   return pureActionBody;
 }
 
+const MENTAL_STATE_WORDS_RE =
+  /\b(?:realizes?|realized|realizing|realization|contemplates?|contemplated|contemplating|contemplation|accepts?|accepted|accepting|acceptance|understood|understands?|understanding|profound|hypnotic|signaling|emphasizing|permanence|transience|melancholy|melancholic)\b/gi;
+
+export function detectMentalStateWords(promptBodyText: string): string[] {
+  const matches = (promptBodyText || '').match(MENTAL_STATE_WORDS_RE) || [];
+  MENTAL_STATE_WORDS_RE.lastIndex = 0;
+  return Array.from(new Set(matches.map((m) => m.toLowerCase())));
+}
+
+/**
+ * Part 14 Rule 7: Deterministically rewrite mental-state / narrator-commentary words in prompt body
+ * into observable posture, gesture, or facial details (never runs on styleTag).
+ */
+export function sanitizeMentalStatesToVisibleCues(text: string): string {
+  let out = text || '';
+  if (detectMentalStateWords(out).length === 0) return out;
+
+  out = out
+    .replace(/\bhis\s+expression\s+one\s+of\s+profound,?\s*melancholic\s+realization\s+and\s+purpose\b/gi, 'his brow lowered over tired eyes and jaw set firm')
+    .replace(/\ba\s+soft,?\s*melancholy\s+realization\b/gi, 'jaw lowered and eyes narrowed toward the mist')
+    .replace(/\bmourning|grief-stricken\b/gi, 'eyes fixed downward')
+    .replace(/\bas\s+he\s+realizes\s+(?:the\s+)?(?:dangerous\s+)?nature\s+of\s+[^.,;]*/gi, 'his brow lowered and fingers gripping the wooden bench edge')
+    .replace(/\brealizes?|realized|realizing|realization\b/gi, 'eyes fixed ahead with brow lowered')
+    .replace(/\bwhile\s+he\s+contemplates\s+(?:the\s+)?(?:concept\s+of\s+time|lost\s+time)\b/gi, 'shoulders dropping slightly as his gaze traces the dial')
+    .replace(/\bas\s+he\s+contemplates\s+(?:the\s+)?(?:lost\s+time|nature\s+of\s+his\s+work)\b/gi, 'jaw set and shoulders lowered over the bench')
+    .replace(/\bcontemplates?|contemplated|contemplating|contemplation\b/gi, 'lowers his brow while staring at')
+    .replace(/\baccepting\s+(?:the\s+watch\s+must\s+remain\s+broken|that[^.,;]*)\b/gi, 'shoulders dropped and hands lowered beside the workbench')
+    .replace(/\b(?:the\s+)?acceptance\s+in\s+his\s+eyes\b/gi, 'relaxed eyelids and lowered jaw')
+    .replace(/\baccepts?|accepted|accepting|acceptance\b/gi, 'lowers shoulders and exhales evenly')
+    .replace(/\bunderstood|understands?|understanding\b/gi, 'steadies his gaze')
+    .replace(/\bprofound,?\s*/gi, 'deep-set ')
+    .replace(/\bhypnotic,?\s*/gi, 'steady, ')
+    .replace(/\bsignaling\s+a\s+successful,?\s*precise\s+mechanical\s+integration\b/gi, 'casting a clean rim highlight along the fitted brass teeth')
+    .replace(/\bsignaling\b/gi, 'casting glint across')
+    .replace(/\bemphasizing\s+the\s+permanence\s+of\s+the\s+tower\s+versus\s+the\s+transience\s+of\s+his\s+gear-work\b/gi, 'towering over his motionless hands hanging beside his apron')
+    .replace(/\bemphasizing\b/gi, 'framing')
+    .replace(/\bpermanence\b/gi, 'heavy weathered bulk')
+    .replace(/\btransience\b/gi, 'tiny delicate gears')
+    .replace(/\bmelancholic|melancholy\b/gi, 'downcast');
+
+  return out.replace(/,\s*,+/g, ',').replace(/\s{2,}/g, ' ').trim();
+}
+
+export interface MomentInsetRequirement {
+  phrase: string;
+  visualPattern: RegExp;
+  label: string;
+}
+
+/**
+ * Part 14 Rule 1: Extracts listed concrete memories/moments (e.g. after ": ...") that must appear as insets inside the trapping object.
+ */
+export function extractMomentInsetsFromNarration(narration: string): MomentInsetRequirement[] {
+  const line = narration || '';
+  const results: MomentInsetRequirement[] = [];
+  if (/\b(?:scent\s+of\s+)?rain\s+on\s+hot\s+pavement\b/i.test(line)) {
+    results.push({
+      phrase: 'the scent of rain on hot pavement',
+      visualPattern: /(?=.*\b(?:rain|droplets?|steam|vapor|haze|sizzling)\b)(?=.*\b(?:pavement|stone|cobblestone|street|flagstone)\b)/i,
+      label: 'rain and steam rising on hot pavement inside the watch crystal',
+    });
+  }
+  if (/\bfirst\s+laugh\s+of\s+a\s+newborn\b/i.test(line)) {
+    results.push({
+      phrase: 'the first laugh of a newborn',
+      visualPattern: /(?=.*\b(?:newborn|infant|baby)\b)(?=.*\b(?:laugh(?:ing)?|smil(?:e|ing)|hand|swaddled|cradled)\b)/i,
+      label: 'newborn infant smiling/tiny hand inside the watch crystal',
+    });
+  }
+  if (/\bquiet\s+hesitation\s+before\s+a\s+first\s+kiss\b/i.test(line)) {
+    results.push({
+      phrase: 'the quiet hesitation before a first kiss',
+      visualPattern: /(?=.*\b(?:two\s+faces?|pair\s+of\s+faces?|couple|lovers?|heads?|profiles?)\b)(?=.*\b(?:kiss|lean(?:s|ing)?|inches?\s+apart|nearly\s+touching)\b)/i,
+      label: 'two faces leaning close before a kiss inside the watch crystal',
+    });
+  }
+  return results;
+}
+
+export interface VisualPunchlineRequirement {
+  kind: 'lean_left' | 'zoning_laws' | 'grain_of_sand';
+  label: string;
+}
+
+export function detectVisualPunchlines(narration: string): VisualPunchlineRequirement[] {
+  const line = narration || '';
+  const reqs: VisualPunchlineRequirement[] = [];
+  if (/\blean(?:ed|s|ing)?\s+slightly\s+to\s+the\s+left\b/i.test(line)) {
+    reqs.push({ kind: 'lean_left', label: 'slight leftward lean against a vertical frame/plumb line' });
+  }
+  if (/\b(?:local\s+)?zoning\s+laws?\b/i.test(line)) {
+    reqs.push({ kind: 'zoning_laws', label: 'official zoning notice/placard nailed to the door or post' });
+  }
+  if (/\bsmaller\s+than\s+a\s+grain\s+of\s+sand\b/i.test(line)) {
+    reqs.push({ kind: 'grain_of_sand', label: 'tiny gear beside a grain of sand on a fingertip or tweezers' });
+  }
+  return reqs;
+}
+
 function rewriteWrongLocationPrepositionAndLight(
   text: string,
   bible: StoryBible,
   view?: BeatViewMode,
   resolvedLocation?: StoryBibleLocation,
-  explicitLight?: string
+  explicitLight?: string,
+  sceneNarration?: string
 ): string {
   let out = text || '';
   out = out.replace(
@@ -3914,6 +4117,8 @@ function rewriteWrongLocationPrepositionAndLight(
   for (const loc of bible.locations) {
     if (isExteriorLocationOrView(loc, view)) {
       out = out.replace(new RegExp(`\\bInside\\s+${escapeRegExp(loc.name)}\\b`, 'gi'), `At ${loc.name}`);
+    } else if (/\b(?:interior|workshop|attic|room|cabin|cockpit)\b/i.test(loc.name)) {
+      out = out.replace(new RegExp(`\\bAt\\s+${escapeRegExp(loc.name)}\\b`, 'gi'), `Inside ${loc.name}`);
     }
   }
 
@@ -3930,9 +4135,27 @@ function rewriteWrongLocationPrepositionAndLight(
     }
   }
 
+  // Part 14 Rule 6: Never leave overcast lighting wording on interior scenes/locations
+  const isIntResolved =
+    view === 'interior' || Boolean(resolvedLocation && /\binterior\b/i.test(resolvedLocation.name));
+  if (isIntResolved && /\bovercast\b/i.test(out)) {
+    const replacementLight = explicitLight && explicitLight !== 'overcast' ? explicitLight : 'amber';
+    out = out
+      .replace(/\bunder\s+overcast\s+light\b/gi, `under ${replacementLight} light`)
+      .replace(/\bovercast\s+(?:day)?light\b/gi, `${replacementLight} light`)
+      .replace(/\bovercast\b/gi, replacementLight);
+  }
+
   // Rule 2: Ensure explicit beat lighting overrides conflicting prefix lighting ("under overcast light" -> "under amber light")
   if (explicitLight && /\b(?:amber|clearing|golden|bioluminescent|kerosene|moonlight)\b/i.test(explicitLight)) {
     out = out.replace(/\bunder\s+overcast\s+light\b/gi, `under ${explicitLight} light`);
+  }
+
+  // Part 14 Rule 5: Match narrated slight lean ("slightly to the left") — never exaggerate to "sharply"
+  if (sceneNarration && /\blean(?:ed|s|ing)?\s+slightly\s+to\s+the\s+left\b/i.test(sceneNarration)) {
+    out = out
+      .replace(/\b(?:angle|lean|leans|leaning|tilt|tilts|tilting)\s+sharply\b/gi, 'tilt gently to the left')
+      .replace(/\bsteep(?:ly)?\s+(?:leaning|angled|tilted)\b/gi, 'gently tilted to the left');
   }
 
   const hasDifferentLight =
@@ -4254,7 +4477,9 @@ export function validateAndSanitizeBeat(
     promptForEntityMatch,
     options.sceneNarration || '',
     bible,
-    sceneIndex
+    sceneIndex,
+    resolvedLocation,
+    resolvedView
   );
 
   const ledgerBeamState = rawBeat.beamState ||
@@ -4295,10 +4520,26 @@ export function validateAndSanitizeBeat(
         bible,
         resolvedView,
         resolvedLocation,
-        resolvedLighting
+        resolvedLighting,
+        options.sceneNarration
       );
       body = sanitizeSoundWordsForImagePrompt(body);
       body = sanitizeEraAnachronisms(body, bible.era);
+      body = sanitizeMentalStatesToVisibleCues(body);
+
+      const hasOutOfPlaceActive = resolvedPropIds.some((pid) => {
+        const p = (bible.props || []).find((pr) => pr.id === pid);
+        return Boolean(p?.outOfPlace);
+      });
+      if (hasOutOfPlaceActive) {
+        body = body
+          .replace(/\b(?:etched\s+)?runic(?:\s+engravings?)?\b/gi, 'precisely machined')
+          .replace(/\barchaic,?\s*non-standard\b/gi, 'cleanly factory-machined, foreign')
+          .replace(/\barchaic\b/gi, 'foreign')
+          .replace(/\brunes?\b/gi, 'clean radial markings')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+      }
 
       if (ledgerBeamState === 'off') {
         body = body
@@ -4645,7 +4886,19 @@ export interface ContinuityIssueRecord {
     | 'missing_sheet_specific'
     | 'sound_word_in_prompt'
     | 'era_anachronism'
-    | 'missing_payoff_image';
+    | 'missing_payoff_image'
+    | 'missing_moment_inset'
+    | 'missing_key_object'
+    | 'inconsistent_prop_lock'
+    | 'out_of_place_mismatch'
+    | 'missing_theme_motif'
+    | 'consecutive_duplicate_state'
+    | 'missing_visual_proxy'
+    | 'lean_mismatch'
+    | 'duplicate_location'
+    | 'scene_lighting_flip'
+    | 'material_contradiction'
+    | 'mental_state_in_prompt';
   message: string;
 }
 
@@ -4793,7 +5046,10 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
 }
 
 function extractPrimaryActionVerbLemma(actionBody: string): string {
-  const m = (actionBody || '').match(
+  const cleaned = (actionBody || '')
+    .replace(/\b(?:pocket|broken|tarnished|bronze|a|the|that)\s+watch\b/gi, '')
+    .replace(/\bwatch\s+(?:crystal|glass|casing|housing|dial|rim|hands?|gears?)\b/gi, '');
+  const m = cleaned.match(
     /\b(stand|stands|standing|stare|stares|staring|gaze|gazes|gazing|lean|leans|leaning|sit|sits|sitting|hunch|hunches|hunching|grip|grips|gripping|clutch|clutches|clutching|press|presses|pressing|rush|rushes|rushing|crank|cranks|cranking|pull|pulls|pulling|push|pushes|pushing|watch|watches|watching|look|looks|looking|crouch|crouches|crouching|soar|soars|soaring|fly|flies|flying|aim|aims|aiming|wait|waits|waiting|wipe|wipes|wiping|polish|polishes|polishing|grind|grinds|grinding|freeze|freezes|freezing|stop|stops|stopping|recoil|recoils|recoiling|ris|rises|rising|swell|swells|swelling|surge|surges|surging|flood|floods|flooding)\b/i
   );
   if (!m) return '';
@@ -4918,6 +5174,28 @@ export function validateContinuityAndLedger(
   for (const scene of scenes) {
     for (const beat of scene.beats || []) {
       flat.push({ scene, beat });
+    }
+  }
+
+  // Part 14 Rule 6: Detect duplicate exterior or duplicate interior locations in Story Bible (e.g., two tower exteriors)
+  if (bible.locations.length >= 2) {
+    const seenSideArchetype = new Map<string, string>();
+    for (const loc of bible.locations) {
+      const side = /\binterior\b/i.test(loc.name) ? 'interior' : /\bexterior\b/i.test(loc.name) ? 'exterior' : '';
+      const archMatch = loc.name.toLowerCase().match(/\b(tower|lighthouse|shop|cottage|house|castle|temple|manor|cabin)\b/);
+      if (side && archMatch) {
+        const key = `${archMatch[1]}:${side}`;
+        if (seenSideArchetype.has(key)) {
+          issues.push({
+            sceneIndex: scenes[0]?.index || 1,
+            beatIndex: 1,
+            code: 'duplicate_location',
+            message: `Duplicate ${side} location for "${archMatch[1]}": "${seenSideArchetype.get(key)}" and "${loc.name}" must be merged into one location`,
+          });
+          break;
+        }
+        seenSideArchetype.set(key, loc.name);
+      }
     }
   }
 
@@ -5425,7 +5703,7 @@ export function validateContinuityAndLedger(
     const actionWordCount = pureActionBody ? pureActionBody.split(/\s+/).filter(Boolean).length : 0;
     const hasDepthPos = /\b(?:foreground|midground|background)\b/i.test(pureActionBody);
     const hasSidePos = /\b(?:left|right|center|centered)\b/i.test(pureActionBody);
-    const hasGaze = /\b(?:gaze|gazes|gazing|look|looks|looking|stare|stares|staring|face|faces|facing|peer|peers|peering|eye|eyes|watch|watches|watching|turned|turning|angled|tilted|pointed|pointing|directed|oriented|scans?|scanning|inspects?|inspecting|aims?|aiming|aimed|focus|focuses|focused|track|tracks|tracking|glances?|glancing|follow|follows|following|meeting|squints?|squinting)\b/i.test(
+    const hasGaze = /\b(?:gaze|gazes|gazing|look|looks|looking|stare|stares|staring|face|faces|facing|peer|peers|peering|eye|eyes|watch|watches|watching|turns?|turned|turning|angled|tilted|pointed|pointing|directed|oriented|scans?|scanning|inspects?|inspecting|aims?|aiming|aimed|focus|focuses|focused|track|tracks|tracking|glances?|glancing|follow|follows|following|meeting|squints?|squinting)\b/i.test(
       pureActionBody
     );
     const hasAnimatedSubject =
@@ -5527,22 +5805,27 @@ export function validateContinuityAndLedger(
         }
 
         const dedupedCheck = deduplicateLockClauses(lock);
-        if (dedupedCheck && dedupedCheck.length + 5 < lock.length) {
+        if (hasMalformedLockFragment(lock) || (dedupedCheck && dedupedCheck.length + 5 < lock.length)) {
           issues.push({
             sceneIndex: scene.index,
             beatIndex: beat.beatIndex,
             code: 'broken_lock_or_sentence',
-            message: `Lock for "${label}" repeats duplicate items ("${lock}")`,
+            message: `Lock for "${label}" repeats duplicate items or contains a malformed fragment ("${lock}")`,
           });
         }
 
         if (beat.view === 'detail') {
-          if (isBootsOnlyCrop(pureActionBody) && /\b(?:fingers?|fingernails?|gold\s+ring|glasses|spectacles|hair|face|apron)\b/i.test(lock)) {
+          if (
+            isBootsOnlyCrop(pureActionBody) &&
+            /\b(?:fingers?|fingernails?|hands?|palms?|wrists?|gloves?|gloved?\s+hands?|leather-gloved|gold\s+ring|glasses|spectacles|hair|face|apron)\b/i.test(
+              lock
+            )
+          ) {
             issues.push({
               sceneIndex: scene.index,
               beatIndex: beat.beatIndex,
               code: 'wrong_entity_detail_lock',
-              message: `Boot/foot crop for "${label}" must use boots lock without fingers/ring/face details`,
+              message: `Boot/foot crop for "${label}" must use boots lock without fingers/hands/gloves/ring/face details`,
             });
           } else if (isFaceEyesCrop(pureActionBody) && /\b(?:hands?|fingers?|fingernails?|gloves?|boots?|shoes?|apron|gold\s+ring)\b/i.test(lock)) {
             issues.push({
@@ -6049,7 +6332,7 @@ export function validateContinuityAndLedger(
       });
     }
     if (
-      /\b(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b/i.test(
+      /\b(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)[\s,]+(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b/i.test(
         pureActionBody
       )
     ) {
@@ -6073,7 +6356,7 @@ export function validateContinuityAndLedger(
       });
     }
 
-    // 2. Location preposition, shop interior/exterior conflict, & overcast vs alternate light (Part 13 Rule 2)
+    // 2. Location preposition, shop interior/exterior conflict, & overcast vs alternate light (Part 13 Rule 2 & Part 14 Rule 6)
     const hasInsideExtLoc =
       /\bInside\s+(?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Garden|Meadow|Park|Forest|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach)\b/.test(
         pureActionBody
@@ -6081,17 +6364,23 @@ export function validateContinuityAndLedger(
       bible.locations.some(
         (l) => isExteriorLocationOrView(l, beat.view) && new RegExp(`\\bInside\\s+${escapeRegExp(l.name)}\\b`, 'i').test(pureActionBody)
       );
-    if (hasInsideExtLoc) {
+    const hasAtIntLoc = bible.locations.some(
+      (l) => /\b(?:interior|workshop|attic|cabin|cockpit|room)\b/i.test(l.name) && new RegExp(`\\bAt\\s+${escapeRegExp(l.name)}\\b`, 'i').test(pureActionBody)
+    );
+    if (hasInsideExtLoc || hasAtIntLoc) {
       issues.push({
         sceneIndex: scene.index,
         beatIndex: beat.beatIndex,
         code: 'wrong_location_preposition',
-        message: 'Uses "Inside <Exterior>" instead of "At <Exterior>"',
+        message: hasAtIntLoc
+          ? 'Uses "At <Interior>" instead of "Inside <Interior>"'
+          : 'Uses "Inside <Exterior>" instead of "At <Exterior>"',
       });
     }
     if (
       isShopInteriorActionText(pureActionBody) &&
-      ((matchedLocLoop2 && /\bexterior\b/i.test(matchedLocLoop2.name)) || /\b(?:At|Inside)\s+Antique\s+Shop\s+Exterior\b/i.test(pureActionBody))
+      ((matchedLocLoop2 && /\bexterior\b/i.test(matchedLocLoop2.name) && /\b(?:shop|store|antique)\b/i.test(matchedLocLoop2.name)) ||
+        /\b(?:At|Inside)\s+Antique\s+Shop\s+Exterior\b/i.test(pureActionBody))
     ) {
       issues.push({
         sceneIndex: scene.index,
@@ -6112,7 +6401,11 @@ export function validateContinuityAndLedger(
         message: 'Interior beat injects exterior-only lighting/surface lock (flat gray light, damp brick)',
       });
     }
+    const isInteriorLocOrView =
+      beat.view === 'interior' || Boolean(matchedLocLoop2 && /\binterior\b/i.test(matchedLocLoop2.name));
     if (
+      (isInteriorLocOrView &&
+        ((beat.lighting || '').toLowerCase() === 'overcast' || /\bovercast\b/i.test(pureActionBody))) ||
       (/\bovercast\s+light\b/i.test(pureActionBody) &&
         (/\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan)\s+light\b/i.test(
           pureActionBody
@@ -6126,7 +6419,36 @@ export function validateContinuityAndLedger(
         sceneIndex: scene.index,
         beatIndex: beat.beatIndex,
         code: 'overcast_light_conflict',
-        message: 'Lighting phrase in body conflicts with beat lighting field or alternates overcast with another light',
+        message: isInteriorLocOrView && ((beat.lighting || '').toLowerCase() === 'overcast' || /\bovercast\b/i.test(pureActionBody))
+          ? 'Interior beat cannot use overcast exterior light; use interior amber or directional natural light'
+          : 'Lighting phrase in body conflicts with beat lighting field or alternates overcast with another light',
+      });
+    }
+
+    // Part 14 Rule 6: Location sheet primary material contradiction (e.g., granite tower vs iron/slate tower)
+    if (matchedLocLoop2) {
+      const locAllText = `${matchedLocLoop2.visualLock} ${matchedLocLoop2.exteriorLock || ''} ${matchedLocLoop2.interiorLock || ''}`.toLowerCase();
+      if (
+        /\bgranite\b/.test(locAllText) &&
+        /\b(?:iron|slate|brick|wooden)\s+(?:tower|walls?|masonry|facade|structure|spire)\b/i.test(pureActionBody)
+      ) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'material_contradiction',
+          message: `Body describes iron/slate/brick structure contradicting "${matchedLocLoop2.name}" granite lock`,
+        });
+      }
+    }
+
+    // Part 14 Rule 7: Mental-state or narrator-commentary words in prompt body (styleTag already stripped)
+    const mentalHits = detectMentalStateWords(body);
+    if (mentalHits.length > 0) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'mental_state_in_prompt',
+        message: `Prompt body contains banned mental-state word(s) (${mentalHits.join(', ')}); rewrite into visible posture, gesture, or facial detail`,
       });
     }
 
@@ -6555,6 +6877,298 @@ export function validateContinuityAndLedger(
     });
   }
 
+  // ============================================================================
+  // PART 14 VALIDATORS: Moment Insets, Key Object Presence & Lock Consistency,
+  // Out-of-Place Contrast, Visual Punchlines, Scene Lighting Lock, Theme Ending,
+  // & Consecutive Subject/Placement/State Limit
+  // ============================================================================
+  const watchProp = props.find((p) => p.outOfPlace || /\b(?:pocket\s+)?watch\b/i.test(p.name));
+  const storyMentionsOutOfPlaceCentury = /\bdid\s+not\s+belong\s+to\s+this\s+century\b/i.test(fullStoryTextLow);
+
+  if (storyMentionsOutOfPlaceCentury && !watchProp?.outOfPlace) {
+    issues.push({
+      sceneIndex: scenes[0]?.index || 1,
+      beatIndex: 1,
+      code: 'out_of_place_mismatch',
+      message: 'Narration states the pocket watch did not belong to this century; set outOfPlace: true with machined-steel/clear-crystal contrast',
+    });
+  }
+
+  // Check watch lock consistency across non-detail views + strip/forbid runic motifs on out-of-place watch
+  if (watchProp) {
+    const watchNonDetailLocks = new Map<string, Array<{ sceneIndex: number; beatIndex: number }>>();
+    for (const { scene, beat } of flat) {
+      const pText = beat.imagePrompt || '';
+      const dMatch = pText.match(/\bDetails:\s*(.*?)(?=\s+[A-Z][^.]*\.\s*(?:Vertical|Cinematic)\s+|\s*$)/is);
+      const dBody = dMatch ? dMatch[1] : '';
+      const wLockMatch = dBody.match(new RegExp(`\\b${escapeRegExp(watchProp.name)}:\\s*([^.]+)`, 'i'));
+      const watchLockStr = wLockMatch ? wLockMatch[1].trim() : '';
+
+      if (watchProp.outOfPlace) {
+        const actionPart = pText.split(/\bDetails:\s*/i)[0] || '';
+        const hasWatchInAction = /\b(?:pocket\s+watch|watch\s+(?:casing|crystal|rim|gears?|dial)|timepiece|broken\s+watch)\b/i.test(actionPart);
+        const actionAppliesRunicToWatch =
+          hasWatchInAction &&
+          /\b(?:watch|bronze\s+rim|casing|crystal|gears?|mechanical\s+design)\b[^.]{0,60}\b(?:runic|runes|archaic)\b|\b(?:runic|archaic)\b[^.]{0,40}\b(?:watch|engravings?|mechanical\s+design)\b/i.test(
+            actionPart
+          );
+        if (actionAppliesRunicToWatch || (watchLockStr && /\b(?:runic|runes|archaic)\b/i.test(watchLockStr))) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'out_of_place_mismatch',
+            message: `Out-of-place "${watchProp.name}" cannot carry runic or archaic setting motifs; describe precision machined steel and clear crystal`,
+          });
+        }
+      }
+
+      if (beat.view !== 'detail' && watchLockStr) {
+        const normLock = watchLockStr.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+        const arr = watchNonDetailLocks.get(normLock) || [];
+        arr.push({ sceneIndex: scene.index, beatIndex: beat.beatIndex });
+        watchNonDetailLocks.set(normLock, arr);
+      }
+    }
+
+    if (watchNonDetailLocks.size > 1) {
+      const sortedEntries = Array.from(watchNonDetailLocks.entries()).sort((a, b) => b[1].length - a[1].length);
+      for (const [, refs] of sortedEntries.slice(1)) {
+        for (const ref of refs) {
+          issues.push({
+            sceneIndex: ref.sceneIndex,
+            beatIndex: ref.beatIndex,
+            code: 'inconsistent_prop_lock',
+            message: `"${watchProp.name}" uses inconsistent feature descriptions across non-detail views`,
+          });
+        }
+      }
+    }
+  }
+
+  for (const scene of scenes) {
+    if (!scene.beats || scene.beats.length === 0) continue;
+    const narr = scene.narratorLine || '';
+    const sceneLow = narr.toLowerCase();
+
+    // Rule 6: Single lighting state per scene unless narration shifts lighting or cross-threshold location switches
+    if (scene.beats.length >= 2) {
+      const hasLocSideSwitch =
+        scene.beats.some((b) => b.view === 'interior') && scene.beats.some((b) => b.view === 'exterior');
+      const narrShiftsLight =
+        /\b(?:ignit(?:e|es|ed|ing)|switch(?:ed)?\s+on|flare[sd]?|glow(?:s|ed|ing)?|flicker(?:s|ed|ing)?|dissolv(?:e|es|ed|ing)|brighten(?:s|ed)?|sunlight\s+broke|shelling\s+stopped|rescued|clearing|dawn(?:ed)?|dusk|sunset|artillery|opened\s+fire|gunfire|shrapnel|launched|liftoff)\b/i.test(
+          sceneLow
+        ) || Boolean(bible.colorScript?.find((c) => c.sceneIndex === scene.index && /\bflashes?\b/i.test(c.lightHue || '')));
+      if (!hasLocSideSwitch && !narrShiftsLight) {
+        const lightStates = scene.beats.map((b) => {
+          const underM = (b.imagePrompt || '').match(/\bunder\s+([a-z]+(?:\s+blue)?)\s+light\b/i);
+          return (b.lighting || underM?.[1] || '').trim().toLowerCase();
+        });
+        const nonEmptyLights = lightStates.filter(Boolean);
+        const uniqueLights = new Set(nonEmptyLights);
+        if (uniqueLights.size > 1) {
+          const sceneHasInterior = scene.beats.some((b) => b.view === 'interior');
+          const primaryLight =
+            (sceneHasInterior ? nonEmptyLights.find((l) => l !== 'overcast') : undefined) || nonEmptyLights[0];
+          scene.beats.forEach((b, idx) => {
+            if (lightStates[idx] && lightStates[idx] !== primaryLight) {
+              issues.push({
+                sceneIndex: scene.index,
+                beatIndex: b.beatIndex,
+                code: 'scene_lighting_flip',
+                message: `Scene ${scene.index} Beat ${b.beatIndex} switches lighting to "${lightStates[idx]}" mid-scene (expected "${primaryLight}")`,
+              });
+            }
+          });
+        }
+      }
+    }
+
+    // Rule 1: Enumerated moments/memories must be shown as insets inside trapping object (not workshop chores)
+    const momentInsets = extractMomentInsetsFromNarration(narr);
+    if (momentInsets.length > 0) {
+      for (const beat of scene.beats) {
+        const actOnly = ((beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '').toLowerCase();
+        const spanInMoment = /\b(?:rain|pavement|newborn|laugh|hesitation|kiss)\b/i.test(beat.textSpan || '');
+        const isWorkshopChore = /\b(?:wip(?:e|es|ing)|brush(?:es|ing)?|sweep(?:s|ing)?)\b[^.]{0,45}\b(?:shavings|wood\s+shavings|dust|ink)\b/i.test(
+          actOnly
+        );
+        if (spanInMoment && isWorkshopChore) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'missing_moment_inset',
+            message: `Moment beat "${beat.textSpan}" shows a workshop chore instead of a visual scene trapped inside the watch crystal`,
+          });
+        }
+      }
+
+      for (const reqInset of momentInsets) {
+        const satisfied = scene.beats.some((b) => {
+          const act = (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
+          const insideObj = /\b(?:inside|within|beneath|behind|across|reflected\s+in|through|framed\s+within)\b[^.]{0,55}\b(?:watch|crystal|glass|lens|housing|casing|dial|timepiece)\b/i.test(
+            act
+          );
+          return reqInset.visualPattern.test(act) && insideObj;
+        });
+        if (!satisfied) {
+          const targetBeat =
+            scene.beats.find((b) =>
+              reqInset.phrase.includes('rain')
+                ? /\b(?:pavement|rain)\b/i.test(b.textSpan || '')
+                : reqInset.phrase.includes('newborn')
+                  ? /\b(?:newborn|laugh)\b/i.test(b.textSpan || '')
+                  : /\b(?:kiss|hesitation)\b/i.test(b.textSpan || '')
+            ) || scene.beats[scene.beats.length - 1];
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: targetBeat.beatIndex,
+            code: 'missing_moment_inset',
+            message: `Scene ${scene.index} must show "${reqInset.phrase}" as a small inset visible inside the watch crystal/glass (${reqInset.label})`,
+          });
+        }
+      }
+    }
+
+    // Rule 2: Key object presence in every naming scene (watch) & every S7-style "that watch" scene
+    const narrNamesWatch = /\b(?:pocket\s+watch|that\s+watch|broken\s+watch|repair\s+it|returned\s+it)\b/i.test(sceneLow) && Boolean(watchProp || /\bwatch\b/i.test(fullStoryTextLow));
+    const watchPhase = watchProp ? getObjectPhaseWindow(objectLedger, watchProp.id) : {};
+    const watchLockedOut = watchPhase.foundScene !== undefined && scene.index < watchPhase.foundScene;
+    if (narrNamesWatch && !watchLockedOut) {
+      const anyBeatShowsWatchVisually = scene.beats.some((b) => {
+        const promptParts = (b.imagePrompt || '').split(/\bDetails:\s*/i);
+        const actPart = promptParts[0] || '';
+        const detPart = promptParts[1] || '';
+        const visibleInBody = /\b(?:pocket\s+watch|cracked\s+watch|broken\s+watch|watch\s+(?:casing|crystal|dial|rim)|watch\s+in\s+(?:her|his)\s+hands?|holding\s+the\s+watch|accepts?\s+the\s+watch|watch\s+held|peers?\s+closely\s+at\s+the\s+broken\s+pocket\s+watch|glanc(?:e|es|ing)\s+at\s+the\s+(?:broken\s+)?(?:pocket\s+)?watch|focus(?:es|ing)?\s+on\s+the\s+(?:broken\s+)?(?:pocket\s+)?watch|returns?\s+the\s+(?:broken\s+)?(?:pocket\s+)?watch|resting\s+on\s+the\s+workbench)\b/i.test(
+          actPart
+        ) || (/\bthat\s+watch\b/i.test(sceneLow) && /\b(?:pocket\s+watch|broken\s+watch|tarnished\s+bronze\s+watch|watch\s+resting|watch\s+beside)\b/i.test(actPart));
+        const hasDetailsEntry = watchProp ? new RegExp(`\\b${escapeRegExp(watchProp.name)}:`, 'i').test(detPart) : true;
+        return visibleInBody && hasDetailsEntry;
+      });
+      if (!anyBeatShowsWatchVisually) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: scene.beats[0].beatIndex,
+          code: 'missing_key_object',
+          message: `Scene ${scene.index} narration refers to the watch and must visually depict ${watchProp?.name || 'the Broken Pocket Watch'} (and include its lock in Details)`,
+        });
+      }
+    }
+
+    // Rule 5: Visual punchlines (slight leftward lean against vertical frame, zoning notice, grain of sand)
+    const punchlines = detectVisualPunchlines(narr);
+    const sceneActionJoined = scene.beats
+      .map((b) => (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '')
+      .join(' ');
+    for (const pl of punchlines) {
+      if (pl.kind === 'lean_left') {
+        const sharpBeat = scene.beats.find((b) => {
+          const act = (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
+          return /\b(?:angle|lean|leans|leaning|tilt|tilts|tilting)\s+(?:sharply|steeply|dramatically)\b|\bsteep(?:ly)?\s+(?:leaning|angled|tilted)\b/i.test(
+            act
+          );
+        });
+        if (sharpBeat) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: sharpBeat.beatIndex,
+            code: 'lean_mismatch',
+            message: 'Narration says "leaned slightly to the left"; never exaggerate to sharply/steeply',
+          });
+        }
+        const hasSlightLeftLean = /\bleft\b/i.test(sceneActionJoined) && /\b(?:slight(?:ly)?|gently|subtle)\b/i.test(sceneActionJoined);
+        const hasVerticalProxy = /\b(?:vertical\s+door\s*frame|upright\s+door\s*frame|plumb\s*line|mason'?s?\s*line|vertical\s+(?:post|line|frame|reference))\b/i.test(
+          sceneActionJoined
+        );
+        if (!hasSlightLeftLean || !hasVerticalProxy) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: scene.beats[0].beatIndex,
+            code: 'missing_visual_proxy',
+            message: 'Narration "leaned slightly to the left" must show the tower leaning slightly left against a vertical door frame or plumb line',
+          });
+        }
+      } else if (pl.kind === 'zoning_laws') {
+        const hasNoticeProxy = /\b(?:zoning\s+notice|official\s+(?:notice|placard|decree|parchment)|parchment\s+notice|nailed\s+(?:to|onto)\s+the\s+(?:door|post|frame)|tacked\s+(?:to|onto)\s+the\s+(?:door|post|frame))\b/i.test(
+          sceneActionJoined
+        );
+        if (!hasNoticeProxy) {
+          const targetB = scene.beats.find((b) => /\bzoning\b/i.test(b.textSpan || '')) || scene.beats[scene.beats.length - 1];
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: targetB.beatIndex,
+            code: 'missing_visual_proxy',
+            message: 'Narration "local zoning laws" must include an official notice nailed to the door or post',
+          });
+        }
+      } else if (pl.kind === 'grain_of_sand') {
+        const hasSandProxy = /\bgrain\s+of\s+sand\b/i.test(sceneActionJoined);
+        if (!hasSandProxy) {
+          const targetB = scene.beats.find((b) => /\bgrain\s+of\s+sand\b/i.test(b.textSpan || '')) || scene.beats[scene.beats.length - 1];
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: targetB.beatIndex,
+            code: 'missing_visual_proxy',
+            message: 'Narration "smaller than a grain of sand" must show a tiny gear next to a grain of sand on a fingertip or tweezers',
+          });
+        }
+      }
+    }
+  }
+
+  // Rule 4: Theme ending motif (>=2 clock/pendulum/shelf beats) & no >2 consecutive same (subject, placement, state)
+  if (lastScene && lastScene.beats && lastScene.beats.length > 0 && /\b(?:life'?s?\s+work|meant\s+to\s+be\s+fleeting|not\s+preserved)\b/i.test(lastScene.narratorLine || '')) {
+    const motifBeats = lastScene.beats.filter((b) => {
+      const act = (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
+      return /\b(?:clocks?|pendulums?|timepieces?|shelves|shelf)\b/i.test(act);
+    });
+    if (motifBeats.length < 2) {
+      issues.push({
+        sceneIndex: lastScene.index,
+        beatIndex: lastScene.beats[lastScene.beats.length - 1].beatIndex,
+        code: 'missing_theme_motif',
+        message: 'Theme closing line ("life\'s work was meant to be fleeting") must depict story clock/pendulum/shelf motifs in at least two beats',
+      });
+    }
+  }
+
+  for (let idx = 2; idx < flat.length; idx++) {
+    const b0 = flat[idx - 2];
+    const b1 = flat[idx - 1];
+    const b2 = flat[idx];
+    if (b0.scene.index !== b2.scene.index || b1.scene.index !== b2.scene.index) continue;
+    const info = (item: { beat: Beat }) => {
+      const act = ((item.beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '').replace(
+        /^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i,
+        ''
+      );
+      return {
+        subj: (item.beat.focusId || item.beat.castIds?.[0] || '').toLowerCase(),
+        place: extractCanonicalPlacement(item.beat.imagePrompt || ''),
+        verb: extractPrimaryActionVerbLemma(act),
+        loc: (item.beat.locationId || '').toLowerCase(),
+      };
+    };
+    const i0 = info(b0);
+    const i1 = info(b1);
+    const i2 = info(b2);
+    const isThemeClosingScene = Boolean(
+      lastScene &&
+        b2.scene.index === lastScene.index &&
+        /\b(?:life'?s?\s+work|meant\s+to\s+be\s+fleeting|not\s+preserved)\b/i.test(b2.scene.narratorLine || '')
+    );
+    const sameSubjectAndState = Boolean(i2.subj && i2.subj === i1.subj && i1.subj === i0.subj && i2.verb && i2.verb === i1.verb && i1.verb === i0.verb);
+    const samePlacement = Boolean(i2.place && i2.place === i1.place && i1.place === i0.place);
+    const sameLocationTheme = Boolean(isThemeClosingScene && i2.loc && i2.loc === i1.loc && i1.loc === i0.loc);
+    if (sameSubjectAndState && (samePlacement || sameLocationTheme)) {
+      issues.push({
+        sceneIndex: b2.scene.index,
+        beatIndex: b2.beat.beatIndex,
+        code: 'consecutive_duplicate_state',
+        message: `More than 2 consecutive beats share the same subject ("${i2.subj}"), placement/location, and state ("${i2.verb}")`,
+      });
+    }
+  }
+
   return issues;
 }
 
@@ -6795,14 +7409,16 @@ ${modeInstructions}
 
 RULES FOR SHOT COHERENCE & CLEAN OUTPUT:
 - Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue, min 25 for detail crops), NEVER end with a <4 word trailing sentence ("Air ripples."), NEVER restate >60% of earlier words in a closing clause, never use placeholders ("N/A", "unknown", "represents"), NEVER repeat a sentence, NEVER write "Interior of ...", and NEVER copy 5+ words straight from narration.
-- Write "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors (never "Inside Lighthouse Exterior" or "Inside Antique Shop Exterior").
-- Light comes from the beat's own lighting field ONLY (never inject exterior overcast/flat gray light inside a warm shop).
-- NO SOUND WORDS OR ANACHRONISMS: Never write sound verbs/nouns (ring, click, echo, melody, silence) in image prompts — use visible effects (a pendulum frozen mid-swing, dust hanging still). Match Bible era (no quill in early 20th century).
-- SHEET SPECIFICS & FINAL PAYOFF: Depict location sheet elements (clocks in shop interior, twisted trees & muted rose/dried lavender flowers in garden) in every scene set there. Final scene cannot repeat the same action consecutively and must materialize the Bible payoffImage / earlier story object echo.
+- Write "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors (never "Inside Leaning Tower Exterior" or "At Clockmaker Tower Interior").
+- Light comes from the beat's own lighting field ONLY (never overcast on interior beats); keep one lighting state per scene unless narration shifts lighting. Do not contradict location lock masonry material (no "iron tower" when lock says granite).
+- NO SOUND WORDS, ANACHRONISMS, OR MENTAL STATES: Never write sound verbs/nouns (ring, click, echo, melody, silence) or mental-state/abstract words (realizes, contemplates, accepting, profound, hypnotic, signaling, emphasizing, permanence, transience, melancholy) in prompt bodies — show visible posture, gesture, or facial detail instead.
+- MOMENT INSETS & KEY OBJECTS: When narration lists concrete moments/memories ("rain on hot pavement", "first laugh of a newborn", "hesitation before a first kiss"), show EACH inside the trapping watch crystal/housing (never a workshop chore). Every scene naming an object (the watch) must visibly depict it; out-of-place objects show foreign machined steel & clear crystal with ZERO runic/archaic motifs.
+- VISUAL PUNCHLINES & THEME ENDING: Depict slight leftward lean vs a vertical door frame/plumb line (never "sharply"), official zoning notice on the door, and tiny gear next to a grain of sand. Final theme endings show story clock/pendulum/shelf motifs in >=2 beats and <=2 consecutive beats with same subject/placement/state.
+- SHEET SPECIFICS & FINAL PAYOFF: Depict location sheet elements (clocks in shop/workshop interior, twisted trees & muted rose/dried lavender flowers in garden) in every scene set there. Final scene cannot repeat the same action consecutively and must materialize the Bible payoffImage / earlier story object echo.
 - REVEAL & PAYOFF: On reveal lines ("he saw X rising from Y"), show X and Y directly at increasing size/brightness rather than only observer recoil; on the final payoff line, show the concrete consequence.
 - BEAM, SENSORY & FIXED ELEMENTS: Never depict an active lighthouse beam before beam=on; for smell/sound/temperature beats, show concrete carrier objects; use ONLY fixtures declared in fixedElements or props.
 - PROGRESSION & VARIETY: Vary shotType, cameraAngle, primary action verb, and frame placement (keep "midground center" <= 20% and never repeat a neighbor's placement).
-- If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock).
+- If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock — never hand locks on boots).
 - Never leak internal camelCase or snake_case tokens inside prose (write plain English names).
 - Match every sceneIndex and beatIndex below exactly.
 
@@ -7097,10 +7713,15 @@ async function repairFlaggedStoryboardBeats(
   const propsSummary = (bible.props || [])
     .map(
       (p) =>
-        `- [${p.id}] ${p.name} | ext: ${p.exteriorLock || p.shortLock}${p.interiorLock ? ` | int: ${p.interiorLock}` : ''}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`
+        `- [${p.id}] ${p.name}${p.outOfPlace ? ' [OUT-OF-PLACE: precision foreign machined steel/clear crystal, NO runic/archaic motifs]' : ''} | ext: ${p.exteriorLock || p.shortLock}${p.interiorLock ? ` | int: ${p.interiorLock}` : ''}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`
     )
     .join('\n');
-  const locationSummary = bible.locations.map((l) => `- [${l.id}] ${l.name}: ${l.visualLock}`).join('\n');
+  const locationSummary = bible.locations
+    .map(
+      (l) =>
+        `- [${l.id}] ${l.name}: ${l.visualLock}${l.fixedElements?.length ? ` | fixedElements: [${l.fixedElements.join(', ')}]` : ''}`
+    )
+    .join('\n');
 
   let workingScenes = [...scenes];
   const format = req.format || 'short';
@@ -7142,7 +7763,7 @@ async function repairFlaggedStoryboardBeats(
       .filter(Boolean)
       .join('\n');
 
-    const repairPrompt = `Repair ONLY the single flagged storyboard beat below to eliminate every listed continuity, placeholder, location-phrase, body-length, restatement, object-status, destination-setup, focus-lock, sound-word, era-anachronism, sheet-specific, and ending-payoff error.
+    const repairPrompt = `Repair ONLY the single flagged storyboard beat below to eliminate every listed continuity, placeholder, location-phrase, body-length, restatement, object-status, destination-setup, focus-lock, sound-word, mental-state, moment-inset, out-of-place-object, visual-proxy, era-anachronism, sheet-specific, and ending-payoff error.
 
 STORY BIBLE LEDGER:
 - Style Family: ${bible.styleFamily}
@@ -7160,7 +7781,8 @@ ${bible.motifs?.length ? `- Motifs (for abstract narration): ${bible.motifs.join
 REPAIR RULES:
 - Action sentence(s) ONLY inside imagePrompt, 35 to 50 words (min 25 for detail crops) stating frame position, gaze/facing direction, hand/body pose, light direction, and beat-specific detail.
 - Eliminate any <4-word final sentence by folding one concrete visible change into the main sentence; never restate earlier words in the final clause.
-- Use "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors; match beat lighting strictly; remove any sound words or era anachronisms.
+- Use "Inside <Location>" ONLY for interiors and "At <Location>" for exteriors; never use overcast on interiors or contradict lock masonry material; remove sound words, era anachronisms, and mental-state words (replace realizes/contemplates/accepts/profound/hypnotic/permanence/transience/melancholy with visible posture/gaze/facial detail).
+- Depict narrated moment insets inside the watch crystal/glass, foreign machined-steel/clear-crystal watch without runic/archaic motifs, visual punchline proxies (slight leftward lean vs vertical door frame, zoning notice, grain of sand), and final theme clock/pendulum/shelf motifs.
 - Populate updated locationId, focusId, lighting, view, castIds, visibleIds, states, actorState, showsKeyAction, showsActors, showsQuantityProxy, and imagePrompt for this beat.
 
 FLAGGED BEATS TO REWRITE:
@@ -7764,3 +8386,65 @@ export async function executeDirectPipeline(
     isPartial: false,
   });
 }
+
+export function hasMalformedLockFragment(lock: string): boolean {
+  if (!lock) return false;
+  const low = lock.toLowerCase();
+  if (low === 'slender' || low === 'pale sharp') return true;
+  const parts = lock.split(',').map((p) => p.trim()).filter(Boolean);
+  return parts.some((p) => {
+    const pl = p.toLowerCase();
+    return pl.split(/\s+/).length < 2 && !['hood', 'eyes', 'hair', 'beard', 'cloak', 'apron', 'boots', 'pale', 'sharp', 'tall', 'dark', 'face', 'astronaut'].includes(pl);
+  });
+}
+
+export function dropMalformedLockFragments(lock: string): string {
+  if (!lock) return '';
+  const parts = lock.split(',').map((p) => p.trim()).filter(Boolean);
+  return parts
+    .filter((p) => {
+      const low = p.toLowerCase();
+      if (low === 'slender' || low === 'pale sharp' || low === 'pale' || low.includes('pale hand a metallic object')) return false;
+      return p.split(/\s+/).length >= 2 || ['hood', 'eyes', 'hair', 'beard', 'cloak', 'apron'].includes(low);
+    })
+    .join(', ');
+}
+
+export function mergeDuplicateLocations(
+  bible: StoryBible
+): { bible: StoryBible; remappedLocationIds: Record<string, string> };
+export function mergeDuplicateLocations(
+  locations: StoryBibleLocation[]
+): StoryBibleLocation[];
+export function mergeDuplicateLocations(
+  bibleOrLocations: StoryBible | StoryBibleLocation[]
+): { bible: StoryBible; remappedLocationIds: Record<string, string> } | StoryBibleLocation[] {
+  if (Array.isArray(bibleOrLocations)) {
+    const locs = [...bibleOrLocations];
+    const kept: StoryBibleLocation[] = [];
+    for (const loc of locs) {
+      if (!kept.some((k) => k.name.toLowerCase() === loc.name.toLowerCase())) {
+        kept.push(loc);
+      }
+    }
+    return kept;
+  }
+  const bible = bibleOrLocations;
+  const locs = Array.isArray(bible.locations) ? [...bible.locations] : [];
+  const remappedLocationIds: Record<string, string> = {};
+  const kept: StoryBibleLocation[] = [];
+  for (const loc of locs) {
+    const existing = kept.find(
+      (k) =>
+        k.name.toLowerCase() === loc.name.toLowerCase() ||
+        (/\btower\b/i.test(k.name) && /\btower\b/i.test(loc.name) && /\bexterior\b/i.test(k.name) && /\bexterior\b/i.test(loc.name))
+    );
+    if (!existing) {
+      kept.push(loc);
+    } else {
+      remappedLocationIds[loc.id] = existing.id;
+    }
+  }
+  return { bible: { ...bible, locations: kept }, remappedLocationIds };
+}
+

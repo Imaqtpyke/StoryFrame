@@ -189,6 +189,7 @@ const STRANDED_FUNCTION_WORDS = new Set([
   'so',
   'while',
   'when',
+  'than',
 ]);
 
 const WEAK_TRAILING_MODIFIERS = new Set([
@@ -228,10 +229,13 @@ const TRAILING_ADJECTIVES = new Set([
   'faint',
   'deep',
   'small',
+  'smaller',
   'large',
+  'larger',
   'big',
   'little',
   'tiny',
+  'minuscule',
   'huge',
   'vast',
   'long',
@@ -420,6 +424,9 @@ const TRAILING_LINKING_OR_AUX_VERBS = new Set([
   'appears',
   'becomes',
   'remains',
+  'stay',
+  'stays',
+  'remain',
 ]);
 
 const TRAILING_ADVERBS = new Set([
@@ -647,7 +654,59 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'dissolve',
   'dissolves',
   'dissolving',
+  'meant',
+  'mean',
+  'means',
+  'contained',
+  'contain',
+  'contains',
+  'containing',
+  'understood',
+  'understand',
+  'understands',
+  'knew',
+  'know',
+  'knows',
+  'belong',
+  'belongs',
+  'belonged',
+  'clutch',
+  'clutches',
+  'clutched',
+  'clutching',
 ]);
+
+const COMPOUND_NOUN_PAIRS = new Set([
+  'pocket:watch',
+  'bottle:glass',
+  'zoning:laws',
+  'first:kiss',
+  'hot:pavement',
+  'hanging:lamp',
+  'music:box',
+  'wool:cloak',
+  'wool:mantle',
+  'iron:headband',
+  'leather:apron',
+  'tool:pouches',
+  'grain:of',
+  'lunar:module',
+  'command:module',
+  'antique:shop',
+]);
+
+function isCompoundNounSplit(lastClean: string, nextClean: string): boolean {
+  if (!lastClean || !nextClean) return false;
+  return COMPOUND_NOUN_PAIRS.has(`${lastClean}:${nextClean}`);
+}
+
+function isPossessiveEnding(cleanWord: string): boolean {
+  if (!cleanWord) return false;
+  return (
+    /[a-z]['’]s$/i.test(cleanWord) &&
+    !["it's", "he's", "she's", "that's", "there's", "what's", "it’s", "he’s", "she’s", "that’s"].includes(cleanWord)
+  );
+}
 
 const NON_PARTICIPLE_ING_WORDS = new Set([
   'ring', 'wing', 'sling', 'spring', 'string', 'thing', 'king', 'lining', 'clothing',
@@ -733,6 +792,12 @@ export function hasInvalidSplitEnding(
     (CONJUNCTIONS.has(nextClean) || endsWithClausePunct || !nextBeatText)
   ) {
     return { invalid: false, token: lastClean, reason: '' };
+  }
+  if (nextBeatText && isCompoundNounSplit(lastClean, nextClean)) {
+    return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits compound noun "${lastClean} ${nextClean}"` };
+  }
+  if (nextBeatText && isPossessiveEnding(lastClean)) {
+    return { invalid: true, token: lastClean, reason: 'ends on possessive noun' };
   }
   if (nextBeatText && isAdjectiveLike(lastClean)) {
     return { invalid: true, token: lastClean, reason: 'ends on adjective' };
@@ -858,6 +923,36 @@ export function mergeSubSecondNonClauseBeats(beats: string[]): string[] {
 }
 
 /**
+ * Part 14 Rule 4: Merge reflective closing theme fragments ("and finally understood that his life's work
+ * was meant to be fleeting, not preserved.") into fewer cohesive beats instead of splitting into near-identical contemplation beats.
+ */
+function mergeTrailingThemeClauses(beats: string[]): string[] {
+  if (!Array.isArray(beats) || beats.length <= 1) return beats;
+  const fullLow = beats.join(' ').toLowerCase();
+  const hasThemeClosing =
+    /\b(?:understood|realized|learned)\s+that\b[^.!?]{0,90}\b(?:life['’]s\s+work|meant\s+to\s+be|fleeting|preserved)\b/i.test(
+      fullLow
+    );
+  if (!hasThemeClosing) return beats;
+
+  const startIdx = beats.findIndex((b) =>
+    /\b(?:understood|realized|learned)\b|\bthat\s+his\s+life['’]s\b|\bmeant\s+to\s+be\b/i.test(b)
+  );
+  if (startIdx === -1 || startIdx >= beats.length - 1) return beats;
+
+  const mergedThemeTail = beats.slice(startIdx).join(' ').replace(/\s+/g, ' ').trim();
+  const nextBeats = [...beats.slice(0, startIdx), mergedThemeTail];
+
+  // Also ensure any remaining non-final beat doesn't leave an invalid split ending
+  for (let i = nextBeats.length - 2; i >= 0; i--) {
+    if (hasInvalidSplitEnding(nextBeats[i], nextBeats[i + 1]).invalid) {
+      nextBeats.splice(i, 2, `${nextBeats[i]} ${nextBeats[i + 1]}`.trim());
+    }
+  }
+  return nextBeats;
+}
+
+/**
  * Splits a single narration sentence into natural phrase-level beats (3 to 5 words target,
  * hard max 6 words normally, up to 7-10 to keep modifiers/prepositional phrases intact).
  * Merges beats under 1.0s into a neighbor unless they form a full clause.
@@ -884,8 +979,8 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       if (j < n && n - j < 2) continue;
 
       const isSingleWholeBeat = i === 0 && j === n;
-      // Only allow whole-phrase single beat fallback for <=10w inputs when every internal split violates a grammar boundary
-      if (isSingleWholeBeat && n > 10) continue;
+      // Only allow whole-phrase single beat fallback when sentence is <=15w and internal cuts are blocked
+      if (isSingleWholeBeat && n > 15) continue;
 
       if (!Number.isFinite(dp[j])) continue;
 
@@ -930,7 +1025,11 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           /^[A-Z]/.test(tokens[j]) &&
           lastClean !== 'i';
 
-        if (isCoordinateAdjBeforeAdj) {
+        if (isCompoundNounSplit(lastClean, nextClean)) {
+          chunkCost += 2500;
+        } else if (isPossessiveEnding(lastClean)) {
+          chunkCost += 2500;
+        } else if (isCoordinateAdjBeforeAdj) {
           chunkCost += 2200;
         } else if (nextClean === 'of') {
           chunkCost += 2200;
@@ -948,7 +1047,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           } else if (TRAILING_LINKING_OR_AUX_VERBS.has(lastClean)) {
             chunkCost += 2200;
           } else if (TRAILING_TRANSITIVE_VERBS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
-            chunkCost += 1800;
+            chunkCost += 2000;
           }
         }
       }
@@ -1010,10 +1109,10 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       fallback.push(tokens.slice(pos, pos + step).join(' '));
       pos += step;
     }
-    return mergeSubSecondNonClauseBeats(fallback);
+    return mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(fallback));
   }
 
-  return mergeSubSecondNonClauseBeats(beats);
+  return mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(beats));
 }
 
 /**

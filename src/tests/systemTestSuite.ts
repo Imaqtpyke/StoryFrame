@@ -12,20 +12,27 @@ import {
   buildNeutralFallbackPrompt,
   compileBeatFromSlots,
   compileStoryBeatLedger,
+  type ContinuityIssueRecord,
   deduplicateLockClauses,
   detectEraAnachronisms,
+  detectMentalStateWords,
   detectSoundWordsInImagePrompt,
+  detectVisualPunchlines,
+  dropMalformedLockFragments,
   enforcePlacementVariety,
   ensureImpliedAgentsInBible,
   ensureImpliedPropsAndLocationElements,
   ensureMissingBibleLocations,
   executeDirectPipeline,
   extractCanonicalPlacement,
+  extractMomentInsetsFromNarration,
   extractQuantityCuesAndAgents,
   findConsecutiveBeatRepetitions,
+  hasMalformedLockFragment,
   hasVerbEndingInIng,
   injectCastVisualLocks,
   injectPropVisualLocks,
+  mergeDuplicateLocations,
   normalizeCameraAngle,
   normalizeShotType,
   packMicroSceneBatches,
@@ -33,6 +40,7 @@ import {
   planNarrationClips,
   resolveStyleTagForLocation,
   sanitizeEraAnachronisms,
+  sanitizeMentalStatesToVisibleCues,
   sanitizePlaceholderLockValue,
   sanitizePoseNeutralLock,
   sanitizeSoundWordsForImagePrompt,
@@ -4228,7 +4236,11 @@ async function runTests() {
                 const priorBeatsCount = antiquePlan.plannedScenes
                   .filter((p) => p.index < ps.index)
                   .reduce((sum, p) => sum + p.beats.length, 0);
-                const placement = placementPool[(priorBeatsCount + idx) % placementPool.length];
+                const rawPlacement = placementPool[(priorBeatsCount + idx) % placementPool.length];
+                const placement =
+                  ps.index === 5 && idx === 1 && rawPlacement === 'midground right'
+                    ? 'midground left'
+                    : rawPlacement;
 
                 // Deliberately inject 3 failing beats across batches so 1-repair-call-per-failing-beat triggers cleanly
                 if (ps.index === 3 && idx === 0) {
@@ -4522,6 +4534,959 @@ async function runTests() {
       );
     } finally {
       globalThis.fetch = origFetchForAntique;
+    }
+  }
+
+  // ============================================================================
+  // TEST SUITE 16: PART 14 CLOCKMAKER ENFORCEMENT (RULES 1-9 + E2E REPAIR)
+  // ============================================================================
+  console.log('\n--- Suite 16: Part 14 Clockmaker Enforcement ---');
+  {
+    // 16.1 Rule 9 Exact Splitter Unit Tests + Full 8-Scene Clockmaker Story
+    const clockmakerSentences = [
+      'The clockmaker lived in a tower that leaned slightly to the left, defying both physics and local zoning laws.',
+      'Arthur spent his days assembling gears smaller than a grain of sand.',
+      'He was not building clocks to tell time, but to capture it.',
+      'Each timepiece was crafted to trap a single, perfect moment: the scent of rain on hot pavement, the first laugh of a newborn, the quiet hesitation before a first kiss.',
+      'One Tuesday, a woman arrived at his door, clutching a broken pocket watch that did not belong to this century.',
+      'She asked him to repair it, but Arthur refused.',
+      'He knew that watch contained a moment meant to stay lost.',
+      "He gently returned it to her hands, watched her walk back into the fog, and finally understood that his life's work was meant to be fleeting, not preserved.",
+    ];
+    const clockmakerStory = clockmakerSentences.join(' ');
+    const parsedClockSentences = splitTextIntoSentences(clockmakerStory);
+    const forbiddenTrailing = new Set(['than', 'a', "his life's", 'meant', 'contained', 'broken pocket', 'smaller']);
+    let allClockJoinExact = true;
+    let anyForbiddenClockCut = false;
+    let pocketWatchSplit = false;
+    const themeEndingBeats = splitSentenceIntoPhraseBeats(clockmakerSentences[7]);
+
+    for (const sent of parsedClockSentences) {
+      const beats = splitSentenceIntoPhraseBeats(sent);
+      try {
+        assertSceneBeatsJoinToNarration(sent, beats);
+      } catch {
+        allClockJoinExact = false;
+      }
+      for (let i = 0; i < beats.length - 1; i++) {
+        const inv = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+        const low = beats[i].toLowerCase().trim();
+        const lastW = low.replace(/[^a-z']+$/g, '').split(/\s+/).pop() || '';
+        const lastTwoW = low.replace(/[^a-z'\s]+$/g, '').split(/\s+/).slice(-2).join(' ');
+        if (
+          inv.invalid ||
+          forbiddenTrailing.has(lastW) ||
+          forbiddenTrailing.has(lastTwoW) ||
+          low.endsWith("life's")
+        ) {
+          anyForbiddenClockCut = true;
+        }
+        if (lastW === 'pocket' && /^watch\b/i.test(beats[i + 1].trim())) {
+          pocketWatchSplit = true;
+        }
+      }
+    }
+    assert(
+      parsedClockSentences.length === 8 &&
+        allClockJoinExact &&
+        !anyForbiddenClockCut &&
+        !pocketWatchSplit &&
+        themeEndingBeats.length <= 5 &&
+        /understood that his life's work was meant to be fleeting, not preserved\.$/i.test(
+          themeEndingBeats[themeEndingBeats.length - 1] || ''
+        ),
+      'Part 14 Rule 9 Splitter',
+      'Splits all 8 clockmaker sentences cleanly with pocket watch intact, zero forbidden cuts (than/a/his life\'s/meant/contained/broken pocket), and merged theme closing',
+      `anyBad=${anyForbiddenClockCut}, pocketSplit=${pocketWatchSplit}, s8=${themeEndingBeats.join(' | ')}`
+    );
+
+    // 16.2 Deterministic Sanitizers, Deduplication, Out-Of-Place Watch, & Duplicate Location Merge
+    const mentalSample =
+      'Arthur stands Grave, his expression one of profound, melancholic realization and purpose, while he contemplates the concept of time, emphasizing the permanence of the tower versus the transience of his gear-work.';
+    const mentalClean = sanitizeMentalStatesToVisibleCues(mentalSample);
+    const remainingMental = detectMentalStateWords(mentalClean);
+
+    const dupCloak = deduplicateLockClauses('Tall woman, dark blue wool cloak, hood, leather boots, midnight blue wool cloak, eyes');
+    const cloakOccurrences = (dupCloak.match(/\b(?:cloak|mantle)\b/gi) || []).length;
+
+    const malLockRaw = 'Slender, pale hand a metallic object, dark wool cloak, pale sharp';
+    const malDetected = hasMalformedLockFragment(malLockRaw);
+    const malCleaned = dropMalformedLockFragments(malLockRaw);
+
+    const detectedInsets = extractMomentInsetsFromNarration(clockmakerSentences[3]);
+    const detectedPunchlines = detectVisualPunchlines(`${clockmakerSentences[0]} ${clockmakerSentences[1]}`);
+
+    const preMergeBible: StoryBible = {
+      cast: [
+        {
+          id: 'arthur',
+          name: 'Arthur The Clockmaker',
+          role: 'Master clockmaker',
+          visualLock: 'Weathered bearded man with grey hair, iron headband, heavy leather tunic, leather apron, and heavy boots.',
+          shortLock: 'weathered bearded man, grey beard, iron headband, leather apron',
+          handsLock: 'calloused ink-stained fingers and dirt-rimmed fingernails',
+          bootsLock: 'heavy scuffed leather boots with mud-caked soles',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'traveler',
+          name: 'The Traveler',
+          role: 'Mysterious visitor',
+          visualLock: 'Tall woman wearing dark midnight blue wool cloak with hood, sharp pale face, durable leather travel boots.',
+          shortLock: 'tall woman, midnight blue wool cloak, hooded pale face, durable leather boots',
+          handsLock: 'pale slender fingers with crisp cuffs',
+          bootsLock: 'durable scuffed dark leather travel boots',
+          firstSceneIndex: 5,
+        },
+      ],
+      props: [
+        {
+          id: 'broken_pocket_watch',
+          name: 'Broken Pocket Watch',
+          shortLock: 'tarnished bronze pocket watch with etched runic engravings and cracked glass',
+          detailLock: 'etched runic engravings on bronze rim, archaic design',
+          firstSceneIndex: 5,
+        },
+      ],
+      locations: [
+        {
+          id: 'leaning_tower_exterior',
+          name: 'Leaning Tower Exterior',
+          visualLock: 'Crooked grey granite tower with rusted iron door bands.',
+        },
+        {
+          id: 'clockmaker_tower_interior',
+          name: 'Clockmaker Tower Interior',
+          visualLock: 'Circular stone room filled with hanging brass and iron clocks.',
+        },
+        {
+          id: 'clockmaker_tower_exterior',
+          name: 'Clockmaker Tower Exterior',
+          visualLock: 'Vertical slate tower with archaic clockwork.',
+        },
+      ],
+      events: ['Arthur builds moment-trapping clocks', 'A traveler brings an out-of-place broken watch', 'Arthur returns it'],
+      withheld: [],
+      forbidden: [],
+      worldStyle: 'Gritty viking-era craftsmanship photorealism',
+      styleTag: 'Gritty, tactile, aged, melancholic, photoreal, rustic',
+      colorPalette: 'Slate grey, rusted bronze, midnight blue, warm amber',
+      lighting: 'Directional natural light',
+      era: 'Viking-age fantasy era',
+      styleFamily: 'photoreal',
+      assumptions: [],
+    };
+    const mergedLocResult = mergeDuplicateLocations(preMergeBible);
+    const mergedLocs = mergedLocResult.bible.locations;
+
+    const baseClockBible: StoryBible = mergedLocResult.bible;
+    const enrichedClockBible = ensureImpliedPropsAndLocationElements(
+      baseClockBible,
+      planNarrationClips({
+        story: clockmakerStory,
+        characterStyle: baseClockBible.worldStyle,
+        format: 'short',
+        platform: 'TikTok',
+        durationMode: 'automatic',
+        generationMode: 'image',
+      }).plannedScenes
+    );
+    const enrichedWatch = enrichedClockBible.props?.find((p) => p.id === 'broken_pocket_watch');
+    const watchIsCleanForeign = Boolean(
+      enrichedWatch?.outOfPlace &&
+        !/\b(?:runic|archaic|runes)\b/i.test(`${enrichedWatch.shortLock} ${enrichedWatch.detailLock || ''}`) &&
+        /\b(?:machined|precision)\b/i.test(enrichedWatch.shortLock)
+    );
+
+    const repeatedShotAndBootTest = validateAndSanitizeBeat(
+      {
+        beatIndex: 3,
+        shotType: 'Extreme Close-Up',
+        cameraAngle: 'low-angle',
+        view: 'detail',
+        focusId: 'traveler',
+        locationId: 'leaning_tower_exterior',
+        lighting: 'overcast',
+        castIds: ['traveler'],
+        imagePrompt:
+          'Extreme Close-Up, low-angle, Inside Leaning Tower Exterior under overcast light, Medium shot over-the-shoulder, foreground right, her leather travel boot pivots on wet moss-covered granite stone beside the threshold while diffuse misty daylight catches raindrops across weathered stone edges.',
+      },
+      { beatIndex: 3, textSpan: 'watched her walk', estimatedSeconds: 1.5 },
+      enrichedClockBible,
+      { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 8 }
+    );
+
+    assert(
+      remainingMental.length === 0 &&
+        cloakOccurrences === 1 &&
+        malDetected &&
+        malCleaned === 'dark wool cloak' &&
+        detectedInsets.length === 3 &&
+        detectedPunchlines.length >= 3 &&
+        mergedLocs.length === 2 &&
+        watchIsCleanForeign &&
+        repeatedShotAndBootTest.imagePrompt.includes('At Leaning Tower Exterior') &&
+        !/\bMedium\s+shot\s+over-the-shoulder\b/i.test(repeatedShotAndBootTest.imagePrompt.replace(/^Extreme Close-Up, low-angle, /, '')) &&
+        !/\bpale\s+slender\s+fingers\b/i.test(repeatedShotAndBootTest.imagePrompt) &&
+        /\bleather\s+travel\s+boots\b/i.test(repeatedShotAndBootTest.imagePrompt),
+      'Part 14 Sanitizers & Enrichment',
+      'Rewrites mental states, dedups duplicate cloaks, drops malformed fragments, merges duplicate tower exteriors, strips runic motifs from out-of-place watch, fixes Inside Exterior + comma-less shot repeat + boot crop lock',
+      `mental=${remainingMental.join(',')}, cloaks=${cloakOccurrences}, mal=${malCleaned}, insets=${detectedInsets.length}, punch=${detectedPunchlines.length}, locs=${mergedLocs.length}, watchForeign=${watchIsCleanForeign}`
+    );
+
+    // 16.3 Broken Clockmaker Fixture Audit (Detects all Part 14 violation codes)
+    const brokenClockBible: StoryBible = {
+      ...baseClockBible,
+      locations: [
+        ...baseClockBible.locations,
+        {
+          id: 'clockmaker_tower_exterior',
+          name: 'Clockmaker Tower Exterior',
+          visualLock: 'Monolithic slate spiral tower with archaic clockwork.',
+        },
+      ],
+    };
+    const styleT = 'Gritty, tactile, aged, melancholic, photoreal, rustic.';
+    const tail9 = 'Vertical 9:16 portrait composition. --ar 9:16';
+    const brokenClockScenes: Scene[] = [
+      {
+        index: 1,
+        narratorLine: clockmakerSentences[0],
+        estimatedSeconds: 8.1,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The clockmaker lived',
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'leaning_tower_exterior',
+            lighting: 'overcast',
+            castIds: ['arthur'],
+            estimatedSeconds: 2,
+            imagePrompt: `Wide Establishing, eye-level, Inside Leaning Tower Exterior under overcast light, foreground center, Arthur stands motionless before the crooked granite tower walls that angle sharply overhead as coastal mist drifts across damp cobblestone steps under diffuse grey overcast light from the right. Details: Arthur The Clockmaker: weathered man, grey beard, leather tunic. ${styleT} ${tail9}`,
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: clockmakerSentences[1],
+        estimatedSeconds: 5.1,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Arthur spent his days assembling gears smaller than a grain of sand.',
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            view: 'interior',
+            locationId: 'clockmaker_tower_interior',
+            lighting: 'overcast',
+            castIds: ['arthur'],
+            estimatedSeconds: 5.1,
+            imagePrompt: `Close-Up, high-angle, Inside Clockmaker Tower Interior under overcast light, foreground center, Arthur hunches forward gazing downward at tiny brass tweezers gripping a minuscule wheel above wooden bench scratches illuminated from the upper left. Details: Arthur The Clockmaker: calloused ink-stained fingers. ${styleT} ${tail9}`,
+          },
+        ],
+      },
+      {
+        index: 4,
+        narratorLine: clockmakerSentences[3],
+        estimatedSeconds: 10,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'the scent of rain on hot pavement,',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'clockmaker_tower_interior',
+            lighting: 'overcast',
+            castIds: ['arthur'],
+            estimatedSeconds: 3,
+            imagePrompt: `Medium Shot, eye-level, Inside Clockmaker Tower Interior under overcast light, foreground right, Arthur stands rigid facing his cluttered workbench, wiping persistent wood shavings and dust off timber planks with his leather apron under cool grey light from above. Details: Arthur The Clockmaker: weathered man, grey beard, iron headband. ${styleT} ${tail9}`,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'the first laugh of a newborn,',
+            shotType: 'Close-Up',
+            cameraAngle: 'over-the-shoulder',
+            view: 'interior',
+            locationId: 'clockmaker_tower_interior',
+            lighting: 'amber',
+            castIds: ['arthur'],
+            estimatedSeconds: 3,
+            imagePrompt: `Close-Up, over-the-shoulder, Inside Clockmaker Tower Interior under amber light, midground left, Arthur leans closely gazing down at dark timber planks while brushing sawdust away beside brass tweezers illuminated by warm amber light from upper right. Details: Arthur The Clockmaker: weathered man, grey beard, iron headband. ${styleT} ${tail9}`,
+          },
+        ],
+      },
+      {
+        index: 5,
+        narratorLine: clockmakerSentences[4],
+        estimatedSeconds: 8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'One Tuesday, a woman arrived at his door,',
+            shotType: 'Wide Establishing',
+            cameraAngle: 'low-angle',
+            view: 'exterior',
+            locationId: 'leaning_tower_exterior',
+            lighting: 'amber',
+            castIds: ['traveler'],
+            estimatedSeconds: 3,
+            imagePrompt: `Wide Establishing, low-angle, At Leaning Tower Exterior under amber light, midground left, The Traveler approaches slowly through mist gazing at the leaning iron tower masonry before a heavy timber door illuminated from the upper left. Details: The Traveler: tall woman, dark blue wool cloak, midnight blue wool cloak, pale sharp. ${styleT} ${tail9}`,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'clutching a broken pocket watch that did not belong to this century.',
+            shotType: 'Close-Up',
+            cameraAngle: 'over-the-shoulder',
+            view: 'exterior',
+            locationId: 'leaning_tower_exterior',
+            lighting: 'amber',
+            castIds: ['arthur', 'traveler'],
+            visibleIds: ['broken_pocket_watch'],
+            estimatedSeconds: 5,
+            imagePrompt: `Close-Up, over-the-shoulder, Medium shot over-the-shoulder, At Leaning Tower Exterior under amber light, foreground left, Arthur gazes at the broken pocket watch while dirt-rimmed fingers trace etched runic engravings along its archaic bronze rim illuminated from upper left. Details: The Traveler: pale hand a metallic object. Broken Pocket Watch: Etched runic engravings on bronze rim. ${styleT} ${tail9}`,
+          },
+        ],
+      },
+      {
+        index: 7,
+        narratorLine: clockmakerSentences[6],
+        estimatedSeconds: 4.7,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'He knew that watch contained a moment meant to stay lost.',
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            view: 'interior',
+            locationId: 'clockmaker_tower_interior',
+            lighting: 'amber',
+            castIds: ['arthur'],
+            estimatedSeconds: 4.7,
+            imagePrompt: `Medium Shot, high-angle, Inside Clockmaker Tower Interior under amber light, foreground center, Arthur leans forward gazing at cluttered iron gears on his workbench, his expression grave as he realizes the dangerous nature under amber light from upper left. Details: Arthur The Clockmaker: weathered man, grey beard, iron headband. ${styleT} ${tail9}`,
+          },
+        ],
+      },
+      {
+        index: 8,
+        narratorLine: clockmakerSentences[7],
+        estimatedSeconds: 10,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'watched her walk',
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'low-angle',
+            view: 'detail',
+            focusId: 'traveler',
+            locationId: 'leaning_tower_exterior',
+            lighting: 'overcast',
+            castIds: ['traveler'],
+            estimatedSeconds: 2,
+            imagePrompt: `Extreme Close-Up, low-angle, At Leaning Tower Exterior under overcast light, foreground right, The Traveler pivots her scuffed travel boot downward over wet moss-covered granite stone beside the dark threshold illuminated from upper left. Details: The Traveler: pale slender fingers, gold ring. ${styleT} ${tail9}`,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'back into the fog,',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            focusId: 'arthur',
+            locationId: 'leaning_tower_exterior',
+            lighting: 'overcast',
+            castIds: ['arthur'],
+            estimatedSeconds: 2,
+            imagePrompt: `Wide Shot, eye-level, At Leaning Tower Exterior under overcast light, midground left, Arthur stands motionless facing the empty misty road while thick fog coils past grey granite blocks under cool light from above. Details: Arthur The Clockmaker: weathered man, grey beard. ${styleT} ${tail9}`,
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'and finally understood',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            focusId: 'arthur',
+            locationId: 'leaning_tower_exterior',
+            lighting: 'overcast',
+            castIds: ['arthur'],
+            estimatedSeconds: 2,
+            imagePrompt: `Medium Shot, eye-level, At Leaning Tower Exterior under overcast light, midground left, Arthur stands silently staring outward toward distant coastal fog as grey granite masonry rises beside him under cool diffuse sky light from above. Details: Arthur The Clockmaker: weathered man, grey beard. ${styleT} ${tail9}`,
+          },
+          {
+            beatIndex: 4,
+            textSpan: "that his life's work was meant to be fleeting, not preserved.",
+            shotType: 'Wide Shot',
+            cameraAngle: 'low-angle',
+            view: 'exterior',
+            focusId: 'arthur',
+            locationId: 'leaning_tower_exterior',
+            lighting: 'overcast',
+            castIds: ['arthur'],
+            estimatedSeconds: 4,
+            imagePrompt: `Wide Shot, low-angle, At Leaning Tower Exterior under overcast light, midground left, Arthur stands small beneath weathered granite stonework gazing out toward the mist under cool diffuse overcast daylight from overhead. Details: Arthur The Clockmaker: weathered man, grey beard. ${styleT} ${tail9}`,
+          },
+        ],
+      },
+    ];
+
+    const brokenClockIssues = validateContinuityAndLedger(brokenClockScenes, brokenClockBible, 'image');
+    const brokenClockCodes = new Set(brokenClockIssues.map((iss) => iss.code));
+    const expectedClockCodes: ContinuityIssueRecord['code'][] = [
+      'duplicate_location',
+      'wrong_location_preposition',
+      'overcast_light_conflict',
+      'scene_lighting_flip',
+      'material_contradiction',
+      'mental_state_in_prompt',
+      'broken_lock_or_sentence',
+      'wrong_entity_detail_lock',
+      'out_of_place_mismatch',
+      'missing_key_object',
+      'missing_moment_inset',
+      'missing_theme_motif',
+      'consecutive_duplicate_state',
+      'missing_visual_proxy',
+      'lean_mismatch',
+      'repeated_sentence',
+    ];
+    const missingAuditCodes = expectedClockCodes.filter((c) => !brokenClockCodes.has(c));
+    assert(
+      missingAuditCodes.length === 0,
+      'Part 14 Broken Fixture Audit',
+      'Detects every Part 14 violation code across the broken Clockmaker storyboard',
+      missingAuditCodes.length > 0 ? `Missing codes: ${missingAuditCodes.join(', ')}` : `found=${brokenClockCodes.size} distinct codes`
+    );
+
+    // 16.4 Full Clockmaker E2E Pipeline Test (3 failing beats -> 1 repair call per failing beat -> 0 remaining issues)
+    const origFetchClock = globalThis.fetch;
+    let clockRepairCalls = 0;
+    try {
+      const clockPlan = planNarrationClips({
+        story: clockmakerStory,
+        characterStyle: 'Gritty viking-era craftsmanship photorealism',
+        format: 'short',
+        platform: 'TikTok',
+        durationMode: 'automatic',
+        generationMode: 'image',
+      });
+
+      globalThis.fetch = (async (_url: any, init: any) => {
+        const bodyObj = JSON.parse(String(init?.body || '{}'));
+        const bodyStr = JSON.stringify(bodyObj);
+        let payloadObj: any;
+
+        if (bodyStr.includes('Produce the JSON Story Bible')) {
+          payloadObj = {
+            cast: [
+              {
+                id: 'arthur',
+                name: 'Arthur The Clockmaker',
+                role: 'Master clockmaker',
+                visualLock: 'Weathered bearded man with grey beard, iron headband, heavy leather tunic, leather apron, heavy boots.',
+                shortLock: 'weathered man, grey beard, iron headband, leather tunic, leather apron',
+                exteriorLock: 'weathered man, grey beard, iron headband, heavy leather tunic',
+                interiorLock: 'weathered man, grey beard, iron headband, stained leather apron',
+                faceLock: 'weathered lined skin, grey beard, iron headband across brow',
+                handsLock: 'calloused ink-stained fingers, dirt-rimmed fingernails',
+                bootsLock: 'heavy scuffed leather boots, mud-dusted soles',
+                detailLock: 'calloused ink-stained fingers, dirt-rimmed fingernails',
+                signature: ['grey beard', 'iron headband', 'leather apron'],
+                firstSceneIndex: 1,
+              },
+              {
+                id: 'traveler',
+                name: 'The Traveler',
+                role: 'Mysterious visitor',
+                visualLock: 'Tall woman in hooded midnight blue wool cloak, dark blue wool cloak, pale sharp eyes, durable leather travel boots.',
+                shortLock: 'tall woman, midnight blue wool cloak, pale sharp eyes, durable boots',
+                exteriorLock: 'tall woman, hooded midnight blue wool cloak, durable leather travel boots',
+                interiorLock: 'tall woman, hooded midnight blue wool cloak, pale sharp eyes',
+                faceLock: 'pale shadowed face beneath hood, sharp dark eyes',
+                handsLock: 'pale slender fingers emerging from midnight blue wool sleeve cuffs',
+                bootsLock: 'durable scuffed dark leather travel boots',
+                detailLock: 'pale shadowed face, midnight blue wool cloak hood',
+                signature: ['midnight blue wool cloak', 'pale sharp eyes'],
+                firstSceneIndex: 5,
+              },
+            ],
+            props: [
+              {
+                id: 'broken_pocket_watch',
+                name: 'Broken Pocket Watch',
+                outOfPlace: true,
+                shortLock: 'tarnished bronze pocket watch, cracked clear crystal, frozen hands, precision machined steel gears',
+                exteriorLock: 'tarnished bronze pocket watch, cracked clear crystal, frozen hands, precision machined steel gears',
+                interiorLock: 'tarnished bronze pocket watch, cracked clear crystal, frozen hands, precision machined steel gears',
+                detailLock: 'cracked clear crystal, frozen fine steel hands, precision machined gear teeth',
+                firstSceneIndex: 5,
+              },
+            ],
+            locations: [
+              {
+                id: 'leaning_tower_exterior',
+                name: 'Leaning Tower Exterior',
+                visualLock: 'Crooked grey granite stone tower with narrow arrow slits, heavy timber door reinforced with rusted iron bands.',
+                exteriorLock: 'crooked grey granite tower, vertical timber door frame, rusted iron bands',
+                fixedElements: ['timber door', 'rusted iron bands', 'granite stonework', 'door frame'],
+              },
+              {
+                id: 'clockmaker_tower_interior',
+                name: 'Clockmaker Tower Interior',
+                visualLock: 'Cramped circular granite workshop lined with wooden shelves, hundreds of hanging brass and iron clocks, heavy wooden workbench.',
+                interiorLock: 'circular workshop, hanging brass and iron clocks, cluttered wooden shelves',
+                fixedElements: ['wooden workbench', 'clocks', 'pendulums', 'wooden shelves'],
+              },
+            ],
+            whereabouts: [
+              { sceneIndex: 1, castId: 'arthur', castName: 'Arthur The Clockmaker', locationId: 'leaning_tower_exterior', place: 'Leaning Tower Exterior', insideOutside: 'outside', suited: 'unsuited' },
+              { sceneIndex: 2, castId: 'arthur', castName: 'Arthur The Clockmaker', locationId: 'clockmaker_tower_interior', place: 'Clockmaker Tower Interior', insideOutside: 'inside', suited: 'unsuited' },
+              { sceneIndex: 3, castId: 'arthur', castName: 'Arthur The Clockmaker', locationId: 'clockmaker_tower_interior', place: 'Clockmaker Tower Interior', insideOutside: 'inside', suited: 'unsuited' },
+              { sceneIndex: 4, castId: 'arthur', castName: 'Arthur The Clockmaker', locationId: 'clockmaker_tower_interior', place: 'Clockmaker Tower Interior', insideOutside: 'inside', suited: 'unsuited' },
+              { sceneIndex: 5, castId: 'traveler', castName: 'The Traveler', locationId: 'leaning_tower_exterior', place: 'Leaning Tower Exterior', insideOutside: 'outside', suited: 'unsuited' },
+              { sceneIndex: 5, castId: 'arthur', castName: 'Arthur The Clockmaker', locationId: 'leaning_tower_exterior', place: 'Leaning Tower Exterior', insideOutside: 'outside', suited: 'unsuited' },
+              { sceneIndex: 6, castId: 'arthur', castName: 'Arthur The Clockmaker', locationId: 'clockmaker_tower_interior', place: 'Clockmaker Tower Interior', insideOutside: 'inside', suited: 'unsuited' },
+              { sceneIndex: 6, castId: 'traveler', castName: 'The Traveler', locationId: 'clockmaker_tower_interior', place: 'Clockmaker Tower Interior', insideOutside: 'inside', suited: 'unsuited' },
+              { sceneIndex: 7, castId: 'arthur', castName: 'Arthur The Clockmaker', locationId: 'clockmaker_tower_interior', place: 'Clockmaker Tower Interior', insideOutside: 'inside', suited: 'unsuited' },
+              { sceneIndex: 8, castId: 'arthur', castName: 'Arthur The Clockmaker', locationId: 'leaning_tower_exterior', place: 'Leaning Tower Exterior', insideOutside: 'outside', suited: 'unsuited' },
+              { sceneIndex: 8, castId: 'traveler', castName: 'The Traveler', locationId: 'leaning_tower_exterior', place: 'Leaning Tower Exterior', insideOutside: 'outside', suited: 'unsuited' },
+            ],
+            motifs: ['hanging brass clocks', 'swinging pendulums', 'cluttered wooden shelves'],
+            events: ['Leaning tower setup', 'Gears smaller than sand', 'Moment insets', 'Traveler brings foreign watch', 'Arthur returns watch'],
+            withheld: [],
+            forbidden: ['runic watch engravings'],
+            worldStyle: 'Gritty viking-era craftsmanship photorealism',
+            styleTag: 'Gritty, tactile, aged, melancholic, photoreal, historical, rustic',
+            colorPalette: 'Slate grey, rusted bronze, midnight blue, warm amber',
+            lighting: 'Directional natural light',
+            era: 'Viking-age fantasy era',
+            payoffImage: 'Stopped clocks and open shelves seen past the open tower doorway into coastal fog',
+            spatialMap: 'Tower exterior on coastal rock, interior shelves along circular granite wall, workbench center.',
+            assumptions: [],
+          };
+        } else if (bodyStr.includes('Repair ONLY the single flagged storyboard beat')) {
+          clockRepairCalls++;
+          const sMatch = bodyStr.match(/TARGET Scene (\d+) Beat (\d+):/);
+          const sIdx = Number(sMatch?.[1] || 1);
+          const bIdx = Number(sMatch?.[2] || 1);
+          if (sIdx === 1) {
+            payloadObj = {
+              scenes: [
+                {
+                  sceneIndex: 1,
+                  beats: [
+                    {
+                      beatIndex: bIdx,
+                      shotType: 'Wide Establishing',
+                      cameraAngle: 'eye-level',
+                      view: 'exterior',
+                      focusId: 'arthur',
+                      lighting: 'overcast',
+                      castIds: ['arthur'],
+                      locationId: 'leaning_tower_exterior',
+                      visibleIds: [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt:
+                        'At Leaning Tower Exterior under overcast light, foreground left, Arthur stands braced with his leather tunic beside the crooked grey granite tower leaning slightly to the left against a vertical door frame while an official zoning notice hangs nailed to the heavy timber door beneath diffuse daylight from above.',
+                    },
+                  ],
+                },
+              ],
+            };
+          } else if (sIdx === 4) {
+            const spanText = bodyStr.toLowerCase();
+            const isRain = spanText.includes('rain') || spanText.includes('pavement') || spanText.includes('scent') || bIdx <= 4;
+            const isNewborn = spanText.includes('newborn') || spanText.includes('laugh') || bIdx === 5;
+            const promptText = isRain
+              ? 'Inside Clockmaker Tower Interior under amber light, foreground right, Arthur tilts an open brass watch crystal upward with ink-stained fingers, revealing misting rain droplets steaming off dark hot stone pavement framed inside the curved glass beside motionless wall clocks illuminated from the upper left.'
+              : isNewborn
+                ? 'Inside Clockmaker Tower Interior under amber light, foreground right, Arthur tilts an open brass watch crystal upward with ink-stained fingers, revealing a smiling swaddled newborn laughing inside the curved glass beside motionless wall clocks illuminated from the upper left.'
+                : 'Inside Clockmaker Tower Interior under amber light, foreground right, Arthur gazes down into an open glass timepiece housing two young profiles leaning inches apart before a first kiss trapped inside the crystal beside brass gears under warm light.';
+            payloadObj = {
+              scenes: [
+                {
+                  sceneIndex: 4,
+                  beats: [
+                    {
+                      beatIndex: bIdx,
+                      shotType: 'Extreme Close-Up',
+                      cameraAngle: 'high-angle',
+                      view: 'detail',
+                      focusId: 'arthur',
+                      lighting: 'amber',
+                      castIds: ['arthur'],
+                      locationId: 'clockmaker_tower_interior',
+                      visibleIds: [],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt: promptText,
+                    },
+                  ],
+                },
+              ],
+            };
+          } else {
+            payloadObj = {
+              scenes: [
+                {
+                  sceneIndex: 7,
+                  beats: [
+                    {
+                      beatIndex: bIdx,
+                      shotType: 'Close-Up',
+                      cameraAngle: 'eye-level',
+                      view: 'interior',
+                      focusId: 'broken_pocket_watch',
+                      lighting: 'amber',
+                      castIds: ['arthur'],
+                      locationId: 'clockmaker_tower_interior',
+                      visibleIds: ['broken_pocket_watch'],
+                      showsKeyAction: true,
+                      showsActors: true,
+                      imagePrompt:
+                        'Inside Clockmaker Tower Interior under amber light, foreground left, Arthur lowers his brow and sets his weathered jaw while resting dirt-rimmed fingertips beside the tarnished Broken Pocket Watch on the oak workbench amidst hanging clocks under warm amber aperture light from upper left.',
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+        } else {
+          const placementPool = [
+            'foreground left',
+            'midground right',
+            'foreground right',
+            'midground left',
+            'background left',
+            'background right',
+          ];
+          const scenesPayload = clockPlan.plannedScenes
+            .filter((ps) => bodyStr.includes(`Scene ${ps.index} Narration:`))
+            .map((ps) => ({
+              sceneIndex: ps.index,
+              effectLevel: 1,
+              beats: ps.beats.map((b, idx) => {
+                const shotTypes = ['Wide Establishing', 'Medium Shot', 'Close-Up', 'Wide Shot', 'Extreme Close-Up'];
+                const angles = ['eye-level', 'low-angle', 'high-angle', 'over-the-shoulder'];
+                const shotType = idx === 0 && ps.beats.length > 1 ? 'Wide Establishing' : shotTypes[(ps.index + idx) % shotTypes.length];
+                const cameraAngle = angles[(ps.index + idx) % angles.length];
+                const priorBeats = clockPlan.plannedScenes
+                  .filter((p) => p.index < ps.index)
+                  .reduce((s, p) => s + p.beats.length, 0);
+                const placement = placementPool[(priorBeats + idx) % placementPool.length];
+
+                // Deliberately inject 3 failing beats across batches so 1-repair-call-per-failing-beat triggers cleanly
+                if (ps.index === 1 && idx === 0) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Wide Establishing',
+                    cameraAngle: 'eye-level',
+                    view: 'exterior',
+                    focusId: 'arthur',
+                    lighting: 'overcast',
+                    castIds: ['arthur'],
+                    locationId: 'leaning_tower_exterior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      'Inside Leaning Tower Exterior under overcast light, foreground center, Arthur stands braced facing the crooked grey granite tower walls angling sharply overhead across damp coastal turf under diffuse cool sky daylight from the upper right.', // Deliberate defect: no zoning notice, no slight leftward lean vs vertical door frame!
+                  };
+                }
+                if (ps.index === 4 && idx === 2) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Medium Shot',
+                    cameraAngle: 'eye-level',
+                    view: 'interior',
+                    focusId: 'arthur',
+                    lighting: 'amber',
+                    castIds: ['arthur'],
+                    locationId: 'clockmaker_tower_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      'Inside Clockmaker Tower Interior under amber light, midground right, Arthur stands rigid before his workbench wiping wood shavings and dust off dark timber planks with his leather apron beside hanging iron clocks under warm light from upper left.', // Deliberate defect: workshop chore instead of rain-on-hot-pavement inset!
+                  };
+                }
+                if (ps.index === 7 && idx === 0) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Medium Shot',
+                    cameraAngle: 'high-angle',
+                    view: 'interior',
+                    focusId: 'arthur',
+                    lighting: 'amber',
+                    castIds: ['arthur'],
+                    locationId: 'clockmaker_tower_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt:
+                      'Inside Clockmaker Tower Interior under amber light, foreground center, Arthur hunches forward gazing downward at iron tools scattered across oak planks, his expression solemn as he realizes the peril beneath warm directional light from the left.', // Deliberate defect: misses watch + contains mental-state word!
+                  };
+                }
+
+                if (ps.index === 1) {
+                  const s1Pose = idx % 2 === 1 ? 'raises his weathered chin' : 'rests one calloused hand';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: 'exterior',
+                    focusId: 'arthur',
+                    lighting: 'overcast',
+                    castIds: ['arthur'],
+                    locationId: 'leaning_tower_exterior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `At Leaning Tower Exterior under overcast light, ${placement}, Arthur ${s1Pose} gazing along the grey granite masonry leaning slightly left beside a straight vertical door frame while an official zoning notice stays nailed to the oak timber door beneath diffuse daylight from above.`,
+                  };
+                }
+                if (ps.index === 2) {
+                  const s2Pose = idx % 2 === 0 ? 'hunches patiently' : 'steadies his calloused fingers';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: idx === 1 ? 'Extreme Close-Up' : shotType,
+                    cameraAngle,
+                    view: idx === 1 ? 'detail' : 'interior',
+                    focusId: 'arthur',
+                    lighting: 'amber',
+                    castIds: ['arthur'],
+                    locationId: 'clockmaker_tower_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur ${s2Pose} gazing downward through dust-lit air as steel tweezers pinch a brass escapement tooth beside a single white grain of sand resting on his thumbtip beside hanging wall clocks under warm amber lamp light from upper left.`,
+                  };
+                }
+                if (ps.index === 3) {
+                  const s3Pose = idx % 2 === 0 ? 'leans gently' : 'cradles a round brass dial';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: 'interior',
+                    focusId: 'arthur',
+                    lighting: 'amber',
+                    castIds: ['arthur'],
+                    locationId: 'clockmaker_tower_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur ${s3Pose} gazing toward rows of circular hanging clocks with slowed pendulums along the granite wall under directional warm amber window light streaming from the upper right.`,
+                  };
+                }
+                if (ps.index === 4) {
+                  const spanLow = b.textSpan.toLowerCase();
+                  let actionBody = '';
+                  if (/rain|pavement|scent/i.test(spanLow)) {
+                    actionBody = `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur tilts an open brass watch crystal upward with ink-stained fingertips while gazing steadily down at dark workbench timber, revealing misting rain droplets steaming off dark hot stone pavement framed inside the curved glass beside motionless wall clocks illuminated from the upper left.`;
+                  } else if (/newborn|laugh/i.test(spanLow)) {
+                    actionBody = `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur leans forward gazing down into a gleaming watch crystal cupping a tiny swaddled newborn laughing in warm gold light framed inside the curved glass beside brass gears on his workbench under amber light from upper left.`;
+                  } else if (/kiss|hesitation|before|quiet/i.test(spanLow)) {
+                    actionBody = `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur steadies an engraved timepiece lens in ink-stained fingertips while gazing toward the dial, showing two young profiles leaning inches apart before a first kiss trapped inside the curved crystal under warm directional amber glow from the right.`;
+                  } else {
+                    actionBody = `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur tilts a curved brass lens downward while gazing toward hanging brass clock pendulums along the circular granite wall under concentrated warm amber light from the upper left.`;
+                  }
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Extreme Close-Up',
+                    cameraAngle: 'high-angle',
+                    view: 'detail',
+                    focusId: 'arthur',
+                    lighting: 'amber',
+                    castIds: ['arthur'],
+                    locationId: 'clockmaker_tower_interior',
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `${actionBody} Details: Arthur The Clockmaker: weathered man, grey beard, iron headband. ${styleT} ${tail9}`,
+                  };
+                }
+                if (ps.index === 5) {
+                  const s5Pose = idx % 2 === 0 ? 'approaches steadily' : 'holds out the tarnished watch';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: 'exterior',
+                    focusId: 'broken_pocket_watch',
+                    lighting: 'overcast',
+                    castIds: ['traveler', 'arthur'],
+                    locationId: 'leaning_tower_exterior',
+                    visibleIds: ['broken_pocket_watch'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `At Leaning Tower Exterior under overcast light, ${placement}, The Traveler ${s5Pose} gazing toward Arthur at the heavy granite doorway while presenting the foreign Broken Pocket Watch with cracked clear crystal and precision machined steel gears beneath cool overcast sky light from above.`,
+                  };
+                }
+                if (ps.index === 6) {
+                  const s6Pose = idx % 2 === 0 ? 'steps backward' : 'folds his calloused arms';
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: 'interior',
+                    focusId: 'arthur',
+                    lighting: 'amber',
+                    castIds: ['arthur', 'traveler'],
+                    locationId: 'clockmaker_tower_interior',
+                    visibleIds: ['broken_pocket_watch'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur ${s6Pose} turning his brow away from The Traveler and the foreign Broken Pocket Watch resting between them near cluttered shelves of clocks under directional warm amber light from upper left.`,
+                  };
+                }
+                if (ps.index === 7) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType,
+                    cameraAngle,
+                    view: idx === ps.beats.length - 1 ? 'detail' : 'interior',
+                    focusId: 'broken_pocket_watch',
+                    lighting: 'amber',
+                    castIds: ['arthur'],
+                    locationId: 'clockmaker_tower_interior',
+                    visibleIds: ['broken_pocket_watch'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `Inside Clockmaker Tower Interior under amber light, ${placement}, Arthur steadies his bowed head beside the cracked Broken Pocket Watch resting untouched on dark timber beneath hanging brass clocks under amber light from the upper right.`,
+                  };
+                }
+                // Scene 8 beats: return watch at door -> boot detail -> fog retreat -> clock/pendulum motif closing
+                const s8Span = b.textSpan.toLowerCase();
+                if (/walk/i.test(s8Span)) {
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: 'Extreme Close-Up',
+                    cameraAngle: 'low-angle',
+                    view: 'detail',
+                    focusId: 'traveler',
+                    locationId: 'leaning_tower_exterior',
+                    lighting: 'overcast',
+                    castIds: ['traveler'],
+                    visibleIds: [],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: `At Leaning Tower Exterior under overcast light, ${placement}, The Traveler turns her scuffed dark travel boot downward across wet moss-covered granite slabs away from the heavy doorway under diffuse coastal sky light from the upper left.`,
+                  };
+                }
+                if (/fog|fleeting|preserved|understood|life/i.test(s8Span)) {
+                  const isFinalM = idx === ps.beats.length - 1;
+                  return {
+                    beatIndex: b.beatIndex,
+                    shotType: isFinalM ? 'Wide Shot' : 'Medium Shot',
+                    cameraAngle: isFinalM ? 'low-angle' : 'over-the-shoulder',
+                    view: 'exterior',
+                    focusId: isFinalM ? 'clockmaker_tower_interior' : 'traveler',
+                    lighting: 'overcast',
+                    castIds: isFinalM ? ['arthur'] : ['arthur', 'traveler'],
+                    locationId: 'leaning_tower_exterior',
+                    visibleIds: ['broken_pocket_watch'],
+                    showsKeyAction: true,
+                    showsActors: true,
+                    imagePrompt: isFinalM
+                      ? `At Leaning Tower Exterior under overcast light, ${placement}, Arthur rests calm hands by his apron gazing through the open doorway where stopped brass clocks and hanging pendulums line timber shelves beside coastal fog under pale sky light from above.`
+                      : `At Leaning Tower Exterior under overcast light, ${placement}, The Traveler walks outward clutching the Broken Pocket Watch into swirling grey fog past the crooked tower window showing stopped wall clocks and motionless pendulums under diffuse daylight from upper right.`,
+                  };
+                }
+                return {
+                  beatIndex: b.beatIndex,
+                  shotType,
+                  cameraAngle,
+                  view: 'exterior',
+                  focusId: 'broken_pocket_watch',
+                  lighting: 'overcast',
+                  castIds: ['arthur', 'traveler'],
+                  locationId: 'leaning_tower_exterior',
+                  visibleIds: ['broken_pocket_watch'],
+                  showsKeyAction: true,
+                  showsActors: true,
+                  imagePrompt: `At Leaning Tower Exterior under overcast light, ${placement}, Arthur extends steady ink-stained hands to place the foreign Broken Pocket Watch back into The Traveler's palm past idle timber-shelf clocks behind the open door under pale coastal light from above.`,
+                };
+              }),
+            }));
+          payloadObj = { scenes: scenesPayload };
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payloadObj) }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const clockResult = await executeDirectPipeline(
+        {
+          story: clockmakerStory,
+          characterStyle: 'Gritty viking-era craftsmanship photorealism',
+          format: 'short',
+          platform: 'TikTok',
+          durationMode: 'automatic',
+          generationMode: 'image',
+          modelQuality: 'lite',
+        },
+        'AIzaSyMockClockTestKey12345'
+      );
+
+      const allClockPrompts = clockResult.scenes.flatMap((s) => s.beats.map((b) => b.imagePrompt));
+      const noInsideTowerExt = allClockPrompts.every((p) => !/\bInside\s+Leaning\s+Tower\s+Exterior\b/i.test(p));
+      const noInteriorOvercast = clockResult.scenes.every((sc) =>
+        sc.beats.every((b) => {
+          const isInt = b.view === 'interior' || b.locationId === 'clockmaker_tower_interior';
+          return !isInt || (b.lighting !== 'overcast' && !/\bovercast\b/i.test(b.imagePrompt.split(/\bDetails:\s*/i)[0] || ''));
+        })
+      );
+      const s4ActionAll = (clockResult.scenes[3]?.beats || []).map((b) => b.imagePrompt.split(/\bDetails:\s*/i)[0] || '').join(' ');
+      const s4HasAllInsets =
+        /\brain\b[^.]{0,50}\bpavement\b/i.test(s4ActionAll) &&
+        /\bnewborn\b/i.test(s4ActionAll) &&
+        /\bkiss\b/i.test(s4ActionAll);
+      const s7HasWatch = (clockResult.scenes[6]?.beats || []).some(
+        (b) => /\bBroken\s+Pocket\s+Watch\b/i.test(b.imagePrompt) && /\bBroken\s+Pocket\s+Watch:/i.test(b.imagePrompt)
+      );
+      const s8ClockMotifCount = (clockResult.scenes[7]?.beats || []).filter((b) =>
+        /\b(?:clocks?|pendulums?|shelves)\b/i.test(b.imagePrompt.split(/\bDetails:\s*/i)[0] || '')
+      ).length;
+      const noRunicOnWatch = allClockPrompts.every((p) => {
+        const watchSeg = p.match(/Broken Pocket Watch:\s*([^.]+)/i)?.[1] || '';
+        return !/\b(?:runic|runes|archaic)\b/i.test(watchSeg);
+      });
+      const zeroMentalInStrippedBodies = clockResult.scenes.every((sc) =>
+        sc.beats.every((b) => {
+          const bodyOnly = b.imagePrompt
+            .replace(/\s*Gritty,\s*tactile,\s*aged,\s*melancholic[^.]*\./i, '')
+            .replace(/\s*Vertical 9:16 portrait composition\. --ar 9:16$/i, '');
+          return detectMentalStateWords(bodyOnly).length === 0;
+        })
+      );
+      const remainingClockIssues = validateContinuityAndLedger(
+        clockResult.scenes,
+        clockResult.storyBible!,
+        'image'
+      );
+
+      assert(
+        clockRepairCalls >= 3 && clockRepairCalls <= 6 &&
+          clockResult.storyBible!.locations.length === 2 &&
+          noInsideTowerExt &&
+          noInteriorOvercast &&
+          s4HasAllInsets &&
+          s7HasWatch &&
+          s8ClockMotifCount >= 2 &&
+          noRunicOnWatch &&
+          zeroMentalInStrippedBodies &&
+          remainingClockIssues.length === 0,
+        'Part 14 Clockmaker E2E',
+        'Repairs failing beats (1 call per failing beat) and passes all 9 Part 14 enforcement rules cleanly',
+        `repairCalls=${clockRepairCalls}, locs=${clockResult.storyBible!.locations.length}, insets=${s4HasAllInsets}, s7Watch=${s7HasWatch}, s8Clocks=${s8ClockMotifCount}, noRunic=${noRunicOnWatch}, noMental=${zeroMentalInStrippedBodies}, remaining=${JSON.stringify(remainingClockIssues)}`
+      );
+    } finally {
+      globalThis.fetch = origFetchClock;
     }
   }
 

@@ -58,6 +58,7 @@ export interface StoryBibleProp {
   detailLock?: string;
   stateVariants?: StoryBiblePropStateVariant[];
   firstSceneIndex?: number;
+  outOfPlace?: boolean;
 }
 
 export interface StoryBibleLocationLightingVariant {
