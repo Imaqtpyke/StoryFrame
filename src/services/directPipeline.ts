@@ -985,9 +985,16 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
     .replace(/\bhoming\s+(?=pigeon\b)/gi, '')
     .replace(/\blanding\s+(?=craft\b)/gi, '');
 
-  // Preserve grammatical connectors when replacing "featuring/containing/including" instead of deleting them mid-sentence
+  // Preserve grammatical connectors & architectural descriptors without leaving -ing words
   out = out
     .replace(/\b(?:featuring|containing|housing|including)\b/gi, 'with')
+    .replace(/\bpeeling\s+(?=paint\b)/gi, 'chipped weathered ')
+    .replace(/\bleading\s+into\b/gi, 'entry into')
+    .replace(/\breceding\s+into\b/gi, 'deep into')
+    .replace(/\b(?:filtering|streaming|pouring|shining)\s+through\b/gi, 'angled through')
+    .replace(/\boverhanging\b/gi, 'low')
+    .replace(/\bcrumbling\b/gi, 'weathered')
+    .replace(/\bsmoldering\b/gi, 'charred')
     .replace(/\b(?:lack\s+of|no)\s+fingernail\s+details?\b/gi, 'smooth unlined fingertips');
 
   // Remove remaining finite/gerund action verbs inside appearance locks
@@ -1103,6 +1110,10 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
   let out = normalizeUnicodeAndDashes(placeholderFree)
     .replace(/[()]/g, '')
     .replace(
+      /,?\s*\b(?:natural|warm|soft|dim|pale|cool|harsh)?\s*(?:lighting|light|sunlight|daylight)\s+(?:filtering|streaming|pouring|shining)\s+through\s+(?:the\s+)?[^,.]+/gi,
+      ''
+    )
+    .replace(
       /\b(?:under|in|beneath|by|with|illuminated\s+by|reflecting)\s+(?:an?|the)?\s*(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|abyssal|cyan|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit|pale|muted|yellowed|diffuse|ghost[-\s]?white|ghostly)?\s*(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light|glow|hue|flashes?|pulse|rays?|beams?|sky|skies|daylight|sunlight|moonlight|bioluminescence)\b[^,.]*/gi,
       ''
     )
@@ -1112,6 +1123,7 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
     )
     .replace(/\b(?:dark\s+gray\s+sky|dark\s+grey\s+sky|overcast\s+sky|warm\s+beam\s+light|flat\s+lighting|flat\s+gr[ae]y\s+light|muted\s+shadows?|ghost[-\s]?white\s+light|diffuse\s+light|yellowed\s+light(?:\s+spills[^,.]*)?|warm\s+amber\s+hue(?:\s+on\s+[^,.]+)?|bioluminescent\s+glow|bright\s+golden\s+horizon\s+light|casting\s+long,?\s*distorted\s+shadows[^,.]*)\b/gi, '')
     .replace(/\b(?:lighting|sunlight|moonlight|daylight|lit|illuminated)\b/gi, '')
+    .replace(/,\s*(?:through|into)\s+[^,.]+(?=[,.]|$)/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/\b(?:with|and|on|under|in)\s*(?=[,.;]|$)/gi, '')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
@@ -2311,7 +2323,8 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - SPATIAL MAP (spatialMap): One concise paragraph fixing where each major object sits relative to the others and where the primary light source is.
 - EFFECT LADDER & SCENE CEILINGS: Define a 5-level intensity ladder (1..5) and assign sceneEffectLevels[].maxLevel matching each scene's narration wording.
 - COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues. Keep lighting consistent with the base lighting across continuous scenes unless narration shifts time or location.
-- HERO OBJECTS (heroObjects[]): Whenever narration introduces a major object with explicit visual features ("the engine ... made of translucent steel and bathed in a pale blue light that cast no shadows"), register it in heroObjects[] with its sceneIndex and all requiredFeatures[] (including shadow proxy if shadows disappear).
+- HERO OBJECTS (heroObjects[]): ONLY when narration explicitly introduces a major object with unusual physical materials or light effects (for example, a vehicle made of an unusual metal or casting no shadows), register it in heroObjects[] with its sceneIndex and all requiredFeatures[]. Never invent unusual materials not stated in narration.
+- MULTI-DECADE / MULTI-ERA CAST & INDOOR/OUTDOOR PROPS: When a story spans decades, use concrete character names and era-accurate clothing/props per era rather than one identical character across a century; keep indoor wall signs distinct from outdoor rusted roadside signposts.
 - THE LIFE NOT LIVED (alternateLife): When narration mentions a reflection of an alternate life ("the life he had chosen not to live"), write a concrete 20 to 30 word scene with identifiable people, room, and objects built from story clues (NEVER a generic city scene).
 - STYLE VOCABULARY (styleVocabulary): Specify allowed and banned descriptors for the art style. For anime / 2D hand-drawn animation, BAN photoreal descriptors ("neck muscles", "skin tone", "hairline scratch details", "clean fingernails", "pores", "texture grain") and prefer line, shading, and color descriptors ("sharp jaw line", "large expressive eyes", "flat cel shadows", "clean line work"). For stop-motion/claymation, never inject 2D/cel-shaded terms.
 - PROP STATE VS STATE TIMELINE: NEVER place held props ("silver key in hand", "bears key") in stateTimeline[]. StateTimeline is ONLY for injuries/clothing changes; props track holding state via props[].stateVariants[] (in_satchel, in_hand, inserted).
@@ -3326,7 +3339,7 @@ function isBootsOnlyCrop(actionText: string): boolean {
 function isHandsLeverObjectCrop(actionText: string): boolean {
   if (isBootsOnlyCrop(actionText)) return false;
   const hasHandFocus =
-    /\b(?:hands?|gloves?|fingers?|fingernails?|wrists?|palms?|knuckles?|thumbs?|activation\s+button|latch|scoop|pencil|lever|handle|crank|rag|cloth|rivets?|switch(?:es)?|dial|knob|wheel|wrench|key|tool|controls?|tweezers?|escapement|spring)\b/i.test(
+    /\b(?:hands?|gloves?|fingers?|fingernails?|wrists?|palms?|knuckles?|thumbs?|activation\s+button|latch|scoop|pencil|pens?|nib|clipboard|lever|handle|crank|rag|cloth|rivets?|switch(?:es)?|dial|knob|wheel|wrench|key|tool|controls?|tweezers?|escapement|spring)\b/i.test(
       actionText
     );
   if (!hasHandFocus) return false;
@@ -3461,7 +3474,7 @@ function getActiveCharacterStateMarkers(
         .filter(
           (m) =>
             /\b(?:hand|glove|grease|oil|grime|sleeve|cuff|wrist|finger)\b/i.test(m) &&
-            !/\b(?:heart|organ|chest|rib|eyeball|vein|eye|leg)\b/i.test(m)
+            !/\b(?:heart|organ|chest|rib|eyeball|vein|eye|leg|cheek|face)\b/i.test(m)
         )
         .slice(0, 2);
     }
@@ -3502,8 +3515,8 @@ function selectVisibleSignatureFeatures(
       return sigs
         .filter(
           (s) =>
-            /\b(?:glove|gloves|cuff|cuffs|sleeve|sleeves|hand|hands|grease|oil|grime|sweater|wrist|gold\s+ring|fingernails?)\b/i.test(s) &&
-            !/\b(?:heart|organ|chest|rib|eyeball|vein|eye|boot|face|head|glasses|spectacles|hair)\b/i.test(s)
+            /\b(?:glove|gloves|cuff|cuffs|sleeve|sleeves|hand|hands|grease|oil|grime|sweater|wrist|gold\s+ring|fingernails?|fingertips?|knuckles?|palms?)\b/i.test(s) &&
+            !/\b(?:heart|organ|chest|rib|eyeball|vein|eye|boot|face|head|glasses|spectacles|hair|cap|caps|hat|hats|hood)\b/i.test(s)
         )
         .slice(0, 2);
     }
@@ -3687,9 +3700,9 @@ function pickBodyPartDetailLock(
       if (sanitizedHands) return sanitizedHands;
     }
     const organOrFaceBanRe =
-      /\b(?:heart|chambers?|internal\s+organs?|organs?|chest|ribcage|muscle\s+tissue|eyeballs?|milky\s+white|veins?|iris|hair|bob|eyes?|face|eyebrows?|freckles|glasses|spectacles|lenses|ponytail|braids?|beard|mustache|trousers|pants|boots?|shoes|helmet|visor|posture)\b/i;
+      /\b(?:heart|chambers?|internal\s+organs?|organs?|chest|ribcage|muscle\s+tissue|eyeballs?|milky\s+white|veins?|iris|hair|bob|eyes?|face|cheeks?|chin|jaw|nose|mouth|lips|ears?|earlobes?|forehead|brow|eyebrows?|freckles|glasses|spectacles|lenses|ponytail|braids?|beard|mustache|cap|caps|hat|hats|beret|fedora|hood|trousers|pants|boots?|shoes|helmet|visor|posture)\b/i;
     const handKeywordRe =
-      /\b(?:gloves?|hands?|fingers?|fingernails?|knuckles?|wrists?|grease|oil|grime|tunic|sleeve|sleeves|jacket|coat|shirt|cuff|cuffs|sweater|wool|cloth|fabric|skin|ring|liver-spotted|gnarled)\b/i;
+      /\b(?:gloves?|hands?|fingers?|fingernails?|fingertips?|palms?|knuckles?|wrists?|grease|oil|grime|tunic|sleeve|sleeves|jacket|coat|shirt|cuff|cuffs|sweater|wool|cloth|fabric|skin|ring|liver-spotted|gnarled)\b/i;
 
     const allCandidateClauses = [
       member.detailLock || '',
@@ -4178,7 +4191,7 @@ export function injectPropVisualLocks(
 }
 
 const WRITER_STYLE_PHRASES_RE =
-  /\b(?:1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel|intricate\s+hand[-\s]?drawn\s+ink\s+lines\s+and\s+watercolor\s+texture|hand[-\s]?drawn\s+(?:pen\s+and\s+ink|ink)(?:\s+and\s+watercolor)?\s+style|textured\s+parchment\s+paper\s+aesthetic(?:\s+throughout)?|archival\s+quality(?:\s+\d{4}s)?\s+(?:parchment\s+texture|illustration\s+style)|meticulous\s+line\s+work)\b[,;\s]*/gi;
+  /\b(?:1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel|intricate\s+hand[-\s]?drawn\s+ink\s+lines\s+and\s+watercolor\s+texture|hand[-\s]?drawn\s+(?:pen\s+and\s+ink|ink)(?:\s+and\s+watercolor)?\s+style|textured\s+parchment\s+paper\s+aesthetic(?:\s+throughout)?|archival\s+quality(?:\s+\d{4}s)?\s+(?:parchment\s+texture|illustration\s+style)|meticulous\s+line\s+work|documentary-style\s+(?:cinematography|industrial\s+realism)|photorealistic\s+documentary\s+aesthetic)\b[,;\s]*/gi;
 
 const INLINE_CONFLICTING_FRAMING_RE =
   /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:close\s+perspective\s+on|a\s+close\s+view\s+of|close\s+view\s+of|wide\s+cinematic\s+shot\s+(?:on|of)|wide\s+establishing\s+shot\s+(?:on|of)|wide\s+landscape\s+view\s+(?:of|across)?|wide\s+shot\s+(?:on|of)|establishing\s+shot\s+(?:on|of)|long\s+shot\s+(?:on|of)|extreme\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|tight\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+shot\s+(?:on|of)|close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|over[-\s]?the[-\s]?shoulder\s+(?:shot|view)\s+(?:on|of)|from\s+a\s+(?:low|high)[-\s]?angle(?:\s+perspective)?)\b[,:\s]*/gi;
@@ -4584,7 +4597,7 @@ function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, view: Bea
       return false;
     }
     if (
-      /\b(?:exterior|outside|outdoors|station|platform|tracks?|rail(?:way|road)?|depot|quay|pier|dock|garden|meadow|field|park|woods|woodland|path|road|square|plaza|street|alley|ocean|sea|sky|courtyard|cliff|cliffs|shore|ridge|forest|rainforest|jungle|amazon|wilderness|canyon|desert|valley|savanna|swamp|marsh|clearing|excavation(?:\s+site)?|campsite|outpost|mountain|island|river|lagoon|glacier|tundra|ruins|trench|beach|harbor|yard|pad|tranquility|moon|space|orbit|launch\s*pad|launchpad|launch\s*complex|space\s*center|void|cosmos|galaxy|universe|horizon)\b/i.test(
+      /\b(?:exterior|outside|outdoors|station|platform|tracks?|rail(?:way|road)?|depot|quay|pier|dock|garden|meadow|field|park|woods|woodland|path|road|roadway|highway|overpass|bridge|square|town\s+square|plaza|street|alley|alleyway|sidewalk|landfill|quarry|entrance|cemetery|graveyard|ocean|sea|sky|courtyard|cliff|cliffs|shore|ridge|forest|rainforest|jungle|amazon|wilderness|canyon|desert|valley|savanna|swamp|marsh|clearing|excavation(?:\s+site)?|campsite|outpost|mountain|island|river|lagoon|glacier|tundra|ruins|trench|beach|harbor|yard|pad|tranquility|moon|space|orbit|launch\s*pad|launchpad|launch\s*complex|space\s*center|void|cosmos|galaxy|universe|horizon)\b/i.test(
         name
       )
     ) {
@@ -4934,7 +4947,7 @@ function rewriteWrongLocationPrepositionAndLight(
   let out = text || '';
   // 7d. Fix "Inside <Platform/Station/Orbit/Outdoor>" -> "At ..."
   out = out.replace(
-    /\bInside\s+((?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Station(?:\s+Platform)?|Platform|Depot|Quay|Pier|Dock|Garden|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach|Ridge|Forest|Rainforest|Jungle|Wilderness|Clearing|Canyon|Desert|Ruins|Trench|Tranquility|Pad|Orbit|Space|Void|Complex)\b)/g,
+    /\bInside\s+((?:[A-Z][a-z0-9'-]+\s+){0,3}(?:Exterior|Outside|Station(?:\s+Platform)?|Platform|Depot|Quay|Pier|Dock|Garden|Cliffs?|Courtyard|Ocean|Sea|Bay|Harbor|Beach|Ridge|Forest|Rainforest|Jungle|Wilderness|Clearing|Canyon|Desert|Ruins|Landfill|Sidewalk|Entrance|Square|Street|Trench|Tranquility|Pad|Orbit|Space|Void|Complex)\b)/g,
     'At $1'
   );
   for (const loc of bible.locations) {
@@ -5105,20 +5118,37 @@ export function compileBeatFromSlots(
       : '';
 
     // Inject active non-prop-holding state markers onto the body if missing from the action slot
+    const combinedSlotText = `${placement} ${action} ${cue}`.trim();
+    const effectiveViewForMarkers = inferBeatView(
+      view,
+      normalizeShotType(shotType),
+      combinedSlotText,
+      locObj,
+      undefined
+    );
     const stateFragments: string[] = [];
-    for (const cid of mergedCastIds) {
-      const member = bible.cast.find((c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase());
-      if (!member) continue;
-      const markers = getActiveCharacterStateMarkers(
-        member,
-        sceneIndex,
-        plannedBeat.beatIndex,
-        bible,
-        view || 'exterior',
-        `${action} ${cue}`
-      ).filter((m) => !isPropHoldingStateChange('', [m]));
-      if (markers.length > 0) {
-        stateFragments.push(`${member.name} bears ${markers.join(' and ')}`);
+    const skipBodyStateForCrop =
+      effectiveViewForMarkers === 'detail' &&
+      (isHandsLeverObjectCrop(combinedSlotText) || isBootsOnlyCrop(combinedSlotText));
+    if (!skipBodyStateForCrop) {
+      for (const cid of mergedCastIds) {
+        const member = bible.cast.find((c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase());
+        if (!member) continue;
+        const markers = getActiveCharacterStateMarkers(
+          member,
+          sceneIndex,
+          plannedBeat.beatIndex,
+          bible,
+          effectiveViewForMarkers,
+          combinedSlotText
+        ).filter((m) => !isPropHoldingStateChange('', [m]));
+        const missingMarkers = markers.filter((m) => {
+          const toks = m.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+          return toks.length === 0 || !toks.every((t) => combinedSlotText.toLowerCase().includes(t));
+        });
+        if (missingMarkers.length > 0) {
+          stateFragments.push(`${member.name} bears ${missingMarkers.join(' and ')}`);
+        }
       }
     }
 
@@ -5447,6 +5477,13 @@ export function validateAndSanitizeBeat(
       body = stripExistingDetailsAndInlineLocks(body, bible);
       body = stripInteriorOfAndEmbeddedShots(body);
       body = stripProseFramingOpeners(body);
+      const allowTranslucentSteel =
+        /\btranslucent\s+steel\b/i.test(options.sceneNarration || '') ||
+        Boolean(
+          bible.heroObjects?.some((h) =>
+            h.requiredFeatures?.some((rf) => /\btranslucent\s+steel\b/i.test(rf))
+          )
+        );
       // Part 15 Req 3 & 8: Strip standing "bears ... in hand" clause, banned anime/style words, non-allowed light words, & duplicate light
       body = body
         .replace(/,?\s*\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+bears\s+[^.,]*\bin\s+hand\.?/gi, '')
@@ -5455,6 +5492,11 @@ export function validateAndSanitizeBeat(
         .replace(/\bclay\s+(laser(?:\s+(?:grid|lines?|pulses?|beams?))?)\b/gi, '$1')
         .replace(/,\s*,+/g, ',')
         .trim();
+      if (!allowTranslucentSteel) {
+        body = body
+          .replace(/\btranslucent\s+steel\s+sections?\b/gi, 'exposed rock strata')
+          .replace(/\btranslucent\s+steel\b/gi, 'weathered earth');
+      }
       const beatSceneColor = bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex);
       body = scrubBannedStyleVocabulary(body, bible);
       body = stripNonAllowedLightWords(body, bible, beatSceneColor, options.sceneNarration || '');
@@ -8817,7 +8859,7 @@ RULES FOR SHOT COHERENCE & CLEAN OUTPUT:
 - If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock — never hand locks on boots).
 - NEVER repeat "light" twice (never write "moonlight light" or "light light") and NEVER slice Details lock words mid-word; every Details lock starts with uppercase and ends with a period.
 - FIELD ORDER & LOCATION PREPOSITION: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Use "At" for Station Platform and outdoor settings; "Inside" only for enclosed interiors. Never include framing prose ("Wide shot of", "Close-up on") inside bodies.
-- HERO OBJECTS, ARRIVAL & REVEALS: Keep characters on the platform during arrival scenes BEFORE boarding; put hero objects (like a translucent steel engine) as main subject in >=2 beats with every feature visible (never transferring translucent steel onto locks or walls). Do NOT repeat "bears ... in hand"; use prop holding states cleanly and never interact with unintroduced locks or touch keys to mirrors unless narrated. For lock-appears reveals, show the plain wooden door BEFORE the brass lock plate appears, then key insertion; never repeat the same action in >2 consecutive beats; show speed ("gathered speed") with streaking lights, swaying lamps, or trailing scarf; use concrete people/room scenes for alternateLife mirror beats; reject anime photoreal words (neck muscles, skin tone, hairline scratch details, clean fingernails, pores, texture grain) and non-palette light words ("bioluminescent").
+- HERO OBJECTS, ARRIVAL & REVEALS: Keep characters on the platform during arrival scenes BEFORE boarding; if the Story Bible defines a heroObject, show it as main subject in >=2 beats with every feature visible (never transferring its special material onto door locks, walls, or unrelated earth layers). Always stage ghost-town / aftermath finale scenes in their dedicated finale location (e.g. Abandoned Town Square) instead of repeating earlier locations. Do NOT repeat "bears ... in hand"; use prop holding states cleanly and never interact with unintroduced locks or touch keys to mirrors unless narrated. For lock-appears reveals, show the plain wooden door BEFORE the brass lock plate appears, then key insertion; never repeat the same action in >2 consecutive beats; show speed ("gathered speed") with streaking lights, swaying lamps, or trailing scarf; use concrete people/room scenes for alternateLife mirror beats; reject anime photoreal words (neck muscles, skin tone, hairline scratch details, clean fingernails, pores, texture grain) and non-palette light words ("bioluminescent").
 - Match every sceneIndex and beatIndex below exactly.
 
 SCENES TO WRITE:
@@ -9298,14 +9340,12 @@ export function assembleStoryResult(params: {
 
   const characterSheet: Record<string, string> = {};
   for (const c of bible.cast) {
+    const cleanRole = String(c.role || 'Character').replace(/[.:]+$/, '').trim();
     const bootsNote =
       c.bootsLock && !/\b(?:boots?|shoes?|puttees|footwear)\b/i.test(c.visualLock)
         ? ` Footwear: ${c.bootsLock}.`
         : '';
-    characterSheet[c.name] = `${c.role}: ${c.visualLock}${bootsNote}`;
-  }
-  if (bible.threat && !/^(?:none|n\/a|not\s+applicable)\.?$/i.test(bible.threat.trim())) {
-    characterSheet['Threat'] = bible.threat;
+    characterSheet[c.name] = `${cleanRole}: ${c.visualLock}${bootsNote}`;
   }
 
   const locationSheet: Record<string, string> = {};

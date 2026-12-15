@@ -52,6 +52,7 @@ import {
   sanitizePoseNeutralLock,
   sanitizeSoundWordsForImagePrompt,
   scrubBannedStyleVocabulary,
+  stripLightingFromLocationLock,
   stripNonAllowedLightWords,
   stripPlaceholderDetailsFromPrompt,
   validateAndSanitizeBeat,
@@ -6848,6 +6849,199 @@ async function runTests() {
     Boolean(lowAngleDownwardBeat.flaggedIssue?.includes('Low-angle camera conflicts with downward floor-looking framing')),
     amazonSuite,
     'Flags low-angle camera paired with downward floor-looking framing'
+  );
+
+  // ============================================================================
+  // 20. CENTRALIA / DOCUMENTARY HARDENING
+  // ============================================================================
+  const centraliaSuite = '20. Centralia / Documentary Hardening';
+
+  const peeledLock = sanitizePoseNeutralLock('peeling paint, staircase leading into deep shadow', 15);
+  assert(
+    peeledLock.includes('chipped weathered paint') &&
+      peeledLock.includes('entry into deep shadow') &&
+      !hasVerbEndingInIng(peeledLock),
+    centraliaSuite,
+    'Rewrites architectural -ing modifiers ("peeling paint", "leading into") without breaking meaning or leaving -ing words'
+  );
+
+  const officeLocClean = stripLightingFromLocationLock(
+    'beige walls, light filtering through venetian blinds, wooden desk',
+    15
+  );
+  assert(
+    officeLocClean.includes('beige walls') &&
+      officeLocClean.includes('wooden desk') &&
+      !/,\s*through\s+venetian/i.test(officeLocClean) &&
+      !/filtering/i.test(officeLocClean),
+    centraliaSuite,
+    'Strips light-filtering-through clause cleanly without leaving dangling ", through venetian blinds"'
+  );
+
+  const centraliaBible: StoryBible = {
+    era: '1962-1980s Pennsylvania coal town',
+    cast: [
+      {
+        id: 'thomas_miller',
+        name: 'Thomas Miller',
+        role: 'Coal Miner.',
+        visualLock: 'Dust-stained canvas jacket, dark wool cap, leather boots, charcoal dust on cheeks',
+        shortLock: 'Dust-stained canvas jacket, dark wool cap, charcoal dust on cheeks',
+        detailLock: 'Calloused fingertips, coal-stained knuckles, charcoal dust on cheeks',
+        bootsLock: 'Mud-caked leather work boots',
+        signature: ['dark wool cap'],
+        firstSceneIndex: 1,
+      },
+    ],
+    stateTimeline: [
+      {
+        castId: 'thomas_miller',
+        fromSceneIndex: 1,
+        condition: 'underground coal soot',
+        visibleMarkers: ['soot on face', 'reddened eyes'],
+      },
+    ],
+    props: [
+      {
+        id: 'ballpoint_pen',
+        name: 'Ballpoint Pen',
+        shortLock: 'Clear plastic barrel, brass tip',
+        detailLock: 'Clear plastic barrel, brass nib, dark blue ink cap',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'mine_entrance',
+        name: 'Centralia Mine Entrance',
+        visualLock: 'Timber pit props, dark rock arch, damp gravel ground',
+      },
+      {
+        id: 'centralia_landfill',
+        name: 'Centralia Landfill',
+        visualLock: 'Charred rubbish piles, dark soil bank, rusted sheet metal',
+      },
+      {
+        id: 'town_square',
+        name: 'Abandoned Town Square',
+        visualLock: 'Cracked asphalt street, boarded brick storefronts, bare winter trees',
+      },
+    ],
+    heroObjects: [
+      {
+        id: 'warning_sign',
+        name: 'Warning Sign',
+        sceneIndex: 1,
+        requiredFeatures: ['weathered steel warning sign', 'faded red lettering'],
+      },
+    ],
+    styleVocabulary: {
+      allowed: ['35mm film grain', 'muted desaturated colors'],
+      banned: ['neon'],
+    },
+    events: ['Underground coal fire forces Centralia residents to relocate'],
+    withheld: [],
+    forbidden: [],
+    threat: 'Invisible underground carbon monoxide',
+    worldStyle: '1970s documentary realism, 35mm film grain, muted desaturated palette',
+    colorPalette: 'Slate gray, rust brown, soot black',
+    lighting: 'overcast daylight',
+    styleFamily: 'photoreal',
+    styleTag: '1970s documentary realism, 35mm film grain',
+    assumptions: [],
+  };
+
+  const landfillDetailBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'started in a landfill.',
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      locationId: 'centralia_landfill',
+      castIds: ['thomas_miller'],
+      lighting: 'overcast',
+      imagePrompt:
+        'Close-Up, eye-level, Inside Centralia Landfill under overcast light, foreground center, gazing downward, Thomas Miller inspects charred debris resting atop translucent steel sections with documentary-style industrial realism. 1970s documentary realism, 35mm film grain. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 1, textSpan: 'started in a landfill.', estimatedSeconds: 2.0 },
+    centraliaBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, sceneNarration: 'In 1962, a fire started in a landfill.' }
+  );
+
+  assert(
+    landfillDetailBeat.imagePrompt.includes('At Centralia Landfill') &&
+      !landfillDetailBeat.imagePrompt.includes('Inside Centralia Landfill') &&
+      !landfillDetailBeat.imagePrompt.includes('translucent steel') &&
+      landfillDetailBeat.imagePrompt.includes('exposed rock strata') &&
+      !/documentary-style industrial realism/i.test(landfillDetailBeat.imagePrompt),
+    centraliaSuite,
+    'Uses At for exterior landfill close-up, strips hallucinated translucent steel, and removes leaked documentary-style body phrase'
+  );
+
+  const penEcuCompiled = compileBeatFromSlots(
+    {
+      beatIndex: 1,
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      locationId: 'mine_entrance',
+      castIds: ['thomas_miller'],
+      visibleIds: ['thomas_miller', 'ballpoint_pen'],
+      focusId: 'ballpoint_pen',
+      lighting: 'overcast',
+      subjectPlacement: 'foreground center',
+      physicalAction: 'Thomas Miller grips the Ballpoint Pen over a paper form',
+      beatCue: 'steadying the brass nib on the dotted line',
+    },
+    { beatIndex: 1, textSpan: 'Residents signed the buyout forms.', estimatedSeconds: 2.0 },
+    centraliaBible,
+    undefined,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 3,
+      sceneNarration: 'Residents signed the buyout forms.',
+    }
+  );
+
+  assert(
+    penEcuCompiled.imagePrompt.includes('At Centralia Mine Entrance') &&
+      !penEcuCompiled.imagePrompt.includes('Inside Centralia Mine Entrance') &&
+      !penEcuCompiled.imagePrompt.includes('bears soot on face') &&
+      !penEcuCompiled.imagePrompt.includes('charcoal dust on cheeks') &&
+      !penEcuCompiled.imagePrompt.includes('reddened eyes') &&
+      !penEcuCompiled.imagePrompt.includes('dark wool cap') &&
+      penEcuCompiled.imagePrompt.includes('Calloused fingertips'),
+    centraliaSuite,
+    'Uses At for mine entrance detail shot and keeps face/cheek state markers & headgear out of fingers/pen Extreme Close-Up'
+  );
+
+  const assembledCentralia = assembleStoryResult({
+    req: {
+      story: 'In 1962, a coal seam fire beneath Centralia forced the town to evacuate.',
+      characterStyle: '1970s documentary realism',
+      platform: 'TikTok',
+      format: 'short',
+      durationMode: 'automatic',
+      generationMode: 'image',
+    },
+    bible: centraliaBible,
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'In 1962, a coal fire began.',
+        estimatedSeconds: 2.0,
+        beats: [landfillDetailBeat],
+      },
+    ],
+  });
+
+  assert(
+    !Object.prototype.hasOwnProperty.call(assembledCentralia.characterSheet, 'Threat') &&
+      assembledCentralia.characterSheet['Thomas Miller']?.startsWith('Coal Miner: ') &&
+      !assembledCentralia.characterSheet['Thomas Miller']?.includes('.:'),
+    centraliaSuite,
+    'Omits synthetic Threat entry from characterSheet and normalizes trailing role punctuation'
   );
 
   // ============================================================================
