@@ -2284,20 +2284,139 @@ export function ensureImpliedPropsAndLocationElements(
   };
 }
 
+const SERIES_NAME_HONORIFICS_RE =
+  /\b(?:mr|mrs|ms|miss|dr|prof|sir|madam|lord|lady|capt|captain|maj|major|gen|general|lt|lieutenant|col|colonel|sgt|sergeant|pvt|private)\b\.?/gi;
+
+const SERIES_GENERIC_STOPWORDS = new Set([
+  'the',
+  'a',
+  'an',
+  'and',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'old',
+  'young',
+  'man',
+  'woman',
+  'boy',
+  'girl',
+  'person',
+  'people',
+  'soldier',
+  'officer',
+  'guard',
+  'worker',
+  'crew',
+  'crowd',
+  'captain',
+  'doctor',
+  'street',
+  'road',
+  'alley',
+  'room',
+  'hall',
+  'house',
+  'building',
+  'city',
+  'town',
+  'village',
+  'ship',
+  'boat',
+  'car',
+  'truck',
+  'tank',
+  'box',
+  'bag',
+  'note',
+  'letter',
+  'book',
+  'map',
+  'table',
+  'door',
+  'window',
+  'wall',
+]);
+
+function normalizeSeriesEntityName(rawName: string): string {
+  return (rawName || '')
+    .toLowerCase()
+    .replace(SERIES_NAME_HONORIFICS_RE, ' ')
+    .replace(/['’]s\b/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/^(?:the|a|an)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getDistinctiveSeriesTokens(normName: string): string[] {
+  return normName
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 3 && !SERIES_GENERIC_STOPWORDS.has(tok));
+}
+
+function findLockedSeriesMatch<T extends { id?: string; name?: string }>(
+  target: T,
+  lockedItems: T[]
+): T | undefined {
+  if (!lockedItems || lockedItems.length === 0) return undefined;
+
+  const targetId = (target.id || '').trim().toLowerCase();
+  if (targetId) {
+    const exactIdMatch = lockedItems.find(
+      (item) => (item.id || '').trim().toLowerCase() === targetId
+    );
+    if (exactIdMatch) return exactIdMatch;
+  }
+
+  const targetRawName = (target.name || '').trim().toLowerCase();
+  if (targetRawName) {
+    const exactNameMatch = lockedItems.find(
+      (item) => (item.name || '').trim().toLowerCase() === targetRawName
+    );
+    if (exactNameMatch) return exactNameMatch;
+  }
+
+  const targetNorm = normalizeSeriesEntityName(target.name || '');
+  if (!targetNorm) return undefined;
+
+  const exactNormCandidates = lockedItems.filter(
+    (item) => normalizeSeriesEntityName(item.name || '') === targetNorm
+  );
+  if (exactNormCandidates.length === 1) return exactNormCandidates[0];
+  if (exactNormCandidates.length > 1) return undefined;
+
+  const targetTokens = getDistinctiveSeriesTokens(targetNorm);
+  if (targetTokens.length === 0) return undefined;
+
+  const partialCandidates = lockedItems.filter((item) => {
+    const lockedNorm = normalizeSeriesEntityName(item.name || '');
+    if (!lockedNorm) return false;
+    const lockedTokens = getDistinctiveSeriesTokens(lockedNorm);
+    if (lockedTokens.length === 0) return false;
+
+    const shorter = targetTokens.length <= lockedTokens.length ? targetTokens : lockedTokens;
+    const longerSet = new Set(targetTokens.length <= lockedTokens.length ? lockedTokens : targetTokens);
+    const allShorterMatch = shorter.every((tok) => longerSet.has(tok));
+    if (!allShorterMatch) return false;
+
+    // Require either 2+ shared distinctive tokens or one strong >= 4 char distinctive token
+    return shorter.length >= 2 || shorter[0].length >= 4;
+  });
+
+  return partialCandidates.length === 1 ? partialCandidates[0] : undefined;
+}
+
 export function applyLockedSeriesBible(
   generatedBible: StoryBible,
   lockedBible: StoryBible
 ): StoryBible {
-  const lockedCastByKey = new Map<string, StoryBibleCastMember>();
-  for (const c of lockedBible.cast || []) {
-    if (c.id) lockedCastByKey.set(c.id.trim().toLowerCase(), c);
-    if (c.name) lockedCastByKey.set(c.name.trim().toLowerCase(), c);
-  }
-
+  const lockedCast = lockedBible.cast || [];
   const mergedCast: StoryBibleCastMember[] = (generatedBible.cast || []).map((c) => {
-    const match =
-      lockedCastByKey.get((c.id || '').trim().toLowerCase()) ||
-      lockedCastByKey.get((c.name || '').trim().toLowerCase());
+    const match = findLockedSeriesMatch(c, lockedCast);
     if (!match) return c;
     return {
       ...c,
@@ -2314,16 +2433,9 @@ export function applyLockedSeriesBible(
     };
   });
 
-  const lockedLocByKey = new Map<string, StoryBibleLocation>();
-  for (const loc of lockedBible.locations || []) {
-    if (loc.id) lockedLocByKey.set(loc.id.trim().toLowerCase(), loc);
-    if (loc.name) lockedLocByKey.set(loc.name.trim().toLowerCase(), loc);
-  }
-
+  const lockedLocations = lockedBible.locations || [];
   const mergedLocations: StoryBibleLocation[] = (generatedBible.locations || []).map((loc) => {
-    const match =
-      lockedLocByKey.get((loc.id || '').trim().toLowerCase()) ||
-      lockedLocByKey.get((loc.name || '').trim().toLowerCase());
+    const match = findLockedSeriesMatch(loc, lockedLocations);
     if (!match) return loc;
     return {
       ...loc,
@@ -2342,16 +2454,9 @@ export function applyLockedSeriesBible(
     };
   });
 
-  const lockedPropByKey = new Map<string, StoryBibleProp>();
-  for (const prop of lockedBible.props || []) {
-    if (prop.id) lockedPropByKey.set(prop.id.trim().toLowerCase(), prop);
-    if (prop.name) lockedPropByKey.set(prop.name.trim().toLowerCase(), prop);
-  }
-
+  const lockedProps = lockedBible.props || [];
   const mergedProps: StoryBibleProp[] = (generatedBible.props || []).map((prop) => {
-    const match =
-      lockedPropByKey.get((prop.id || '').trim().toLowerCase()) ||
-      lockedPropByKey.get((prop.name || '').trim().toLowerCase());
+    const match = findLockedSeriesMatch(prop, lockedProps);
     if (!match) return prop;
     return {
       ...prop,

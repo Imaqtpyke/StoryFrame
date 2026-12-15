@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { StoryGenerationResult, StoryFormat, Beat, Scene } from '../types';
 import BeatBottomSheet from './BeatBottomSheet';
-import CharacterReferenceModal from './CharacterReferenceModal';
 import {
   buildCopyAllPromptsText,
   generateProductionMarkdown,
@@ -29,7 +28,6 @@ import {
   RotateCcw,
   AlertCircle,
   MessageSquare,
-  Layers,
   Wrench,
   FileText,
 } from 'lucide-react';
@@ -43,6 +41,7 @@ import {
   markBeatCopied,
 } from '../services/copiedBeatsStorage';
 import { rewriteSingleBeatPrompt } from '../services/beatRewriteService';
+import { paceGeminiStep } from '../services/geminiApi';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
 
@@ -171,9 +170,7 @@ export default function ResultsView({
   // Beat filter state
   const [beatFilter, setBeatFilter] = useState<'all' | 'uncopied' | 'flagged'>('all');
 
-  // Reference Plates modal & batch flagged-beat repair state
-  const [isReferenceModalOpen, setIsReferenceModalOpen] = useState(false);
-  const [referenceModalSection, setReferenceModalSection] = useState<'characters' | 'locations' | 'props'>('characters');
+  // Batch flagged-beat repair state
   const [batchFixProgress, setBatchFixProgress] = useState<{ current: number; total: number } | null>(null);
   const [batchFixStatus, setBatchFixStatus] = useState<string | null>(null);
 
@@ -328,16 +325,8 @@ export default function ResultsView({
     () => normalizeDisplaySheet(result.characterSheet),
     [result.characterSheet]
   );
-  const cleanedLocationSheet = useMemo<Record<string, string>>(
-    () => normalizeDisplaySheet(result.locationSheet),
-    [result.locationSheet]
-  );
 
   const characterEntries = Object.entries<string>(cleanedCharacterSheet);
-  const hasReferencePlates =
-    characterEntries.length > 0 ||
-    Object.keys(cleanedLocationSheet).length > 0 ||
-    Boolean(result.storyBible?.props?.length || result.storyBible?.heroObjects?.length);
   const isVideoMode = result.generationMode === 'video';
   const isI2VWorkflow = isVideoMode && result.videoWorkflow === 'i2v';
   const includeVoiceoverAudio = isVideoMode && Boolean(result.videoVoiceoverAudio);
@@ -759,6 +748,17 @@ export default function ResultsView({
     setBatchFixProgress({ current: 0, total: targets.length });
     setBatchFixStatus(null);
     let repairedCount = 0;
+    let remainingFlaggedCount = 0;
+
+    // Track mutable working scenes so later beats in the same scene see earlier repaired neighbors.
+    const workingScenes: Scene[] = scenesList.map((sc) => ({
+      ...sc,
+      beats: [...(sc.beats || [])],
+    }));
+    let workingResult: StoryGenerationResult = {
+      ...result,
+      scenes: workingScenes,
+    };
 
     try {
       for (let i = 0; i < targets.length; i++) {
@@ -769,24 +769,45 @@ export default function ResultsView({
         ) {
           break;
         }
-        const { scene, beat } = targets[i];
-        const bKey = buildBeatCopyKey(scene.index, beat.beatIndex);
+
+        if (i > 0) {
+          await paceGeminiStep({
+            apiKey,
+            delayMs: 900,
+            userSignal: controller.signal,
+          });
+          if (
+            controller.signal.aborted ||
+            rewriteAbortRef.current !== controller ||
+            storyFingerprintRef.current !== requestFingerprint
+          ) {
+            break;
+          }
+        }
+
+        const targetRef = targets[i];
+        const workingSceneIndex = workingScenes.findIndex((sc) => sc.index === targetRef.scene.index);
+        const currentScene = workingSceneIndex >= 0 ? workingScenes[workingSceneIndex] : targetRef.scene;
+        const currentBeats = currentScene.beats || [];
+        const beatPos = currentBeats.findIndex((b) => b.beatIndex === targetRef.beat.beatIndex);
+        const currentBeat = beatPos >= 0 ? currentBeats[beatPos] : targetRef.beat;
+
+        const bKey = buildBeatCopyKey(currentScene.index, currentBeat.beatIndex);
         setBatchFixProgress({ current: i + 1, total: targets.length });
         setRewritingBeatKey(bKey);
 
-        const beatPos = (scene.beats || []).findIndex((b) => b.beatIndex === beat.beatIndex);
-        const prevNeighbor = beatPos > 0 ? scene.beats[beatPos - 1] : null;
+        const prevNeighbor = beatPos > 0 ? currentBeats[beatPos - 1] : null;
         const nextNeighbor =
-          beatPos >= 0 && beatPos < scene.beats.length - 1 ? scene.beats[beatPos + 1] : null;
+          beatPos >= 0 && beatPos < currentBeats.length - 1 ? currentBeats[beatPos + 1] : null;
 
         const { beat: rewrittenBeat } = await rewriteSingleBeatPrompt({
-          result,
-          scene,
-          beat,
+          result: workingResult,
+          scene: currentScene,
+          beat: currentBeat,
           prevBeat: prevNeighbor,
           nextBeat: nextNeighbor,
           format,
-          instruction: `Fix these continuity and prompt issues cleanly while keeping Story Bible continuity and visual clarity: ${beat.flaggedIssue}`,
+          instruction: `Fix these continuity and prompt issues cleanly while keeping Story Bible continuity and visual clarity: ${currentBeat.flaggedIssue}`,
           apiKey,
           modelQuality,
           userSignal: controller.signal,
@@ -800,18 +821,44 @@ export default function ResultsView({
           break;
         }
 
-        const finalizedBeat: Beat = { ...rewrittenBeat, flaggedIssue: undefined };
-        setRewriteUndoMap((prev) => ({ ...prev, [bKey]: beat }));
-        onUpdateBeat(scene.index, beat.beatIndex, finalizedBeat);
+        const finalizedBeat: Beat = {
+          ...rewrittenBeat,
+          ...(rewrittenBeat.flaggedIssue ? { flaggedIssue: rewrittenBeat.flaggedIssue } : { flaggedIssue: undefined }),
+        };
+
+        if (workingSceneIndex >= 0 && beatPos >= 0) {
+          const nextBeats = [...currentBeats];
+          nextBeats[beatPos] = finalizedBeat;
+          workingScenes[workingSceneIndex] = {
+            ...currentScene,
+            beats: nextBeats,
+          };
+          workingResult = {
+            ...workingResult,
+            scenes: [...workingScenes],
+          };
+        }
+
+        setRewriteUndoMap((prev) => ({ ...prev, [bKey]: currentBeat }));
+        onUpdateBeat(currentScene.index, currentBeat.beatIndex, finalizedBeat);
         repairedCount++;
+        if (finalizedBeat.flaggedIssue) {
+          remainingFlaggedCount++;
+        }
       }
 
       if (!controller.signal.aborted) {
-        setBatchFixStatus(
-          repairedCount > 0
-            ? `Repaired ${repairedCount} flagged ${repairedCount === 1 ? 'beat' : 'beats'}.`
-            : 'No flagged beats were changed.'
-        );
+        if (repairedCount > 0 && remainingFlaggedCount > 0) {
+          setBatchFixStatus(
+            `Updated ${repairedCount} flagged ${repairedCount === 1 ? 'beat' : 'beats'} (${remainingFlaggedCount} still ${remainingFlaggedCount === 1 ? 'needs' : 'need'} review).`
+          );
+        } else {
+          setBatchFixStatus(
+            repairedCount > 0
+              ? `Repaired ${repairedCount} flagged ${repairedCount === 1 ? 'beat' : 'beats'}.`
+              : 'No flagged beats were changed.'
+          );
+        }
         scheduleUiTimer(() => setBatchFixStatus(null), 5000);
       }
     } catch (err: any) {
@@ -925,27 +972,6 @@ export default function ResultsView({
               </>
             )}
           </button>
-
-          {hasReferencePlates && (
-            <button
-              type="button"
-              id="open-reference-plates-top-btn"
-              onClick={() => {
-                setReferenceModalSection(
-                  characterEntries.length > 0
-                    ? 'characters'
-                    : Object.keys(cleanedLocationSheet).length > 0
-                      ? 'locations'
-                      : 'props'
-                );
-                setIsReferenceModalOpen(true);
-              }}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center px-2.5 sm:px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#E5E5DF] hover:text-white border border-white/15 text-[11px] sm:text-xs font-display transition-colors rounded-[3px] whitespace-nowrap cursor-pointer"
-            >
-              <Layers size={12} className="mr-1 sm:mr-1.5 text-amber-300 shrink-0" />
-              <span>Reference Plates</span>
-            </button>
-          )}
 
           <button
             type="button"
@@ -1496,27 +1522,6 @@ export default function ResultsView({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
-                {hasReferencePlates && (
-                  <button
-                    type="button"
-                    id="open-reference-plates-bottom-btn"
-                    onClick={() => {
-                      setReferenceModalSection(
-                        characterEntries.length > 0
-                          ? 'characters'
-                          : Object.keys(cleanedLocationSheet).length > 0
-                            ? 'locations'
-                            : 'props'
-                      );
-                      setIsReferenceModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#1C1C1A] hover:bg-[#262624] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Layers size={13} className="text-amber-300 shrink-0" />
-                    <span>Reference Plates</span>
-                  </button>
-                )}
-
                 {onOpenAssistant && (
                   <button
                     type="button"
@@ -2081,17 +2086,6 @@ export default function ResultsView({
           />
         );
       })()}
-
-      <CharacterReferenceModal
-        isOpen={isReferenceModalOpen}
-        onClose={() => setIsReferenceModalOpen(false)}
-        characterSheet={cleanedCharacterSheet}
-        locationSheet={cleanedLocationSheet}
-        storyBible={result.storyBible}
-        initialSection={referenceModalSection}
-        styleProfile={result.styleProfile}
-        format={format}
-      />
     </div>
   );
 }
