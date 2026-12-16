@@ -135,11 +135,45 @@ export function isDynamicMultiLocationArchetype(archetype?: StoryArchetype): boo
   );
 }
 
+export function isOrbitalOrCosmicLocationName(name: string): boolean {
+  return /\b(?:orbit|orbital|deep\s+space|outer\s+space|cosmic|starfield|planetary\s+vista)\b/i.test(
+    name || ''
+  );
+}
+
+export function isOrbitalOrCosmicTextAppropriate(text: string): boolean {
+  const s = (text || '').trim();
+  if (!s) return false;
+  const hasCosmicCue =
+    /\b(?:orbit(?:al|ing)?|deep\s+space|outer\s+space|cosmic|cosmos|galaxy|starfield|planet|planetary|moon|moonless|lunar|sun|sunlight|solar|starlight|eclipse|asteroid|atmosphere|axis|tilt|wobble|gravity|gravitational|horizon|astronaut|cosmonaut|spacecraft|rocket|launch)\b/i.test(
+      s
+    );
+  if (!hasCosmicCue) return false;
+  const hasExplicitSpaceOrPlanetaryFocus =
+    /\b(?:orbit(?:al|ing)?|deep\s+space|outer\s+space|cosmic|cosmos|galaxy|starfield|planet|planetary|earth|moon|moonless|lunar|sun|solar|eclipse|asteroid|astronaut|cosmonaut|spacecraft|rocket|launch)\b/i.test(
+      s
+    );
+  if (!hasExplicitSpaceOrPlanetaryFocus) return false;
+  // If text describes indoor/earthbound roof, floor, street, or skin/arm anatomy without space/orbit/planet framing, keep on Earth
+  const hasEarthboundOrAnatomyFocus =
+    /\b(?:roof\s+structure|ceiling|floor|tile|tiles|asphalt|crosswalk|marketplace|shelf|shelves|greenhouse|lab|laboratory|arm\s+veins?|veins?\s+on|skin|throat|fingers?|hands?|cheek|cheeks|mouth|shoulder)\b/i.test(
+      s
+    );
+  const hasHardSpaceFrame =
+    /\b(?:orbit(?:al|ing)?|deep\s+space|outer\s+space|starfield|curve\s+of\s+the\s+earth|planetary\s+horizon|astronaut|cosmonaut|spacecraft|lunar\s+surface)\b/i.test(
+      s
+    );
+  if (hasEarthboundOrAnatomyFocus && !hasHardSpaceFrame) {
+    return false;
+  }
+  return true;
+}
+
 export function isCosmicOrPlanetaryBeatText(text: string): boolean {
   const s = (text || '').trim();
   if (!s) return false;
   const hasCosmicForce =
-    /\b(?:moon|moonless|earth|planet|planetary|orbit(?:al|ing)?|axis|tilt|wobble|gravity|gravitational|tide|tides|ocean\s+basin|sunlight|solar|starlight|cosmic|cosmos|deep\s+space|hemisphere|equator|atmosphere|eclipse|lunar)\b/i.test(
+    /\b(?:moon|moonless|earth|planet|planetary|orbit(?:al|ing)?|axis|tilt|wobble|gravity|gravitational|tide|tides|ocean\s+basin|sun|sunlight|solar|starlight|cosmic|cosmos|deep\s+space|hemisphere|equator|atmosphere|eclipse|lunar)\b/i.test(
       s
     );
   if (!hasCosmicForce) return false;
@@ -505,7 +539,7 @@ function extractContentTokens(text: string): string[] {
 }
 
 const SEMANTIC_ENV_GROUPS: Array<{ textRx: RegExp; locRx: RegExp }> = [
-  { textRx: /\b(?:moon|earth|planet|orbit|axis|tilt|wobble|gravity|solar|lunar|cosmic|cosmos|space|starlight|eclipse)\b/i, locRx: /\b(?:orbit|orbital|cosmic|cosmos|space|planet|planetary|earth|lunar|moon|observatory|void|horizon)\b/i },
+  { textRx: /\b(?:moon|earth|planet|orbit|axis|tilt|wobble|gravity|sun|solar|lunar|cosmic|cosmos|space|starlight|eclipse)\b/i, locRx: /\b(?:orbit|orbital|cosmic|cosmos|space|planet|planetary|earth|lunar|moon|observatory|void|horizon)\b/i },
   { textRx: /\b(?:tide|tides|shore|shoreline|coast|coastal|beach|sand|ocean|sea|wave|waves|harbor)\b/i, locRx: /\b(?:shore|shoreline|coast|coastal|beach|ocean|sea|harbor|bay|waterfront|tide|cove)\b/i },
   { textRx: /\b(?:desert|arid|stagnant|scorch|scorching|barren|drought|cracked\s+earth|heatwave)\b/i, locRx: /\b(?:arid|desert|wilderness|barren|wasteland|dune|dust|canyon|badlands)\b/i },
   { textRx: /\b(?:ice\s+age|ice|glacier|glacial|frozen|freeze|frost|snow|arctic|blizzard)\b/i, locRx: /\b(?:ice|glacier|glacial|frozen|arctic|tundra|snow|frost)\b/i },
@@ -574,18 +608,28 @@ export function selectSmartDynamicLocation(params: {
 
   const lastLocId = recentlyUsedLocationIds[recentlyUsedLocationIds.length - 1];
 
-  const scored = pool.map((loc, idx) => {
+  const textAllowsOrbital = isOrbitalOrCosmicTextAppropriate(text);
+  const nonOrbitalPool = pool.filter((l) => !isOrbitalOrCosmicLocationName(l.name));
+  const effectivePool = !textAllowsOrbital && nonOrbitalPool.length > 0 ? nonOrbitalPool : pool;
+
+  const scored = effectivePool.map((loc, idx) => {
+    const isOrbitalLoc = isOrbitalOrCosmicLocationName(loc.name);
     let score = scoreLocationForText(loc, text);
+    if (isOrbitalLoc && !textAllowsOrbital) {
+      score -= 20;
+    }
     if (preferredLocationId && loc.id === preferredLocationId) {
-      score += 4;
+      if (!isOrbitalLoc || textAllowsOrbital) {
+        score += 4;
+      }
     }
     if (preferFreshLocation) {
-      if (!allUsedLocationIds.has(loc.id)) {
+      if (!allUsedLocationIds.has(loc.id) && (!isOrbitalLoc || textAllowsOrbital)) {
         score += 5;
       }
-      if (loc.id === lastLocId && pool.length > 1) {
+      if (loc.id === lastLocId && effectivePool.length > 1) {
         score -= 6;
-      } else if (recentlyUsedLocationIds.slice(-2).includes(loc.id) && pool.length > 2) {
+      } else if (recentlyUsedLocationIds.slice(-2).includes(loc.id) && effectivePool.length > 2) {
         score -= 3;
       }
     }
