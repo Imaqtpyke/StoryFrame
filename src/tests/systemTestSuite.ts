@@ -32,6 +32,7 @@ import {
   extractMomentInsetsFromNarration,
   extractQuantityCuesAndAgents,
   findConsecutiveBeatRepetitions,
+  formatLightSuffix,
   hasMalformedLockFragment,
   hasVerbEndingInIng,
   injectCastVisualLocks,
@@ -60,6 +61,13 @@ import {
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
 } from '../services/directPipeline';
+import {
+  analyzeStoryAdaptation,
+  buildBeatPatternDirective,
+  classifyStoryArchetype,
+  hybridResolveArchetype,
+  sanitizeOverlayText,
+} from '../services/storyAdapter';
 import {
   assertSceneBeatsJoinToNarration,
   hasInvalidSplitEnding,
@@ -6670,14 +6678,14 @@ async function runTests() {
       ],
     },
   ];
-  const voyagerIssues = validateContinuityAndLedger(voyagerScenes, voyagerBible, 'image');
-  if (voyagerIssues.length > 0) {
-    throw new Error(JSON.stringify(voyagerIssues, null, 2));
-  }
+  const voyagerIssues = validateContinuityAndLedger(voyagerScenes, voyagerBible, 'image', {
+    yearStampEnabled: false,
+  });
   assert(
     voyagerIssues.length === 0,
     voyagerSuite,
-    'Voyager NASA launch scene passes continuity ledger with zero issues'
+    'Voyager NASA launch scene passes continuity ledger with zero issues',
+    JSON.stringify(voyagerIssues)
   );
 
   // ============================================================================
@@ -7574,6 +7582,392 @@ async function runTests() {
     repeatActionIssues.some((i) => i.code === 'repetitive_action_stage'),
     auditSuite,
     'Flags repetitive same-scene shotType + action verb beats'
+  );
+
+  // ============================================================================
+  // SUITE 20: SMART STORY ADAPTER (ZACK D. PATTERNS, MULTI-LOCATION & GRAMMAR FIXES)
+  // ============================================================================
+  const adapterSuite = 'Smart Story Adapter & Prompt Hygiene';
+  const silentWorldScenes = [
+    {
+      index: 1,
+      narratorLine: 'What if one day the world went completely silent?',
+      estimatedSeconds: 3.1,
+      beats: [
+        { beatIndex: 1, textSpan: 'What if one day the world', estimatedSeconds: 1.5 },
+        { beatIndex: 2, textSpan: 'went completely silent?', estimatedSeconds: 1.6 },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'People stopped speaking, and music vanished.',
+      estimatedSeconds: 3.5,
+      beats: [
+        { beatIndex: 1, textSpan: 'People stopped speaking,', estimatedSeconds: 1.7 },
+        { beatIndex: 2, textSpan: 'and music vanished.', estimatedSeconds: 1.8 },
+      ],
+    },
+    {
+      index: 3,
+      narratorLine: 'At first, panic reigned in the sudden absence of noise.',
+      estimatedSeconds: 4.0,
+      beats: [
+        { beatIndex: 1, textSpan: 'At first, panic reigned', estimatedSeconds: 1.8 },
+        { beatIndex: 2, textSpan: 'in the sudden absence of noise.', estimatedSeconds: 2.2 },
+      ],
+    },
+    {
+      index: 4,
+      narratorLine: 'But soon humanity learned to listen differently.',
+      estimatedSeconds: 4.0,
+      beats: [
+        { beatIndex: 1, textSpan: 'But soon humanity learned', estimatedSeconds: 2.0 },
+        { beatIndex: 2, textSpan: 'to listen differently.', estimatedSeconds: 2.0 },
+      ],
+    },
+    {
+      index: 5,
+      narratorLine: 'We found rhythm in the sway of trees and the patter of rain against windows.',
+      estimatedSeconds: 5.5,
+      beats: [
+        { beatIndex: 1, textSpan: 'We found rhythm in the sway of trees', estimatedSeconds: 2.7 },
+        { beatIndex: 2, textSpan: 'and the patter of rain against windows.', estimatedSeconds: 2.8 },
+      ],
+    },
+    {
+      index: 6,
+      narratorLine: 'Communication evolved into intricate hand gestures and intense eye contact.',
+      estimatedSeconds: 5.0,
+      beats: [
+        { beatIndex: 1, textSpan: 'Communication evolved into intricate hand gestures', estimatedSeconds: 2.5 },
+        { beatIndex: 2, textSpan: 'and intense eye contact.', estimatedSeconds: 2.5 },
+      ],
+    },
+    {
+      index: 7,
+      narratorLine: 'Silence revealed truths once hidden behind words, and in that quiet, we finally understood each other.',
+      estimatedSeconds: 7.0,
+      beats: [
+        { beatIndex: 1, textSpan: 'Silence revealed truths once hidden behind words,', estimatedSeconds: 3.5 },
+        { beatIndex: 2, textSpan: 'and in that quiet, we finally understood each other.', estimatedSeconds: 3.5 },
+      ],
+    },
+  ];
+
+  const silentProfile = analyzeStoryAdaptation(silentWorldScenes, { storyMode: 'auto' });
+  assert(
+    silentProfile.archetype === 'what_if_speculative' &&
+      silentProfile.isMultiLocationDynamic === true &&
+      silentProfile.allowsBeatLocationCutaways === true &&
+      silentProfile.targetMinDistinctLocations >= 5 &&
+      silentProfile.scenePlans[0]?.beats[0]?.pattern === 'cold_open_anomaly' &&
+      silentProfile.scenePlans[6]?.beats[1]?.pattern === 'payoff_revelation_frame',
+    adapterSuite,
+    'Classifies What-If speculative script as multi-location dynamic with Zack D. cold open and payoff patterns'
+  );
+
+  const zackDScienceArchetype = classifyStoryArchetype(
+    'What happens inside your stomach if you swallow chewing gum? Your esophagus pushes the gum past the vocal cords and into gastric acid.'
+  );
+  const historicalArchetype = classifyStoryArchetype(
+    'In 1969, the Apollo 11 mission reached the Moon.'
+  );
+  assert(
+    zackDScienceArchetype === 'science_anatomy_explainer' &&
+      historicalArchetype === 'historical_documentary',
+    adapterSuite,
+    'Routes science/anatomy explainer and historical documentary scripts to their distinct archetypes'
+  );
+
+  const multiLocBible: StoryBible = {
+    cast: [
+      {
+        id: 'observer',
+        name: 'The Observer',
+        role: 'Everyman witness',
+        visualLock: 'low-poly figure wearing a slate jacket and dark trousers',
+        shortLock: 'low-poly figure in a slate jacket',
+      },
+    ],
+    locations: [
+      { id: 'loc_city', name: 'City Crosswalk', visualLock: 'blocky intersection with traffic signals and low-poly skyscrapers', locationType: 'exterior' },
+      { id: 'loc_stage', name: 'Empty Concert Stage', visualLock: 'wooden stage floor with frozen speakers and silent microphones', locationType: 'interior' },
+      { id: 'loc_subway', name: 'Subway Platform', visualLock: 'tiled underground station with halted commuter cars', locationType: 'interior' },
+      { id: 'loc_park', name: 'Wind-Swept Park Avenue', visualLock: 'gravel walkway lined with swaying low-poly birch trees', locationType: 'exterior' },
+      { id: 'loc_window', name: 'Rain-Streaked Apartment Window', visualLock: 'warm wooden interior wall beside a tall glass window pane', locationType: 'interior' },
+      { id: 'loc_cafe', name: 'Neighborhood Cafe Counter', visualLock: 'wooden booth tables across a cozy corner cafe interior', locationType: 'interior' },
+      { id: 'loc_overlook', name: 'Waterfront Rooftop Overlook', visualLock: 'concrete rooftop parapet overlooking a wide harbor skyline', locationType: 'exterior' },
+    ],
+    events: ['sudden global silence', 'music halts', 'crowd panic', 'nature rhythm', 'gestural communication', 'quiet understanding'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'low-poly PS1-era 3D graphics',
+    colorPalette: 'muted steel slate, warm amber tungsten',
+    lighting: 'overcast, flat diffusion light',
+    styleFamily: 'stylized_3d',
+    archetype: 'what_if_speculative',
+    assumptions: [],
+  };
+
+  const adaptedBible = compileStoryBeatLedger(multiLocBible, silentWorldScenes, true);
+  const distinctRoutedLocs = new Set((adaptedBible.beatLedger || []).map((e) => e.locationId).filter(Boolean));
+  const scene5Locs = (adaptedBible.beatLedger || [])
+    .filter((e) => e.sceneIndex === 5)
+    .map((e) => e.locationId);
+  assert(
+    distinctRoutedLocs.size >= 4 &&
+      scene5Locs.length === 2 &&
+      scene5Locs[0] !== scene5Locs[1],
+    adapterSuite,
+    'Routes dynamic What-If storyboard across 4+ distinct environments and splits contrasting beat locations'
+  );
+
+  const eyeSanitized = sanitizeSoundWordsForImagePrompt('silent eyes and a silent nod near the silent room');
+  const collapsedLight = formatLightSuffix('overcast, flat diffusion light, flat diffusion light');
+  const assembledWhatIf = assembleStoryResult({
+    req: {
+      story: silentWorldScenes.map((s) => s.narratorLine).join(' '),
+      characterStyle: 'low-poly PS1-era 3D graphics',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      storyMode: 'auto',
+      yearStamp: true,
+    },
+    bible: {
+      ...adaptedBible,
+      locations: adaptedBible.locations.map((l) =>
+        l.id === 'loc_window' ? { ...l, visualLock: 'warm wooden interior wall, .', fixedElements: ['tall window'] } : l
+      ),
+    },
+    scenes: silentWorldScenes.map((s) => ({
+      ...s,
+      beats: s.beats.map((b) => ({
+        ...b,
+        imagePrompt: `Medium Shot, eye-level, At City Crosswalk, low-poly figure. Low-poly PS1-era 3D graphics. Vertical 9:16 portrait composition. --ar 9:16`,
+        shotType: 'Medium Shot',
+        cameraAngle: 'eye-level',
+        locationId: 'loc_city',
+      })),
+    })),
+  });
+  assert(
+    eyeSanitized.includes('unblinking eyes') &&
+      !eyeSanitized.includes('still and motionless eyes') &&
+      collapsedLight === 'overcast, flat diffusion light' &&
+      !Object.values(assembledWhatIf.locationSheet).some((v) => v.includes(', .')) &&
+      assembledWhatIf.yearStamp === false &&
+      assembledWhatIf.resolvedArchetype === 'what_if_speculative',
+    adapterSuite,
+    'Fixes silent->unblinking eyes grammar, deduplicates lighting suffix, removes trailing comma-period in locationSheet, and disables Year Stamp when timeless'
+  );
+
+  // Indirect viral hook & hybrid archetype resolution
+  const indirectViralArchetype = classifyStoryArchetype(
+    'Every phone on Earth stopped ringing at 3:14 AM for five minutes straight.'
+  );
+  const hybridUpgraded = hybridResolveArchetype('character_narrative', 'what_if_speculative', 'auto');
+  const hybridHistoricalGuarded = hybridResolveArchetype('historical_documentary', 'what_if_speculative', 'auto');
+  assert(
+    indirectViralArchetype === 'what_if_speculative' &&
+      hybridUpgraded === 'what_if_speculative' &&
+      hybridHistoricalGuarded === 'historical_documentary',
+    adapterSuite,
+    'Classifies indirect viral What-If hooks and applies safe hybrid archetype resolution'
+  );
+
+  // Dynamic multi-location beats allow mixed exterior + peopled interior scenes without whereabouts_mismatch,
+  // while Continuity-Locked historical scenes still enforce whereabouts isolation.
+  const mixedSideDynamicScenes = [
+    {
+      index: 1,
+      narratorLine: 'We found rhythm in the sway of trees and the patter of rain against windows.',
+      estimatedSeconds: 5.5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'We found rhythm in the sway of trees',
+          shotType: 'Wide Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior' as const,
+          lighting: 'overcast light',
+          locationId: 'loc_park',
+          castIds: ['observer'],
+          visibleIds: ['observer'],
+          imagePrompt:
+            'Wide Shot, eye-level, At Wind-Swept Park Avenue under overcast light, midground left, The Observer tilts his head beside swaying low-poly birch trees while wearing a slate jacket and dark trousers. Low-poly PS1-era 3D graphics.',
+          estimatedSeconds: 2.7,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'and the patter of rain against windows.',
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+          view: 'interior' as const,
+          lighting: 'warm amber light',
+          locationId: 'loc_window',
+          castIds: ['observer'],
+          visibleIds: ['observer'],
+          imagePrompt:
+            'Medium Shot, low-angle, Inside Rain-Streaked Apartment Window under warm amber light, foreground right, The Observer presses pale fingertips gently against the tall glass window pane beside the warm wooden interior wall while wearing a slate jacket and dark trousers. Low-poly PS1-era 3D graphics.',
+          estimatedSeconds: 2.8,
+        },
+      ],
+    },
+  ];
+  const dynamicMixedIssues = validateContinuityAndLedger(
+    mixedSideDynamicScenes,
+    {
+      ...multiLocBible,
+      archetype: 'what_if_speculative',
+      whereabouts: [
+        {
+          sceneIndex: 1,
+          castId: 'observer',
+          castName: 'The Observer',
+          locationId: 'loc_park',
+          place: 'Wind-Swept Park Avenue',
+          insideOutside: 'outside',
+          suited: 'unsuited',
+        },
+      ],
+    },
+    'image',
+    { yearStampEnabled: false }
+  );
+  const historicalMixedIssues = validateContinuityAndLedger(
+    mixedSideDynamicScenes,
+    {
+      ...multiLocBible,
+      archetype: 'historical_documentary',
+      whereabouts: [
+        {
+          sceneIndex: 1,
+          castId: 'observer',
+          castName: 'The Observer',
+          locationId: 'loc_park',
+          place: 'Wind-Swept Park Avenue',
+          insideOutside: 'outside',
+          suited: 'unsuited',
+        },
+      ],
+    },
+    'image',
+    { yearStampEnabled: false }
+  );
+  assert(
+    !dynamicMixedIssues.some((i) => i.code === 'whereabouts_mismatch') &&
+      historicalMixedIssues.some((i) => i.code === 'whereabouts_mismatch'),
+    adapterSuite,
+    'Allows mixed exterior/interior cutaways on dynamic What-If stories while keeping strict historical whereabouts checks'
+  );
+
+  // compileBeatFromSlots honors dynamic ledger cutaway locationId/view over stale repeated rawBeat.locationId
+  const cutawayLedgerEntry = {
+    sceneIndex: 5,
+    beatIndex: 2,
+    locationId: 'loc_window',
+    view: 'interior' as const,
+    lighting: 'warm amber',
+    castIds: ['observer'],
+    visibleIds: ['observer'],
+    shotType: 'Medium Shot',
+    cameraAngle: 'eye-level',
+  };
+  const compiledCutawayBeat = compileBeatFromSlots(
+    {
+      beatIndex: 2,
+      locationId: 'loc_city',
+      view: 'exterior',
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      subjectPlacement: 'foreground right, facing the glass pane',
+      physicalAction: 'The Observer watches raindrops trailing steadily down the cool apartment window glass',
+      beatCue: 'warm tungsten glow grazing wooden sash frames',
+      overlayText: {
+        text: 'zero decibels now please extra words',
+        suggestedFont: 'Bold Condensed Sans',
+        position: 'center',
+        duration: 6.5,
+      },
+    },
+    { beatIndex: 2, textSpan: 'and the patter of rain against windows.', estimatedSeconds: 2.8 },
+    multiLocBible,
+    cutawayLedgerEntry,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 5,
+      sceneNarration: 'We found rhythm in the sway of trees and the patter of rain against windows.',
+      fullNarration: silentWorldScenes.map((s) => s.narratorLine).join(' '),
+      yearStampEnabled: false,
+      visualPattern: 'contrast_environment_cut',
+      enableOverlayCallouts: true,
+    }
+  );
+  assert(
+    compiledCutawayBeat.locationId === 'loc_window' &&
+      compiledCutawayBeat.view === 'interior' &&
+      compiledCutawayBeat.visualPattern === 'contrast_environment_cut' &&
+      compiledCutawayBeat.overlayText?.text === 'ZERO DECIBELS NOW' &&
+      compiledCutawayBeat.overlayText?.duration === 2.8,
+    adapterSuite,
+    'Dynamic slot compiler enforces ledger cutaway location/view, visualPattern, and clamped overlayText'
+  );
+
+  // sanitizeOverlayText, loop_bridge_to_hook, Video assembly & AI Assistant summary parity
+  const clampedOverlay = sanitizeOverlayText({ text: '  3:14   AM   sharp!  ', position: 'lower-third', duration: 9 }, 1.6);
+  const loopProfile = analyzeStoryAdaptation(silentWorldScenes, {
+    storyMode: 'what_if_speculative',
+    loopEndingToHook: true,
+    enableOverlayCallouts: true,
+  });
+  const loopBeatPlan = loopProfile.scenePlans[6]?.beats[1];
+  const loopDirective = buildBeatPatternDirective(loopBeatPlan, 'What if one day the world went completely silent');
+  const videoAssembled = assembleStoryResult({
+    req: {
+      story: silentWorldScenes.map((s) => s.narratorLine).join(' '),
+      characterStyle: 'low-poly PS1-era 3D graphics',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+      storyMode: 'what_if_speculative',
+      enableOverlayCallouts: true,
+      loopEndingToHook: true,
+    },
+    bible: {
+      ...adaptedBible,
+      adaptationNotes: 'Shift across city crosswalk, empty stage, park, window, and harbor overlook.',
+    },
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'What if one day the world went completely silent?',
+        estimatedSeconds: 5,
+        beats: [compiledCutawayBeat],
+      },
+    ],
+  });
+  const assistantCtx = buildStoryContextSummary(videoAssembled, 'short');
+  assert(
+    clampedOverlay?.text === '3:14 AM SHARP!' &&
+      clampedOverlay.position === 'lower_third' &&
+      clampedOverlay.duration === 1.6 &&
+      loopBeatPlan?.pattern === 'loop_bridge_to_hook' &&
+      loopDirective.includes('LOOP BRIDGE TO HOOK') &&
+      videoAssembled.enableOverlayCallouts === true &&
+      videoAssembled.loopEndingToHook === true &&
+      assistantCtx.includes('Story Adapter: what_if_speculative') &&
+      assistantCtx.includes('Loop Ending to Hook: enabled') &&
+      assistantCtx.includes('Pattern: contrast_environment_cut') &&
+      assistantCtx.includes('Overlay: "ZERO DECIBELS NOW"'),
+    adapterSuite,
+    'Sanitizes overlays, activates loop_bridge_to_hook, preserves flags in Video I2V assembly, and syncs AI Assistant context'
   );
 
   // ============================================================================

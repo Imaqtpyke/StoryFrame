@@ -108,7 +108,9 @@ const SYSTEM_INSTRUCTION = `You are the StoryFrame Project Assistant.
 
 4. CUSTOM THUMBNAIL & CTA OUTRO PROMPTS (ON DEMAND):
 - When the user asks for a Cover Thumbnail prompt or CTA Outro prompt (or clicks the quick action buttons):
-  - Ground the prompt strictly in the active story's Story Bible, locked cast appearance, visual style, color palette, and format (--ar 9:16 or --ar 16:9 for still frames, or clip cues if video outro is requested).
+  - Ground the prompt strictly in the active story's Story Adapter archetype, Story Bible, locked cast appearance, visual style, color palette, and format (--ar 9:16 or --ar 16:9 for still frames, or clip cues if video outro is requested).
+  - For What-If, Science/Zack D. Style, or Faceless Facts stories, lean into bold visual anomalies, striking physical metaphors, macro/world scale contrast, or uncanny scale shifts that spark immediate curiosity without cluttering the frame with paragraphs of text.
+  - When Loop Ending to Hook is enabled in the active story context, align CTA Outro composition back toward the opening Scene 1 Beat 1 visual motif so playback loops smoothly.
   - Never spoil late plot twists in a Cover Thumbnail; sell curiosity, focal emotion, and strong silhouette contrast.
   - Honor the story's visual medium 100% (never add photoreal camera lens jargon to stickman, line art, or 2D drawn styles).
   - Wrap the copy-paste-ready prompt inside a copyable block so the user gets a 1-click Copy card:
@@ -127,7 +129,7 @@ const SYSTEM_INSTRUCTION = `You are the StoryFrame Project Assistant.
     [REVISE_BEAT scene=X beat=Y]
     Full revised visual prompt text here...
     [/REVISE_BEAT]
-  - Match the active story's visual style, cast locks, and modality (still frames end with --ar 9:16 or --ar 16:9 with zero motion verbs; video prompts include (~Xs clip) and Audio cue with zero --ar flag).
+  - Match the active story's visual style, Story Adapter pacing (including multi-location cutaways, scale jumps, or visual metaphors for dynamic archetypes), cast locks, and modality (still frames end with --ar 9:16 or --ar 16:9 with zero motion verbs; video prompts include (~Xs clip) and Audio cue with zero --ar flag; keep editor overlay callout text separate from image prompts).
 
 6. REFERENCE IMAGE & VIDEO STYLE EXTRACTION:
 - When the user attaches reference images or sampled video frame sheets:
@@ -338,6 +340,15 @@ export function buildStoryContextSummary(result: StoryGenerationResult, format?:
       ? `Modality: video (${result.videoWorkflow === 'i2v' ? 'Google Flow I2V' : 'Text-to-Video'}, ~${result.targetVideoDuration || 5}s clip duration)`
       : `Modality: image (Text-to-Image)`
   );
+  if (result.resolvedArchetype || result.storyMode) {
+    parts.push(
+      `Story Adapter: ${result.resolvedArchetype || result.storyMode}${result.loopEndingToHook ? '; Loop Ending to Hook: enabled' : ''}${result.enableOverlayCallouts ? '; Editor Overlay Callouts: enabled' : ''}`
+    );
+  } else if (result.loopEndingToHook || result.enableOverlayCallouts) {
+    parts.push(
+      `Director Options: ${[result.loopEndingToHook ? 'Loop Ending to Hook: enabled' : '', result.enableOverlayCallouts ? 'Editor Overlay Callouts: enabled' : ''].filter(Boolean).join('; ')}`
+    );
+  }
   if (result.styleProfile) {
     const eraPart = result.styleProfile.era ? `; Era: ${result.styleProfile.era}` : '';
     const settingPart = result.styleProfile.setting || result.styleProfile.eraAndSetting || 'N/A';
@@ -358,6 +369,9 @@ export function buildStoryContextSummary(result: StoryGenerationResult, format?:
     parts.push(`Location Sheet: ${locs}`);
   }
   if (result.storyBible) {
+    if (result.storyBible.adaptationNotes) {
+      parts.push(`Adaptation Direction: ${result.storyBible.adaptationNotes}`);
+    }
     if (Array.isArray(result.storyBible.props) && result.storyBible.props.length > 0) {
       parts.push(
         `Prop Sheet: ${result.storyBible.props.map((p) => `${p.name}: ${p.shortLock}`).join(' | ')}`
@@ -379,8 +393,12 @@ export function buildStoryContextSummary(result: StoryGenerationResult, format?:
       parts.push(`[Scene ${s.index}] Narration: "${s.narratorLine}"`);
       if (Array.isArray(s.beats)) {
         s.beats.forEach((b) => {
+          const patternNote = b.visualPattern ? `, Pattern: ${b.visualPattern}` : '';
+          const overlayNote = b.overlayText
+            ? `, Overlay: "${b.overlayText.text}" (${b.overlayText.position}, ${b.overlayText.duration}s)`
+            : '';
           parts.push(
-            `  - Beat ${b.beatIndex} (Line: "${b.textSpan}", Shot: ${b.shotType || 'Standard'}, Angle: ${b.cameraAngle || 'eye-level'}): Prompt: "${b.startFramePrompt || b.imagePrompt}"`
+            `  - Beat ${b.beatIndex} (Line: "${b.textSpan}", Shot: ${b.shotType || 'Standard'}, Angle: ${b.cameraAngle || 'eye-level'}${patternNote}${overlayNote}): Prompt: "${b.startFramePrompt || b.imagePrompt}"`
           );
         });
       }

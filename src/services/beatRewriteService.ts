@@ -174,6 +174,14 @@ export function buildSingleBeatRewritePrompt(params: {
   const cartoonVocabRule = isCartoonStyle
     ? `\n8. CARTOON VOCABULARY ONLY: Use cartoon wording (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance). NEVER use realistic or mental-state terms (predatory focus, avian arrogance, intricate feather details, signifies, triumphantly, highlights).`
     : '';
+  const archetype = result.resolvedArchetype || bible.archetype;
+  const isDynamicVisualMode =
+    archetype === 'what_if_speculative' ||
+    archetype === 'science_anatomy_explainer' ||
+    archetype === 'listicle_fact_shorts';
+  const adapterRule = isDynamicVisualMode
+    ? `\n${cartoonVocabRule ? '9' : '8'}. DYNAMIC VISUAL ADAPTER (ZACK D. / FACELESS STYLE): You may switch to another locked location from Location Locks (or a clean macro/cross-section cutaway when showing physical/biological mechanisms) so the edit creates a punchy visual shift rather than a repetitive standing shot. Translate invisible concepts (silence, sound, panic, communication, emotion) into concrete physical visuals.`
+    : '';
 
   return `You are a film director revising ONE single storyboard beat prompt while strictly preserving Story Bible continuity.
 
@@ -182,7 +190,7 @@ USER REWRITE REQUEST:
 
 TARGET BEAT TO REWRITE (Scene ${scene.index}, Beat ${beat.beatIndex}):
 - Spoken Line (DO NOT QUOTE THIS IN VISUAL DESCRIPTION): "${beat.textSpan || ''}"
-${beat.visualJob ? `- Beat Context Note: ${beat.visualJob}` : ''}
+${beat.visualJob ? `- Beat Context Note: ${beat.visualJob}` : ''}${beat.visualPattern ? `\n- Adaptive Visual Pattern: ${beat.visualPattern}` : ''}
 - Current Shot Type: ${beat.shotType || 'Shot'}
 - Current Camera Angle: ${beat.cameraAngle || 'eye-level'}
 - Current Camera Movement: ${beat.cameraMovement || (isVideoMode ? 'Smooth Push-In' : 'Static Crisp Frame')}
@@ -194,7 +202,7 @@ IMMEDIATE NEIGHBORS (MUST STAY VISUALLY DISTINCT):
 - ${nextNeighbor}
 
 LOCKED STORY BIBLE & VISUAL CONTINUITY:
-${bible.storyGist ? `- Story Gist: ${bible.storyGist}` : ''}
+${bible.storyGist ? `- Story Gist: ${bible.storyGist}` : ''}${archetype ? `\n- Story Adapter Profile: ${archetype}` : ''}
 - Aspect Ratio & Orientation: ${format === 'short' ? 'Vertical 9:16 portrait composition' : 'Cinematic 16:9 widescreen composition'}
 - Visual Style (${styleFamily}): ${result.styleProfile?.artStyle || bible.worldStyle}
 - Color Palette: ${result.styleProfile?.colorPalette || bible.colorPalette || 'Consistent with style profile'}
@@ -213,7 +221,7 @@ STRICT REVISION RULES:
 3. ZERO captions/text overlays (except the requested Year Stamp title card if active), ZERO Kelvin/percentage math, ZERO square-bracketed templates like [SFX], ZERO em dashes, and ZERO snake_case IDs.
 4. Honor ${styleFamily} craft natively: never inject photoreal lens jargon (no 85mm, bokeh, film grain) onto stickman/2D/minimalist styles unless photoreal. Never add gloves, watches, or accessories not in the cast locks.
 5. Make framing/pose clearly distinct from both neighboring beats.
-6. If the rewrite shifts framing or angle, update shotType and cameraAngle so metadata matches the prompt.${yearStampRule}${cartoonVocabRule}
+6. If the rewrite shifts framing or angle, update shotType and cameraAngle so metadata matches the prompt.${yearStampRule}${cartoonVocabRule}${adapterRule}
 ${modeRules}`;
 }
 

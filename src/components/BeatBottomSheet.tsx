@@ -320,6 +320,22 @@ export default function BeatBottomSheet({
                   </div>
                 )}
 
+                {beat.overlayText && (
+                  <div className="p-2.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] text-xs flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-[#9C9C96] block">
+                        Editor Overlay Callout
+                      </span>
+                      <span className="font-display font-semibold text-white tracking-wide">
+                        {beat.overlayText.text}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-[#A8A8A2] shrink-0">
+                      {beat.overlayText.position.replace('_', ' ')} · {beat.overlayText.duration}s
+                    </span>
+                  </div>
+                )}
+
               </div>
 
               {startFrameToUse ? (

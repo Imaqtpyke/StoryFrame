@@ -1,6 +1,14 @@
 export type StoryFormat = 'short' | 'long';
 export type GenerationMode = 'image' | 'video';
 export type VideoWorkflowMode = 'standard' | 'i2v';
+export type StoryArchetype =
+  | 'what_if_speculative'
+  | 'science_anatomy_explainer'
+  | 'listicle_fact_shorts'
+  | 'historical_documentary'
+  | 'mystery_thriller'
+  | 'character_narrative';
+export type StoryAdaptationMode = 'auto' | StoryArchetype;
 export type VisualStyleFamily =
   | 'photoreal'
   | 'stylized_3d'
@@ -237,6 +245,14 @@ export interface StoryBible {
     locationId?: string;
   };
   timeOfDay?: string;
+  archetype?: StoryArchetype;
+  adaptationNotes?: string;
+  sceneEnvironments?: Array<{
+    sceneIndex: number;
+    locationId: string;
+    suggestedLocationName?: string;
+    scaleTier?: string;
+  }>;
   assumptions: string[];
 }
 
@@ -262,6 +278,7 @@ export interface Beat {
   showsQuantityProxy?: boolean;
   isAbstractNarration?: boolean;
   visualJob?: string;
+  visualPattern?: string;
   yearStamp?: string;
   overlayText?: BeatOverlayText;
   soundCue?: string;
@@ -311,6 +328,10 @@ export interface StoryGenerationResult {
   targetVideoDuration?: number;
   openingHookPriority?: boolean;
   yearStamp?: boolean;
+  storyMode?: StoryAdaptationMode;
+  resolvedArchetype?: StoryArchetype;
+  enableOverlayCallouts?: boolean;
+  loopEndingToHook?: boolean;
   storyBible?: StoryBible;
   assumptions?: string[];
   authorNotes?: string;
@@ -356,6 +377,9 @@ export interface GenerateStoryRequest {
   customScenes?: CustomSceneDefinition[];
   openingHookPriority?: boolean;
   yearStamp?: boolean;
+  storyMode?: StoryAdaptationMode;
+  enableOverlayCallouts?: boolean;
+  loopEndingToHook?: boolean;
 }
 
 export interface HistoryItem {

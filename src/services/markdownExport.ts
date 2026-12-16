@@ -41,6 +41,17 @@ export function generateProductionMarkdown(
   lines.push(
     `- **Mode:** ${isVideo ? (isI2V ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Video') : 'Text to Image'}`
   );
+  if (result.resolvedArchetype) {
+    const archetypeLabels: Record<string, string> = {
+      what_if_speculative: 'What-If / Speculative (Multi-Location)',
+      science_anatomy_explainer: 'Science & Mechanism (Zack D. Style)',
+      listicle_fact_shorts: 'Faceless Facts & Listicle',
+      historical_documentary: 'Historical Documentary',
+      mystery_thriller: 'Mystery & Thriller',
+      character_narrative: 'Character Narrative',
+    };
+    lines.push(`- **Story Adapter:** ${archetypeLabels[result.resolvedArchetype] || result.resolvedArchetype}`);
+  }
   if (isVideo) {
     lines.push(`- **Clip Duration:** ${result.targetVideoDuration || 5}s per clip`);
   } else if (result.yearStamp !== undefined) {

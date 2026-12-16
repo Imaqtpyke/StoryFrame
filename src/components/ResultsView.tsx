@@ -767,6 +767,21 @@ export default function ResultsView({
                 ? ` · ${result.targetVideoDuration || 5}s Flow I2V`
                 : ` · ${result.targetVideoDuration || 5}s Video`
               : ' · Image'}
+            {result.resolvedArchetype
+              ? ` · ${
+                  result.resolvedArchetype === 'what_if_speculative'
+                    ? 'What-If Adapter'
+                    : result.resolvedArchetype === 'science_anatomy_explainer'
+                      ? 'Science Adapter'
+                      : result.resolvedArchetype === 'listicle_fact_shorts'
+                        ? 'Faceless Facts'
+                        : result.resolvedArchetype === 'historical_documentary'
+                          ? 'Historical'
+                          : result.resolvedArchetype === 'mystery_thriller'
+                            ? 'Mystery'
+                            : 'Narrative'
+                }`
+              : ''}
           </span>
         </div>
 
@@ -1214,6 +1229,11 @@ export default function ResultsView({
                                       · Year {beat.yearStamp}
                                     </span>
                                   ) : null}
+                                  {beat.overlayText ? (
+                                    <span className="ml-1.5 font-mono text-[10px] text-sky-300">
+                                      · &ldquo;{beat.overlayText.text}&rdquo;
+                                    </span>
+                                  ) : null}
                                 </div>
 
                                 <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between gap-1.5">
@@ -1485,6 +1505,21 @@ export default function ResultsView({
                         >
                           <AlertTriangle size={14} className="text-amber-400 shrink-0 mt-0.5" />
                           <span>{inspPaceWarning.message}</span>
+                        </div>
+                      )}
+                      {inspBeat.overlayText && (
+                        <div className="p-2.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] text-xs flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-mono text-[10px] uppercase tracking-wider text-[#9C9C96] block">
+                              Editor Overlay Callout
+                            </span>
+                            <span className="font-display font-semibold text-white tracking-wide">
+                              {inspBeat.overlayText.text}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] text-[#A8A8A2] shrink-0">
+                            {inspBeat.overlayText.position.replace('_', ' ')} · {inspBeat.overlayText.duration}s
+                          </span>
                         </div>
                       )}
                       {inspBeat.flaggedIssue && (

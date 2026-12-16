@@ -56,10 +56,33 @@ import {
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
 } from './textSanitizers';
+import {
+  analyzeStoryAdaptation,
+  buildBeatPatternDirective,
+  buildStoryBibleAdaptationDirective,
+  hybridResolveArchetype,
+  isDynamicMultiLocationArchetype,
+  sanitizeOverlayText,
+  scoreLocationForText,
+  selectSmartDynamicLocation,
+  StoryAdaptationProfile,
+} from './storyAdapter';
 
 const STORY_BIBLE_SCHEMA = {
   type: 'OBJECT',
   properties: {
+    archetype: {
+      type: 'STRING',
+      enum: [
+        'what_if_speculative',
+        'science_anatomy_explainer',
+        'listicle_fact_shorts',
+        'historical_documentary',
+        'mystery_thriller',
+        'character_narrative',
+      ],
+      description: 'Best-matching storytelling archetype for dynamic multi-location vs continuity-locked adaptation.',
+    },
     storyGist: {
       type: 'STRING',
       description: 'Exactly 2 concise sentences stating what the story is about and its central turn (writer context only, never exported).',
@@ -454,6 +477,20 @@ const STORY_BIBLE_SCHEMA = {
       },
       required: ['name', 'visualLock'],
     },
+    sceneEnvironments: {
+      type: 'ARRAY',
+      description: 'For multi-location dynamic stories (What-If, Science, Faceless Shorts): maps each sceneIndex to its primary locationId and scale tier so scenes travel across varied environments.',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          sceneIndex: { type: 'INTEGER' },
+          locationId: { type: 'STRING' },
+          suggestedLocationName: { type: 'STRING' },
+          scaleTier: { type: 'STRING' },
+        },
+        required: ['sceneIndex', 'locationId'],
+      },
+    },
   },
   required: [
     'storyGist',
@@ -598,6 +635,17 @@ const SCENE_BATCH_SCHEMA = {
                   description: 'For Video I2V mode: continuous motion + camera move + audio prompt without --ar flag.',
                 },
                 soundCue: { type: 'STRING', description: 'Concrete ambient sound or brief audio note with zero square brackets.' },
+                overlayText: {
+                  type: 'OBJECT',
+                  description: 'Optional faceless micro-overlay card (ONLY populate when overlay callouts are requested): 1-3 crisp impactful uppercase words for editing timelines.',
+                  properties: {
+                    text: { type: 'STRING' },
+                    suggestedFont: { type: 'STRING' },
+                    position: { type: 'STRING', enum: ['upper_third', 'lower_third', 'center'] },
+                    duration: { type: 'NUMBER' },
+                  },
+                  required: ['text'],
+                },
               },
               required: ['beatIndex', 'shotType', 'cameraAngle', 'cameraMovement', 'view', 'focusId', 'lighting'],
             },
@@ -2115,13 +2163,13 @@ function stripUnlistedWearableAccessories(
 }
 
 const CUTOFF_TAIL_WORDS_RE =
-  /^(?:a|an|the|and|or|but|with|in|on|at|to|for|of|by|from|into|onto|upon|under|over|through|across|toward|towards|around|about|against|beneath|beside|between|behind|above|below|near|his|her|their|its|this|that|these|those|sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|silver|white|black|gray|grey|crisp|stark|still|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|iron|stone|metal|metallic|brushed|polished|earthy|moss|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered)$/i;
+  /^(?:a|an|the|and|or|but|with|in|on|at|to|for|of|by|from|into|onto|upon|under|over|through|across|toward|towards|around|about|against|beneath|beside|between|behind|near|his|her|their|its|this|that|these|those|sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|silver|white|black|gray|grey|crisp|stark|still|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|iron|stone|metal|metallic|brushed|polished|earthy|moss|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered)$/i;
 
 const TRAILING_DANGLING_PREP_ADJ_RE =
   /\s+(?:of|in|on|at|with|by|from|to|for|into|onto|toward|towards|under|over|through|against|beside|beneath|behind|between|above|below|near|upon|around|across|amid|among)\s+(?:the|a|an|his|her|their|its|this|that|these|those)\s+(?:sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|crisp|stark|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|brushed|polished|earthy|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered)\s*[,.;!?]*$/i;
 
 const DANGLING_PREP_CONJ_RE =
-  /\b(?:a|an|the|and|or|but|in|on|at|with|of|to|from|by|into|onto|toward|towards|for|as|around|against|beneath|beside|between|behind|above|below|near|upon|his|her|their|its)\s*$/i;
+  /\b(?:a|an|the|and|or|but|in|on|at|with|of|to|from|by|into|onto|toward|towards|for|as|around|against|beneath|beside|between|behind|near|upon|his|her|their|its)\s*$/i;
 
 const BROKEN_INTERNAL_CLAUSE_RE =
   /\b(?:in|on|at|with|by|from|to|for|into|onto|around|against|beneath|beside|upon)\s+(?:a|an|the|his|her|their|its)(?:\s+[a-z-]+){0,3}\s*$/i;
@@ -3896,8 +3944,11 @@ async function generateStoryBible(
   authorNotes: string | undefined,
   apiKey: string,
   userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void
+  onStatusMessage?: (msg: string) => void,
+  adaptationOverride?: StoryAdaptationProfile
 ): Promise<StoryBible> {
+  const adaptation = adaptationOverride || analyzeStoryAdaptation(plannedScenes, req);
+  const adaptationDirective = buildStoryBibleAdaptationDirective(adaptation, plannedScenes);
   const requestedStyle =
     (req.characterStyle || '').trim() || 'Cinematic visual storytelling';
   const sceneOutline = plannedScenes
@@ -3915,6 +3966,8 @@ async function generateStoryBible(
 REQUESTED VISUAL STYLE:
 "${requestedStyle}"
 
+${adaptationDirective}
+
 STYLE CLASSIFICATION HINT:
 Detected style family: ${classifyVisualStyleFamily(requestedStyle)}.
 CRITICAL STYLE RULE: Honor the requested style 100%.
@@ -3925,7 +3978,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
   1. STORY GIST (storyGist): Write 2 concise sentences stating what the story is about and its central turn. Used ONLY as writer context (never exported or shown).
   2. PER-BEAT NOTES (beatNotes[]): Review EVERY proposed beat under each scene without merging or dropping any beat. Write a concise 1-sentence internal note stating what that beat's own voiceover words say (including every part of a multi-part phrase such as "<A>, then <B>"). Used ONLY as writer context.
 - POSE-NEUTRAL, GRAMMATICAL CAST & PROP LOCKS (12 WORDS OR FEWER EACH, COMPLETE PHRASES): Write every lock as a complete 12-word-or-fewer phrase joined with a clear verb (e.g. "<Subject> wears <outfit>, <feature>") — NEVER cut mid-phrase, NEVER insert stray commas between adjective and noun ("Pale, skin"), ALWAYS keep style-defining traits (decaying, rotting, mechanical, etc.), and NEVER invent cloaks, wraps, capes, or jackets where visualLock says tunic, dress, or vest unless narration/Bible declares a variant. NEVER write broken fragments like "<Subject> a <item>" or instruction text like "cast sheet". Omit bootsLock/handsLock if footwear or hands are unknown. Remove ALL movement verbs, gerunds (-ing words), lighting words, sky, orientation phrases, and placement phrases.
-- PHYSICAL-ONLY LOCATION LOCKS & STATE-AWARE LOCKS: locations[].visualLock and sub-locks must describe the real physical place (shapes, terrain/architecture surfaces, fixed objects, real named-place character when known, keeping exact apostrophes in place names) and NEVER contain lighting or style sentences (no "aesthetic", "film", "mood", "lighting", or "sky"). Set locations[].locationType to "interior" for enclosed interiors and "exterior" for open air (always "exterior" when name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). When a location changes between intact and decayed/ruined states, provide BOTH intactLock and devastatedLock (plus damageSceneIndex / damageBeatIndex) using ONLY materials listed in visualLock (never mix wood vs marble/stone). NEVER split one place or cabin into two locations unless opposite rival sides occupy separate camps/trenches before meeting. In monochrome styles, do NOT use chromatic color words anywhere except declared paletteAccents[].
+- PHYSICAL-ONLY LOCATION LOCKS & STATE-AWARE LOCKS: locations[].visualLock and sub-locks must describe the real physical place (shapes, terrain/architecture surfaces, fixed objects, real named-place character when known, keeping exact apostrophes in place names) and NEVER contain lighting or style sentences (no "aesthetic", "film", "mood", "lighting", or "sky"). Set locations[].locationType to "interior" for enclosed interiors and "exterior" for open air (always "exterior" when name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). When a location changes between intact and decayed/ruined states, provide BOTH intactLock and devastatedLock (plus damageSceneIndex / damageBeatIndex) using ONLY materials listed in visualLock (never mix wood vs marble/stone). ${adaptation.isMultiLocationDynamic ? `MULTI-LOCATION REQUIREMENT: This story spans multiple concepts/environments — create at least ${adaptation.targetMinDistinctLocations} distinct locations[] matching each scene's narrative focus and assign varied locationId values across whereabouts[] and beatLedger[].` : 'NEVER split one place or cabin into two locations unless opposite rival sides occupy separate camps/trenches before meeting.'} In monochrome styles, do NOT use chromatic color words anywhere except declared paletteAccents[].
 - YEAR RULE: NEVER create a calendar, dated paper, Date Stamp, or typography prop in props[]. A story year appears ONLY on the Year Stamp title card if enabled.
 - COUNTED GROUPS & OCCASION CUES: Whenever narration names a counted group ("three <role>"), create ONE separate cast entry per member with its own lock and a distinct visual accent; for "soldiers", "men", "thousands", or general crowds, add plural group cast entries preserving style traits (e.g. "Decaying British Soldiers"). When narration names a holiday, occasion, season, or ceremony, add period-natural visual cues (candles, lanterns, evergreen sprigs, ribbons) to props[] and motifs[] without inventing historical facts.
 - FIXED ELEMENTS & REAL-WORLD POSTURES (locations[].fixedElements[]): List EVERY fixed room, structural, or natural element beats may use here (e.g. restraint harnesses, control console, columns, shelves). Writers may NOT introduce unlisted fixtures or contradict them (e.g., if restraint harnesses exist without seats, crew stand or are strapped in — NEVER seated).
@@ -3971,6 +4024,12 @@ Produce the JSON Story Bible.`;
     userSignal,
     onStatusMessage,
   });
+
+  const resolvedArchetype = hybridResolveArchetype(adaptation.archetype, raw?.archetype, req.storyMode);
+  const effectiveAdaptation =
+    resolvedArchetype !== adaptation.archetype
+      ? analyzeStoryAdaptation(plannedScenes, { ...req, storyMode: resolvedArchetype })
+      : adaptation;
 
   const detectedFamily = classifyVisualStyleFamily(requestedStyle);
   const styleFamily: VisualStyleFamily =
@@ -4407,6 +4466,20 @@ Produce the JSON Story Bible.`;
       styleFamily,
       colorPalette,
     }),
+    archetype: effectiveAdaptation.archetype,
+    adaptationNotes: effectiveAdaptation.summary,
+    ...(Array.isArray(raw?.sceneEnvironments)
+      ? {
+          sceneEnvironments: raw.sceneEnvironments
+            .filter((se: any) => se && typeof se.sceneIndex === 'number' && se.locationId)
+            .map((se: any) => ({
+              sceneIndex: Math.max(1, Math.floor(se.sceneIndex)),
+              locationId: String(se.locationId).trim(),
+              ...(se.suggestedLocationName ? { suggestedLocationName: String(se.suggestedLocationName).trim() } : {}),
+              ...(se.scaleTier ? { scaleTier: String(se.scaleTier).trim() } : {}),
+            })),
+        }
+      : {}),
     assumptions: Array.isArray(raw?.assumptions) ? raw.assumptions.map((a: any) => normalizeUnicodeAndDashes(String(a))) : [],
     ...(Array.isArray(raw?.beatLedger) ? { beatLedger: raw.beatLedger } : {}),
   };
@@ -4414,7 +4487,8 @@ Produce the JSON Story Bible.`;
   return compileStoryBeatLedger(
     mergeDuplicateLocations(ensureImpliedAgentsInBible(parsedBibleDraft, plannedScenes)).bible,
     plannedScenes,
-    req.yearStamp !== false
+    req.yearStamp !== false,
+    effectiveAdaptation
   );
 }
 
@@ -4482,11 +4556,20 @@ function detectTimePhraseShift(narration: string): string | null {
 export function compileStoryBeatLedger(
   bible: StoryBible,
   plannedScenes: PlannedClipScene[],
-  yearStampEnabled = true
+  yearStampEnabled = true,
+  adaptationOverride?: StoryAdaptationProfile
 ): StoryBible {
   const enrichedBible = ensureImpliedPropsAndLocationElements(bible, plannedScenes);
   const rawEntries = Array.isArray(enrichedBible.beatLedger) ? enrichedBible.beatLedger : [];
   const compiled: StoryBibleBeatLedgerEntry[] = [];
+  const adaptation =
+    adaptationOverride ||
+    analyzeStoryAdaptation(plannedScenes, {
+      storyMode: enrichedBible.archetype || 'auto',
+    });
+  const isDynamicMultiLoc = adaptation.isMultiLocationDynamic && enrichedBible.locations.length >= 2;
+  const recentlyUsedDynamicLocIds: string[] = [];
+  const allUsedDynamicLocIds = new Set<string>();
 
   const stampTargets = resolveYearStampTargets(plannedScenes, yearStampEnabled);
   const stampTargetMap = new Map<string, string>(
@@ -4588,7 +4671,7 @@ export function compileStoryBeatLedger(
       return sceneSide === 'outside' ? isExtLoc : !isExtLoc;
     };
 
-    // Resolve ONE primary scene location so beats in a scene do not randomly jump locations
+    // Resolve primary scene location; for dynamic multi-location stories, rotate & match distinct environments
     const firstNonStampEntry = ps.beats
       .filter((pb) => !stampTargetMap.has(`${ps.index}:${pb.beatIndex}`))
       .map((pb) =>
@@ -4613,6 +4696,31 @@ export function compileStoryBeatLedger(
     let scenePrimaryLocationId: string | undefined;
     if (isDocumentFollowUpScene && prevEventLocObj && !matchedSceneLoc) {
       scenePrimaryLocationId = prevEventLocObj.id;
+    } else if (isDynamicMultiLoc) {
+      const schemaSceneEnvLocId = enrichedBible.sceneEnvironments?.find(
+        (se) => se.sceneIndex === ps.index
+      )?.locationId;
+      const schemaEnvLocObj = schemaSceneEnvLocId
+        ? enrichedBible.locations.find(
+            (l) => l.id === schemaSceneEnvLocId || l.name.toLowerCase() === schemaSceneEnvLocId.toLowerCase()
+          )
+        : undefined;
+      const candidatePreferredId =
+        schemaEnvLocObj?.id ||
+        matchedSceneLoc?.id ||
+        (wbPrimaryLocObj ? wbPrimaryLocObj.id : undefined) ||
+        (entryPrimaryLocObj ? entryPrimaryLocObj.id : undefined);
+      const pickedDynamic = selectSmartDynamicLocation({
+        locations: enrichedBible.locations,
+        text: ps.narratorLine || '',
+        preferredLocationId: candidatePreferredId,
+        recentlyUsedLocationIds: recentlyUsedDynamicLocIds,
+        allUsedLocationIds: allUsedDynamicLocIds,
+        preferFreshLocation: true,
+        inferIsExterior: (loc) => inferLocationType(loc, enrichedBible) === 'exterior',
+      });
+      scenePrimaryLocationId =
+        pickedDynamic?.id || candidatePreferredId || sideFallbackLoc?.id || enrichedBible.locations[0]?.id;
     } else {
       scenePrimaryLocationId =
         (matchedSceneLoc ? matchedSceneLoc.id : undefined) ||
@@ -4625,6 +4733,7 @@ export function compileStoryBeatLedger(
     const pointedDestForStory = detectPointedDestinations(plannedScenes);
     const objectLedger = enrichedBible.objectStatusLedger || [];
     const heroForScene = (enrichedBible.heroObjects || []).find((h) => h.sceneIndex === ps.index);
+    const sceneAdaptationPlan = adaptation.scenePlans.find((sp) => sp.sceneIndex === ps.index);
 
     let prevShot = '';
     let prevAngle = '';
@@ -4637,6 +4746,7 @@ export function compileStoryBeatLedger(
       );
       const stampYear = stampTargetMap.get(`${ps.index}:${pb.beatIndex}`);
       const isOpeningPlaceStamp = Boolean(stampYear);
+      const beatPlan = sceneAdaptationPlan?.beats.find((bp) => bp.beatIndex === pb.beatIndex);
 
       let view: BeatViewMode = isOpeningPlaceStamp
         ? 'exterior'
@@ -4652,7 +4762,7 @@ export function compileStoryBeatLedger(
         view = 'exterior';
       }
 
-      // Lock beat location to openingPlace (for stamp beat) or scenePrimaryLocationId (or alternating opposite sides pre-meeting)
+      // Lock beat location to openingPlace (for stamp beat) or scenePrimaryLocationId (or cutaway/opposite sides)
       let locationId = scenePrimaryLocationId;
       if (isOpeningPlaceStamp) {
         locationId = openingPlaceLoc?.id || scenePrimaryLocationId;
@@ -4683,6 +4793,30 @@ export function compileStoryBeatLedger(
           } else if (existingLocObj && locMatchesSceneSide(existingLocObj)) {
             locationId = existingLocObj.id;
           }
+        } else if (
+          isDynamicMultiLoc &&
+          adaptation.allowsBeatLocationCutaways &&
+          (beatPlan?.preferCutawayLocation ||
+            (existingLocObj && existingLocObj.id !== scenePrimaryLocationId))
+        ) {
+          const bestBeatLoc =
+            existingLocObj && existingLocObj.id !== scenePrimaryLocationId && scoreLocationForText(existingLocObj, beatSpanStr) >= 3
+              ? existingLocObj
+              : selectSmartDynamicLocation({
+                  locations: enrichedBible.locations,
+                  text: beatSpanStr,
+                  preferredLocationId: existingLocObj?.id,
+                  recentlyUsedLocationIds: [...recentlyUsedDynamicLocIds, ...(locationId ? [locationId] : [])],
+                  allUsedLocationIds: allUsedDynamicLocIds,
+                  preferFreshLocation: Boolean(beatPlan?.preferCutawayLocation),
+                  inferIsExterior: (loc) => inferLocationType(loc, enrichedBible) === 'exterior',
+                });
+          if (bestBeatLoc) {
+            locationId = bestBeatLoc.id;
+            if (view !== 'detail') {
+              view = inferLocationType(bestBeatLoc, enrichedBible) === 'interior' ? 'interior' : 'exterior';
+            }
+          }
         } else if (hasExplicitBeatLocShift && existingLocObj && locMatchesSceneSide(existingLocObj)) {
           locationId = existingLocObj.id;
         } else if (
@@ -4691,6 +4825,14 @@ export function compileStoryBeatLedger(
           inferLocationType(existingLocObj, enrichedBible) === 'interior'
         ) {
           locationId = existingLocObj.id;
+        }
+        if (locationId && isDynamicMultiLoc) {
+          const resolvedLocObj = enrichedBible.locations.find((l) => l.id === locationId);
+          if (resolvedLocObj && view !== 'detail') {
+            view = inferLocationType(resolvedLocObj, enrichedBible) === 'interior' ? 'interior' : 'exterior';
+          }
+          recentlyUsedDynamicLocIds.push(locationId);
+          allUsedDynamicLocIds.add(locationId);
         }
         if (!sceneDominantNonStampLocationId && locationId) {
           sceneDominantNonStampLocationId = locationId;
@@ -4961,7 +5103,8 @@ function locationMatchesPlaceName(locName: string, placeCandidate: string): bool
 
 function detectMissingSettingNames(
   bible: StoryBible,
-  plannedScenes: PlannedClipScene[]
+  plannedScenes: PlannedClipScene[],
+  adaptation?: StoryAdaptationProfile
 ): Array<{ id: string; name: string; isInterior: boolean; contextHint: string }> {
   const missing: Array<{ id: string; name: string; isInterior: boolean; contextHint: string }> = [];
   const hasLoc = (candidate: string): boolean =>
@@ -4999,6 +5142,38 @@ function detectMissingSettingNames(
     }
   }
 
+  // For dynamic multi-location stories (What-If / Zack D. / Listicle), guarantee at least targetMinDistinctLocations
+  if (
+    adaptation &&
+    adaptation.isMultiLocationDynamic &&
+    bible.locations.length + missing.length < adaptation.targetMinDistinctLocations
+  ) {
+    const needed = adaptation.targetMinDistinctLocations - (bible.locations.length + missing.length);
+    let added = 0;
+    for (const sp of adaptation.scenePlans) {
+      if (added >= needed) break;
+      const sc = plannedScenes.find((s) => s.index === sp.sceneIndex);
+      const rawTheme = sp.suggestedSettingTheme.split('/')[0].trim();
+      const alreadyCovered = [...bible.locations, ...missing.map((m) => ({ name: m.name, visualLock: '', fixedElements: [] as string[] }))].some(
+        (existingLoc) =>
+          locationMatchesPlaceName(existingLoc.name, rawTheme) ||
+          (sc?.narratorLine && scoreLocationForText(existingLoc as StoryBibleLocation, sc.narratorLine) >= 6)
+      );
+      if (!alreadyCovered && rawTheme) {
+        const isInterior = /\b(?:room|interior|studio|cafe|apartment|bay|lab|corridor|cutaway|booth|hall)\b/i.test(
+          rawTheme
+        );
+        queueMissing(
+          `loc_scene_${sp.sceneIndex}`,
+          rawTheme,
+          isInterior,
+          `Scene ${sp.sceneIndex} dynamic environment: "${sc?.narratorLine || rawTheme}"`
+        );
+        added++;
+      }
+    }
+  }
+
   return missing;
 }
 
@@ -5011,9 +5186,11 @@ export async function ensureMissingBibleLocations(
   req: GenerateStoryRequest,
   apiKey: string,
   userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void
+  onStatusMessage?: (msg: string) => void,
+  adaptationOverride?: StoryAdaptationProfile
 ): Promise<StoryBible> {
-  const missing = detectMissingSettingNames(bible, plannedScenes);
+  const adaptation = adaptationOverride || analyzeStoryAdaptation(plannedScenes, req);
+  const missing = detectMissingSettingNames(bible, plannedScenes, adaptation);
   if (missing.length === 0) return bible;
 
   let generated: StoryBibleLocation[] = [];
@@ -6843,14 +7020,14 @@ function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, view: Bea
 const LIGHT_WORD_ENDING_RE =
   /(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|earthshine|lighting|lights?|illumination|glow)$/i;
 
-function formatLightSuffix(explicitLight: string, isOvercastBodyConflict = false): string {
+export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict = false): string {
   let collapsed = (explicitLight || '')
     .replace(/\bharsh,\s*(high[-\s]?noon|noon|midday)\b/gi, 'harsh $1')
     .replace(/\bsun\s+light\b/gi, 'sunlight')
     .replace(/\b([a-z]*(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|lighting|lights?))\s+light\b/gi, '$1')
-    .replace(/\b([a-z]+(?:\s+[a-z]+){0,2})\s*,\s*\1\b/gi, '$1')
+    .replace(/\b([a-z-]+(?:\s+[a-z-]+){0,3})\s*,\s*\1\b/gi, '$1')
     .replace(/\b(diffuse|soft|warm|cool|cold|harsh|pale|clear|bright|dim|overcast),\s+(?=[a-z-]+\s+(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow)\b)/gi, '$1 ')
-    .replace(/\b([a-z-]+\s+(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow))(?:\s*,\s*[a-z-]+\s+(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow))+/gi, '$1')
+    .replace(/\b((?:[a-z-]+\s+){1,3}(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow))(?:\s*,\s*\1)+/gi, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
   if (!collapsed) return '';
@@ -7154,7 +7331,11 @@ export function sanitizeSoundWordsForImagePrompt(text: string): string {
     .replace(/\bin\s+(?:the\s+)?silence\b/gi, 'with dust hanging still in stagnant air')
     .replace(/\bthe\s+silence\s+of\s+the\s+shop\b/gi, 'the dust hanging still inside the shop')
     .replace(/\bsilence\b/gi, 'dust hanging still')
-    .replace(/\bsilent(?:ly)?\b/gi, 'still and motionless')
+    .replace(/\bsilent\s+(eyes|gaze|stare)\b/gi, 'unblinking $1')
+    .replace(/\bsilent\s+(lips|mouths?)\b/gi, 'closed $1')
+    .replace(/\bsilent\s+(nod|gesture|signal)\b/gi, 'wordless $1')
+    .replace(/\bsilently\b/gi, 'wordlessly')
+    .replace(/\bsilent\b/gi, 'still and motionless')
     .replace(/,\s*,+/g, ',')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -7442,8 +7623,8 @@ function rewriteWrongLocationPrepositionAndLight(
     .replace(/\bday\s+light\b/gi, 'daylight')
     .replace(/\bmoon\s+light\b/gi, 'moonlight')
     .replace(/\b([a-z]*(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|lighting|lights?))\s+light\b/gi, '$1')
-    .replace(/\b((?:[a-z-]+,\s+)?([a-z-]+\s+(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow)))\s*,\s*\2\b/gi, '$1')
-    .replace(/\b([^,.;]{6,45}\b(?:lights?|lighting|sunlight|daylight|moonlight|firelight))\s*,\s*\1\b/gi, '$1')
+    .replace(/\b((?:[a-z-]+,\s+)?(?:[a-z-]+\s+){1,3}(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow))\s*,\s*\1\b/gi, '$1')
+    .replace(/\b([^,.;]{6,55}\b(?:lights?|lighting|sunlight|daylight|moonlight|firelight))\s*,\s*\1\b/gi, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -7494,6 +7675,8 @@ export function compileBeatFromSlots(
     isFinalStoryBeat?: boolean;
     isAbstractNarration?: boolean;
     prevLocation?: StoryBibleLocation;
+    visualPattern?: string;
+    enableOverlayCallouts?: boolean;
   }
 ): Beat {
   const sceneIndex = options.sceneIndex ?? 1;
@@ -7563,10 +7746,17 @@ export function compileBeatFromSlots(
         )
       );
 
+  const isDynamicMode = isDynamicMultiLocationArchetype(bible.archetype);
   const locationId = isOpeningPlaceStampBeat
     ? openingLocIdForSlot || rawBeat.locationId || ledgerEntry?.locationId
-    : rawBeat.locationId || ledgerEntry?.locationId;
-  const view = isOpeningPlaceStampBeat ? 'exterior' : rawBeat.view || ledgerEntry?.view;
+    : isDynamicMode && ledgerEntry?.locationId
+      ? ledgerEntry.locationId
+      : rawBeat.locationId || ledgerEntry?.locationId;
+  const view = isOpeningPlaceStampBeat
+    ? 'exterior'
+    : isDynamicMode && ledgerEntry?.view && ledgerEntry?.locationId && rawBeat.view !== 'detail'
+      ? ledgerEntry.view
+      : rawBeat.view || ledgerEntry?.view;
   const lighting =
     typeof rawBeat.lighting === 'string' && rawBeat.lighting.trim()
       ? rawBeat.lighting.trim().toLowerCase()
@@ -7662,12 +7852,15 @@ export function compileBeatFromSlots(
         idx >= 3 &&
         (STARTS_NEW_SENTENCE_RE.test(part) || (/^[A-Z]/.test(part) && hasFiniteOrActionVerb(part))) &&
         hasFiniteOrActionVerb(joinedBody);
+      const cleanPart = isSecondarySentencePart && /^[a-z]/.test(part)
+        ? part.charAt(0).toUpperCase() + part.slice(1)
+        : part;
       joinedBody = isSecondarySentencePart
-        ? `${joinedBody.replace(/[.,;\s]+$/, '')}. ${part}`
-        : `${joinedBody.replace(/,\s*$/, '')}, ${part}`;
+        ? `${joinedBody.replace(/[.,;\s]+$/, '')}. ${cleanPart}`
+        : `${joinedBody.replace(/,\s*$/, '')}, ${cleanPart}`;
     }
 
-    assembledStillBody = joinedBody.replace(/,\s*,+/g, ', ').trim();
+    assembledStillBody = joinedBody.replace(/,\s*,+/g, ', ').replace(/,\s*\./g, '.').trim();
     if (assembledStillBody && !/[.!?]$/.test(assembledStillBody)) {
       assembledStillBody += '.';
     }
@@ -7716,6 +7909,12 @@ export function compileBeatFromSlots(
     assembledStillBody = `(~${durationSec}s clip) ${rawBeat.motionAction.trim()}${audioPart}`;
   }
 
+  const compiledVisualPattern = rawBeat.visualPattern || options.visualPattern;
+  const compiledOverlayText =
+    options.enableOverlayCallouts || rawBeat.overlayText
+      ? sanitizeOverlayText(rawBeat.overlayText, durationSec)
+      : undefined;
+
   return validateAndSanitizeBeat(
     {
       ...rawBeat,
@@ -7729,6 +7928,8 @@ export function compileBeatFromSlots(
       visibleIds: mergedVisibleIds,
       states,
       ...(beamState ? { beamState } : {}),
+      ...(compiledVisualPattern ? { visualPattern: compiledVisualPattern } : {}),
+      ...(compiledOverlayText ? { overlayText: compiledOverlayText } : {}),
       imagePrompt: assembledStillBody || rawBeat.imagePrompt,
       ...(assembledStartFrame ? { startFramePrompt: assembledStartFrame } : {}),
       ...(assembledMotion ? { i2vMotionPrompt: assembledMotion } : {}),
@@ -8025,7 +8226,9 @@ export function validateAndSanitizeBeat(
       ? normalizeUnicodeAndDashes(String(rawBeat.actorState))
       : undefined;
 
-  const firstWhereabouts = bible.whereabouts?.find((w) => w.sceneIndex === sceneIndex);
+  const firstWhereabouts = isDynamicMultiLocationArchetype(bible.archetype)
+    ? undefined
+    : bible.whereabouts?.find((w) => w.sceneIndex === sceneIndex);
   const resolvedView: BeatViewMode = isOpeningPlaceStampBeat
     ? 'exterior'
     : inferBeatView(
@@ -8890,6 +9093,8 @@ export function validateAndSanitizeBeat(
     ...(typeof rawBeat.showsActors === 'boolean' ? { showsActors: rawBeat.showsActors } : {}),
     ...(typeof rawBeat.showsQuantityProxy === 'boolean' ? { showsQuantityProxy: rawBeat.showsQuantityProxy } : {}),
     ...(options.isAbstractNarration ? { isAbstractNarration: true } : {}),
+    ...(rawBeat.visualPattern ? { visualPattern: rawBeat.visualPattern } : {}),
+    ...(rawBeat.overlayText ? { overlayText: rawBeat.overlayText } : {}),
     soundCue,
     ...(startFramePrompt ? { startFramePrompt } : {}),
     ...(i2vMotionPrompt ? { i2vMotionPrompt } : {}),
@@ -9790,10 +9995,12 @@ export function validateContinuityAndLedger(
         }
         const wb = memberWhereabouts.find((w) => w.sceneIndex === scene.index);
         if (!wb) continue;
+        const isDynamicWhereaboutsBypass = isDynamicMultiLocationArchetype(bible.archetype);
         const isTransitionDissolveScene = /\b(?:dissolv(?:e|es|ed|ing)\s+into|walls?\s+began\s+to\s+dissolve)\b/i.test(
           scene.narratorLine || ''
         );
         if (
+          !isDynamicWhereaboutsBypass &&
           !isTransitionDissolveScene &&
           wb.insideOutside === 'inside' &&
           (beat.view === 'exterior' ||
@@ -9808,6 +10015,7 @@ export function validateContinuityAndLedger(
             message: `${member.name} placed outside craft while whereabouts table says inside (${wb.place})`,
           });
         } else if (
+          !isDynamicWhereaboutsBypass &&
           !isTransitionDissolveScene &&
           wb.insideOutside === 'outside' &&
           (beat.view === 'interior' ||
@@ -9838,11 +10046,16 @@ export function validateContinuityAndLedger(
       }
     }
 
-    // Part 8 (6): Abstract narration unapproved props
+    // Part 8 (6): Abstract narration unapproved props (skipped for dynamic speculative/explainer stories that use concrete metaphors)
+    const isDynamicSpeculativeArchetype =
+      bible.archetype === 'what_if_speculative' ||
+      bible.archetype === 'science_anatomy_explainer' ||
+      bible.archetype === 'listicle_fact_shorts';
     const isAbstractBeat =
-      Boolean(beat.isAbstractNarration) ||
-      Boolean(scene.isAbstractNarration) ||
-      isAbstractNarrationSentence(scene.narratorLine || '');
+      !isDynamicSpeculativeArchetype &&
+      (Boolean(beat.isAbstractNarration) ||
+        Boolean(scene.isAbstractNarration) ||
+        isAbstractNarrationSentence(scene.narratorLine || ''));
     if (isAbstractBeat) {
       const approvedNames = [
         ...(bible.props || []).map((p) => p.name.toLowerCase()),
@@ -10551,26 +10764,28 @@ export function validateContinuityAndLedger(
     }
   }
 
-  // Scene inside/outside consistency check (allowing unpeopled exterior vehicle cutaways like splashdown capsule)
-  for (const scene of scenes) {
-    const beats = scene.beats || [];
-    if (beats.length < 2) continue;
-    const hasInterior = beats.some((b) => b.view === 'interior');
-    const peopledExterior = beats.some(
-      (b) => b.view === 'exterior' && Array.isArray(b.castIds) && b.castIds.length > 0
-    );
-    const hasInsideToOutsideShift =
-      /\b(?:outside|stepped\s+out|left\s+the\s+room|escaped\s+into|came\s+out|dissolv(?:e|es|ed|ing)\s+into|walls?\s+began\s+to\s+dissolve)\b/i.test(
-        scene.narratorLine || ''
+  // Scene inside/outside consistency check (allowing unpeopled exterior vehicle cutaways AND dynamic multi-location cutaways)
+  if (!isDynamicMultiLocationArchetype(bible.archetype)) {
+    for (const scene of scenes) {
+      const beats = scene.beats || [];
+      if (beats.length < 2) continue;
+      const hasInterior = beats.some((b) => b.view === 'interior');
+      const peopledExterior = beats.some(
+        (b) => b.view === 'exterior' && Array.isArray(b.castIds) && b.castIds.length > 0
       );
-    if (hasInterior && peopledExterior && !hasInsideToOutsideShift) {
-      const firstExt = beats.find((b) => b.view === 'exterior')!;
-      issues.push({
-        sceneIndex: scene.index,
-        beatIndex: firstExt.beatIndex,
-        code: 'whereabouts_mismatch',
-        message: `Scene ${scene.index} mixes interior and peopled exterior beats inconsistently`,
-      });
+      const hasInsideToOutsideShift =
+        /\b(?:outside|stepped\s+out|left\s+the\s+room|escaped\s+into|came\s+out|dissolv(?:e|es|ed|ing)\s+into|walls?\s+began\s+to\s+dissolve)\b/i.test(
+          scene.narratorLine || ''
+        );
+      if (hasInterior && peopledExterior && !hasInsideToOutsideShift) {
+        const firstExt = beats.find((b) => b.view === 'exterior')!;
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: firstExt.beatIndex,
+          code: 'whereabouts_mismatch',
+          message: `Scene ${scene.index} mixes interior and peopled exterior beats inconsistently`,
+        });
+      }
     }
   }
 
@@ -12715,13 +12930,13 @@ export function validateContinuityAndLedger(
       }
     }
 
-    // PART 21 Rule 6a: Lock one location per scene unless narration explicitly moves
+    // PART 21 Rule 6a: Lock one location per scene unless narration explicitly moves (skipped for dynamic multi-location cutaways)
     const nonStampSceneBeats = beats.filter((b) => !yearTargetMap.has(`${scene.index}:${b.beatIndex}`));
     const sceneNarrMovesLoc =
       /\b(?:leaving|left|entered|enters|stepped\s+into|arrived\s+at|moved\s+to|returned\s+to|inside\s+the)\b/i.test(
         scene.narratorLine || ''
       );
-    if (nonStampSceneBeats.length >= 2 && !sceneNarrMovesLoc) {
+    if (!isDynamicMultiLocationArchetype(bible.archetype) && nonStampSceneBeats.length >= 2 && !sceneNarrMovesLoc) {
       const baseLocId = nonStampSceneBeats[0].locationId;
       for (const b of nonStampSceneBeats.slice(1)) {
         if (baseLocId && b.locationId && b.locationId !== baseLocId) {
@@ -13253,18 +13468,49 @@ async function generateSceneBatch(
       ? bible.effectLadder.map((e) => `  Level ${e.level}: ${e.description}`).join('\n')
       : '';
 
+  const effectiveBatchMode =
+    req.storyMode && req.storyMode !== 'auto'
+      ? req.storyMode
+      : bible.archetype || 'auto';
+  const batchAdaptation = analyzeStoryAdaptation(batchScenes, {
+    storyMode: effectiveBatchMode,
+    openingHookPriority: req.openingHookPriority,
+    enableOverlayCallouts: req.enableOverlayCallouts,
+    loopEndingToHook: req.loopEndingToHook,
+  });
+  const openingHookReference = fullNarrationForSlots.split(/[.!?]+/).map((s) => s.trim()).filter(Boolean)[0] || '';
+
   const sceneConstraintsBlock = batchScenes
     .map((sc) => {
       const ceiling = bible.sceneEffectLevels?.find((s) => s.sceneIndex === sc.index)?.maxLevel;
       const colorCue = bible.colorScript?.find((c) => c.sceneIndex === sc.index);
       const sceneWhereabouts = (bible.whereabouts || []).filter((w) => w.sceneIndex === sc.index);
       const batchObjLedger = (bible.objectStatusLedger || []).filter((o) => o.sceneIndex === sc.index);
+      const sceneAdaptPlan = batchAdaptation.scenePlans.find((sp) => sp.sceneIndex === sc.index);
       const beatLines = sc.beats
         .map((b, idx) => {
           const nextBeatSpan = sc.beats[idx + 1]?.textSpan;
           const splitGap = nextBeatSpan ? detectSplitVerbObjectGap(b.textSpan, nextBeatSpan, bible) : null;
           const stampYear = !isVideo && req.yearStamp !== false ? batchStampMap.get(`${sc.index}:${b.beatIndex}`) : undefined;
           const noteTag = b.visualJob ? ` [Beat Context Note (internal only): ${b.visualJob}]` : '';
+          const beatAdaptPlan = sceneAdaptPlan?.beats.find((bp) => bp.beatIndex === b.beatIndex);
+          const isTrueLastStoryBeat =
+            Boolean(req.loopEndingToHook) &&
+            Boolean(totalPlannedScenes) &&
+            sc.index === totalPlannedScenes &&
+            idx === sc.beats.length - 1;
+          const patternTag = !stampYear
+            ? buildBeatPatternDirective(
+                isTrueLastStoryBeat && beatAdaptPlan
+                  ? { ...beatAdaptPlan, pattern: 'loop_bridge_to_hook' }
+                  : beatAdaptPlan,
+                openingHookReference
+              )
+            : '';
+          const metaphorTag =
+            !stampYear && beatAdaptPlan?.visualMetaphorHint
+              ? ` [VISUAL METAPHOR GUIDE: ${beatAdaptPlan.visualMetaphorHint}]`
+              : '';
           const ledgerIdxForHint = (bible.beatLedger || []).findIndex(
             (e) => e.sceneIndex === sc.index && e.beatIndex === b.beatIndex
           );
@@ -13282,7 +13528,7 @@ async function generateSceneBatch(
             !stampYear && prevLocForHint && isPlaceContrastBeatText(b.textSpan)
               ? ` [PLACE CONTRAST BEAT — keep one visible feature of "${prevLocForHint.name}" in frame]`
               : '';
-          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${stampYear ? ` [OPENING PLACE STAMP SHOT for "${stampYear}" — Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}", NO characters, NO event effects; year stamp appended by system]` : ''}${contrastHint}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}${noteTag}`;
+          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${stampYear ? ` [OPENING PLACE STAMP SHOT for "${stampYear}" — Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}", NO characters, NO event effects; year stamp appended by system]` : ''}${patternTag}${metaphorTag}${contrastHint}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}${noteTag}`;
         })
         .join('\n');
       const headerParts = [`Scene ${sc.index} Narration: "${sc.narratorLine}"`];
@@ -13304,12 +13550,17 @@ async function generateSceneBatch(
           `  Object Status Ledger: ${batchObjLedger.map((o) => `${o.objectName}=${o.status}`).join(', ')} (If sought-only, show ONLY searching, NEVER holding/using found <object>)`
         );
       }
-      if (sc.isAbstractNarration) {
+      if (sc.isAbstractNarration && !batchAdaptation.isMultiLocationDynamic) {
         headerParts.push(
           `  ABSTRACT NARRATION RULE: Do NOT invent new props or rooms. Reuse Bible motifs [${(bible.motifs || []).join(', ')}] in ONE location.`
         );
       }
-      if (sceneWhereabouts.length > 0) {
+      if (batchAdaptation.usesZackDPatterns && sceneAdaptPlan) {
+        headerParts.push(
+          `  Zack D. / Faceless Visual Focus: Stage in "${sceneAdaptPlan.suggestedSettingTheme}" or matching ledger location; vary scale across beats (world/wide -> human -> macro cutaway).`
+        );
+      }
+      if (sceneWhereabouts.length > 0 && !batchAdaptation.isMultiLocationDynamic) {
         headerParts.push(
           `  Whereabouts: ${sceneWhereabouts.map((w) => `${w.castName || w.castId} -> ${w.place} (${w.insideOutside}, ${w.suited})`).join('; ')}`
         );
@@ -13385,14 +13636,18 @@ async function generateSceneBatch(
           .join('\n')}\n`
       : '';
 
+  const dynamicVideoCue = batchAdaptation.usesZackDPatterns
+    ? ' Vary environments across consecutive beats per the Locked Beat State Ledger and mix wide/global establishing shots, human reactions, and macro mechanism close-ups.'
+    : '';
+
   const modeInstructions = isI2V
     ? `MODE: Google Flow Image-to-Video (Start Frame + Motion Prompt), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
 For EVERY beat fill BOTH creative slots (subjectPlacement, physicalAction, beatCue) OR startFramePrompt, PLUS motionAction & ambientAudio (or i2vMotionPrompt):
-- startFrame / slots: ONE 100% frozen still opening keyframe ready for image generation. ZERO camera movement words (no pan, zoom, push-in, tilt, blur, cut to) and ZERO audio/SFX words.
+- startFrame / slots: ONE 100% frozen still opening keyframe ready for image generation. ZERO camera movement words (no pan, zoom, push-in, tilt, blur, cut to) and ZERO audio/SFX words.${dynamicVideoCue}
 - i2vMotionPrompt / motionAction: Start with "(~${targetClipSec}s clip) " and describe continuous physical action, facial expression shifts, smooth camera move fitting ${targetClipSec} seconds, and lighting consistency. NEVER include ${arFlag}. End with "Audio: ..." (${includeVoiceover ? `spoken voiceover line + concrete ambient sound` : `concrete ambient sound effects only, no spoken dialogue`}). NEVER use square brackets around SFX labels.`
     : isVideo
       ? `MODE: Text to Video (Standard Clip), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
-For EVERY beat fill motionAction + ambientAudio (or imagePrompt starting with "(~${targetClipSec}s clip) ") describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}). NEVER include ${arFlag} and NEVER use square brackets around SFX labels.`
+For EVERY beat fill motionAction + ambientAudio (or imagePrompt starting with "(~${targetClipSec}s clip) ") describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}).${dynamicVideoCue} NEVER include ${arFlag} and NEVER use square brackets around SFX labels.`
       : `MODE: Text to Image (Slot-Compiled Still Frames), ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
 For EVERY beat fill creative slots (subjectPlacement, physicalAction, beatCue) cleanly so the TypeScript Slot Compiler attaches locked Cast/Location Details and styleTag automatically:
 - subjectPlacement: exact frame position (foreground/midground/background, left/right) and gaze or facing direction.
@@ -13420,7 +13675,11 @@ ${bible.paletteAccents && bible.paletteAccents.length > 0 ? `- Allowed Accents (
 ${bible.era ? `- Era Context: ${bible.era}` : ''}
 ${bible.payoffImage ? `- Climax Payoff Target (for the final beat of the story): ${bible.payoffImage}` : ''}
 ${bible.styleFamily === 'minimalist_flat' || bible.styleFamily === 'illustration_2d' ? '- IMPORTANT: Never inject photoreal camera jargon (no 24mm, 85mm, bokeh, shallow depth of field, skin pores, or Kelvin numbers).' : ''}
-${req.openingHookPriority ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
+${req.openingHookPriority || batchAdaptation.usesZackDPatterns ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
+${batchAdaptation.usesZackDPatterns ? `- ZACK D. FILMS & FACELESS SHORTS DIRECTION (${batchAdaptation.archetypeLabel}):
+  * DYNAMIC MULTI-LOCATION PROGRESSION: Follow the Locked Beat State Ledger locations so scenes travel across distinct environments rather than camping in 1-2 spots (applies to Still Images, Text to Video, and Flow I2V alike).
+  * CONSTANT SCALE & PERSPECTIVE SHIFTS: Alternate Wide/Establishing global or city vistas, Medium everyman reactions, and Extreme Close-Up macro/cross-section mechanism cutaways across consecutive beats.
+  * VISUALIZE THE INVISIBLE: Turn abstract ideas (silence, music vanishing, listening, panic, communication, biology, physics) into bold, immediate visual proof (frozen instruments, suspended dust motes, ripples on glass, expressive hands/eyes, physical cross-sections).${req.loopEndingToHook ? `\n  * LOOP ENDING TO HOOK: On the final beat of the story, compose a visual callback to Scene 1 Beat 1 ("${openingHookReference.slice(0, 80)}") so playback loops cleanly.` : ''}` : req.loopEndingToHook ? `- LOOP ENDING TO HOOK: On the final beat of the story, echo the opening Scene 1 Beat 1 visual motif and composition.` : ''}${req.enableOverlayCallouts ? `\n- FACELESS MICRO-OVERLAYS REQUESTED: Populate beat.overlayText ({ text: "1-3 UPPERCASE WORDS", suggestedFont: "Bold Condensed Sans", position: "upper_third" | "lower_third" | "center", duration: 1.5 }) ONLY for punchy 1-3 word callouts (zero sentences or emojis; keep image prompts clean of extra text).` : ''}
 
 ACTIVE CAST (follow Whereabouts strictly; NEVER contradict locked <feature> colors/traits or show characters before their narrated arrival):
 ${scopedCastSummary}
@@ -13621,6 +13880,14 @@ ${missingBlock}`,
         ? bible.locations.find((l) => l.id === prevLocIdForBeat)
         : undefined;
 
+      const beatAdaptPlanForCompile = batchAdaptation.scenePlans
+        .find((sp) => sp.sceneIndex === planned.index)
+        ?.beats.find((bp) => bp.beatIndex === pb.beatIndex);
+      const resolvedVisualPattern =
+        req.loopEndingToHook && isFinalStoryBeat
+          ? 'loop_bridge_to_hook'
+          : beatAdaptPlanForCompile?.pattern;
+
       beats.push(
         compileBeatFromSlots(
           {
@@ -13643,6 +13910,8 @@ ${missingBlock}`,
             isFinalStoryBeat,
             isAbstractNarration: planned.isAbstractNarration,
             prevLocation: prevLocationForBeat,
+            visualPattern: resolvedVisualPattern,
+            enableOverlayCallouts: req.enableOverlayCallouts,
           }
         )
       );
@@ -13745,6 +14014,8 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
                   repIdx === planned.beats.length - 1,
                 isAbstractNarration: planned.isAbstractNarration,
                 prevLocation: prevRepairLoc,
+                visualPattern: currBeat.visualPattern,
+                enableOverlayCallouts: req.enableOverlayCallouts,
               }
             );
             beats[repIdx] = repaired;
@@ -13928,7 +14199,7 @@ REPAIR RULES:
 - NO TEXT & NO ARGUMENT WORDING: Year/relative-time appears ONLY as the Year Stamp title card, and at most ONE short named code (<=4 chars) may appear as digits in ONE Close-Up/Extreme Close-Up beat (other beats show warning lights/needles). Remove quoted speech, extra text/graphics, invisible lips behind a visor/mask, and argument words (proving, confirming, showing that, demonstrating, signifies, highlights, emphasizing).
 - ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and eliminate out-of-style editorial words.' : 'Use vocabulary faithful to ' + bible.worldStyle + '.'}
 - Vary object+angle (max 2 per story) and bring people/hands/objects in when a lone object repeats; keep prop locks appearance-only and era-accurate; keep cast traits exact; keep chronological order strict.
-- OPENING PLACE, INSTITUTIONS & COUNTS: Any beat stamped with a year/relative-time must be Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" with NO characters and NO event effects (do NOT write title card text yourself; system appends it). Depict "trial by jury" as seated ordinary citizens facing an official's bench; depict "<ruler> must obey the law" with the ruler standing lower / bowed head beneath a raised written charter; keep one location per scene unless narration moves; keep group counts identical across a scene.
+- OPENING PLACE, INSTITUTIONS & COUNTS: Any beat stamped with a year/relative-time must be Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" with NO characters and NO event effects (do NOT write title card text yourself; system appends it). Depict "trial by jury" as seated ordinary citizens facing an official's bench; depict "<ruler> must obey the law" with the ruler standing lower / bowed head beneath a raised written charter; ${isDynamicMultiLocationArchetype(bible.archetype) ? 'keep distinct dynamic cutaway locations per the Beat State Ledger without forcing one single room across unrelated beats' : 'keep one location per scene unless narration moves'}; keep group counts identical across a scene.
 - OCCASIONS, SIDES, ABSTRACT STATES, TIME & SCALE: Include occasion props/motifs when narration names an occasion; keep opposing sides separated before meeting and replace any sound words ("singing", "carols", "listening", "spectral", "sound") with visible parted mouths/breath mist and turned raised faces; give "peace"/"unarmed"/"shared food"/"became friends" concrete visual signs (lowered weapons, empty hands, food in frame, shared bond); show visible light cues on time phrases; avoid repeating previous beat's verb+object or sitting/huddling pose; show 4+ figures for "men/soldiers/thousands"; keep apostrophes in place names.
 - Populate updated locationId, focusId, lighting, view, castIds, visibleIds, states, actorState, showsKeyAction, showsActors, showsQuantityProxy, and imagePrompt for this beat.
 
@@ -14003,6 +14274,8 @@ ${targetBlock}`;
           isFinalStoryBeat: targetSc.index === totalScenes && bIndex === targetSc.beats.length - 1,
           isAbstractNarration: targetSc.isAbstractNarration,
           prevLocation: prevLocForRepair,
+          visualPattern: currRef.beat.visualPattern,
+          enableOverlayCallouts: req.enableOverlayCallouts,
         }
       );
 
@@ -14019,6 +14292,8 @@ ${targetBlock}`;
             actorState: repairedStill.actorState || currRef.beat.actorState,
             startFramePrompt: repairedStill.imagePrompt,
             flaggedIssue: repairedStill.flaggedIssue,
+            ...(repairedStill.visualPattern ? { visualPattern: repairedStill.visualPattern } : {}),
+            ...(repairedStill.overlayText ? { overlayText: repairedStill.overlayText } : {}),
           }
         : repairedStill;
 
@@ -14126,8 +14401,12 @@ export function assembleStoryResult(params: {
 
   const locationSheet: Record<string, string> = {};
   for (const l of activeBible.locations) {
-    const physicalOnly = (stripLightingFromLocationLock(l.visualLock, 25) || l.visualLock).trim();
-    const cleanLoc = stripUndeclaredColorsInMonochrome(physicalOnly, activeBible) || physicalOnly;
+    const physicalOnly = (stripLightingFromLocationLock(l.visualLock, 25) || l.visualLock)
+      .replace(/,\s*([.!?]|$)/g, '$1')
+      .trim();
+    const cleanLoc = (stripUndeclaredColorsInMonochrome(physicalOnly, activeBible) || physicalOnly)
+      .replace(/,\s*([.!?]|$)/g, '$1')
+      .trim();
     const cleanLocTerminated =
       Array.isArray(l.fixedElements) && l.fixedElements.length > 0 && cleanLoc && !/[.!?]$/.test(cleanLoc)
         ? `${cleanLoc}.`
@@ -14136,7 +14415,7 @@ export function assembleStoryResult(params: {
       Array.isArray(l.fixedElements) && l.fixedElements.length > 0
         ? ` Fixed elements: ${l.fixedElements.join(', ')}.`
         : '';
-    locationSheet[l.name] = `${cleanLocTerminated}${fixedSuffix}`.trim();
+    locationSheet[l.name] = `${cleanLocTerminated}${fixedSuffix}`.replace(/,\s*\./g, '.').trim();
   }
 
   const era = (activeBible.era || '').trim();
@@ -14156,6 +14435,7 @@ export function assembleStoryResult(params: {
 
   const totalDurationSeconds =
     Math.round(finalVariedScenes.reduce((acc, sc) => acc + (sc.estimatedSeconds || 0), 0) * 10) / 10;
+  const anyYearStampedBeat = finalVariedScenes.some((sc) => (sc.beats || []).some((b) => Boolean(b.yearStamp)));
 
   return {
     totalDurationSeconds,
@@ -14168,7 +14448,11 @@ export function assembleStoryResult(params: {
     videoVoiceoverAudio: isVideo ? Boolean(req.videoVoiceoverAudio) : undefined,
     targetVideoDuration: isVideo ? resolveTargetVideoDuration(req) : undefined,
     openingHookPriority: req.openingHookPriority ? true : undefined,
-    yearStamp: isVideo ? undefined : req.yearStamp !== false,
+    yearStamp: isVideo ? undefined : (req.yearStamp !== false && (anyYearStampedBeat || Boolean(isPartial))),
+    ...(req.storyMode ? { storyMode: req.storyMode } : {}),
+    ...(activeBible.archetype ? { resolvedArchetype: activeBible.archetype } : {}),
+    ...(req.enableOverlayCallouts ? { enableOverlayCallouts: true } : {}),
+    ...(req.loopEndingToHook ? { loopEndingToHook: true } : {}),
     storyBible: activeBible,
     assumptions: activeBible.assumptions,
     timingSource,
@@ -14210,6 +14494,9 @@ export function getGroundedProgressForRequest(
       beatMode: req.beatMode,
       customScenes: req.customScenes,
       yearStamp: req.yearStamp,
+      storyMode: req.storyMode,
+      enableOverlayCallouts: req.enableOverlayCallouts,
+      loopEndingToHook: req.loopEndingToHook,
     }
   );
   return summarizeGroundedCheckpoint(key);
@@ -14238,6 +14525,9 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
       beatMode: req.beatMode,
       customScenes: req.customScenes,
       yearStamp: req.yearStamp,
+      storyMode: req.storyMode,
+      enableOverlayCallouts: req.enableOverlayCallouts,
+      loopEndingToHook: req.loopEndingToHook,
     }
   );
   clearGroundedCheckpoint(key);
@@ -14363,8 +14653,13 @@ export async function executeDirectPipeline(
       beatMode: req.beatMode,
       customScenes: req.customScenes,
       yearStamp: req.yearStamp,
+      storyMode: req.storyMode,
+      enableOverlayCallouts: req.enableOverlayCallouts,
+      loopEndingToHook: req.loopEndingToHook,
     }
   );
+
+  const adaptationProfile = analyzeStoryAdaptation(plan.plannedScenes, req);
 
   const existingCkpt = getGroundedCheckpoint(checkpointKey);
   const ckptPlannedComparison =
@@ -14384,9 +14679,13 @@ export async function executeDirectPipeline(
   let bible: StoryBible;
   let plannedScenes = plan.plannedScenes;
   const completedScenes: Scene[] = [];
+  let activeAdaptationProfile = adaptationProfile;
 
   if (ckptIsValid && existingCkpt?.bible) {
     bible = existingCkpt.bible;
+    if (bible.archetype && bible.archetype !== adaptationProfile.archetype) {
+      activeAdaptationProfile = analyzeStoryAdaptation(plannedScenes, { ...req, storyMode: bible.archetype });
+    }
     if (Array.isArray(existingCkpt.plannedScenes) && existingCkpt.plannedScenes.length > 0) {
       plannedScenes = existingCkpt.plannedScenes;
     }
@@ -14395,26 +14694,33 @@ export async function executeDirectPipeline(
     }
     onStatusMessage?.(`Resuming from saved Story Bible (${completedScenes.length}/${plannedScenes.length} scenes done)...`);
   } else {
-    onStatusMessage?.('Step 2: Locking Story Bible (cast, locations & style)...');
+    onStatusMessage?.(
+      `Step 2: Adapting Story Bible (${adaptationProfile.archetypeLabel} · ${adaptationProfile.isMultiLocationDynamic ? 'Multi-Location' : 'Continuity-Locked'})...`
+    );
     bible = await generateStoryBible(
       req,
       plannedScenes,
       plan.authorNotes,
       apiKey,
       userSignal,
-      onStatusMessage
+      onStatusMessage,
+      adaptationProfile
     );
+    if (bible.archetype && bible.archetype !== adaptationProfile.archetype) {
+      activeAdaptationProfile = analyzeStoryAdaptation(plannedScenes, { ...req, storyMode: bible.archetype });
+    }
     bible = await ensureMissingBibleLocations(
       bible,
       plannedScenes,
       req,
       apiKey,
       userSignal,
-      onStatusMessage
+      onStatusMessage,
+      activeAdaptationProfile
     );
     bible = ensureImpliedAgentsInBible(bible, plannedScenes);
     plannedScenes = attachBeatNotesToPlannedScenes(plannedScenes, bible);
-    bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false);
+    bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false, activeAdaptationProfile);
     saveGroundedCheckpoint({
       key: checkpointKey,
       totalWords: plan.totalWords,
@@ -14426,7 +14732,7 @@ export async function executeDirectPipeline(
   }
 
   if (!Array.isArray(bible.beatLedger) || bible.beatLedger.length === 0) {
-    bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false);
+    bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false, activeAdaptationProfile);
   }
 
   if (onPartialResult && !userSignal?.aborted) {

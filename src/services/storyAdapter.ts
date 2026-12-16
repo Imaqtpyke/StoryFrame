@@ -1,0 +1,575 @@
+import {
+  BeatOverlayText,
+  GenerateStoryRequest,
+  StoryAdaptationMode,
+  StoryArchetype,
+  StoryBible,
+  StoryBibleLocation,
+} from '../types';
+
+export type ZackDVisualPattern =
+  | 'cold_open_anomaly'
+  | 'wide_world_scale'
+  | 'macro_mechanism_cutaway'
+  | 'contrast_environment_cut'
+  | 'everyman_reaction'
+  | 'payoff_revelation_frame'
+  | 'loop_bridge_to_hook'
+  | 'narrative_continuity';
+
+export type ScaleTier =
+  | 'global_scale'
+  | 'environment_wide'
+  | 'everyman_reaction'
+  | 'macro_xray_cutaway'
+  | 'contrast_environment'
+  | 'loop_payoff';
+
+export interface BeatAdaptationPlan {
+  sceneIndex: number;
+  beatIndex: number;
+  pattern: ZackDVisualPattern;
+  scaleTier: ScaleTier;
+  visualMetaphorHint?: string;
+  suggestedEnvironmentCue?: string;
+  preferCutawayLocation: boolean;
+}
+
+export interface SceneAdaptationPlan {
+  sceneIndex: number;
+  suggestedSettingTheme: string;
+  visualMetaphorHints: string[];
+  allowBeatCutaways: boolean;
+  beats: BeatAdaptationPlan[];
+}
+
+export interface StoryAdaptationProfile {
+  archetype: StoryArchetype;
+  archetypeLabel: string;
+  isMultiLocationDynamic: boolean;
+  allowsBeatLocationCutaways: boolean;
+  targetMinDistinctLocations: number;
+  usesZackDPatterns: boolean;
+  enableOverlayCallouts: boolean;
+  loopEndingToHook: boolean;
+  summary: string;
+  scenePlans: SceneAdaptationPlan[];
+}
+
+export interface AdapterSceneInput {
+  index: number;
+  narratorLine: string;
+  beats: Array<{ beatIndex: number; textSpan: string }>;
+}
+
+export const VALID_STORY_ARCHETYPES: ReadonlySet<StoryArchetype> = new Set([
+  'what_if_speculative',
+  'science_anatomy_explainer',
+  'listicle_fact_shorts',
+  'historical_documentary',
+  'mystery_thriller',
+  'character_narrative',
+]);
+
+const ARCHETYPE_LABELS: Record<StoryArchetype, string> = {
+  what_if_speculative: 'What-If / Speculative',
+  science_anatomy_explainer: 'Science & Mechanism (Zack D. Style)',
+  listicle_fact_shorts: 'Faceless Facts & Listicle',
+  historical_documentary: 'Historical Documentary',
+  mystery_thriller: 'Mystery & Thriller',
+  character_narrative: 'Character Narrative',
+};
+
+const ENVIRONMENT_CUE_RULES: Array<{ rx: RegExp; theme: string }> = [
+  { rx: /\b(?:world|earth|planet|globe|humanity|everywhere|cities|metropolis|skyline)\b/i, theme: 'Wide City Skyline / Public Crosswalk' },
+  { rx: /\b(?:music|song|sing|guitar|piano|concert|band|orchestra|radio|speaker|instrument|melody|rhythm)\b/i, theme: 'Concert Stage / Recording Studio / Street Busker Corner' },
+  { rx: /\b(?:speak|speaking|talking|voice|shout|scream|crowd|panic|streets?|traffic|commute|subway|train)\b/i, theme: 'Busy Subway Platform / City Intersection' },
+  { rx: /\b(?:trees?|forest|leaves|wind|breeze|park|woods|nature|branch)\b/i, theme: 'Wind-Swept City Park / Tree-Lined Avenue' },
+  { rx: /\b(?:rain|storm|window|glass|droplets?|home|apartment|room|house|indoors)\b/i, theme: 'Rain-Streaked Apartment Window / Cozy Interior' },
+  { rx: /\b(?:hand|gesture|sign|finger|eyes?|eye\s+contact|communicate|communication|cafe|table|talk)\b/i, theme: 'Neighborhood Cafe Counter / Illuminated Corridor' },
+  { rx: /\b(?:body|heart|lungs?|brain|blood|stomach|throat|vocal|ear|eardrum|nerve|skin|bone|muscle|cell|organ)\b/i, theme: 'Clean Anatomical Cross-Section / Macro Cutaway' },
+  { rx: /\b(?:space|orbit|planet|moon|sun|star|asteroid|vacuum|gravity|galaxy|cosmos)\b/i, theme: 'Orbital / Cosmic Macro Vista' },
+  { rx: /\b(?:ocean|sea|water|deep|underwater|wave|shore|beach|ship)\b/i, theme: 'Open Ocean Surface / Coastal Overlook' },
+  { rx: /\b(?:hospital|lab|laboratory|doctor|scientist|research|microscope|experiment)\b/i, theme: 'Clinical Research Lab / Observation Bay' },
+  { rx: /\b(?:soul|reveal|revelation|understood|meaning|peace|calm|future|final)\b/i, theme: 'Elevated Rooftop Overlook / Waterfront Promenade' },
+];
+
+const INVISIBLE_CONCEPT_METAPHORS: Array<{ rx: RegExp; cue: string }> = [
+  {
+    rx: /\b(?:silent|silence|noise|soundless|mute)\b/i,
+    cue: 'Visualize soundlessness physically: suspended dust motes, frozen speaker cones, open mouths with no breath ripple, motionless traffic lights, or an unplucked vibrating string coming to a dead stop.',
+  },
+  {
+    rx: /\b(?:music|melody|vanished)\b/i,
+    cue: 'Show physical instruments abruptly halted mid-play: musician hands frozen inches above piano keys, a silent vinyl needle lifted off a groove, or an empty concert stage under stark spotlights.',
+  },
+  {
+    rx: /\b(?:panic|fear|terror|reigned|heavy\s+and\s+wrong)\b/i,
+    cue: 'Show external physical tension across multiple figures: commuters dropping bags, hands pressed over ears, frantic glances across a crowded intersection, wide dilated eyes.',
+  },
+  {
+    rx: /\b(?:listen|listening|hear|hearing)\b/i,
+    cue: 'Use a Zack D. Films macro shift: tight close-up on an ear or tilted head, rippling water surface in a puddle, swaying leaves, or raindrop impact trails on glass.',
+  },
+  {
+    rx: /\b(?:communication|gesture|hand\s+gestures|eye\s+contact|understood)\b/i,
+    cue: 'Show expressive foreground hand choreography, finger-signing silhouettes, and intense eye-line lock across contrasting environments (e.g., cafe table, transit platform, sunlit doorway).',
+  },
+  {
+    rx: /\b(?:soul|revelation|truth|hidden\s+behind\s+words)\b/i,
+    cue: 'Avoid blank standing shots: stage an intimate visual revelation (e.g., two people meeting eyes across an expansive overlook, warm sunlight breaking across weathered faces, or a macro reflection in a pupil).',
+  },
+  {
+    rx: /\b(?:gravity|pressure|vacuum|oxygen|heat|radiation|pain|heartbeat|pulse)\b/i,
+    cue: 'Use a Zack D. Films cross-section or macro physics visualization showing forces acting directly on matter or anatomy.',
+  },
+];
+
+export function isDynamicMultiLocationArchetype(archetype?: StoryArchetype): boolean {
+  return (
+    archetype === 'what_if_speculative' ||
+    archetype === 'science_anatomy_explainer' ||
+    archetype === 'listicle_fact_shorts'
+  );
+}
+
+export function classifyStoryArchetype(
+  fullNarration: string,
+  requestedMode?: StoryAdaptationMode
+): StoryArchetype {
+  if (requestedMode && requestedMode !== 'auto') {
+    return requestedMode;
+  }
+
+  const text = (fullNarration || '').trim();
+  const low = text.toLowerCase();
+
+  const isHistorical =
+    /\b(?:in\s+\d{3,4}(?:\s*ad|\s*bc)?|\d{1,2}(?:st|nd|rd|th)\s+century|world\s+war|apollo\s+11|magna\s+carta|library\s+of\s+alexandria|king\s+john|australian\s+military|nasa\s+launched|voyager|roman\s+empire|medieval|ancient\s+(?:rome|egypt|greece))\b/i.test(
+      low
+    );
+
+  const isMystery =
+    /\b(?:midnight\s+train|antique\s+shop|attic|haunted|ghost|curse|eerie|shadowy|creaked|whispered\s+from|phantom|vanished\s+without\s+a\s+trace|unexplained)\b/i.test(
+      low
+    );
+
+  const isWhatIf =
+    /\b(?:what\s+if|imagine\s+if|suppose\s+(?:that|one\s+day)|what\s+would\s+happen\s+if|what\s+happens\s+if|if\s+the\s+world|if\s+every\s+human|if\s+gravity|if\s+the\s+sun|if\s+everyone\s+on\s+earth|suddenly\s+stopped|went\s+completely\s+silent|disappeared\s+overnight)\b/i.test(
+      low
+    ) ||
+    (!isHistorical &&
+      !isMystery &&
+      /\b(?:every\s+(?:phone|person|clock|light|screen|machine|ocean|tree|car)\s+on\s+earth|all\s+electricity\s+vanished|stopped\s+(?:spinning|ringing|ticking|breathing)\s+(?:at|for)|for\s+(?:just\s+)?(?:five|ten|sixty|24)\s+(?:seconds|minutes|hours)|gravity\s+(?:reversed|stopped|vanished)|the\s+sun\s+disappeared)\b/i.test(
+        low
+      ));
+
+  const isScienceAnatomy =
+    /\b(?:inside\s+(?:your|the)\s+(?:body|brain|heart|stomach|lungs?)|eardrum|vocal\s+cords?|esophagus|arter(?:y|ies)|bloodstream|neurons?|cells?|bacteria|digest(?:ion|ive)|ribcage|skull|spine|oxygen\s+levels?|g-force|atmospheric\s+pressure|how\s+(?:it|your\s+body|this)\s+works|inside\s+your\s+body|happens\s+to\s+your\s+(?:body|brain|eyes|heart|lungs))\b/i.test(
+      low
+    );
+
+  const isListicle =
+    /\b(?:top\s+\d+|\d+\s+(?:things|facts|reasons|ways|secrets|mistakes)|number\s+(?:one|two|three|1|2|3)|here\s+are\s+\d+|facts?\s+you\s+didn'?t\s+know|nobody\s+tells\s+you|most\s+people\s+don'?t\s+(?:know|realize)|99%\s+of\s+people|how\s+long\s+would\s+you\s+survive)\b/i.test(
+      low
+    );
+
+  if (isScienceAnatomy && !isHistorical) return 'science_anatomy_explainer';
+  if (isWhatIf && !isHistorical) return 'what_if_speculative';
+  if (isScienceAnatomy) return 'science_anatomy_explainer';
+  if (isListicle && !isHistorical) return 'listicle_fact_shorts';
+  if (isHistorical) return 'historical_documentary';
+  if (isMystery) return 'mystery_thriller';
+
+  // Broad global/conceptual narration without dated history still adapts dynamically
+  if (/\b(?:humanity|the\s+world|civilization|society|millions\s+of\s+people|every\s+human|around\s+the\s+globe)\b/i.test(low)) {
+    return 'what_if_speculative';
+  }
+  return 'character_narrative';
+}
+
+export function hybridResolveArchetype(
+  deterministicArchetype: StoryArchetype,
+  llmArchetypeRaw: unknown,
+  requestedMode?: StoryAdaptationMode
+): StoryArchetype {
+  if (requestedMode && requestedMode !== 'auto') {
+    return requestedMode;
+  }
+  const llmCandidate = typeof llmArchetypeRaw === 'string' ? (llmArchetypeRaw.trim() as StoryArchetype) : undefined;
+  const llmValid = Boolean(llmCandidate && VALID_STORY_ARCHETYPES.has(llmCandidate));
+  if (!llmValid || !llmCandidate) {
+    return deterministicArchetype;
+  }
+  // Never let an LLM override hard-matched historical or mystery heuristics into generic modes,
+  // but DO allow Gemini's story comprehension to upgrade fallback 'character_narrative' or differentiate
+  // between Zack D. science vs what-if vs listicle when heuristics were uncertain.
+  if (deterministicArchetype === 'character_narrative') {
+    return llmCandidate;
+  }
+  if (
+    isDynamicMultiLocationArchetype(deterministicArchetype) &&
+    isDynamicMultiLocationArchetype(llmCandidate)
+  ) {
+    return llmCandidate;
+  }
+  return deterministicArchetype;
+}
+
+function inferSettingThemeForText(text: string, fallbackIdx: number): string {
+  for (const rule of ENVIRONMENT_CUE_RULES) {
+    if (rule.rx.test(text)) return rule.theme;
+  }
+  const rotatingFallbacks = [
+    'City Crosswalk / Public Square',
+    'Subway Transit Platform',
+    'Neighborhood Street / Storefront',
+    'Park Canopy / Outdoor Walkway',
+    'Quiet Interior Room / Window',
+    'Elevated Rooftop / Horizon Overlook',
+  ];
+  return rotatingFallbacks[fallbackIdx % rotatingFallbacks.length];
+}
+
+function extractVisualMetaphors(text: string): string[] {
+  const hints: string[] = [];
+  for (const item of INVISIBLE_CONCEPT_METAPHORS) {
+    if (item.rx.test(text)) {
+      hints.push(item.cue);
+    }
+  }
+  return hints;
+}
+
+export function analyzeStoryAdaptation(
+  plannedScenes: AdapterSceneInput[],
+  req?: Pick<
+    GenerateStoryRequest,
+    'storyMode' | 'openingHookPriority' | 'enableOverlayCallouts' | 'loopEndingToHook'
+  >
+): StoryAdaptationProfile {
+  const fullNarration = plannedScenes.map((s) => s.narratorLine || '').join(' ');
+  const archetype = classifyStoryArchetype(fullNarration, req?.storyMode);
+  const archetypeLabel = ARCHETYPE_LABELS[archetype];
+  const usesZackDPatterns = isDynamicMultiLocationArchetype(archetype);
+
+  const isMultiLocationDynamic =
+    usesZackDPatterns ||
+    (/\b(?:across\s+the\s+world|around\s+the\s+globe|humanity|every\s+city|different\s+places)\b/i.test(
+      fullNarration
+    ) &&
+      plannedScenes.length >= 4);
+
+  const allowsBeatLocationCutaways = usesZackDPatterns;
+  const enableOverlayCallouts = Boolean(req?.enableOverlayCallouts);
+  const loopEndingToHook = Boolean(req?.loopEndingToHook);
+
+  const targetMinDistinctLocations = isMultiLocationDynamic
+    ? Math.min(plannedScenes.length, Math.max(4, Math.min(8, Math.ceil(plannedScenes.length * 0.65))))
+    : Math.min(plannedScenes.length, 2);
+
+  const scenePlans: SceneAdaptationPlan[] = plannedScenes.map((sc, sIdx) => {
+    const line = sc.narratorLine || '';
+    const isFirstScene = sIdx === 0;
+    const isLastScene = sIdx === plannedScenes.length - 1;
+    const suggestedSettingTheme = inferSettingThemeForText(line, sIdx);
+    const visualMetaphorHints = extractVisualMetaphors(line);
+
+    const hasContrastClause =
+      /\b(?:and\s+(?:music|the\s+rhythm|intense)|instead\s+of|not\s+an?\s+[^,]+but|while\s+|versus|compared\s+to)\b/i.test(
+        line
+      );
+
+    const beats: BeatAdaptationPlan[] = (sc.beats || []).map((b, bIdx) => {
+      const span = b.textSpan || '';
+      const spanTheme = inferSettingThemeForText(span, sIdx + bIdx);
+      let pattern: ZackDVisualPattern = 'narrative_continuity';
+      let scaleTier: ScaleTier = 'everyman_reaction';
+      let preferCutawayLocation = false;
+      const isFinalStoryBeat = isLastScene && bIdx === (sc.beats?.length || 1) - 1;
+
+      if (usesZackDPatterns) {
+        if (isFirstScene && bIdx === 0) {
+          pattern = 'cold_open_anomaly';
+          scaleTier = 'global_scale';
+        } else if (isFinalStoryBeat) {
+          pattern = loopEndingToHook ? 'loop_bridge_to_hook' : 'payoff_revelation_frame';
+          scaleTier = 'loop_payoff';
+        } else if (
+          /\b(?:ear|eardrum|vocal|throat|heart|lung|brain|blood|atom|molecule|cell|vibration|ripple|raindrop|strings?|needle|gears?|pupil|iris|nerve|skin|bone|micro|close|tiny|detail)\b/i.test(
+            span
+          ) ||
+          (archetype === 'science_anatomy_explainer' && bIdx % 2 === 1)
+        ) {
+          pattern = 'macro_mechanism_cutaway';
+          scaleTier = 'macro_xray_cutaway';
+          preferCutawayLocation = spanTheme !== suggestedSettingTheme;
+        } else if (
+          /\b(?:world|earth|humanity|globe|city|cities|skyline|everyone|millions|everywhere|all\s+over)\b/i.test(
+            span
+          )
+        ) {
+          pattern = 'wide_world_scale';
+          scaleTier = 'global_scale';
+        } else if (allowsBeatLocationCutaways && bIdx > 0 && (hasContrastClause || spanTheme !== suggestedSettingTheme)) {
+          pattern = 'contrast_environment_cut';
+          scaleTier = 'contrast_environment';
+          preferCutawayLocation = true;
+        } else {
+          pattern = 'everyman_reaction';
+          scaleTier = 'everyman_reaction';
+        }
+      } else {
+        if (req?.openingHookPriority && isFirstScene && bIdx === 0) {
+          pattern = 'cold_open_anomaly';
+          scaleTier = 'environment_wide';
+        } else if (loopEndingToHook && isFinalStoryBeat) {
+          pattern = 'loop_bridge_to_hook';
+          scaleTier = 'loop_payoff';
+        }
+      }
+
+      const beatMetaphors = extractVisualMetaphors(span);
+      return {
+        sceneIndex: sc.index,
+        beatIndex: b.beatIndex,
+        pattern,
+        scaleTier,
+        ...(beatMetaphors[0] ? { visualMetaphorHint: beatMetaphors[0] } : {}),
+        suggestedEnvironmentCue: spanTheme,
+        preferCutawayLocation,
+      };
+    });
+
+    return {
+      sceneIndex: sc.index,
+      suggestedSettingTheme,
+      visualMetaphorHints,
+      allowBeatCutaways: allowsBeatLocationCutaways && (hasContrastClause || beats.some((b) => b.preferCutawayLocation)),
+      beats,
+    };
+  });
+
+  const summary = isMultiLocationDynamic
+    ? `${archetypeLabel} · Dynamic Multi-Location (${targetMinDistinctLocations}+ environments, Zack D. / Faceless visual cutaways)`
+    : `${archetypeLabel} · Continuity-Locked`;
+
+  return {
+    archetype,
+    archetypeLabel,
+    isMultiLocationDynamic,
+    allowsBeatLocationCutaways,
+    targetMinDistinctLocations,
+    usesZackDPatterns,
+    enableOverlayCallouts,
+    loopEndingToHook,
+    summary,
+    scenePlans,
+  };
+}
+
+export function buildStoryBibleAdaptationDirective(
+  profile: StoryAdaptationProfile,
+  plannedScenes: AdapterSceneInput[]
+): string {
+  if (!profile.isMultiLocationDynamic) {
+    return `STORY ADAPTER PROFILE: ${profile.summary}. Set archetype to "${profile.archetype}" unless the story clearly belongs to another archetype. Follow strict location/time/era continuity from the narration.`;
+  }
+
+  const sceneGuide = profile.scenePlans
+    .map((sp, idx) => {
+      const sc = plannedScenes[idx];
+      const metaphorNote =
+        sp.visualMetaphorHints.length > 0 ? ` | Visual approach: ${sp.visualMetaphorHints[0]}` : '';
+      return `  * Scene ${sp.sceneIndex} ("${(sc?.narratorLine || '').slice(0, 90)}"): Suggested setting zone = ${sp.suggestedSettingTheme}${metaphorNote}`;
+    })
+    .join('\n');
+
+  return `SMART STORY ADAPTER — ${profile.summary}:
+- ARCHETYPE CLASSIFICATION: Populate top-level "archetype" (e.g. "${profile.archetype}") and populate "sceneEnvironments" mapping every sceneIndex to its distinct locationId and scaleTier.
+- MULTI-ENVIRONMENT EXPANSION (CRITICAL): Do NOT trap this story in only 1 or 2 locations! Create AT LEAST ${profile.targetMinDistinctLocations} distinct, concrete locations in locations[] (plus cutaway macro/cross-section/secondary zones when narration shifts concepts) so the storyboard travels across varied real-world environments just like Zack D. Films and top faceless channels.
+- ADAPTIVE CUTAWAYS & VISUAL METAPHORS: When a sentence introduces a contrast or second phenomenon ("people stopped speaking AND music vanished", "sway of trees AND rain against windows"), create distinct settings for BOTH halves (e.g., Busy Street / Subway Platform + Concert Stage / Studio; Wind-Swept Park Trees + Rain-Streaked Apartment Window) and assign varied locationId values across whereabouts[] and beatLedger[].
+- ABSTRACT / INVISIBLE CONCEPTS: Never fall back to repetitive static figures standing in the same plaza. Translate invisible concepts (silence, sound, panic, communication, biology, gravity, time) into concrete physical visuals, scale shifts (global aerial -> human reaction -> macro/cross-section cutaway), and contrasting environments.
+- SCENE-BY-SCENE ENVIRONMENT MAP:
+${sceneGuide}`;
+}
+
+export function buildBeatPatternDirective(
+  plan?: BeatAdaptationPlan,
+  openingHookReference?: string
+): string {
+  if (!plan || plan.pattern === 'narrative_continuity') return '';
+  switch (plan.pattern) {
+    case 'cold_open_anomaly':
+      return ' [ZACK-D HOOK: Cold-open anomaly — immediate striking scale/paradox visual, zero generic filler]';
+    case 'wide_world_scale':
+      return ' [SCALE SHIFT: Wide global/city-wide environmental scale showing collective impact]';
+    case 'macro_mechanism_cutaway':
+      return ' [ZACK-D CUTAWAY: Macro/cross-section/physical-detail plunge showing the exact mechanism or sensory detail]';
+    case 'contrast_environment_cut':
+      return ` [CUTAWAY LOCATION: Jump to contrasting environment (${plan.suggestedEnvironmentCue || 'distinct setting'}) matching this beat phrase]`;
+    case 'everyman_reaction':
+      return ' [EVERYMAN REACTION: Grounded human physical reaction in an expressive setting]';
+    case 'payoff_revelation_frame':
+      return ' [PAYOFF FRAME: Memorable closing visual revelation echoing the opening premise]';
+    case 'loop_bridge_to_hook':
+      return ` [LOOP BRIDGE TO HOOK: Echo Scene 1 Beat 1 visual symmetry and motif${openingHookReference ? ` (${openingHookReference.slice(0, 70)})` : ''} so the ending loops seamlessly back into the cold open]`;
+    default:
+      return '';
+  }
+}
+
+export function sanitizeOverlayText(
+  raw: any,
+  beatEstimatedSeconds = 2.0
+): BeatOverlayText | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rawText = typeof raw.text === 'string' ? raw.text : '';
+  const cleaned = rawText
+    .replace(/[\u2014\u2013]/g, ' ')
+    .replace(/["'“”‘’]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+  // Clamp to crisp 1-3 word faceless impact label (or short stat like "0 dB" / "3:14 AM")
+  const words = cleaned.split(/\s+/).filter(Boolean).slice(0, 3);
+  const compact = words.join(' ').toUpperCase();
+  if (!compact || compact.length > 26) return undefined;
+
+  const rawPos = String(raw.position || '').toLowerCase();
+  const position: BeatOverlayText['position'] =
+    rawPos === 'lower_third' || rawPos === 'lower-third'
+      ? 'lower_third'
+      : rawPos === 'center'
+        ? 'center'
+        : 'upper_third';
+
+  const suggestedFont =
+    typeof raw.suggestedFont === 'string' && raw.suggestedFont.trim()
+      ? raw.suggestedFont.replace(/[\u2014\u2013]/g, '-').trim().slice(0, 48)
+      : 'Bold Condensed Sans';
+
+  const durationNum = Number(raw.duration);
+  const maxDur = Math.max(1.0, Math.round((beatEstimatedSeconds || 2) * 10) / 10);
+  const duration =
+    Number.isFinite(durationNum) && durationNum > 0
+      ? Math.min(maxDur, Math.max(0.8, Math.round(durationNum * 10) / 10))
+      : Math.min(maxDur, 1.8);
+
+  return {
+    text: compact,
+    suggestedFont,
+    position,
+    duration,
+  };
+}
+
+const STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'into', 'onto', 'that', 'this', 'they', 'their',
+  'what', 'when', 'where', 'which', 'were', 'was', 'are', 'had', 'has', 'have', 'not',
+  'but', 'one', 'day', 'soon', 'then', 'only', 'against', 'through', 'between', 'across',
+]);
+
+function extractContentTokens(text: string): string[] {
+  return Array.from(
+    new Set(
+      (text || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !STOPWORDS.has(w))
+    )
+  );
+}
+
+const SEMANTIC_ENV_GROUPS: Array<{ textRx: RegExp; locRx: RegExp }> = [
+  { textRx: /\b(?:music|guitar|instrument|concert|stage|song|radio|speaker|piano|violin)\b/i, locRx: /\b(?:concert|stage|music|studio|theater|hall|auditorium|alley|busk|band)\b/i },
+  { textRx: /\b(?:tree|trees|sway|leaves|forest|park|wind|breeze|woods)\b/i, locRx: /\b(?:park|forest|tree|grove|garden|avenue|woods|courtyard|hill)\b/i },
+  { textRx: /\b(?:rain|window|windows|glass|droplet|indoor|home|apartment)\b/i, locRx: /\b(?:window|apartment|room|house|home|interior|study|cafe|loft)\b/i },
+  { textRx: /\b(?:panic|crowd|traffic|commut|city|world|street|people|walk)\b/i, locRx: /\b(?:street|crosswalk|intersection|subway|station|platform|plaza|city|square|market|downtown)\b/i },
+  { textRx: /\b(?:hand|gesture|sign|eye\s*contact|communicat|cafe|talk|meet)\b/i, locRx: /\b(?:cafe|coffee|diner|station|corridor|gallery|classroom|hall|plaza|street|room)\b/i },
+  { textRx: /\b(?:soul|revelation|understood|peace|quiet|hear|horizon|sky)\b/i, locRx: /\b(?:rooftop|overlook|bridge|promenade|waterfront|hill|observatory|horizon|terrace)\b/i },
+  { textRx: /\b(?:heart|lung|brain|ear|eardrum|throat|vocal|organ|artery|cell|blood|bone|body)\b/i, locRx: /\b(?:anatomy|body|cutaway|macro|organ|ear|throat|heart|lab|medical)\b/i },
+];
+
+export function scoreLocationForText(loc: StoryBibleLocation, text: string): number {
+  const locText = `${loc.name} ${loc.visualLock} ${(loc.fixedElements || []).join(' ')}`.toLowerCase();
+  const textLow = (text || '').toLowerCase();
+  let score = 0;
+
+  if (textLow.includes(loc.name.toLowerCase())) {
+    score += 12;
+  }
+
+  const textTokens = extractContentTokens(textLow);
+  for (const tok of textTokens) {
+    if (locText.includes(tok)) {
+      score += 3;
+    }
+  }
+
+  for (const grp of SEMANTIC_ENV_GROUPS) {
+    if (grp.textRx.test(textLow) && grp.locRx.test(locText)) {
+      score += 6;
+    }
+  }
+
+  return score;
+}
+
+export function selectSmartDynamicLocation(params: {
+  locations: StoryBibleLocation[];
+  text: string;
+  sceneSide?: 'inside' | 'outside';
+  preferredLocationId?: string;
+  recentlyUsedLocationIds: string[];
+  allUsedLocationIds: Set<string>;
+  preferFreshLocation: boolean;
+  inferIsExterior: (loc: StoryBibleLocation) => boolean;
+}): StoryBibleLocation | undefined {
+  const {
+    locations,
+    text,
+    sceneSide,
+    preferredLocationId,
+    recentlyUsedLocationIds,
+    allUsedLocationIds,
+    preferFreshLocation,
+    inferIsExterior,
+  } = params;
+
+  if (!locations || locations.length === 0) return undefined;
+
+  const sidePool = sceneSide
+    ? locations.filter((l) => (sceneSide === 'outside' ? inferIsExterior(l) : !inferIsExterior(l)))
+    : locations;
+  const pool = sidePool.length > 0 ? sidePool : locations;
+
+  const lastLocId = recentlyUsedLocationIds[recentlyUsedLocationIds.length - 1];
+
+  const scored = pool.map((loc, idx) => {
+    let score = scoreLocationForText(loc, text);
+    if (preferredLocationId && loc.id === preferredLocationId) {
+      score += 4;
+    }
+    if (preferFreshLocation) {
+      if (!allUsedLocationIds.has(loc.id)) {
+        score += 5;
+      }
+      if (loc.id === lastLocId && pool.length > 1) {
+        score -= 6;
+      } else if (recentlyUsedLocationIds.slice(-2).includes(loc.id) && pool.length > 2) {
+        score -= 3;
+      }
+    }
+    return { loc, score, idx };
+  });
+
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored[0]?.loc;
+}
+
+export function buildBibleSummaryForAdapter(bible: StoryBible): string {
+  const locs = (bible.locations || []).map((l) => l.name).join(', ');
+  return `${bible.archetype || 'character_narrative'} | locations (${bible.locations?.length || 0}): ${locs}`;
+}
