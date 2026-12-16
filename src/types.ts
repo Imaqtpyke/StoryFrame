@@ -85,6 +85,7 @@ export interface StoryBibleLocation {
   interiorLock?: string;
   detailLock?: string;
   moodTag?: string;
+  locationType?: 'interior' | 'exterior';
   fixedElements?: string[];
   lightingVariants?: StoryBibleLocationLightingVariant[];
 }
@@ -289,6 +290,7 @@ export interface Scene {
   impliedAgents?: string[];
   isAbstractNarration?: boolean;
   timeFrame?: 'event time' | 'later time' | 'timeless';
+  eraOfPeople?: string;
 }
 
 export interface StoryGenerationResult {

@@ -18,6 +18,8 @@ export interface PlannedClipScene {
   impliedAgents?: string[];
   requiresCauseBeforeEffect?: boolean;
   isAbstractNarration?: boolean;
+  timeFrame?: 'event time' | 'later time' | 'timeless';
+  eraOfPeople?: string;
   beats: Array<{
     beatIndex: number;
     textSpan: string;

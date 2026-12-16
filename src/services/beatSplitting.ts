@@ -738,6 +738,42 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'clutches',
   'clutched',
   'clutching',
+  'considered',
+  'consider',
+  'considers',
+  'considering',
+  'deemed',
+  'deem',
+  'deems',
+  'called',
+  'call',
+  'calls',
+  'named',
+  'name',
+  'names',
+  'dubbed',
+  'labeled',
+  'known',
+  'believed',
+  'believe',
+  'thought',
+  'viewed',
+  'regarded',
+  'proved',
+  'became',
+  'remained',
+  'seemed',
+  'appeared',
+  'felt',
+  'suffered',
+  'caused',
+  'flashed',
+  'trusted',
+  'ignored',
+  'guided',
+  'features',
+  'featured',
+  'feature',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
@@ -757,11 +793,36 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'lunar:module',
   'command:module',
   'antique:shop',
+  'moon:landing',
+  'computer:error',
+  'budget:cuts',
+  'cultural:priorities',
+  'military:conflicts',
+  'tragic:fire',
+  'gradual:decline',
+  'great:library',
+  'voynich:manuscript',
+  'unidentified:script',
+  'strange:illustrations',
+  'error:code',
+  'guidance:computer',
+  'fuel:gauge',
+  'title:card',
+  'warning:lights',
 ]);
 
 function isCompoundNounSplit(lastClean: string, nextClean: string): boolean {
   if (!lastClean || !nextClean) return false;
   return COMPOUND_NOUN_PAIRS.has(`${lastClean}:${nextClean}`);
+}
+
+function isMultiWordPrepositionSplit(prevClean: string, lastClean: string, nextClean: string): boolean {
+  if (!lastClean || !nextClean) return false;
+  if (lastClean === 'due' && nextClean === 'to') return true;
+  if (lastClean === 'because' && nextClean === 'of') return true;
+  if (lastClean === 'in' && nextClean === 'order') return true;
+  if (prevClean === 'in' && lastClean === 'order' && nextClean === 'to') return true;
+  return false;
 }
 
 function isPossessiveEnding(cleanWord: string): boolean {
@@ -847,6 +908,7 @@ export function hasInvalidSplitEnding(
     return { invalid: false, token: '', reason: '' };
   }
   const lastClean = cleanWordToken(lastTok);
+  const prevClean = tokens.length >= 2 ? cleanWordToken(tokens[tokens.length - 2]) : '';
   const endsWithClausePunct = hasClausePunctuation(lastTok);
   const nextTokens = (nextBeatText || '').trim().split(/\s+/).filter(Boolean);
   const nextClean = nextTokens.length > 0 ? cleanWordToken(nextTokens[0]) : '';
@@ -856,6 +918,12 @@ export function hasInvalidSplitEnding(
     (CONJUNCTIONS.has(nextClean) || endsWithClausePunct || !nextBeatText)
   ) {
     return { invalid: false, token: lastClean, reason: '' };
+  }
+  if (nextBeatText && isMultiWordPrepositionSplit(prevClean, lastClean, nextClean)) {
+    return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits multi-word preposition "${lastClean} ${nextClean}"` };
+  }
+  if (nextBeatText && /^\d+(?:st|nd|rd|th)$/i.test(lastClean)) {
+    return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits ordinal modifier "${lastClean}" from noun` };
   }
   if (nextBeatText && isCompoundNounSplit(lastClean, nextClean)) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits compound noun "${lastClean} ${nextClean}"` };
@@ -981,7 +1049,7 @@ export function mergeSubSecondNonClauseBeats(beats: string[]): string[] {
   while (out.length > 1 && safety < 20) {
     safety++;
     const idx = out.findIndex(
-      (b) => estimateChunkSeconds(b) < 1.0 && !isFullClauseText(b) && !isStandaloneDatePhrase(b)
+      (b) => estimateChunkSeconds(b) < 1.0 && !isStandaloneDatePhrase(b)
     );
     if (idx === -1) break;
 
@@ -1056,24 +1124,25 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
   dp[n] = 0;
 
   for (let i = n - 2; i >= 0; i--) {
-    const maxJ = Math.min(n, i + 12);
+    const maxJ = Math.min(n, i + 8);
     for (let j = i + 2; j <= maxJ; j++) {
       // Never produce a 1-word tail
       if (j < n && n - j < 2) continue;
 
       const isSingleWholeBeat = i === 0 && j === n;
-      // Only allow whole-phrase single beat fallback when sentence is <=15w and internal cuts are blocked
-      if (isSingleWholeBeat && n > 15) continue;
+      // Rule 8: Any sentence over 8 words must split at a phrase boundary
+      if (isSingleWholeBeat && n > 8) continue;
 
       if (!Number.isFinite(dp[j])) continue;
 
       const len = j - i;
       const lastToken = tokens[j - 1];
       const lastClean = cleanWordToken(lastToken);
+      const prevClean = j - 2 >= i ? cleanWordToken(tokens[j - 2]) : '';
       const endsWithClausePunct = hasClausePunctuation(lastToken);
       const nextClean = j < n ? cleanWordToken(tokens[j]) : '';
 
-      // Base beat cost + length preference (target 3-5 words; allow 7-12 only to keep modifiers/of-phrases intact)
+      // Base beat cost + length preference (target 3-5 words; hard max 8 words)
       let chunkCost = 22;
       if (isSingleWholeBeat) {
         chunkCost = 700;
@@ -1083,23 +1152,20 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       else if (len === 6) chunkCost += 32;
       else if (len === 7) chunkCost += 95;
       else if (len === 8) chunkCost += 240;
-      else if (len === 9) chunkCost += 420;
-      else if (len === 10) chunkCost += 560;
-      else if (len >= 11) chunkCost += 680;
 
-      // Merge / avoid any beat under 1.0s (< 3 words) unless it is a full clause or standalone date phrase ("In 1919,")
+      // Merge / avoid any beat under 1.0s (< 3 words) unless it is a standalone date phrase ("In 1919,")
       const sliceTokens = tokens.slice(i, j);
       const sliceText = sliceTokens.join(' ');
       const isDateBeat = isStandaloneDatePhrase(sliceText);
       const estimatedSec = Math.round((len / 2.33) * 10) / 10;
-      if (!isSingleWholeBeat && estimatedSec < 1.0 && !isLikelyFullClause(sliceTokens) && !isDateBeat) {
+      if (!isSingleWholeBeat && estimatedSec < 1.0 && !isDateBeat) {
         chunkCost += 1500;
       }
       if (isDateBeat && j < n) {
         chunkCost -= i === 0 ? 320 : 160;
       }
 
-      // Strictly forbid ending a non-final beat on an adjective, adverb, participle, "of"-head subject, determiner, preposition, or transitive/preposition verb
+      // Strictly forbid ending a non-final beat on an adjective, adverb, participle, "of"-head subject, determiner, preposition, multi-word preposition, or transitive/complement verb
       if (j < n) {
         const isPhrasalParticleOk =
           PHRASAL_CONJUNCTION_OK_PARTICLES.has(lastClean) &&
@@ -1114,7 +1180,11 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           /^[A-Z]/.test(tokens[j]) &&
           lastClean !== 'i';
 
-        if (isCompoundNounSplit(lastClean, nextClean)) {
+        if (isMultiWordPrepositionSplit(prevClean, lastClean, nextClean)) {
+          chunkCost += 2500;
+        } else if (/^\d+(?:st|nd|rd|th)$/i.test(lastClean)) {
+          chunkCost += 2500;
+        } else if (isCompoundNounSplit(lastClean, nextClean)) {
           chunkCost += 2500;
         } else if (isPossessiveEnding(lastClean)) {
           chunkCost += 2500;
@@ -1122,7 +1192,9 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           chunkCost += 2200;
         } else if (nextClean === 'of') {
           const hasInnerOf = len >= 6 && sliceTokens.slice(1).some((tok) => cleanWordToken(tok) === 'of');
-          if (hasInnerOf && n - j >= 3) {
+          if (n - i > 8 && len >= 4 && n - j >= 4 && n - j <= 8 && !isCompoundNounSplit(lastClean, 'of')) {
+            chunkCost -= 35;
+          } else if (hasInnerOf && n - j >= 3) {
             chunkCost += 60;
           } else {
             chunkCost += 2200;
@@ -1149,18 +1221,34 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       // Cut priority (lower cost = stronger preference)
       if (j < n) {
         const safeBeforeBoundary = !isModifierOrPrepToken(lastClean, nextClean, endsWithClausePunct);
+        const nextPlusOneClean = j + 1 < n ? cleanWordToken(tokens[j + 1]) : '';
+        const nextPlusTwoClean = j + 2 < n ? cleanWordToken(tokens[j + 2]) : '';
+        const isBeforeMultiWordPrep =
+          (nextClean === 'due' && nextPlusOneClean === 'to') ||
+          (nextClean === 'because' && nextPlusOneClean === 'of') ||
+          (nextClean === 'in' && nextPlusOneClean === 'order' && nextPlusTwoClean === 'to');
 
         // 1. After comma, semicolon, or colon (never after adjective, adverb, or participle, or before "of")
         if (endsWithClausePunct && safeBeforeBoundary && nextClean !== 'of') {
           chunkCost -= 120;
         }
 
-        // 2. Before coordinating/subordinating conjunctions
+        // 2. Before multi-word prepositions ("due to", "because of", "in order to")
+        if (isBeforeMultiWordPrep && safeBeforeBoundary && !TRAILING_TRANSITIVE_VERBS.has(lastClean)) {
+          chunkCost -= 75;
+        }
+
+        // 3. Before coordinating/subordinating conjunctions
         if (CONJUNCTIONS.has(nextClean) && safeBeforeBoundary) {
           chunkCost -= 90;
         }
 
-        // 3. Before preposition phrase when chunk + prep phrase would exceed 4 words (never cut before "of" or after participle/adj/adv)
+        // 4. Keep relative "that"/"which" clause attached to its noun unless needed for <=8w cap
+        if (!endsWithClausePunct && (nextClean === 'that' || nextClean === 'which')) {
+          chunkCost += 160;
+        }
+
+        // 5. Before preposition phrase when chunk + prep phrase would exceed 4 words (never cut before "of" unless handled above)
         if (
           CUT_PREPOSITIONS.has(nextClean) &&
           nextClean !== 'of' &&
@@ -1195,7 +1283,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
     let pos = 0;
     while (pos < n) {
       const rem = n - pos;
-      if (rem <= 6 && (fallback.length > 0 || rem <= 4)) {
+      if (rem <= 8 && (fallback.length > 0 || rem <= 4)) {
         fallback.push(tokens.slice(pos).join(' '));
         break;
       }
