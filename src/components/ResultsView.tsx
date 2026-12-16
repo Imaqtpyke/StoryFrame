@@ -4,6 +4,7 @@ import BeatBottomSheet from './BeatBottomSheet';
 import {
   buildCopyAllPromptsText,
   generateProductionMarkdown,
+  generateStoryAndIssuesMarkdown,
   getDisplayPromptForBeat,
   resolveBeatClipSeconds,
 } from '../services/markdownExport';
@@ -11,7 +12,6 @@ import { formatEntityDisplayName, normalizeUnicodeAndDashes } from '../services/
 import {
   calculatePacing,
   evaluateVideoClipVoiceoverPace,
-  generateSrtCaptions,
 } from '../services/timelineExport';
 import {
   Copy,
@@ -716,15 +716,14 @@ export default function ResultsView({
     scheduleUiTimer(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const downloadSrtExport = () => {
-    const srt = generateSrtCaptions(result);
-    if (!srt) return;
+  const downloadIssuesMarkdownExport = () => {
+    const md = generateStoryAndIssuesMarkdown(result, format, platform);
     const baseName = buildMarkdownFilename().replace(/-storyboard\.md$/i, '');
-    const blob = new Blob([srt], { type: 'application/x-subrip;charset=utf-8' });
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
     downloadAnchor.href = url;
-    downloadAnchor.download = `${baseName}-captions.srt`;
+    downloadAnchor.download = `${baseName}-story-issues.md`;
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -1308,7 +1307,7 @@ export default function ResultsView({
                   Production Export &amp; Outro Prompts
                 </span>
                 <p className="text-xs text-[#9C9C96]">
-                  Save a clean Markdown shot list or ask Assistant for Thumbnail &amp; CTA prompts.
+                  Save a clean Markdown shot list, export story + beat issue notes, or ask Assistant for Thumbnail &amp; CTA prompts.
                 </p>
               </div>
 
@@ -1327,12 +1326,12 @@ export default function ResultsView({
 
                 <button
                   type="button"
-                  id="download-srt-btn"
-                  onClick={downloadSrtExport}
+                  id="download-issues-markdown-btn"
+                  onClick={downloadIssuesMarkdownExport}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#1C1C1A] hover:bg-[#262624] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <FileText size={13} className="text-emerald-300 shrink-0" />
-                  <span>Download Captions (.srt)</span>
+                  <FileText size={13} className="text-amber-300 shrink-0" />
+                  <span>Story &amp; Issue Notes (.md)</span>
                 </button>
 
                 <button

@@ -90,6 +90,7 @@ const ENVIRONMENT_CUE_RULES: Array<{ rx: RegExp; theme: string }> = [
   { rx: /\b(?:speak|speaking|talking|voice|shout|scream|crowd|panic|streets?|traffic|commute|subway|train)\b/i, theme: 'Busy Subway Platform / City Intersection' },
   { rx: /\b(?:trees?|forest|leaves|wind|breeze|park|woods|nature|branch|seasons?)\b/i, theme: 'Wind-Swept City Park / Temperate Forest Avenue' },
   { rx: /\b(?:rain|storm|window|glass|droplets?|home|apartment|room|house|indoors)\b/i, theme: 'Rain-Streaked Apartment Window / Cozy Interior' },
+  { rx: /\b(?:diplomac[a-z]*|hierarch[a-z]*|government|civic|institution|treaty|senate|court|authority|reorganize|structure\s+of\s+society)\b/i, theme: 'Civic Plaza / Public Monument Steps / Neighborhood Street' },
   { rx: /\b(?:hand|gesture|sign|finger|eyes?|eye\s+contact|communicate|communication|cafe|table|talk)\b/i, theme: 'Neighborhood Cafe Counter / Illuminated Corridor' },
   { rx: /\b(?:body|heart|lungs?|brain|blood|stomach|throat|vocal|ear|eardrum|nerve|skin|bone|muscle|cell|organ)\b/i, theme: 'Clean Anatomical Cross-Section / Macro Cutaway' },
   { rx: /\b(?:hospital|lab|laboratory|doctor|scientist|research|microscope|experiment|observatory|telemetry)\b/i, theme: 'Clinical Research Lab / Observatory Bay' },
@@ -124,6 +125,10 @@ const INVISIBLE_CONCEPT_METAPHORS: Array<{ rx: RegExp; cue: string }> = [
   {
     rx: /\b(?:gravity|pressure|vacuum|oxygen|heat|radiation|pain|heartbeat|pulse)\b/i,
     cue: 'Use a Zack D. Films cross-section or macro physics visualization showing forces acting directly on matter or anatomy.',
+  },
+  {
+    rx: /\b(?:thought|thoughts|mind|minds|privacy|honesty|secrets?|lies?|deceit|trust|judgment|openness)\b/i,
+    cue: 'Show interpersonal visual proof — never solo empty-air staring, empty solo benches for trust, or literal boulders on shoulders indoors: stage two people exchanging glowing thought cubes, commuters reacting as hidden shapes leak overhead, or cracking public facades.',
   },
 ];
 
@@ -366,7 +371,11 @@ export function analyzeStoryAdaptation(
         ) {
           pattern = 'wide_world_scale';
           scaleTier = 'global_scale';
-        } else if (allowsBeatLocationCutaways && bIdx > 0 && (hasContrastClause || spanTheme !== suggestedSettingTheme)) {
+        } else if (
+          allowsBeatLocationCutaways &&
+          bIdx > 0 &&
+          (hasContrastClause || (!isFirstScene && spanTheme !== suggestedSettingTheme))
+        ) {
           pattern = 'contrast_environment_cut';
           scaleTier = 'contrast_environment';
           preferCutawayLocation = true;
@@ -550,6 +559,7 @@ const SEMANTIC_ENV_GROUPS: Array<{ textRx: RegExp; locRx: RegExp }> = [
   { textRx: /\b(?:hand|gesture|sign|eye\s*contact|communicat|cafe|talk|meet)\b/i, locRx: /\b(?:cafe|coffee|diner|station|corridor|gallery|classroom|hall|plaza|street|room)\b/i },
   { textRx: /\b(?:soul|revelation|understood|peace|quiet|hear|horizon|sky)\b/i, locRx: /\b(?:rooftop|overlook|bridge|promenade|waterfront|hill|observatory|horizon|terrace)\b/i },
   { textRx: /\b(?:research|lab|climate|monitor|screen|data|telemetry|scientist|hub)\b/i, locRx: /\b(?:lab|laboratory|research|hub|observatory|station|control|console|center|climate)\b/i },
+  { textRx: /\b(?:diplomac[a-z]*|hierarch[a-z]*|government|civic|institution|treaty|court|law|order|society|public)\b/i, locRx: /\b(?:plaza|civic|square|street|building|steps|podium|courthouse|capitol|hall|district|monument|crosswalk)\b/i },
   { textRx: /\b(?:heart|lung|brain|ear|eardrum|throat|vocal|organ|artery|cell|blood|bone|body)\b/i, locRx: /\b(?:anatomy|body|cutaway|macro|organ|ear|throat|heart|lab|medical)\b/i },
 ];
 
@@ -617,6 +627,14 @@ export function selectSmartDynamicLocation(params: {
     let score = scoreLocationForText(loc, text);
     if (isOrbitalLoc && !textAllowsOrbital) {
       score -= 20;
+    }
+    if (/\b(?:diplomac[a-z]*|hierarch[a-z]*|government|treaty|institution)\b/i.test(text)) {
+      if (/\b(?:cafe|coffee|apartment|bedroom|kitchen)\b/i.test(loc.name)) {
+        score -= 8;
+      }
+      if (/\b(?:plaza|civic|square|street|monument|steps|hall|podium)\b/i.test(loc.name)) {
+        score += 6;
+      }
     }
     if (preferredLocationId && loc.id === preferredLocationId) {
       if (!isOrbitalLoc || textAllowsOrbital) {

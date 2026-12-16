@@ -1,4 +1,5 @@
 import { Beat, Scene, StoryFormat, StoryGenerationResult } from '../types';
+import { evaluateVideoClipVoiceoverPace } from './timelineExport';
 
 export function resolveBeatClipSeconds(
   beat: Beat,
@@ -132,6 +133,126 @@ export function generateProductionMarkdown(
         lines.push(`- **Flow Motion Prompt:** \`${primaryPrompt}\``);
       } else {
         lines.push(`- **Prompt:** \`${primaryPrompt}\``);
+      }
+      lines.push('');
+    }
+  }
+
+  return lines.join('\n').trim() + '\n';
+}
+
+export function generateStoryAndIssuesMarkdown(
+  result: StoryGenerationResult,
+  format: StoryFormat,
+  platform: string
+): string {
+  const isVideo = result.generationMode === 'video';
+  const isI2V = isVideo && result.videoWorkflow === 'i2v';
+  const includeVoiceoverAudio = isVideo && Boolean(result.videoVoiceoverAudio);
+  const scenes = result.scenes || [];
+  const fullStory = scenes
+    .map((s) => (s.narratorLine || '').trim())
+    .filter(Boolean)
+    .join(' ');
+
+  const issueEntries: Array<{
+    sceneIndex: number;
+    beatIndex: number;
+    beatDur: number;
+    shotType: string;
+    cameraAngle: string;
+    textSpan: string;
+    notes: string[];
+    primaryPrompt: string;
+    startFramePrompt?: string;
+  }> = [];
+
+  for (const scene of scenes) {
+    for (const beat of scene.beats || []) {
+      const beatDur = isVideo
+        ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
+        : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
+      const notes: string[] = [];
+      const flagged = (beat.flaggedIssue || '').trim();
+      if (flagged) {
+        notes.push(flagged);
+      }
+      if (includeVoiceoverAudio) {
+        const paceWarning = evaluateVideoClipVoiceoverPace(beat.textSpan || '', beatDur);
+        if (paceWarning.isTight && paceWarning.message) {
+          notes.push(paceWarning.message);
+        }
+      }
+      if (notes.length > 0) {
+        const { primaryPrompt, startFramePrompt } = getDisplayPromptForBeat(beat, result);
+        issueEntries.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          beatDur,
+          shotType: beat.shotType || 'Medium Shot',
+          cameraAngle: beat.cameraAngle || 'eye-level',
+          textSpan: beat.textSpan || '',
+          notes,
+          primaryPrompt,
+          startFramePrompt,
+        });
+      }
+    }
+  }
+
+  const lines: string[] = [];
+  lines.push('# Story & Beat Issue Notes');
+  lines.push('');
+  if (result.title?.trim()) {
+    lines.push(`- **Title:** ${result.title.trim()}`);
+  }
+  lines.push(`- **Platform:** ${platform} (${format === 'long' ? '16:9 Widescreen' : '9:16 Vertical'})`);
+  lines.push(
+    `- **Mode:** ${isVideo ? (isI2V ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Video') : 'Text to Image'}`
+  );
+  lines.push(`- **Total Duration:** ${result.totalDurationSeconds}s across ${scenes.length} scenes`);
+  lines.push(`- **Flagged Beats:** ${issueEntries.length}`);
+  lines.push('');
+
+  lines.push('## Story');
+  lines.push('');
+  lines.push(fullStory || '_No narration text available._');
+  lines.push('');
+
+  if (scenes.length > 0) {
+    lines.push('### Scene Narration Breakdown');
+    lines.push('');
+    for (const scene of scenes) {
+      const clipSec = isVideo
+        ? result.targetVideoDuration || scene.estimatedSeconds || 5
+        : scene.estimatedSeconds;
+      lines.push(`- **Scene ${scene.index} (${clipSec}s):** "${scene.narratorLine}"`);
+    }
+    lines.push('');
+  }
+
+  lines.push('## Beats With Issue Notes');
+  lines.push('');
+
+  if (issueEntries.length === 0) {
+    lines.push('No beat issue notes were flagged in this storyboard.');
+    lines.push('');
+  } else {
+    for (const entry of issueEntries) {
+      lines.push(
+        `### Scene ${entry.sceneIndex} · Beat ${entry.beatIndex} (${entry.beatDur}s · ${entry.shotType} · ${entry.cameraAngle})`
+      );
+      if (entry.textSpan) {
+        lines.push(`- **Voiceover Line:** "${entry.textSpan}"`);
+      }
+      for (const note of entry.notes) {
+        lines.push(`- **Note:** ${note}`);
+      }
+      if (isI2V && entry.startFramePrompt) {
+        lines.push(`- **Start Frame (Still):** \`${entry.startFramePrompt}\``);
+        lines.push(`- **Flow Motion Prompt:** \`${entry.primaryPrompt}\``);
+      } else if (entry.primaryPrompt) {
+        lines.push(`- **Prompt:** \`${entry.primaryPrompt}\``);
       }
       lines.push('');
     }

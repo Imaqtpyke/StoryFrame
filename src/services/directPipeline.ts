@@ -1918,7 +1918,12 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
     )
     .replace(/\b(?:dark\s+gray\s+sky|dark\s+grey\s+sky|overcast\s+sky|warm\s+beam\s+light|flat\s+lighting|flat\s+gr[ae]y\s+light|muted\s+shadows?|ghost[-\s]?white\s+light|diffuse\s+light|yellowed\s+light(?:\s+spills[^,.]*)?|warm\s+amber\s+hue(?:\s+on\s+[^,.]+)?|bioluminescent\s+glow|bright\s+golden\s+horizon\s+light|casting\s+long,?\s*distorted\s+shadows[^,.]*)\b/gi, '')
     .replace(
-      /(?:,?\s*\b(?:under|in|beneath|by|with|amid|from)\s+(?:an?|the)?\s*)?(?:[a-z-]+\s+){0,2}\b(?:lighting|sunlight|moonlight|daylight|lit|illuminated|shadows?|highlights?|luminous|aesthetic)\b(?:\s+of\s+[^,.]+)?/gi,
+      /,?\s*\b(?:brightly|dimly|softly|harshly|warmly|coolly|evenly|partially)?\s*(?:illuminated|lit)\s+(?:along|from|by|with|across|overhead|through)\s+(?:the\s+)?(?:ceiling|roof|overhead|sky|lights?|fixtures?|panels?|windows?|strip|tubes?)\b[^,.]*/gi,
+      ''
+    )
+    .replace(
+      // Preserve linking prepositions/verbs cleanly, strip only genuine lighting modifiers & trailing incomplete fragments (never structural nouns)
+      /(?:,?\s*\b(?:under|in|beneath|by|with|amid|from)\s+(?:an?|the)?\s*)?(?:(?:soft|softly|harsh|harshly|warm|warmly|cool|coolly|cold|dim|dimly|bright|brightly|flat|overhead|neutral|white|pale|amber|golden|blue|cyan|stark|flickering|fluorescent|artificial|natural|grid-consistent|grid-like|even|evenly|partially|back|side|ambient|low|high|deep|long|distorted|muted|faint|blinding|directional|subtle|vivid|gentle|sharp|glowing|diffuse|spectral|harsh-white|cool-white|warm-white)\s+){0,2}\b(?:lighting|sunlight|moonlight|daylight|lit|illuminated|shadows?|highlights?|luminous|aesthetic)\b(?:\s+of\s+[^,.]+)?/gi,
       (match, offset, fullStr) => {
         const startsWithPrep = /^(?:,?\s*\b(?:under|in|beneath|by|with|amid|from)\b)/i.test(match);
         const tailChar = fullStr.slice(offset + match.length).trimStart().charAt(0);
@@ -1929,8 +1934,12 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
         return '';
       }
     )
-    .replace(/,\s*(?:through|into)\s+[^,.]+(?=[,.]|$)/gi, '')
-    .replace(/\b(?:under|in|beneath|by|with|and|on|at|of|for|from|to)(?:\s+(?:a|an|the))?\s*(?=[,.;]|$)/gi, '')
+    .replace(/,\s*(?:through|into|from|toward)\s+[^,.]+(?=[,.]|$)/gi, '')
+    .replace(/\b(?:pillars|columns|beams|posts)\s+the\s+(?:ceiling|roof)\b/gi, '$1')
+    .replace(/\bwindow\s+out\b(?=[,.;]|$)/gi, 'window')
+    .replace(/,\s*(?=[,.;!?]|$)/g, '')
+    .replace(/(?:,\s*|\s+(?:and|or)\s+)(?:flat|grid-like|square|blocky|pixelated|cubic|geometric|uniform|simple)(?:\s*,\s*(?:flat|grid-like|square|blocky|pixelated|cubic|geometric|uniform|simple))*\s*(?=[,.;!?]|$)/gi, '')
+    .replace(/\b(?:under|in|beneath|by|with|and|or|on|at|of|for|from|to)(?:\s+(?:a|an|the))?\s*(?=[,.;!?]|$)/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
     .replace(/\s{2,}/g, ' ')
@@ -1938,10 +1947,18 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
 
   out = out
     .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
+    .map((s) => s.replace(/^[,;\s]+/, '').trim())
     .filter((s) => s && !/^(?:(?:the|a|an)\s+)?[a-z-]{2,}\.?$/i.test(s))
+    .map((s) => {
+      const cleaned = stripTrailingCutoffFragment(s.replace(/[.!?]+$/, '').trim());
+      if (!cleaned) return '';
+      const cap = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+      return `${cap}.`;
+    })
+    .filter(Boolean)
     .join(' ')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
+    .replace(/\.+$/, '')
     .trim();
 
   out = sanitizePoseNeutralLock(out, maxWords);
@@ -2042,8 +2059,16 @@ export function stripArgumentAndTextLeaks(
       .replace(/,?\s*\bvisible\s+(?:lips?|mouth|facial\s+expression)\s+(?:behind|through)\s+(?:the\s+)?(?:tinted\s+|gold\s+)?(?:visor|mask)\b[^.,;]*/gi, '');
   }
 
-  // Rule 11: Strip argument wording clauses in bodies
+  // Rule 11: Strip argument wording, meta-framing commentary, and unvisualizable abstract commentary clauses
   out = out
+    .replace(
+      /(?:,\s*|\.\s*)\b(?:the\s+)?(?:frame|camera|shot|composition|image|scene)\s+(?:show(?:s|ing)|captur(?:es?|ing)|reveal(?:s|ing)|focus(?:es|ing)\s+on|framing|watch(?:es|ing)|observ(?:es|ing)|follow(?:s|ing))\b[^.;]*/gi,
+      ''
+    )
+    .replace(
+      /(?:,\s*|\.\s*)\b(?:marking|signaling|symbolizing|representing|reflecting)\s+(?:the\s+)?(?:end|beginning|dawn|birth|death|collapse|weight|burden|triumph|loss)\s+of\s+[^.;]*/gi,
+      ''
+    )
     .replace(
       /,?\s*\b(?:proving|confirming|showing\s+that|demonstrating|signifies|signifying|highlights|highlighting|emphasizing|emphasizes)\b[^.,;]*/gi,
       ''
@@ -2192,13 +2217,13 @@ function stripUnlistedWearableAccessories(
 }
 
 const CUTOFF_TAIL_WORDS_RE =
-  /^(?:a|an|the|and|or|but|with|in|on|at|to|for|of|by|from|into|onto|upon|under|over|through|across|toward|towards|around|about|against|beneath|beside|between|behind|near|his|her|their|its|this|that|these|those|sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|silver|white|black|gray|grey|crisp|stark|still|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|iron|stone|metal|metallic|brushed|polished|earthy|moss|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|blinding|sickly|translucent)$/i;
+  /^(?:a|an|the|and|or|but|with|in|on|at|to|for|of|by|from|into|onto|upon|under|over|through|across|toward|towards|around|about|against|beneath|beside|between|behind|near|out|away|apart|his|her|their|its|this|that|these|those|sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|silver|white|black|gray|grey|crisp|stark|still|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|iron|stone|metal|metallic|brushed|polished|earthy|moss|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|blinding|sickly|translucent|flat|grid-like|blocky|pixelated|cubic|geometric|rectangular|uniform)$/i;
 
 const PREDICATIVE_SAFE_ADJ_RE =
-  /^(?:empty|vacant|abandoned|sterile|barren|hollow|still|dark|cold|warm|soft|pale|broken|cracked|wet|dry|icy|frozen|distant|nearby|quiet|silent)$/i;
+  /^(?:empty|vacant|abandoned|sterile|barren|hollow|still|dark|cold|warm|soft|pale|broken|cracked|wet|dry|icy|frozen|distant|nearby|quiet|silent|flat|uniform|apart)$/i;
 
 const LINKING_VERB_CLAUSE_RE =
-  /\b(?:is|are|was|were|remains?|remained|stands?|stood|lies?|lay|looks?|looked|appears?|appeared|seems?|seemed|stays?|stayed|grows?|grew|becomes?|became|falls?|fell|turns?|turned|left)\b/i;
+  /\b(?:is|are|was|were|remains?|remained|stands?|stood|lies?|lay|looks?|looked|appears?|appeared|seems?|seemed|stays?|stayed|grows?|grew|becomes?|became|falls?|fell|turns?|turned|left|breaks?|broke|splits?|split)\b/i;
 
 function isCutoffTailClause(clause: string): boolean {
   const sansPunct = (clause || '').replace(/[.!?]+$/, '').trim();
@@ -2219,7 +2244,7 @@ function isCutoffTailClause(clause: string): boolean {
 }
 
 const TRAILING_DANGLING_PREP_ADJ_RE =
-  /\s+(?:of|in|on|at|with|by|from|to|for|into|onto|toward|towards|under|over|through|against|beside|beneath|behind|between|above|below|near|upon|around|across|amid|among)\s+(?:the|a|an|his|her|their|its|this|that|these|those)\s+(?:sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|crisp|stark|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|brushed|polished|earthy|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|blinding|sickly|translucent)\s*[,.;!?]*$|\s+(?:(?:and|or)\s+)?(?:rows|piles|stacks|clusters|lines|columns|sheets|layers|shards|pieces|heaps|mounds|scattered)\s+of\s+(?:(?:the|a|an|his|her|their|its)\s+)?(?:empty|vacant|abandoned|sterile|barren|hollow|broken|cracked|rusted|weathered|dark|pale|cold|faint|dim|heavy|sharp|jagged|tattered|chipped|frayed|tangled|twisted)\s*[,.;!?]*$/i;
+  /\s+(?:of|in|on|at|with|by|from|to|for|into|onto|toward|towards|under|over|through|against|beside|beneath|behind|between|above|below|near|upon|around|across|amid|among)\s+(?:the|a|an|his|her|their|its|this|that|these|those)\s+(?:sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|crisp|stark|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|brushed|polished|earthy|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|blinding|sickly|translucent|flat|grid-like|blocky|pixelated|cubic|geometric|rectangular|uniform)\s*[,.;!?]*$|\s+(?:(?:and|or)\s+)?(?:rows|piles|stacks|clusters|lines|columns|sheets|layers|shards|pieces|heaps|mounds|scattered)\s+of\s+(?:(?:the|a|an|his|her|their|its)\s+)?(?:empty|vacant|abandoned|sterile|barren|hollow|broken|cracked|rusted|weathered|dark|pale|cold|faint|dim|heavy|sharp|jagged|tattered|chipped|frayed|tangled|twisted)\s*[,.;!?]*$/i;
 
 const DANGLING_PREP_CONJ_RE =
   /\b(?:a|an|the|and|or|but|in|on|at|with|of|to|from|by|into|onto|toward|towards|for|as|around|against|beneath|beside|between|behind|near|upon|his|her|their|its)\s*$/i;
@@ -4948,12 +4973,20 @@ export function compileStoryBeatLedger(
           const currentIsInvalidOrbital = Boolean(
             currentLocObj && isOrbitalOrCosmicLocationName(currentLocObj.name) && !beatAllowsOrbital
           );
+          const isScene1HookHold =
+            ps.index === 1 &&
+            !hasExplicitBeatLocShift &&
+            beatPlan?.pattern !== 'contrast_environment_cut' &&
+            beatPlan?.pattern !== 'macro_mechanism_cutaway' &&
+            !currentIsInvalidOrbital &&
+            bestScore < currentScore + 5;
           const shouldSwitchToBeatLoc =
             Boolean(bestBeatLoc) &&
             (currentIsInvalidOrbital ||
-              (adaptation.allowsBeatLocationCutaways && beatPlan?.preferCutawayLocation
-                ? true
-                : bestBeatLoc!.id !== locationId && bestScore >= Math.max(3, currentScore + 3)));
+              (!isScene1HookHold &&
+                (adaptation.allowsBeatLocationCutaways && beatPlan?.preferCutawayLocation
+                  ? true
+                  : bestBeatLoc!.id !== locationId && bestScore >= Math.max(3, currentScore + 3))));
           if (shouldSwitchToBeatLoc && bestBeatLoc) {
             locationId = bestBeatLoc.id;
             if (view !== 'detail') {
@@ -6262,7 +6295,7 @@ function pickBodyPartDetailLock(
   return deduplicateLockClauses(cleanCompleteLock(fullSource, 12));
 }
 
-function selectCastLockForView(
+export function selectCastLockForView(
   member: StoryBibleCastMember,
   view: BeatViewMode,
   actionText: string,
@@ -6290,21 +6323,21 @@ function selectCastLockForView(
   const visibleSigs = selectVisibleSignatureFeatures(member, view, actionText, whereaboutsEntry);
   const additions = [...activeMarkers, ...visibleSigs];
   if (additions.length > 0) {
-    chosen = appendMissingTokensWithinCap(chosen, additions, 12);
+    chosen = appendMissingTokensWithinCap(chosen, additions, 14);
   }
   chosen = chosen
     .replace(/,?\s*\b(?:silver\s+)?key\s+in\s+hand\b/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/^[\s,;]+|[\s,;]+$/g, '')
     .trim();
-  let finalCastLock = deduplicateLockClauses(sanitizePoseNeutralLock(chosen, 12));
+  let finalCastLock = deduplicateLockClauses(sanitizePoseNeutralLock(chosen, 14));
   if (view !== 'detail') {
-    finalCastLock = rebuildCastLockWithTraits(finalCastLock, member.visualLock, 12);
+    finalCastLock = rebuildCastLockWithTraits(finalCastLock, member.visualLock, 14);
   } else {
     finalCastLock = fixBrokenArticleLockGrammar(finalCastLock);
-    const cleanVisualSource = sanitizePoseNeutralLock(member.visualLock || member.shortLock, 12);
+    const cleanVisualSource = sanitizePoseNeutralLock(member.visualLock || member.shortLock, 14);
     const baseIdMatch = cleanVisualSource.match(
-      /^((?:[a-z-]+\s+){0,2}(?:human|citizen|person|figure|man|woman|boy|girl|astronaut|soldier|scientist|pilot|worker|scholar|robot|android|cyborg|creature|alien|pigeon|bird))\b/i
+      /^((?:[a-z-]+\s+){0,2}(?:human|citizen|person|figure|man|woman|boy|girl|astronaut|soldier|scientist|pilot|worker|scholar|robot|android|cyborg|creature|alien|pigeon|bird)(?:\s+figure)?)\b/i
     );
     if (
       baseIdMatch &&
@@ -6314,7 +6347,10 @@ function selectCastLockForView(
         finalCastLock
       )
     ) {
-      finalCastLock = deduplicateLockClauses(cleanCompleteLock(`${baseIdMatch[1].trim()}, ${finalCastLock}`, 14));
+      const normalizedDetailTail = /^[A-Z][a-z]+/.test(finalCastLock)
+        ? finalCastLock.charAt(0).toLowerCase() + finalCastLock.slice(1)
+        : finalCastLock;
+      finalCastLock = deduplicateLockClauses(cleanCompleteLock(`${baseIdMatch[1].trim()}, ${normalizedDetailTail}`, 14));
     }
   }
   return finalCastLock;
@@ -7104,10 +7140,17 @@ function computeTokenOverlapRatio(tokensA: string[], tokensB: string[]): number 
 }
 
 /**
- * Removes duplicate or >70%-overlapping sentences and >=4-word clauses inside a prompt body.
+ * Repairs mid-sentence periods before participial/continuative tails and removes duplicate or overlapping sentences & clauses inside a prompt body.
  */
 export function deduplicatePromptSentences(text: string): string {
-  const rawSentences = (text || '')
+  const normalizedPeriods = (text || '')
+    .replace(
+      /\.\s+(casting|marking|merging|leaving|revealing|exposing|illuminating|projecting|creating|forming|reflecting|sending|their|its|his|her)\b/g,
+      ', $1'
+    )
+    .replace(/\.\s+([a-z])/g, (_, ch: string) => `. ${ch.toUpperCase()}`);
+
+  const rawSentences = normalizedPeriods
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -7124,6 +7167,19 @@ export function deduplicatePromptSentences(text: string): string {
       .map((c) => c.trim())
       .filter(Boolean);
     const dedupClauses: string[] = [];
+    const isOrphanedDetModifier = (c: string): boolean => {
+      const cleanC = c.replace(/[.,!?]+$/, '').trim();
+      if (!cleanC) return true;
+      if (
+        /^(?:a|an|the|one|another|such|his|her|their|its|this|that)\s+(?:single|lone|small|large|tiny|massive|glowing|faint|bright|dark|jagged|heavy|thin|tall|wide|solid-colored|[a-z-]+)$/i.test(
+          cleanC
+        )
+      ) {
+        return true;
+      }
+      const toks = cleanC.split(/\s+/);
+      return toks.length <= 3 && isCutoffTailClause(cleanC);
+    };
 
     for (let i = 0; i < rawClauses.length; i++) {
       // Check if two consecutive clauses together duplicate the immediately preceding two clauses
@@ -7151,23 +7207,42 @@ export function deduplicatePromptSentences(text: string): string {
         if (seenClauseNorms.includes(normClause)) {
           isDupClause = true;
         } else {
+          const isRestatedBubbleClause =
+            /\b(?:thought\s+(?:bubble|cube)|cube\s+bubble|glowing\s+(?:neon\s+)?(?:cyan|magenta)?\s*(?:cube|block)|geometric\s+block)\b/i.test(
+              clause
+            ) &&
+            /\b(?:hovers?|floats?|looms?|materializes?|above)\b/i.test(clause);
           for (const earlier of seenClauseTokens) {
             const threshold = clauseToks.length >= 6 && earlier.length >= 6 ? 0.62 : 0.7;
             if (earlier.length >= 4 && clauseToks.length >= 4 && computeTokenOverlapRatio(earlier, clauseToks) > threshold) {
               isDupClause = true;
               break;
             }
+            if (
+              isRestatedBubbleClause &&
+              earlier.some((t) => /^(?:bubble|cube|block|thought)$/.test(t)) &&
+              earlier.some((t) => /^(?:hovers?|floats?|looms?|materializes?|above|head)$/.test(t)) &&
+              computeTokenOverlapRatio(earlier, clauseToks) >= 0.42
+            ) {
+              isDupClause = true;
+              break;
+            }
           }
         }
       }
-      if (!isDupClause) {
+      if (isDupClause) {
+        while (dedupClauses.length > 0 && isOrphanedDetModifier(dedupClauses[dedupClauses.length - 1])) {
+          dedupClauses.pop();
+        }
+      } else {
         dedupClauses.push(clause);
         seenClauseNorms.push(normClause);
         seenClauseTokens.push(clauseToks);
       }
     }
 
-    const cleanedSentence = dedupClauses.join(', ').replace(/\s+([.,!?])/g, '$1').trim();
+    const joinedSentence = dedupClauses.join(', ').replace(/\s+([.,!?])/g, '$1').trim();
+    const cleanedSentence = stripTrailingCutoffFragment(joinedSentence);
     if (!cleanedSentence) continue;
 
     const sentTokens = normalizeWordTokensForOverlap(cleanedSentence);
@@ -7215,16 +7290,17 @@ function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, view: Bea
 }
 
 const LIGHT_WORD_ENDING_RE =
-  /(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|earthshine|lighting|lights?|illumination|glow)$/i;
+  /(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|earthshine|lighting|lights?|illumination|glow|glare|pulses?|flicker|shimmer|beams?|rays?|hues?|glint|ambient)$/i;
 
 export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict = false): string {
   let collapsed = (explicitLight || '')
     .replace(/\bharsh,\s*(high[-\s]?noon|noon|midday)\b/gi, 'harsh $1')
     .replace(/\bsun\s+light\b/gi, 'sunlight')
     .replace(/\b([a-z]*(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|lighting|lights?))\s+light\b/gi, '$1')
+    .replace(/\b(pulses?|flicker|shimmer|beams?|rays?|hues?|glint)\s+light\b/gi, '$1')
     .replace(/\b([a-z0-9-]+(?:[\s,]+[a-z0-9-]+){0,5})\s*,\s*\1\b/gi, '$1')
-    .replace(/\b(diffuse|soft|warm|cool|cold|harsh|pale|clear|bright|dim|overcast),\s+(?=[a-z-]+\s+(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow)\b)/gi, '$1 ')
-    .replace(/\b((?:[a-z0-9-]+(?:,\s*|\s+)){1,4}(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow))(?:\s*,\s*\1)+/gi, '$1')
+    .replace(/\b(diffuse|soft|warm|cool|cold|harsh|pale|clear|bright|dim|overcast),\s+(?=[a-z-]+\s+(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow|pulses?)\b)/gi, '$1 ')
+    .replace(/\b((?:[a-z0-9-]+(?:,\s*|\s+)){1,4}(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow|pulses?))(?:\s*,\s*\1)+/gi, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
   if (!collapsed) return '';
@@ -7237,7 +7313,7 @@ export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict 
   const lastWord = (collapsed.split(/\s+/).pop() || '').replace(/[^a-z]/gi, '');
   if (
     LIGHT_WORD_ENDING_RE.test(lastWord) ||
-    /\b(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|starlight|torchlight|lamplight|earthshine|illumination|glow)\b/i.test(
+    /\b(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|starlight|torchlight|lamplight|earthshine|illumination|glow|pulses?|beams?|rays?|flicker|shimmer)\b/i.test(
       collapsed
     )
   ) {
@@ -8232,7 +8308,7 @@ export function compileBeatFromSlots(
   );
 }
 
-function enforceCanonicalFieldOrder(
+export function enforceCanonicalFieldOrder(
   actionClean: string,
   resolvedLocation: StoryBibleLocation | undefined,
   resolvedView: BeatViewMode,
@@ -8251,7 +8327,7 @@ function enforceCanonicalFieldOrder(
     ...bible.locations.filter((l) => l.id !== resolvedLocation.id).map((l) => l.name),
   ];
   const LIGHT_HEAD_NOUN_PAT =
-    '(?:lighting|lights?|sun\\s*light|daylight|moonlight|firelight|candlelight|torchlight|lamplight|earthshine|illumination|glow|glare)';
+    '(?:lighting|lights?|sun\\s*light|daylight|moonlight|firelight|candlelight|torchlight|lamplight|earthshine|illumination|glow|glare|pulses?|flicker|shimmer|beams?|rays?|hues?)';
   const NON_PLACE_WORD_PAT = '(?!(?:foreground|midground|background|center(?:-?frame)?|horizon)\\b)[a-z0-9-]+';
   for (const locName of allLocNames) {
     const locUnderRx = new RegExp(
@@ -8294,7 +8370,7 @@ function enforceCanonicalFieldOrder(
     formatLightSuffix('natural light', false) ||
     'natural light';
 
-  // Rule 15: Strip redundant copies (including comma-split trailing sub-phrases) of lightSuffix from work
+  // Rule 15: Strip redundant copies (including comma-split trailing sub-phrases and inline "under <dim/cool> lighting") from work
   if (lightSuffix) {
     const lightCandidates = new Set<string>([lightSuffix]);
     const commaParts = lightSuffix.split(',').map((p) => p.trim()).filter(Boolean);
@@ -8313,6 +8389,7 @@ function enforceCanonicalFieldOrder(
       work = work.replace(dupLightClauseRx, ', ');
     }
     work = work
+      .replace(/(?:,\s*|\s+)(?:under|beneath)\s+(?:dim|cool|warm|soft|harsh|flat|neutral|stark|ambient)\s+(?:[a-z-]+\s+){0,2}(?:lighting|lights?|illumination|glow)(?=\s*(?:[,.]|$))/gi, '')
       .replace(/(?:^|,\s*)(?:under\s+)?(?:diffuse|soft|warm|cool|cold|harsh|pale|overcast|clear|golden|amber|bright|dim|natural)[,\s]+(?:lighting|lights?|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow)(?=\s*(?:,|$))/gi, ', ')
       .replace(
         new RegExp(
@@ -8330,8 +8407,11 @@ function enforceCanonicalFieldOrder(
   const prep = isExteriorLocationOrView(resolvedLocation, resolvedView) ? 'At' : 'Inside';
   const locPrefix = `${prep} ${resolvedLocation.name} under ${lightSuffix}`;
 
-  // Normalize comma-separated, inverted, or hyphenated placements BEFORE deduplication (Part 21 6c: strip duplicate side suffixes like right-right or left, center)
+  // Normalize comma-separated, inverted, slash-joined, or partial placements BEFORE deduplication
   work = work
+    .replace(/^(foreground|midground|background)\s*,\s*side[-\s]?by[-\s]?side\b/gi, '$1 center, standing side-by-side')
+    .replace(/^\s*center\s*,\s*/gi, 'midground center, ')
+    .replace(/^(foreground|midground|background)\s*,\s*(?=[a-z])/gi, '$1 center, ')
     .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
     .replace(/\b(foreground|midground|background)\s+(left|center|right)(?:\s*,\s*(?:left|center|right))+\b/gi, '$1 $2')
     .replace(/\b(foreground|midground|background)\s+(left|center|right)(?:\s+(?:left|center|right)|-(?:left|center|right))+\b/gi, '$1 $2')
@@ -8342,7 +8422,9 @@ function enforceCanonicalFieldOrder(
     .replace(/\bIn\s+the\s+((?:foreground|midground|background)\s+(?:left|center|right))\b/gi, '$1')
     .replace(/\b((?:foreground|midground|background)\s+(?:left|center|right))-frame\b/gi, '$1')
     .replace(/\b(?:foreground|midground|background)\s*,\s*center-frame\b/gi, 'midground center')
-    .replace(/\bcenter-frame\b/gi, 'midground center');
+    .replace(/\bcenter-frame\b/gi, 'midground center')
+    .replace(/\b(?:gaze|facing|looking|gazing)\s+(?:center|left|right)\s*\/\s*(upward|downward|forward)\b/gi, 'gaze $1')
+    .replace(/\b(upward|downward|forward)\s*\/\s*(?:center|left|right|upward|downward|forward)\b/gi, '$1');
 
   // Deduplicate immediate or secondary repeated placement tokens across work
   const pMatch = work.match(PLACEMENT_PHRASE_RE);
@@ -8390,17 +8472,21 @@ function enforceCanonicalFieldOrder(
       .replace(prepThenPlacementRx, ', ')
       .replace(commaExtraPlacementRx, ', ')
       .replace(bareExtraPlacementRx, ' ')
+      // Strip inline "in a central foreground position", "stands center", "in the center" once header already sets placement
+      .replace(/,?\s*\bin\s+(?:a|the)\s+(?:central\s+)?(?:foreground|midground|background)(?:\s+position)?\b/gi, '')
+      .replace(/\b(stands?|sits?|kneels?|waits?)\s+(?:in\s+the\s+)?center\b/gi, '$1')
+      .replace(/,?\s*\bin\s+the\s+center\b(?=\s*[,.;]|$)/gi, '')
       // Strip stray standalone depth or horizontal tokens ("background", "midground", "foreground", "center") right after a full placement phrase
       .replace(/^\s*(?:,\s*|-)?(?:foreground|midground|background|center|left|right)\s*(?:,\s*)?/i, ', ');
-    work = stripTrailingCutoffFragment(
-      `${headPart}${tailPart}`
-        .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
-        .replace(/,\s*,+/g, ',')
-        .replace(/^,\s*|\s*,$/g, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim()
-    );
+    work = `${headPart}${tailPart}`
+      .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
+      .replace(/,\s*,+/g, ',')
+      .replace(/^,\s*|\s*,$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   }
+
+  work = stripTrailingCutoffFragment(work);
 
   // Collapse duplicate consecutive gaze clauses
   work = work
@@ -8413,10 +8499,13 @@ function enforceCanonicalFieldOrder(
       'gaze toward the $1'
     );
 
-  // Strip inanimate subject "facing the camera directly" when no cast member is present in the work body
+  // Always strip camera-reference phrasing ("facing the camera", "facing the camera directly") regardless of cast presence
   const hasAnyCastName = (bible.cast || []).some((c) => isCastMemberMentionedInText(c, work, bible.cast));
-  if (!hasAnyCastName && /\bfacing\s+the\s+camera\s+directly\b/i.test(work) && /\b(?:wall|swirl|stain|brick|surface|tank|seams?)\b/i.test(work)) {
-    work = work.replace(/,?\s*\bfacing\s+the\s+camera\s+directly\b/gi, ', angled straight-on');
+  if (/\bfacing\s+(?:the\s+)?camera(?:\s+directly)?\b/i.test(work)) {
+    work = work.replace(
+      /,?\s*\bfacing\s+(?:the\s+)?camera(?:\s+directly)?\b/gi,
+      hasAnyCastName ? ', facing forward' : ', angled straight-on'
+    );
   }
 
   return work ? `${locPrefix}, ${work}` : locPrefix;
@@ -8945,6 +9034,23 @@ export function validateAndSanitizeBeat(
         if (ARGUMENT_WORDING_RE.test(cand)) return false;
         return true;
       });
+      // Replace passive empty-air filler and restore abbreviated multi-word cast names (e.g. "Alpha stands" -> "Citizen Alpha stands")
+      body = body.replace(/\b(?:gazing|staring|looking)\s+(?:forward\s+)?at\s+empty\s+air\b/gi, 'gazing across the open space');
+      for (const member of bible.cast || []) {
+        const nameParts = (member.name || '').trim().split(/\s+/);
+        if (nameParts.length === 2) {
+          const [prefix, suffix] = nameParts;
+          const isSuffixUnique =
+            suffix.length >= 4 &&
+            bible.cast.filter((other) => other.name.toLowerCase().endsWith(suffix.toLowerCase())).length === 1;
+          if (isSuffixUnique && !/^(?:man|woman|figure|person|guard|worker)$/i.test(suffix)) {
+            body = body.replace(
+              new RegExp(`(?<!\\b${escapeRegExp(prefix)}\\s+)\\b${escapeRegExp(suffix)}\\b`, 'g'),
+              member.name
+            );
+          }
+        }
+      }
       body = restoreLocationPlaceNames(body, bible);
 
       const actionCleanRaw = body
@@ -9590,7 +9696,7 @@ function replacePlacementInPrompt(promptText: string, newPlacement: string): str
   const tail = parts[1] || '';
   // Split off the full <Shot>, <angle>, <At|Inside> <Location> [under <lighting>], header (allowing commas inside <lighting>)
   const headerRe =
-    /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*(?:(?:At|Inside)\s+[^,]+?(?:\s+under\s+(?:(?:(?!(?:foreground|midground|background|center(?:-?frame)?|horizon)\b)[a-z0-9-]+(?:\s+(?!(?:foreground|midground|background|center(?:-?frame)?|horizon)\b)[a-z0-9-]+){0,4}\s*,\s*){0,4}(?:(?!(?:foreground|midground|background|center(?:-?frame)?|horizon)\b)[a-z0-9-]+\s+){0,5}(?:lighting|lights?|sun\s*light|daylight|moonlight|firelight|candlelight|torchlight|lamplight|earthshine|illumination|glow|glare)|[^,]+?))?,\s*)?)/i;
+    /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*(?:(?:At|Inside)\s+[^,]+?(?:\s+under\s+(?:(?:(?!(?:foreground|midground|background|center(?:-?frame)?|horizon)\b)[a-z0-9-]+(?:\s+(?!(?:foreground|midground|background|center(?:-?frame)?|horizon)\b)[a-z0-9-]+){0,4}\s*,\s*){0,4}(?:(?!(?:foreground|midground|background|center(?:-?frame)?|horizon)\b)[a-z0-9-]+\s+){0,5}(?:lighting|lights?|sun\s*light|daylight|moonlight|firelight|candlelight|torchlight|lamplight|earthshine|illumination|glow|glare|pulses?|flicker|shimmer|beams?|rays?|hues?)|[^,]+?))?,\s*)?)/i;
   const headerMatch = head.match(headerRe);
   const headerPrefix = headerMatch ? headerMatch[1] : '';
   let bodyPart = head.slice(headerPrefix.length);
@@ -9600,8 +9706,13 @@ function replacePlacementInPrompt(promptText: string, newPlacement: string): str
       .replace(PLACEMENT_PHRASE_RE, newPlacement)
       .replace(new RegExp(`\\b${escapeRegExp(newPlacement)}(?:\\s+|\\s*-)(?:left|center|right)\\b`, 'gi'), newPlacement);
   } else {
-    // Replace any bare standalone placement fragment (e.g. "center, ") at the start of bodyPart instead of leaving it behind
-    if (/^(?:foreground|midground|background|center|left|right)\s*,\s*/i.test(bodyPart)) {
+    // Replace any bare or partial standalone placement fragment (e.g. "center, ", "Foreground, side-by-side, ") at the start of bodyPart
+    if (/^(?:foreground|midground|background)\s*,\s*side[-\s]?by[-\s]?side\s*,?\s*/i.test(bodyPart)) {
+      bodyPart = bodyPart.replace(
+        /^(?:foreground|midground|background)\s*,\s*side[-\s]?by[-\s]?side\s*,?\s*/i,
+        `${newPlacement}, standing side-by-side, `
+      );
+    } else if (/^(?:foreground|midground|background|center|left|right)\s*,\s*/i.test(bodyPart)) {
       bodyPart = bodyPart.replace(/^(?:foreground|midground|background|center|left|right)\s*,\s*/i, `${newPlacement}, `);
     } else {
       bodyPart = `${newPlacement}, ${bodyPart}`;
@@ -14095,7 +14206,7 @@ RULES FOR BEAT ACCURACY, COHERENCE & CLEAN OUTPUT:
 - OBJECTS, CAST TRAITS & CHRONOLOGY: Keep every <object> faithful to its Story Bible era, material, and appearance lock; keep cast <feature> colors exact (never add mechanical limbs to a cast member who only has a mechanical face/mask); never invent stone ruins inside a timber settlement; never show outcomes or departing vehicles early.
 - VISUAL VARIETY (NO REPEATED VISUAL): Show the same object or screen from the same angle in AT MOST 2 beats across the story (switch to hand pressing a key, alarm lamp, visor reflection, side of unit, or human reaction). Never show one inanimate subject alone in more than half the beats — bring people, hands, or other objects in. Vary shotType, cameraAngle, primary action verb, and frame placement ("midground center" <= 20%, never repeat a neighbor's placement). Within every multi-beat scene, advance the physical action stage-by-stage chronologically instead of repeating the same standing/gazing pose; on Wide Establishing beats keep wide spatial scale (no lone foreground figure blocking an empty vista unless narration centers on a solitary arrival); and match large collective nouns ("massive coalition", "army") with numerous visible figures or wide ranks rather than tiny numbers ("Three warriors").
 - If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock) without adding distant background gaze tails.
-- FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end. Never write "The camera observes/watches/follows..." or stray "static" tokens inside slots.
+- FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end. Never write "The camera observes/watches/follows...", "facing the camera", or stray "static" tokens inside slots, and avoid blank "gazing at empty air", solo empty-bench trust shots, or literal heavy stone boulders on shoulders indoors.
 - HERO OBJECTS, REVEALS & PAYOFFS: Stage pre-boarding arrivals outdoors before boarding; depict any declared heroObject with all Bible features; depict declared fixedElements in their locations.
 ${!isVideo && req.yearStamp !== false && resolvedBatchYearTargets.length > 0 ? `- OPENING PLACE STAMP SHOTS: Every beat marked [OPENING PLACE STAMP SHOT] MUST be a Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" (${bible.openingPlace?.visualLock || 'period features'}) with NO characters (castIds = []) and NO event actions; the system appends the title card automatically (never write title card text yourself).` : !isVideo && req.yearStamp === false ? '- YEAR STAMP OFF: Do NOT add any year title card overlay to any beat.' : ''}
 - INSTITUTIONS, LAWS, PLACE CONTRAST & CLEAN SLOTS: Show "trial by jury" as a row of seated ordinary citizens facing an official's wooden bench; show "<ruler> must obey the law" with the ruler standing lower with bowed head beneath a raised written charter held overhead by officials; keep every scene locked to one location unless narration says characters moved; keep numeric group counts consistent across all beats of a scene. On contrast beats ("Outside,", "Inside,", "Meanwhile at ..."), keep one visible link to the previous location in frame. Write complete slots stating who/what, a concrete finite verb, and an object (never placement-only or ending in "and," / "in,"), never invent cloaks/wraps over a declared tunic/dress, and never append "light" after "firelight", "daylight", "sunlight", or "moonlight".
@@ -14755,7 +14866,11 @@ export function assembleStoryResult(params: {
       .replace(/\s{2,}/g, ' ')
       .trim();
     const grammarLock = rebuildCastLockWithTraits(cleanedVisual || c.visualLock, c.visualLock, 25);
-    const monoSafeLock = stripUndeclaredColorsInMonochrome(grammarLock, activeBible) || grammarLock;
+    const monoSafeRaw = stripUndeclaredColorsInMonochrome(grammarLock, activeBible) || grammarLock;
+    const monoSafeLock =
+      Array.isArray(c.signature) && c.signature.length > 0
+        ? appendMissingTokensWithinCap(monoSafeRaw, c.signature, 25)
+        : monoSafeRaw;
     const cleanBoots =
       c.bootsLock && !/\bcast\s+sheet\b/i.test(c.bootsLock)
         ? stripUndeclaredColorsInMonochrome(fixBrokenArticleLockGrammar(c.bootsLock), activeBible)
