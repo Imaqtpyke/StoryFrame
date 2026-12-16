@@ -108,14 +108,6 @@ export function generateProductionMarkdown(
       if (beat.textSpan) {
         lines.push(`- **Voiceover Line:** "${beat.textSpan}"`);
       }
-      if (beat.claimText) {
-        lines.push(`- **Claim:** ${beat.claimText}`);
-      }
-      if (beat.proofElements && beat.proofElements.length > 0) {
-        lines.push(
-          `- **Proof:** ${beat.proofElements.join(', ')}${beat.proofSymbolic ? ' (symbolic)' : ''}`
-        );
-      }
       if (beat.yearStamp) {
         lines.push(`- **Year Stamp:** ${beat.yearStamp}`);
       }
@@ -148,22 +140,17 @@ export function buildCopyAllPromptsText(result: StoryGenerationResult): string {
       const beatDur = isVideo
         ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
         : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
-      const claimLine = beat.claimText ? `\nClaim: ${beat.claimText}` : '';
-      const proofLine =
-        beat.proofElements && beat.proofElements.length > 0
-          ? `\nProof: ${beat.proofElements.join(', ')}${beat.proofSymbolic ? ' (symbolic)' : ''}`
-          : '';
       const yearStampLine = beat.yearStamp ? `\nYear Stamp: ${beat.yearStamp}` : '';
       const overlayLine = beat.overlayText
         ? `\nOverlay Text: ${beat.overlayText.text} (${beat.overlayText.suggestedFont}, ${beat.overlayText.position}, ${beat.overlayText.duration}s)`
         : '';
       if (isI2V && startFramePrompt) {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${claimLine}${proofLine}${yearStampLine}${overlayLine}\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${yearStampLine}${overlayLine}\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
         );
       } else {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${claimLine}${proofLine}${yearStampLine}${overlayLine}\nPrompt:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${yearStampLine}${overlayLine}\nPrompt:\n${primaryPrompt}`
         );
       }
     }

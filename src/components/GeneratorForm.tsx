@@ -186,9 +186,6 @@ export default function GeneratorForm({
   const [yearStamp, setYearStamp] = useState<boolean>(
     initialValues?.yearStamp !== undefined ? Boolean(initialValues.yearStamp) : true
   );
-  const [meaningCheck, setMeaningCheck] = useState<boolean>(
-    initialValues?.meaningCheck !== undefined ? Boolean(initialValues.meaningCheck) : true
-  );
   const [videoVoiceoverAudio, setVideoVoiceoverAudio] = useState<boolean>(
     initialValues?.videoVoiceoverAudio !== undefined ? Boolean(initialValues.videoVoiceoverAudio) : true
   );
@@ -265,7 +262,6 @@ export default function GeneratorForm({
       );
       setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
       setYearStamp(initialValues.yearStamp !== undefined ? Boolean(initialValues.yearStamp) : true);
-      setMeaningCheck(initialValues.meaningCheck !== undefined ? Boolean(initialValues.meaningCheck) : true);
       setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
     }
   }, [initialValues, setModelQuality]);
@@ -632,7 +628,6 @@ export default function GeneratorForm({
       customScenes: parsedCustomScenes,
       openingHookPriority: openingHookPriority || undefined,
       yearStamp: generationMode === 'video' ? undefined : yearStamp,
-      meaningCheck,
     });
   };
 
@@ -1213,24 +1208,6 @@ export default function GeneratorForm({
                         />
                       </label>
                     )}
-
-                    <label
-                      htmlFor="meaning-check-checkbox"
-                      title="Runs a silent-viewer check on generated prompts against each claim and repairs beats missing visible proof."
-                      className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
-                    >
-                      <span className="text-xs font-display font-medium text-white">
-                        Meaning Check
-                      </span>
-                      <input
-                        type="checkbox"
-                        id="meaning-check-checkbox"
-                        checked={meaningCheck}
-                        onChange={(e) => setMeaningCheck(e.target.checked)}
-                        disabled={isLoading}
-                        className="editorial-checkbox shrink-0"
-                      />
-                    </label>
                   </div>
                 </div>
               </div>

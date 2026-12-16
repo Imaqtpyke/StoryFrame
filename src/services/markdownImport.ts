@@ -360,16 +360,6 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
           const val = stripWrappingQuotesAndTicks(kv[2]);
           if (key.includes('voiceover')) {
             currentBeat.textSpan = val;
-          } else if (key === 'claim') {
-            currentBeat.claimText = val;
-          } else if (key === 'proof') {
-            const isSym = /\(symbolic\)\s*$/i.test(val);
-            const cleanedProof = val.replace(/\s*\(symbolic\)\s*$/i, '').trim();
-            currentBeat.proofElements = cleanedProof
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-            if (isSym) currentBeat.proofSymbolic = true;
           } else if (key === 'year stamp') {
             currentBeat.yearStamp = val;
           } else if (key === 'overlay text') {

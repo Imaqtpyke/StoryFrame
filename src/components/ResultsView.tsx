@@ -396,7 +396,7 @@ export default function ResultsView({
             resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
           )
         : null;
-      if (beat.needsReview || beat.flaggedIssue || paceWarning?.isTight) {
+      if (beat.flaggedIssue || paceWarning?.isTight) {
         flagged.add(buildBeatCopyKey(scene.index, beat.beatIndex));
       }
     });
@@ -406,7 +406,7 @@ export default function ResultsView({
   const issueFlaggedRefs = useMemo(
     () =>
       flatBeatRefs.filter(({ beat }) =>
-        Boolean(beat.needsReview || (beat.flaggedIssue && beat.flaggedIssue.trim()))
+        Boolean(beat.flaggedIssue && beat.flaggedIssue.trim())
       ),
     [flatBeatRefs]
   );
@@ -826,7 +826,6 @@ export default function ResultsView({
 
         const finalizedBeat: Beat = {
           ...rewrittenBeat,
-          needsReview: undefined,
           ...(rewrittenBeat.flaggedIssue ? { flaggedIssue: rewrittenBeat.flaggedIssue } : { flaggedIssue: undefined }),
         };
 
@@ -846,7 +845,7 @@ export default function ResultsView({
         setRewriteUndoMap((prev) => ({ ...prev, [bKey]: currentBeat }));
         onUpdateBeat(currentScene.index, currentBeat.beatIndex, finalizedBeat);
         repairedCount++;
-        if (finalizedBeat.flaggedIssue || finalizedBeat.needsReview) {
+        if (finalizedBeat.flaggedIssue) {
           remainingFlaggedCount++;
         }
       }
@@ -1386,7 +1385,7 @@ export default function ResultsView({
                             const cardPaceWarning = includeVoiceoverAudio
                               ? evaluateVideoClipVoiceoverPace(beat.textSpan || '', displayClipSec)
                               : null;
-                            const hasIssue = Boolean(beat.needsReview || beat.flaggedIssue || cardPaceWarning?.isTight);
+                            const hasIssue = Boolean(beat.flaggedIssue || cardPaceWarning?.isTight);
 
                             return (
                               <div
@@ -1452,28 +1451,7 @@ export default function ResultsView({
                                       · Year {beat.yearStamp}
                                     </span>
                                   ) : null}
-                                  {beat.needsReview ? (
-                                    <span className="ml-1.5 font-mono text-[10px] text-amber-300">
-                                      · Needs Review
-                                    </span>
-                                  ) : null}
                                 </div>
-
-                                {beatFilter === 'flagged' && (beat.claimText || (beat.proofElements && beat.proofElements.length > 0)) && (
-                                  <div className="text-[11px] font-narrative text-[#B8B8B2] space-y-0.5 leading-snug">
-                                    {beat.claimText && (
-                                      <p className="truncate" title={beat.claimText}>
-                                        <span className="text-[#8C8C86]">Claim:</span> {beat.claimText}
-                                      </p>
-                                    )}
-                                    {beat.proofElements && beat.proofElements.length > 0 && (
-                                      <p className="truncate" title={beat.proofElements.join(', ')}>
-                                        <span className="text-[#8C8C86]">Proof:</span> {beat.proofElements.join(', ')}
-                                        {beat.proofSymbolic ? ' (symbolic)' : ''}
-                                      </p>
-                                    )}
-                                  </div>
-                                )}
 
                                 <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between gap-1.5">
                                   <p className="text-xs text-[#D4D4CE] italic font-narrative truncate">
@@ -1736,21 +1714,6 @@ export default function ResultsView({
                           </span>
                         )}
                       </div>
-                      {(inspBeat.claimText || (inspBeat.proofElements && inspBeat.proofElements.length > 0)) && (
-                        <div className="px-3 py-2 bg-[#0C0C0B] border border-white/10 rounded-[3px] text-xs font-narrative text-[#D4D4CE] space-y-1">
-                          {inspBeat.claimText && (
-                            <p>
-                              <span className="font-display text-[#9C9C96]">Claim:</span> {inspBeat.claimText}
-                            </p>
-                          )}
-                          {inspBeat.proofElements && inspBeat.proofElements.length > 0 && (
-                            <p>
-                              <span className="font-display text-[#9C9C96]">Proof:</span> {inspBeat.proofElements.join(', ')}
-                              {inspBeat.proofSymbolic ? ' (symbolic)' : ''}
-                            </p>
-                          )}
-                        </div>
-                      )}
                       {inspPaceWarning?.isTight && (
                         <div
                           id="desktop-voiceover-pace-warning"
@@ -1761,17 +1724,13 @@ export default function ResultsView({
                           <span>{inspPaceWarning.message}</span>
                         </div>
                       )}
-                      {(inspBeat.flaggedIssue || inspBeat.needsReview) && (
+                      {inspBeat.flaggedIssue && (
                         <div
                           role="status"
                           className="p-2.5 bg-amber-950/35 border border-amber-700/50 rounded-[3px] text-xs text-amber-200 flex items-start gap-2"
                         >
                           <AlertTriangle size={14} className="text-amber-400 shrink-0 mt-0.5" />
-                          <span>
-                            {inspBeat.flaggedIssue
-                              ? `Note: ${inspBeat.flaggedIssue}`
-                              : 'Needs Review: Silent-viewer proof unclear'}
-                          </span>
+                          <span>{`Note: ${inspBeat.flaggedIssue}`}</span>
                         </div>
                       )}
                     </div>

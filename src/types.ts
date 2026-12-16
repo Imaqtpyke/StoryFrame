@@ -96,50 +96,10 @@ export type ObjectLedgerStatus =
   | 'hidden'
   | 'absent';
 
-export type ClaimType =
-  | 'identity'
-  | 'action'
-  | 'state-change'
-  | 'time'
-  | 'place'
-  | 'quantity'
-  | 'magnitude'
-  | 'belief'
-  | 'cause-effect'
-  | 'emotion'
-  | 'abstract';
-
-export type ClaimImportance = 'core' | 'support' | 'filler';
-
-export interface StoryClaim {
-  id: string;
-  sceneIndex: number;
-  type: ClaimType;
-  text: string;
-  importance: ClaimImportance;
-  proof: string;
-  proofElements: string[];
-  symbolic?: boolean;
-}
-
-export interface StoryBibleProof {
-  id: string;
-  name: string;
-  lock: string;
-  symbolic: boolean;
-  firstSceneIndex?: number;
-}
-
-export interface StoryBibleBeatAssignment {
+export interface StoryBibleBeatNote {
   sceneIndex: number;
   beatIndex: number;
-  claimId: string;
-  claimText?: string;
-  visualJob: string;
-  proofElements: string[];
-  proofSymbolic?: boolean;
-  mergeWithPrevious?: boolean;
-  mergeWithNext?: boolean;
+  note: string;
 }
 
 export interface StoryBibleStateTransition {
@@ -149,16 +109,6 @@ export interface StoryBibleStateTransition {
   itemA: string;
   itemB?: string;
   locationHint?: string;
-}
-
-export type SilentViewerVerdict = 'match' | 'partial' | 'no';
-
-export interface SilentViewerJudgment {
-  sceneIndex: number;
-  beatIndex: number;
-  viewerLearned: string;
-  verdict: SilentViewerVerdict;
-  missingProof: string;
 }
 
 export interface StoryBibleHeroObject {
@@ -240,9 +190,7 @@ export interface StoryBibleBeatLedgerEntry {
 
 export interface StoryBible {
   storyGist?: string;
-  claims?: StoryClaim[];
-  proofs?: StoryBibleProof[];
-  beatAssignments?: StoryBibleBeatAssignment[];
+  beatNotes?: StoryBibleBeatNote[];
   claimStateTransitions?: StoryBibleStateTransition[];
   cast: StoryBibleCastMember[];
   props?: StoryBibleProp[];
@@ -295,13 +243,7 @@ export interface Beat {
   showsActors?: boolean;
   showsQuantityProxy?: boolean;
   isAbstractNarration?: boolean;
-  claimId?: string;
-  claimText?: string;
   visualJob?: string;
-  proofElements?: string[];
-  proofSymbolic?: boolean;
-  viewerLearned?: string;
-  needsReview?: boolean;
   yearStamp?: string;
   overlayText?: BeatOverlayText;
   soundCue?: string;
@@ -349,7 +291,6 @@ export interface StoryGenerationResult {
   targetVideoDuration?: number;
   openingHookPriority?: boolean;
   yearStamp?: boolean;
-  meaningCheck?: boolean;
   storyBible?: StoryBible;
   assumptions?: string[];
   authorNotes?: string;
@@ -395,7 +336,6 @@ export interface GenerateStoryRequest {
   customScenes?: CustomSceneDefinition[];
   openingHookPriority?: boolean;
   yearStamp?: boolean;
-  meaningCheck?: boolean;
 }
 
 export interface HistoryItem {

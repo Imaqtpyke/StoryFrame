@@ -24,11 +24,7 @@ export interface PlannedClipScene {
     estimatedSeconds: number;
     userGuidance?: string;
     shotType?: string;
-    claimId?: string;
-    claimText?: string;
     visualJob?: string;
-    proofElements?: string[];
-    proofSymbolic?: boolean;
   }>;
 }
 
@@ -80,7 +76,6 @@ export function buildCheckpointKey(
     beatMode?: string;
     customScenes?: unknown[];
     yearStamp?: boolean;
-    meaningCheck?: boolean;
   }
 ): string {
   const baseHash = hashText(`${cleanNarration}::${authorNotes || ''}::${characterStyle || ''}`);
@@ -91,10 +86,9 @@ export function buildCheckpointKey(
       : '';
   const hookTag = openingHookPriority ? '_hook3s' : '';
   const yearTag = generationMode !== 'video' && options?.yearStamp === false ? '_noYear' : '';
-  const meaningTag = options?.meaningCheck === false ? '_noMeaning' : '';
   const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${yearTag}${meaningTag}${workflowTag}${voiceoverTag}`;
+  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${yearTag}${workflowTag}${voiceoverTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {

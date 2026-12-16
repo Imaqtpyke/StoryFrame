@@ -182,9 +182,7 @@ USER REWRITE REQUEST:
 
 TARGET BEAT TO REWRITE (Scene ${scene.index}, Beat ${beat.beatIndex}):
 - Spoken Line (DO NOT QUOTE THIS IN VISUAL DESCRIPTION): "${beat.textSpan || ''}"
-${beat.claimText ? `- Claim to Prove Visually: ${beat.claimText}` : ''}
-${beat.visualJob ? `- Visual Job (Silent Viewer Takeaway): ${beat.visualJob}` : ''}
-${beat.proofElements && beat.proofElements.length > 0 ? `- Required Visible Proof Elements${beat.proofSymbolic ? ' (symbolic)' : ''}: ${beat.proofElements.join(', ')}` : ''}
+${beat.visualJob ? `- Beat Context Note: ${beat.visualJob}` : ''}
 - Current Shot Type: ${beat.shotType || 'Shot'}
 - Current Camera Angle: ${beat.cameraAngle || 'eye-level'}
 - Current Camera Movement: ${beat.cameraMovement || (isVideoMode ? 'Smooth Push-In' : 'Static Crisp Frame')}
@@ -283,7 +281,6 @@ export function normalizeRewrittenBeat(params: {
     cameraMovement: isVideoMode ? sanitized.cameraMovement : 'Static Crisp Frame',
     ...(originalBeat.yearStamp && result.yearStamp !== false ? { yearStamp: originalBeat.yearStamp } : {}),
     userRewritten: true,
-    needsReview: undefined,
     flaggedIssue: sanitized.flaggedIssue,
   };
 }

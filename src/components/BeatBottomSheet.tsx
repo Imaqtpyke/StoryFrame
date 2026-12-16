@@ -310,21 +310,6 @@ export default function BeatBottomSheet({
                     <span className="not-italic font-mono text-xs text-amber-400">[Silent Beat]</span>
                   )}
                 </div>
-                {(beat.claimText || (beat.proofElements && beat.proofElements.length > 0)) && (
-                  <div className="px-3 py-2 bg-[#0C0C0B] border border-white/10 rounded-[3px] text-xs font-narrative text-[#D4D4CE] space-y-1">
-                    {beat.claimText && (
-                      <p>
-                        <span className="font-display text-[#9C9C96]">Claim:</span> {beat.claimText}
-                      </p>
-                    )}
-                    {beat.proofElements && beat.proofElements.length > 0 && (
-                      <p>
-                        <span className="font-display text-[#9C9C96]">Proof:</span> {beat.proofElements.join(', ')}
-                        {beat.proofSymbolic ? ' (symbolic)' : ''}
-                      </p>
-                    )}
-                  </div>
-                )}
                 {voiceoverPaceWarning?.isTight && (
                   <div
                     role="status"
@@ -334,17 +319,13 @@ export default function BeatBottomSheet({
                     <span>{voiceoverPaceWarning.message}</span>
                   </div>
                 )}
-                {(beat.flaggedIssue || beat.needsReview) && (
+                {beat.flaggedIssue && (
                   <div
                     role="status"
                     className="p-2.5 bg-amber-950/35 border border-amber-700/50 rounded-[3px] text-xs text-amber-200 flex items-start gap-2"
                   >
                     <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5" />
-                    <span>
-                      {beat.flaggedIssue
-                        ? `Note: ${beat.flaggedIssue}`
-                        : 'Needs Review: Silent-viewer proof unclear'}
-                    </span>
+                    <span>{`Note: ${beat.flaggedIssue}`}</span>
                   </div>
                 )}
               </div>
