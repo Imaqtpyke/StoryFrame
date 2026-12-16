@@ -67,10 +67,20 @@ export interface StoryBibleLocationLightingVariant {
   lock: string;
 }
 
+export interface StoryBibleYearStampTypography {
+  fontStyle: string;
+  color: string;
+  plate: string;
+}
+
 export interface StoryBibleLocation {
   id: string;
   name: string;
   visualLock: string;
+  intactLock?: string;
+  devastatedLock?: string;
+  damageSceneIndex?: number;
+  damageBeatIndex?: number;
   exteriorLock?: string;
   interiorLock?: string;
   detailLock?: string;
@@ -219,6 +229,8 @@ export interface StoryBible {
   era?: string;
   payoffImage?: string;
   styleFamily: VisualStyleFamily;
+  yearStampTypography?: StoryBibleYearStampTypography;
+  timeOfDay?: string;
   assumptions: string[];
 }
 
@@ -276,6 +288,7 @@ export interface Scene {
   quantityCues?: string[];
   impliedAgents?: string[];
   isAbstractNarration?: boolean;
+  timeFrame?: 'event time' | 'later time' | 'timeless';
 }
 
 export interface StoryGenerationResult {

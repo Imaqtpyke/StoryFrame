@@ -267,7 +267,6 @@ export function normalizeRewrittenBeat(params: {
       generationMode,
       isI2V,
       targetVideoDuration: result.targetVideoDuration,
-      yearStamp: originalBeat.yearStamp,
     }
   );
 
@@ -281,7 +280,6 @@ export function normalizeRewrittenBeat(params: {
     cameraMovement: isVideoMode ? sanitized.cameraMovement : 'Static Crisp Frame',
     ...(originalBeat.yearStamp && result.yearStamp !== false ? { yearStamp: originalBeat.yearStamp } : {}),
     userRewritten: true,
-    flaggedIssue: sanitized.flaggedIssue,
   };
 }
 
@@ -384,9 +382,7 @@ export async function rewriteSingleBeatPrompt(
     format,
   });
 
-  const warnings = finalBeat.flaggedIssue
-    ? finalBeat.flaggedIssue.split(';').map((w) => w.trim()).filter(Boolean)
-    : [];
+  const warnings: string[] = [];
 
   return {
     beat: finalBeat,

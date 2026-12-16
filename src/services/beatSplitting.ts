@@ -111,6 +111,21 @@ export function splitTextIntoSentences(text: string): string[] {
   return sentences.map((s) => s.trim()).filter(Boolean);
 }
 
+const COMPARATIVE_TOKENS = new Set([
+  'more', 'less', 'better', 'worse', 'greater', 'fewer', 'taller', 'shorter', 'bigger', 'smaller',
+  'older', 'younger', 'faster', 'slower', 'higher', 'lower', 'deeper', 'wider', 'heavier', 'lighter',
+  'stronger', 'weaker', 'most', 'least',
+]);
+
+const UNIT_TOKENS = new Set([
+  'feet', 'foot', 'meters', 'meter', 'miles', 'mile', 'kilometers', 'kilometer', 'yards', 'yard',
+  'inches', 'inch', 'pounds', 'pound', 'kilograms', 'kilogram', 'grams', 'gram', 'tons', 'ton',
+  'seconds', 'second', 'minutes', 'minute', 'hours', 'hour', 'days', 'day', 'weeks', 'week',
+  'months', 'month', 'years', 'year', 'percent', 'percentage', 'degrees', 'degree', 'rounds', 'round',
+  'dollars', 'dollar', 'cents', 'cent', 'units', 'unit', 'pieces', 'piece', 'items', 'item',
+  'people', 'persons', 'soldiers', 'troops', 'steps', 'step', 'times', 'time',
+]);
+
 const CONJUNCTIONS = new Set([
   'and',
   'but',
@@ -869,6 +884,12 @@ export function hasInvalidSplitEnding(
   }
   if (nextBeatText && TRAILING_TRANSITIVE_VERBS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
     return { invalid: true, token: lastClean, reason: 'ends on verb whose object comes next' };
+  }
+  if (nextBeatText && COMPARATIVE_TOKENS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
+    return { invalid: true, token: lastClean, reason: 'ends on comparative term' };
+  }
+  if (nextBeatText && UNIT_TOKENS.has(nextClean) && /^\d+$/.test(lastClean)) {
+    return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits across number and unit' };
   }
   return { invalid: false, token: lastClean, reason: '' };
 }

@@ -319,15 +319,7 @@ export default function BeatBottomSheet({
                     <span>{voiceoverPaceWarning.message}</span>
                   </div>
                 )}
-                {beat.flaggedIssue && (
-                  <div
-                    role="status"
-                    className="p-2.5 bg-amber-950/35 border border-amber-700/50 rounded-[3px] text-xs text-amber-200 flex items-start gap-2"
-                  >
-                    <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5" />
-                    <span>{`Note: ${beat.flaggedIssue}`}</span>
-                  </div>
-                )}
+
               </div>
 
               {startFrameToUse ? (

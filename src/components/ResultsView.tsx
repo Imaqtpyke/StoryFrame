@@ -28,7 +28,6 @@ import {
   RotateCcw,
   AlertCircle,
   MessageSquare,
-  Wrench,
   FileText,
 } from 'lucide-react';
 import { useApiKey } from '../context/ApiKeyContext';
@@ -41,7 +40,6 @@ import {
   markBeatCopied,
 } from '../services/copiedBeatsStorage';
 import { rewriteSingleBeatPrompt } from '../services/beatRewriteService';
-import { paceGeminiStep } from '../services/geminiApi';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
 
@@ -168,11 +166,7 @@ export default function ResultsView({
   const rewriteAbortRef = useRef<AbortController | null>(null);
 
   // Beat filter state
-  const [beatFilter, setBeatFilter] = useState<'all' | 'uncopied' | 'flagged'>('all');
-
-  // Batch flagged-beat repair state
-  const [batchFixProgress, setBatchFixProgress] = useState<{ current: number; total: number } | null>(null);
-  const [batchFixStatus, setBatchFixStatus] = useState<string | null>(null);
+  const [beatFilter, setBeatFilter] = useState<'all' | 'uncopied'>('all');
 
   // Mobile bottom sheet beat breakdown state (< lg)
   const [mobileActiveBeat, setMobileActiveBeat] = useState<{
@@ -186,8 +180,6 @@ export default function ResultsView({
     rewriteAbortRef.current?.abort();
     rewriteAbortRef.current = null;
     setRewritingBeatKey(null);
-    setBatchFixProgress(null);
-    setBatchFixStatus(null);
     setRewriteUndoMap({});
     setRewriteInstruction('');
     setRewriteError(null);
@@ -387,29 +379,7 @@ export default function ResultsView({
     );
   }, [copiedBeatHashes, flatBeatRefs, promptByKey]);
 
-  const flaggedBeatKeys = useMemo(() => {
-    const flagged = new Set<string>();
-    flatBeatRefs.forEach(({ scene, beat }) => {
-      const paceWarning = includeVoiceoverAudio
-        ? evaluateVideoClipVoiceoverPace(
-            beat.textSpan || '',
-            resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
-          )
-        : null;
-      if (beat.flaggedIssue || paceWarning?.isTight) {
-        flagged.add(buildBeatCopyKey(scene.index, beat.beatIndex));
-      }
-    });
-    return flagged;
-  }, [flatBeatRefs, includeVoiceoverAudio, result.targetVideoDuration]);
 
-  const issueFlaggedRefs = useMemo(
-    () =>
-      flatBeatRefs.filter(({ beat }) =>
-        Boolean(beat.flaggedIssue && beat.flaggedIssue.trim())
-      ),
-    [flatBeatRefs]
-  );
 
   const uncopiedBeatsCount = Math.max(0, totalBeatsCount - copiedBeatsCount);
 
@@ -733,159 +703,6 @@ export default function ResultsView({
     return `${[titleSlug || 'storyboard', platformSlug || 'storyframe'].join('-')}-storyboard.md`;
   };
 
-  const handleFixAllFlaggedBeats = async () => {
-    if (!onUpdateBeat || isGeneratingMore || batchFixProgress || rewritingBeatKey) return;
-    if (issueFlaggedRefs.length === 0) return;
-
-    if (!apiKey || !apiKey.trim()) {
-      setBatchFixStatus('Add your Gemini API key in Model & API Settings before fixing flagged beats.');
-      return;
-    }
-
-    rewriteAbortRef.current?.abort();
-    const controller = new AbortController();
-    rewriteAbortRef.current = controller;
-    const requestFingerprint = storyFingerprintRef.current;
-
-    const targets = [...issueFlaggedRefs];
-    setBatchFixProgress({ current: 0, total: targets.length });
-    setBatchFixStatus(null);
-    let repairedCount = 0;
-    let remainingFlaggedCount = 0;
-
-    // Track mutable working scenes so later beats in the same scene see earlier repaired neighbors.
-    const workingScenes: Scene[] = scenesList.map((sc) => ({
-      ...sc,
-      beats: [...(sc.beats || [])],
-    }));
-    let workingResult: StoryGenerationResult = {
-      ...result,
-      scenes: workingScenes,
-    };
-
-    try {
-      for (let i = 0; i < targets.length; i++) {
-        if (
-          controller.signal.aborted ||
-          rewriteAbortRef.current !== controller ||
-          storyFingerprintRef.current !== requestFingerprint
-        ) {
-          break;
-        }
-
-        if (i > 0) {
-          await paceGeminiStep({
-            apiKey,
-            delayMs: 900,
-            userSignal: controller.signal,
-          });
-          if (
-            controller.signal.aborted ||
-            rewriteAbortRef.current !== controller ||
-            storyFingerprintRef.current !== requestFingerprint
-          ) {
-            break;
-          }
-        }
-
-        const targetRef = targets[i];
-        const workingSceneIndex = workingScenes.findIndex((sc) => sc.index === targetRef.scene.index);
-        const currentScene = workingSceneIndex >= 0 ? workingScenes[workingSceneIndex] : targetRef.scene;
-        const currentBeats = currentScene.beats || [];
-        const beatPos = currentBeats.findIndex((b) => b.beatIndex === targetRef.beat.beatIndex);
-        const currentBeat = beatPos >= 0 ? currentBeats[beatPos] : targetRef.beat;
-
-        const bKey = buildBeatCopyKey(currentScene.index, currentBeat.beatIndex);
-        setBatchFixProgress({ current: i + 1, total: targets.length });
-        setRewritingBeatKey(bKey);
-
-        const prevNeighbor = beatPos > 0 ? currentBeats[beatPos - 1] : null;
-        const nextNeighbor =
-          beatPos >= 0 && beatPos < currentBeats.length - 1 ? currentBeats[beatPos + 1] : null;
-
-        const { beat: rewrittenBeat } = await rewriteSingleBeatPrompt({
-          result: workingResult,
-          scene: currentScene,
-          beat: currentBeat,
-          prevBeat: prevNeighbor,
-          nextBeat: nextNeighbor,
-          format,
-          instruction: `Fix these continuity and prompt issues cleanly while keeping Story Bible continuity and visual clarity: ${currentBeat.flaggedIssue || 'Needs Review'}`,
-          apiKey,
-          modelQuality,
-          userSignal: controller.signal,
-        });
-
-        if (
-          controller.signal.aborted ||
-          rewriteAbortRef.current !== controller ||
-          storyFingerprintRef.current !== requestFingerprint
-        ) {
-          break;
-        }
-
-        const finalizedBeat: Beat = {
-          ...rewrittenBeat,
-          ...(rewrittenBeat.flaggedIssue ? { flaggedIssue: rewrittenBeat.flaggedIssue } : { flaggedIssue: undefined }),
-        };
-
-        if (workingSceneIndex >= 0 && beatPos >= 0) {
-          const nextBeats = [...currentBeats];
-          nextBeats[beatPos] = finalizedBeat;
-          workingScenes[workingSceneIndex] = {
-            ...currentScene,
-            beats: nextBeats,
-          };
-          workingResult = {
-            ...workingResult,
-            scenes: [...workingScenes],
-          };
-        }
-
-        setRewriteUndoMap((prev) => ({ ...prev, [bKey]: currentBeat }));
-        onUpdateBeat(currentScene.index, currentBeat.beatIndex, finalizedBeat);
-        repairedCount++;
-        if (finalizedBeat.flaggedIssue) {
-          remainingFlaggedCount++;
-        }
-      }
-
-      if (!controller.signal.aborted) {
-        if (repairedCount > 0 && remainingFlaggedCount > 0) {
-          setBatchFixStatus(
-            `Updated ${repairedCount} flagged ${repairedCount === 1 ? 'beat' : 'beats'} (${remainingFlaggedCount} still ${remainingFlaggedCount === 1 ? 'needs' : 'need'} review).`
-          );
-        } else {
-          setBatchFixStatus(
-            repairedCount > 0
-              ? `Repaired ${repairedCount} flagged ${repairedCount === 1 ? 'beat' : 'beats'}.`
-              : 'No flagged beats were changed.'
-          );
-        }
-        scheduleUiTimer(() => setBatchFixStatus(null), 5000);
-      }
-    } catch (err: any) {
-      if (err?.name !== 'AbortError' && !controller.signal.aborted) {
-        setBatchFixStatus(err?.message || 'Unable to finish batch beat repair. Try again.');
-      }
-    } finally {
-      if (rewriteAbortRef.current === controller) {
-        rewriteAbortRef.current = null;
-        setRewritingBeatKey(null);
-      }
-      setBatchFixProgress(null);
-    }
-  };
-
-  const handleCancelBatchFix = () => {
-    rewriteAbortRef.current?.abort();
-    rewriteAbortRef.current = null;
-    setRewritingBeatKey(null);
-    setBatchFixProgress(null);
-    setBatchFixStatus('Batch repair cancelled.');
-    scheduleUiTimer(() => setBatchFixStatus(null), 3000);
-  };
-
   const downloadMarkdownExport = () => {
     const md = generateProductionMarkdown(result, format, platform);
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
@@ -1152,56 +969,6 @@ export default function ResultsView({
               >
                 Uncopied ({uncopiedBeatsCount})
               </button>
-              {flaggedBeatKeys.size > 0 && (
-                <button
-                  type="button"
-                  id="beat-filter-flagged-btn"
-                  onClick={() => setBeatFilter('flagged')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
-                    beatFilter === 'flagged'
-                      ? 'bg-amber-400 text-black font-semibold'
-                      : 'text-amber-300 hover:text-amber-200 bg-[#171715] border border-amber-500/30'
-                  }`}
-                >
-                  <AlertTriangle size={11} />
-                  <span>Tight Pace / Flagged ({flaggedBeatKeys.size})</span>
-                </button>
-              )}
-
-              {onUpdateBeat && !isGeneratingMore && issueFlaggedRefs.length > 0 && !batchFixProgress && (
-                <button
-                  type="button"
-                  id="fix-flagged-beats-btn"
-                  onClick={handleFixAllFlaggedBeats}
-                  disabled={Boolean(rewritingBeatKey)}
-                  className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-display font-medium bg-[#1D1B14] hover:bg-[#2A261A] text-amber-200 border border-amber-500/40 rounded-[3px] transition-colors cursor-pointer disabled:opacity-40"
-                >
-                  <Wrench size={11} className="text-amber-300 shrink-0" />
-                  <span>Fix Flagged Beats ({issueFlaggedRefs.length})</span>
-                </button>
-              )}
-
-              {batchFixProgress && (
-                <div className="ml-auto flex items-center gap-2">
-                  <span className="text-xs font-mono text-amber-300 tabular-nums">
-                    Fixing {batchFixProgress.current}/{batchFixProgress.total}...
-                  </span>
-                  <button
-                    type="button"
-                    id="cancel-fix-flagged-beats-btn"
-                    onClick={handleCancelBatchFix}
-                    className="px-2 py-1 text-[11px] font-display text-[#E5E5DF] hover:text-white bg-[#1E1E1B] border border-white/15 rounded-[3px] cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-
-              {batchFixStatus && !batchFixProgress && (
-                <span className="ml-auto text-xs font-narrative text-emerald-300">
-                  {batchFixStatus}
-                </span>
-              )}
             </div>
           )}
 
@@ -1210,7 +977,6 @@ export default function ResultsView({
               const sceneBeatFilterMatchCount = scenesList.reduce((acc, scene) => {
                 const matching = (scene.beats || []).filter((beat) => {
                   const key = buildBeatCopyKey(scene.index, beat.beatIndex);
-                  if (beatFilter === 'flagged') return flaggedBeatKeys.has(key);
                   if (beatFilter === 'uncopied') {
                     const p = promptByKey.get(key)?.primaryPrompt || '';
                     return !isBeatCopiedMatch(copiedBeatHashes, scene.index, beat.beatIndex, p);
@@ -1224,9 +990,7 @@ export default function ResultsView({
                 return (
                   <div className="bg-[#121211] border border-white/15 rounded-[3px] p-6 text-center space-y-3">
                     <p className="text-sm font-display text-white">
-                      {beatFilter === 'uncopied'
-                        ? 'All beats in this storyboard have been copied.'
-                        : 'No tight-pace or flagged beats remaining.'}
+                      All beats in this storyboard have been copied.
                     </p>
                     <button
                       type="button"
@@ -1249,7 +1013,6 @@ export default function ResultsView({
                   ? allSceneBeats
                   : allSceneBeats.filter((beat) => {
                       const key = buildBeatCopyKey(scene.index, beat.beatIndex);
-                      if (beatFilter === 'flagged') return flaggedBeatKeys.has(key);
                       const p = promptByKey.get(key)?.primaryPrompt || '';
                       return !isBeatCopiedMatch(copiedBeatHashes, scene.index, beat.beatIndex, p);
                     });
