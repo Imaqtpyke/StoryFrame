@@ -967,7 +967,14 @@ export function isStandaloneDatePhrase(text: string): boolean {
   if (!CLAUSE_END_PUNCT_RE.test(clean)) return false;
   const bare = clean.replace(/[,;:]["'”’)\]]*$/, '').trim();
   const words = bare.split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words.length > 5) return false;
+  if (words.length < 2 || words.length > 6) return false;
+  if (
+    /^(?:(?:about|nearly|almost|over|around|roughly)\s+)?(?:[a-z0-9,-]+\s+){1,4}(?:years?|centur(?:y|ies)|decades?)\s+ago$/i.test(
+      bare
+    )
+  ) {
+    return true;
+  }
   return /^(?:in|on|during|by|since|around|until|after|before)\s+(?:the\s+)?(?:(?:early|mid|late)[-\s]+)?(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+(?:\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{3,4})?|\d{3,4}s?)|(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)(?:,?\s*\d{3,4})?|\d{3,4}s?(?:\s*(?:bc|ad|bce|ce))?|century)$/i.test(
     bare
   );
