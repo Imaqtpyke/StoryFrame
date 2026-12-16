@@ -41,6 +41,7 @@ import {
   isPropHoldingStateChange,
   mergeDuplicateLocations,
   normalizeCameraAngle,
+  normalizeConsecutiveGroupCounts,
   normalizeShotType,
   packMicroSceneBatches,
   packSceneBatches,
@@ -55,6 +56,7 @@ import {
   stripLightingFromLocationLock,
   stripNonAllowedLightWords,
   stripPlaceholderDetailsFromPrompt,
+  stripTrailingCutoffFragment,
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
 } from '../services/directPipeline';
@@ -7327,6 +7329,251 @@ async function runTests() {
       (propPlate.stateVariants?.length || 0) === 1,
     workflowSuite,
     'Builds signature/state Character Plates, detail/lighting Location Plates, and Prop Reference Plates from StoryBible'
+  );
+
+  // ============================================================================
+  // 23. NORSE / STORYBOARD AUDIT HARDENING & REGRESSION SUITE
+  // ============================================================================
+  const auditSuite = '23. STORYBOARD AUDIT HARDENING';
+
+  const mechFaceLock = sanitizePoseNeutralLock(
+    'Mechanical face with glowing mechanical eyes, decaying human skin, decomposing human body, leather tunic',
+    16
+  );
+  const actionStrippedLock = sanitizePoseNeutralLock(
+    'Tall warrior crouching low and holding an iron axe while flying forward',
+    16
+  );
+  assert(
+    mechFaceLock.includes('glowing mechanical eyes') &&
+      mechFaceLock.includes('decaying human skin') &&
+      mechFaceLock.includes('decomposing human body') &&
+      !hasVerbEndingInIng('glowing mechanical eyes, decaying human skin, decomposing human body') &&
+      !actionStrippedLock.includes('crouching') &&
+      !actionStrippedLock.includes('holding') &&
+      !actionStrippedLock.includes('flying'),
+    auditSuite,
+    'Preserves visual-state -ing adjectives in locks while still stripping progressive action verbs'
+  );
+
+  const grimStill = sanitizeSoundWordsForImagePrompt('Vikings line the prow, jaws set in grim silence');
+  assert(
+    detectSoundWordsInImagePrompt(grimStill).length === 0 &&
+      !/\bgrim\s+dust\b/i.test(grimStill) &&
+      /\btense\s+stillness\b/i.test(grimStill),
+    auditSuite,
+    'Sanitizes "in grim silence" cleanly without producing "grim dust hanging still"'
+  );
+
+  const cleanedCutoff = stripTrailingCutoffFragment(
+    'The rough-cut timber hull and weathered prow reflect the muted tones of the heavy.'
+  );
+  assert(
+    cleanedCutoff === 'The rough-cut timber hull and weathered prow reflect the muted tones',
+    auditSuite,
+    'Strips trailing dangling preposition+determiner+adjective cutoff fragment ("of the heavy.")'
+  );
+
+  const norseBible: StoryBible = {
+    cast: [
+      {
+        id: 'ivar',
+        name: 'Ivar The Boneless',
+        role: 'Commander',
+        visualLock: 'robot with mechanical face, glowing mechanical eyes, decaying human body, scarred leather tunic, iron pauldrons',
+        faceLock: 'angular mechanical face with glowing cyan eyes and hinged iron jaw',
+        signature: ['glowing cyan eyes', 'iron pauldrons'],
+      },
+      {
+        id: 'halfdan',
+        name: 'Halfdan Ragnarsson',
+        role: 'Commander',
+        visualLock: 'robot with mechanical face, weathered iron chinplate, heavy furs, chainmail',
+        faceLock: 'brushed steel mask, weathered iron chinplate',
+        signature: ['heavy furs', 'weathered iron chinplate'],
+      },
+      {
+        id: 'norse_warrior',
+        name: 'Norse Warrior',
+        role: 'Coalition Warrior',
+        visualLock: 'decaying human limbs, round iron helmet, wool cloak, wooden round shield',
+        faceLock: 'hollow metallic mask under round iron helmet',
+        signature: ['round iron helmet', 'wooden round shield'],
+      },
+    ],
+    props: [
+      {
+        id: 'war_axe',
+        name: 'Iron War Axe',
+        shortLock: 'bearded iron axe head on ash wood shaft',
+      },
+    ],
+    locations: [
+      {
+        id: 'danelaw_settlement',
+        name: 'Danelaw Settlement',
+        visualLock: 'muddy timber-palisade village with thatched longhouses beside coastal marsh',
+        exteriorLock: 'muddy timber-palisade village with thatched longhouses and hearth smoke',
+        fixedElements: ['timber palisade', 'thatched longhouses', 'muddy lane'],
+      },
+    ],
+    spatialMap: 'Longhouses sit left; timber palisade curves right toward the shore.',
+    events: ['Coalition arrives', 'Settlers fortify the palisade'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Gritty historical realism',
+    colorPalette: 'Slate gray, weathered timber brown, muted iron',
+    lighting: 'diffuse overcast sunlight',
+    styleFamily: 'photoreal',
+    styleTag: 'Gritty historical realism',
+    assumptions: [],
+  };
+
+  const compiledNorseBeat = compileBeatFromSlots(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'danelaw_settlement',
+      lighting: 'diffuse, overcast sunlight, overcast sunlight',
+      subjectPlacement: 'background center, static, The camera observes Ivar and Halfdan',
+      physicalAction:
+        'Ivar presses a mechanical palm against the Iron War Axe while Halfdan watches Norse warriors reinforce the timber palisade.',
+      beatCue: 'The mechanical faces catch the pale gray sky overhead.',
+    },
+    {
+      beatIndex: 2,
+      textSpan: 'The coalition fortified their new Danelaw stronghold.',
+      estimatedSeconds: 4.5,
+    },
+    norseBible,
+    undefined,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 5,
+      sceneNarration: 'The coalition fortified their new Danelaw stronghold.',
+    }
+  );
+
+  const lightMatchCount = (compiledNorseBeat.imagePrompt.match(/overcast sunlight/gi) || []).length;
+  assert(
+    lightMatchCount === 1 &&
+      !/static/i.test(compiledNorseBeat.imagePrompt.split('Details:')[0]) &&
+      !/the\s+camera\s+observes/i.test(compiledNorseBeat.imagePrompt) &&
+      compiledNorseBeat.imagePrompt.includes('weathered palm') &&
+      !compiledNorseBeat.imagePrompt.includes('mechanical palm') &&
+      compiledNorseBeat.imagePrompt.includes('. The mechanical faces catch the pale gray sky overhead') &&
+      compiledNorseBeat.imagePrompt.includes('Ivar The Boneless:') &&
+      compiledNorseBeat.imagePrompt.includes('Halfdan Ragnarsson:') &&
+      compiledNorseBeat.imagePrompt.includes('Norse Warrior:'),
+    auditSuite,
+    'Deduplicates repeated lighting, strips static/camera prose, guards organic palm anatomy, joins full sentences cleanly, and retains partial-name cast locks in Details'
+  );
+
+  const ledgerWithAngles = compileStoryBeatLedger(
+    norseBible,
+    [
+      {
+        index: 1,
+        narratorLine: 'In 865 AD, Ivar and Halfdan landed their coalition on the coast.',
+        estimatedSeconds: 8,
+        beats: [
+          { beatIndex: 1, textSpan: 'In 865 AD,', estimatedSeconds: 2 },
+          { beatIndex: 2, textSpan: 'Ivar and Halfdan landed', estimatedSeconds: 3 },
+          { beatIndex: 3, textSpan: 'their coalition on the coast.', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    true
+  );
+  const ledgerEntries = ledgerWithAngles.beatLedger || [];
+  const anglePairsClean =
+    ledgerEntries.length === 3 &&
+    ledgerEntries.every(
+      (entry, idx) => idx === 0 || entry.cameraAngle !== ledgerEntries[idx - 1].cameraAngle
+    );
+  assert(
+    anglePairsClean,
+    auditSuite,
+    'Rotates cameraAngle across consecutive compileStoryBeatLedger entries'
+  );
+
+  const warriorGroupNorm = normalizeConsecutiveGroupCounts([
+    {
+      index: 1,
+      narratorLine: 'A coalition marched across the shore.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Warriors marched forward.',
+          imagePrompt: 'Wide Shot, eye-level, At Danelaw Settlement, twelve Norse warriors march along the muddy path.',
+          estimatedSeconds: 3,
+          shotType: 'Wide Shot',
+          cameraAngle: 'eye-level',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'They raised shields.',
+          imagePrompt: 'Medium Shot, low-angle, At Danelaw Settlement, three Norse warriors raise wooden shields along the muddy path.',
+          estimatedSeconds: 3,
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+        },
+      ],
+    },
+  ]);
+  assert(
+    warriorGroupNorm[0].beats[1].imagePrompt.includes('twelve Norse warriors'),
+    auditSuite,
+    'Normalizes warrior group counts consistently across consecutive scene beats'
+  );
+
+  const repeatActionIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'Coalition ships reached the English shore.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Coalition ships reached',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            lighting: 'diffuse overcast sunlight',
+            locationId: 'danelaw_settlement',
+            castIds: ['ivar'],
+            imagePrompt:
+              'Medium Shot, eye-level, At Danelaw Settlement under diffuse overcast sunlight, foreground left, Ivar The Boneless stands on the muddy timber pier beside the wooden prow. Details: Ivar The Boneless: mechanical face, glowing cyan eyes, iron pauldrons. Danelaw Settlement: muddy timber-palisade village. Gritty historical realism. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'the English shore.',
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            view: 'exterior',
+            lighting: 'diffuse overcast sunlight',
+            locationId: 'danelaw_settlement',
+            castIds: ['ivar'],
+            imagePrompt:
+              'Medium Shot, low-angle, At Danelaw Settlement under diffuse overcast sunlight, foreground right, Ivar The Boneless stands on the muddy timber pier beside the wooden prow. Details: Ivar The Boneless: mechanical face, glowing cyan eyes, iron pauldrons. Danelaw Settlement: muddy timber-palisade village. Gritty historical realism. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+    ],
+    norseBible,
+    'image'
+  );
+  assert(
+    repeatActionIssues.some((i) => i.code === 'repetitive_action_stage'),
+    auditSuite,
+    'Flags repetitive same-scene shotType + action verb beats'
   );
 
   // ============================================================================
