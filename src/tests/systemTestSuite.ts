@@ -22,7 +22,10 @@ import {
   detectSoundWordsInImagePrompt,
   detectVisualPunchlines,
   dropMalformedLockFragments,
+  enforceCanonicalFieldOrder,
+  enforcePerScenePrimaryLighting,
   enforcePlacementVariety,
+  ensureArchetypeClauseFirst,
   ensureImpliedAgentsInBible,
   ensureImpliedPropsAndLocationElements,
   ensureMissingBibleLocations,
@@ -43,12 +46,15 @@ import {
   isPropHoldingStateChange,
   isSentenceBrokenOrCutoff,
   mergeDuplicateLocations,
+  neutralizeForbiddenSceneHues,
   normalizeCameraAngle,
   normalizeConsecutiveGroupCounts,
   normalizeShotType,
   packMicroSceneBatches,
   packSceneBatches,
   planNarrationClips,
+  rebuildCastLockWithTraits,
+  repairBrokenPeriodPunctuation,
   resolveStyleTagForLocation,
   sanitizeEraAnachronisms,
   sanitizeMentalStatesToVisibleCues,
@@ -8113,6 +8119,298 @@ async function runTests() {
       shorelineAlignedBeat.locationId === 'loc_shore',
     adapterSuite,
     'Fixes coordinate prepositions, wide-view remnants, comma placements, lock joins, dynamic shoreline alignment, and cast-free cosmic beats'
+  );
+
+  // Regression tests for Memories Backup What-If audit fixes:
+  // 1) Cast lock deduplicates "glowing wing projections" vs "wing-like projections" & keeps archetype ("Iridescent humanoid") first
+  // 2) Location lock "Space void, ribbons" is valid (not dropped or flagged as malformed fragment)
+  // 3) Materialization verbs (coalesces, crystallizes, rippling) satisfy body/hand pose check
+  // 4) Canonical header strips mid-header subject splice ("Degraded User midground left, Ethereal Citizen, facing towards pod") & "., " collisions
+  // 5) Forbidden scene hues (e.g. "Grey" in Scene 2) are neutralized in body/Details
+  // 6) Returning/vanishing prop ("Memory Orb" in Scene 5 Beat 1 after Scenes 1-2) is not flagged for missing previous-beat setup
+  // 7) Broken ". reflecting" period & mid-scene lighting drift ("dim pearlescent white light" -> "neutral white") are cleaned deterministically
+  const memoriesBible: StoryBible = {
+    cast: [
+      {
+        id: 'ethereal_citizen',
+        name: 'Ethereal Citizen',
+        role: 'Digital society citizen',
+        visualLock: 'Iridescent humanoid, translucent silk robes, glowing wing projections, iridescent skin, wing-like projections.',
+        shortLock: 'translucent silk robes, Iridescent humanoid, glowing wing projections, iridescent skin, wing-like projections',
+        exteriorLock: 'translucent silk robes, Iridescent humanoid, glowing wing projections, iridescent skin, wing-like projections',
+        interiorLock: 'translucent silk robes, Iridescent humanoid, glowing wing projections, iridescent skin, wing-like projections',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'degraded_user',
+        name: 'Degraded User',
+        role: 'Fragmented backup recipient',
+        visualLock: 'Flickering humanoid figure with unstable holographic skin texture and tattered muted robes.',
+        shortLock: 'flickering humanoid figure, unstable holographic skin, tattered muted robes',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'ancient_archivist',
+        name: 'Ancient Archivist',
+        role: 'Keeper of epochs',
+        visualLock: 'Ancient entity, starlight robes, crystalline horns, gold filigree.',
+        shortLock: 'Ancient entity, starlight robes, crystalline horns, gold filigree',
+        firstSceneIndex: 5,
+      },
+    ],
+    props: [
+      {
+        id: 'memory_orb',
+        name: 'Memory Orb',
+        shortLock: 'Glowing translucent glass sphere, internal light, smooth surface',
+        exteriorLock: 'Glowing translucent glass sphere, internal light, smooth surface',
+        interiorLock: 'Glowing translucent glass sphere, internal light, smooth surface',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'orbital_data_nebula',
+        name: 'Orbital Data Nebula',
+        locationType: 'exterior',
+        visualLock: 'Space void, ribbons.',
+        exteriorLock: 'Space void, ribbons',
+      },
+      {
+        id: 'crystal_city_square',
+        name: 'Crystal City Square',
+        locationType: 'exterior',
+        visualLock: 'Glass spires, tiered marble.',
+        exteriorLock: 'Glass spires, tiered marble',
+      },
+      {
+        id: 'stasis_gallery',
+        name: 'Stasis Gallery',
+        locationType: 'interior',
+        visualLock: 'Vertical glass pods, smooth concrete floor.',
+        interiorLock: 'Vertical glass pods, smooth concrete floor',
+      },
+    ],
+    whereabouts: [
+      { sceneIndex: 1, castId: 'ethereal_citizen', castName: 'Ethereal Citizen', locationId: 'crystal_city_square', place: 'Crystal City Square', insideOutside: 'outside', suited: 'unsuited' },
+      { sceneIndex: 2, castId: 'degraded_user', castName: 'Degraded User', locationId: 'crystal_city_square', place: 'Crystal City Square', insideOutside: 'outside', suited: 'unsuited' },
+      { sceneIndex: 2, castId: 'ethereal_citizen', castName: 'Ethereal Citizen', locationId: 'crystal_city_square', place: 'Crystal City Square', insideOutside: 'outside', suited: 'unsuited' },
+      { sceneIndex: 5, castId: 'ancient_archivist', castName: 'Ancient Archivist', locationId: 'stasis_gallery', place: 'Stasis Gallery', insideOutside: 'inside', suited: 'unsuited' },
+      { sceneIndex: 6, castId: 'ethereal_citizen', castName: 'Ethereal Citizen', locationId: 'crystal_city_square', place: 'Crystal City Square', insideOutside: 'outside', suited: 'unsuited' },
+    ],
+    colorScript: [
+      { sceneIndex: 1, palette: 'Iridescent blue, soft white', lightHue: 'diffused iridescent ambient radiance', forbiddenHues: ['Grey'] },
+      { sceneIndex: 2, palette: 'Violet, obsidian', lightHue: 'overhead soft radiance', forbiddenHues: ['Grey', 'Crimson'] },
+      { sceneIndex: 5, palette: 'Cold blue, pale silver', lightHue: 'dim cold blue ambient', forbiddenHues: ['Orange'] },
+      { sceneIndex: 6, palette: 'Neutral white, pearlescent glass', lightHue: 'neutral white', forbiddenHues: ['Neon'] },
+    ],
+    motifs: ['glowing memory orb', 'glass spires', 'data streams'],
+    events: ['Memories uploaded', 'Degraded restoration', 'Legacy vanishes', 'Stagnant civilization'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Ethereal, glowing, stylized 3D digital rendering',
+    styleTag: 'Ethereal, glowing, stylized 3D digital rendering',
+    colorPalette: 'Iridescent blue, violet, pearlescent white, obsidian',
+    lighting: 'Diffused ambient radiance',
+    era: 'Far-future digital civilization',
+    styleFamily: 'stylized_3d',
+    archetype: 'what_if_speculative',
+    assumptions: [],
+  };
+
+  const rebuiltCitizenLock = rebuildCastLockWithTraits(
+    'translucent silk robes, Iridescent humanoid, glowing wing projections, iridescent skin, wing-like projections',
+    memoriesBible.cast[0].visualLock,
+    14
+  );
+  const citizenLockClauses = rebuiltCitizenLock.split(/\s*,\s*/);
+  const wingClauseMatches = citizenLockClauses.filter((c) => /\bwings?\b|wing-like/i.test(c));
+  const spaceVoidPreserved = !hasMalformedLockFragment('Space void, ribbons') &&
+    dropMalformedLockFragments('Space void, ribbons') === 'Space void, ribbons';
+
+  const headerFixedS2B1 = enforceCanonicalFieldOrder(
+    'At Crystal City Square under overhead soft radiance light, Degraded User midground left, Ethereal Citizen, facing towards pod, The Degraded User, their form flickering with unstable skin texture and draped in tattered grey robes, extends a trembling hand toward the tall Stasis Pod. They cradle a pulsing, violet-glowing Memory Orb that casts sharp iridescent reflections onto the polished obsidian floor. In the background left, an Ethereal Citizen stands motionless near marble seating, watching the digital restoration attempt.',
+    memoriesBible.locations[1],
+    'exterior',
+    'overhead soft radiance',
+    memoriesBible,
+    'Death would effectively become a temporary inconvenience, solvable with enough storage space and a fresh host.'
+  );
+  const sanitizedS2B1 = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'crystal_city_square',
+      lighting: 'overhead soft radiance',
+      castIds: ['degraded_user', 'ethereal_citizen'],
+      visibleIds: ['memory_orb'],
+      imagePrompt:
+        'At Crystal City Square under overhead soft radiance light, Degraded User midground left, Ethereal Citizen, facing towards pod, The Degraded User, their form flickering with unstable skin texture and draped in tattered grey robes, extends a trembling hand toward the tall Stasis Pod. They cradle a pulsing, violet-glowing Memory Orb that casts sharp iridescent reflections onto the polished obsidian floor., an Ethereal Citizen stands motionless near marble seating, watching the digital restoration attempt, Memory Orb violet light illuminating the Degraded User\'s flickering, unstable skin texture.',
+    },
+    { beatIndex: 1, textSpan: 'Death would effectively become', estimatedSeconds: 1.7 },
+    memoriesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2, yearStampEnabled: false }
+  );
+
+  const sanitizedS1B3 = validateAndSanitizeBeat(
+    {
+      beatIndex: 3,
+      shotType: 'Close-Up',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      locationId: 'orbital_data_nebula',
+      lighting: 'diffused iridescent ambient radiance',
+      castIds: ['ethereal_citizen'],
+      visibleIds: ['memory_orb'],
+      imagePrompt:
+        'At Orbital Data Nebula under diffused iridescent ambient radiance light, midground center, gazing upward, The ethereal citizen holds the glowing memory orb aloft; violet and soft white data streams spiral toward the shimmering orbital data nebula. Electric blue skin patterns pulse on their iridescent arms, matching the intensity of the light flowing from the orb into the sky.',
+    },
+    { beatIndex: 3, textSpan: 'to a digital cloud', estimatedSeconds: 1.7 },
+    memoriesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, yearStampEnabled: false }
+  );
+  const sanitizedS1B4 = validateAndSanitizeBeat(
+    {
+      beatIndex: 4,
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'crystal_city_square',
+      lighting: 'diffused iridescent ambient radiance',
+      castIds: ['ethereal_citizen'],
+      imagePrompt:
+        'At Crystal City Square under diffused iridescent ambient radiance light, midground right, facing forward, A radiant human form coalesces from swirling light, skin shimmering with electric blue patterns, translucent silk robes forming around a glowing iridescent humanoid. The citizen radiates soft light as their form crystallizes into a defined human shape, translucent silk robes rippling.',
+    },
+    { beatIndex: 4, textSpan: 'and downloaded into new bodies?', estimatedSeconds: 2.1 },
+    memoriesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, yearStampEnabled: false }
+  );
+  const sanitizedS5B1 = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'stasis_gallery',
+      lighting: 'dim cold blue ambient',
+      castIds: ['ancient_archivist'],
+      visibleIds: ['memory_orb'],
+      imagePrompt:
+        'Inside Stasis Gallery under dim cold blue ambient light, background left, facing forward, The Ancient Archivist opens both hands, releasing a final glimmer of violet data dust into the stagnant air as the Memory Orb vanishes completely into empty space beside rows of dormant vertical glass pods along the concrete floor illuminated from overhead.',
+    },
+    { beatIndex: 1, textSpan: 'The concept of a legacy', estimatedSeconds: 2.1 },
+    memoriesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 5, yearStampEnabled: false }
+  );
+  const rawS6B1 = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'crystal_city_square',
+      lighting: 'neutral white',
+      castIds: ['ethereal_citizen'],
+      imagePrompt:
+        'At Crystal City Square under neutral white light, foreground left, facing forward, Ethereal Citizen stands motionless between inactive glass spires beside tiered marble seating with arms hanging loose at their sides and vacant gaze directed across the quiet plaza.',
+    },
+    { beatIndex: 1, textSpan: 'We would eventually lose', estimatedSeconds: 2.1 },
+    memoriesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 6, yearStampEnabled: false }
+  );
+  const rawS6B2 = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Medium Shot',
+      cameraAngle: 'low-angle',
+      view: 'exterior',
+      locationId: 'crystal_city_square',
+      lighting: 'neutral white',
+      castIds: ['ethereal_citizen'],
+      imagePrompt:
+        'At Crystal City Square under neutral white light, midground right, facing forward, Ethereal Citizen rests one open palm against a cool marble rail, gazing blankly past motionless pale data streams suspended in still air across the empty square.',
+    },
+    { beatIndex: 2, textSpan: 'the sense of urgency', estimatedSeconds: 2.1 },
+    memoriesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 6, yearStampEnabled: false }
+  );
+  const rawS6B3 = validateAndSanitizeBeat(
+    {
+      beatIndex: 3,
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'crystal_city_square',
+      lighting: 'dim pearlescent white light',
+      castIds: ['ethereal_citizen'],
+      imagePrompt:
+        'At Crystal City Square under dim pearlescent white light, foreground right, facing the distant horizon, Ethereal Citizen sits motionless on tiered marble seating, hands resting flat on knees, gaze vacant and fixed toward the horizon, body posture completely still and slumped, faint violet data streams drift slowly past the inactive glass spires. reflecting the absence of movement in the crystal city.',
+    },
+    { beatIndex: 3, textSpan: 'that defines human passion,', estimatedSeconds: 1.7 },
+    memoriesBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 6, yearStampEnabled: false }
+  );
+
+  const normalizedMemoriesScenes = enforcePerScenePrimaryLighting(
+    [
+      {
+        index: 1,
+        narratorLine: 'What if memories could be backed up to a digital cloud and downloaded into new bodies?',
+        estimatedSeconds: 6.8,
+        beats: [sanitizedS1B3, sanitizedS1B4],
+      },
+      {
+        index: 2,
+        narratorLine: 'Death would effectively become a temporary inconvenience, solvable with enough storage space and a fresh host.',
+        estimatedSeconds: 6.8,
+        beats: [sanitizedS2B1],
+      },
+      {
+        index: 5,
+        narratorLine: 'The concept of a legacy or a lifetime achievement would vanish, replaced by a series of long, disjointed epochs.',
+        estimatedSeconds: 8.1,
+        beats: [sanitizedS5B1],
+      },
+      {
+        index: 6,
+        narratorLine: 'We would eventually lose the sense of urgency that defines human passion, potentially leading to a stagnant, bored civilization.',
+        estimatedSeconds: 8.1,
+        beats: [rawS6B1, rawS6B2, rawS6B3],
+      },
+    ],
+    memoriesBible
+  );
+  const memoriesValidationIssues = validateContinuityAndLedger(normalizedMemoriesScenes, memoriesBible, 'image');
+  const s6b3Normalized = normalizedMemoriesScenes[3].beats[2];
+
+  const directArchetypeOrder = ensureArchetypeClauseFirst('translucent silk robes, Iridescent humanoid, iridescent skin');
+  const directHueNeutralized = neutralizeForbiddenSceneHues('tattered grey robes', memoriesBible.colorScript?.[1]);
+  const directPeriodFixed = repairBrokenPeriodPunctuation('obsidian floor., an Ethereal Citizen passes spires. reflecting stillness.');
+
+  assert(
+    /^Iridescent humanoid\b/i.test(rebuiltCitizenLock) &&
+      /^Iridescent humanoid\b/i.test(directArchetypeOrder) &&
+      wingClauseMatches.length === 1 &&
+      spaceVoidPreserved &&
+      /^At Crystal City Square under overhead soft radiance light,\s*midground left,\s*facing towards pod,\s*The Degraded User\b/i.test(
+        headerFixedS2B1
+      ) &&
+      !/\.,/.test(sanitizedS2B1.imagePrompt) &&
+      !/\bgrey\b/i.test(sanitizedS2B1.imagePrompt) &&
+      !/\bgrey\b/i.test(directHueNeutralized) &&
+      !/\.\s+reflecting\b/.test(s6b3Normalized.imagePrompt) &&
+      directPeriodFixed.includes('floor. An Ethereal Citizen') &&
+      directPeriodFixed.includes('spires, reflecting') &&
+      s6b3Normalized.lighting === 'neutral white' &&
+      s6b3Normalized.imagePrompt.includes('under neutral white light') &&
+      !memoriesValidationIssues.some((i) =>
+        ['broken_lock_or_sentence', 'color_script_conflict', 'missing_prop_setup', 'repeated_sentence', 'scene_lighting_flip', 'body_too_short'].includes(i.code)
+      ),
+    adapterSuite,
+    'Fixes wing lock dedup/archetype order, Space void ribbons, mid-header splice & ., collisions, forbidden hue leak, vanishing prop setup, . reflecting overlap & mid-scene lighting drift',
+    memoriesValidationIssues.length > 0 ? `issues=${memoriesValidationIssues.map((i) => `${i.sceneIndex}.${i.beatIndex}:${i.code}`).join('|')}` : 'clean'
   );
 
   // ============================================================================
