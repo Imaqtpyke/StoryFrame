@@ -231,6 +231,11 @@ export interface StoryBible {
   payoffImage?: string;
   styleFamily: VisualStyleFamily;
   yearStampTypography?: StoryBibleYearStampTypography;
+  openingPlace?: {
+    name: string;
+    visualLock: string;
+    locationId?: string;
+  };
   timeOfDay?: string;
   assumptions: string[];
 }

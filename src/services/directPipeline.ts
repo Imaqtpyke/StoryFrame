@@ -24,6 +24,7 @@ import {
   StoryBibleStateTransition,
   StoryBibleStyleVocabulary,
   StoryBibleWhereaboutsEntry,
+  StoryBibleYearStampTypography,
   StoryGenerationResult,
   StyleProfile,
   VisualStyleFamily,
@@ -440,6 +441,19 @@ const STORY_BIBLE_SCHEMA = {
         required: ['sceneIndex', 'beatIndex'],
       },
     },
+    openingPlace: {
+      type: 'OBJECT',
+      description: 'The story main kingdom, country, city, castle, battlefield, building, or region for establishing shots, plus 3 to 4 recognizable identifying features.',
+      properties: {
+        name: { type: 'STRING' },
+        visualLock: {
+          type: 'STRING',
+          description: '3 to 4 recognizable features identifying this place (architecture, terrain, water, vegetation, textless banners or flags).',
+        },
+        locationId: { type: 'STRING' },
+      },
+      required: ['name', 'visualLock'],
+    },
   },
   required: [
     'storyGist',
@@ -826,6 +840,312 @@ function inferSceneTimeFrameAndEra(
   return { timeFrame, eraOfPeople };
 }
 
+const MONTH_ABBREV_MAP: Record<string, string> = {
+  january: 'JAN',
+  jan: 'JAN',
+  february: 'FEB',
+  feb: 'FEB',
+  march: 'MAR',
+  mar: 'MAR',
+  april: 'APR',
+  apr: 'APR',
+  may: 'MAY',
+  june: 'JUN',
+  jun: 'JUN',
+  july: 'JUL',
+  jul: 'JUL',
+  august: 'AUG',
+  aug: 'AUG',
+  september: 'SEP',
+  sept: 'SEP',
+  sep: 'SEP',
+  october: 'OCT',
+  oct: 'OCT',
+  november: 'NOV',
+  nov: 'NOV',
+  december: 'DEC',
+  dec: 'DEC',
+};
+
+export interface YearStampMatch {
+  display: string;
+  canonicalKey: string;
+}
+
+export interface YearStampBeatTarget {
+  sceneIndex: number;
+  beatIndex: number;
+  year: string;
+  canonicalKey: string;
+}
+
+/**
+ * Deterministic year / short-date detector (<= 12 chars):
+ * - 3- or 4-digit year preceded by in/by/since/until/of or at clause start ("1215", "800")
+ * - Year with era marker ("44 BC", "AD 800", "44 BCE", "800 CE")
+ * - Month + year ("October 1918" -> "OCT 1918")
+ * Excludes decades ("the 1920s") and centuries ("the 15th century").
+ */
+export function extractYearStampFromText(text: string): YearStampMatch | null {
+  const raw = (text || '').trim();
+  if (!raw) return null;
+
+  // Mask decades ("the 1920s", "1930s") and centuries ("the 15th century") so they are never stamped
+  const masked = raw
+    .replace(/\b(?:the\s+)?\d{2,4}s\b/gi, ' __DECADE__ ')
+    .replace(/\b(?:the\s+)?(?:\d+(?:st|nd|rd|th)|[a-z-]+)\s+century\b/gi, ' __CENTURY__ ');
+
+  // 1. Month + 3- or 4-digit year (e.g. "October 1918" -> "OCT 1918")
+  const monthYearRx =
+    /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(\d{3,4})\b(?!s\b|\s*(?:st|nd|rd|th)\b)/i;
+  const mm = masked.match(monthYearRx);
+  if (mm) {
+    const abbr = MONTH_ABBREV_MAP[mm[1].toLowerCase()] || mm[1].slice(0, 3).toUpperCase();
+    const yr = mm[2];
+    const display = `${abbr} ${yr}`.slice(0, 12).trim();
+    return { display, canonicalKey: display };
+  }
+
+  // 2. Era-marked year: "AD 800" / "CE 800" or "44 BC" / "44 BCE" / "800 AD" / "800 CE"
+  const prefixEraRx = /\b(AD|CE)\s+(\d{1,4})\b(?!s\b|\s*(?:st|nd|rd|th)\b)/i;
+  const pe = masked.match(prefixEraRx);
+  if (pe) {
+    const marker = pe[1].toUpperCase();
+    const num = pe[2];
+    const display = `${marker} ${num}`.slice(0, 12).trim();
+    return { display, canonicalKey: `${marker} ${num}` };
+  }
+
+  const suffixEraRx = /\b(\d{1,4})\s*(BCE|BC|CE|AD)\b/i;
+  const se = masked.match(suffixEraRx);
+  if (se) {
+    const num = se[1];
+    const marker = se[2].toUpperCase();
+    const display = `${num} ${marker}`.slice(0, 12).trim();
+    return { display, canonicalKey: `${num} ${marker}` };
+  }
+
+  // 3. 3- or 4-digit year preceded by in/by/since/until/of/on/during/from/around/circa OR at clause start
+  const barePrepositionRx =
+    /(?:^|[.!?;:—–,\s])(?:in|by|since|until|of|on|during|from|around|circa)\s+(\d{3,4})\b(?!s\b|\s*(?:st|nd|rd|th)\b|\s+(?:centur|years?|months?|days?|hours?|minutes?|miles?|feet|meters?|kilometers?|rounds?|ships?|soldiers?|barons?|knights?|men|women|people|troops?|books?|scrolls?|pages?))/i;
+  const bp = masked.match(barePrepositionRx);
+  if (bp) {
+    const numVal = Number(bp[1]);
+    if (numVal >= 100 && numVal <= 2999) {
+      return { display: bp[1], canonicalKey: bp[1] };
+    }
+  }
+
+  const clauseStartYearRx =
+    /(?:^|[.!?;:—–-]\s*)(\d{3,4})(?=\s*[,:\-—]|\s+(?:was|were|saw|marked|brought|began|ended|became)\b)(?!s\b|\s*(?:st|nd|rd|th)\b)/i;
+  const cs = masked.match(clauseStartYearRx);
+  if (cs) {
+    const numVal = Number(cs[1]);
+    if (numVal >= 100 && numVal <= 2999) {
+      return { display: cs[1], canonicalKey: cs[1] };
+    }
+  }
+
+  return null;
+}
+
+export function resolveYearStampTargets(
+  plannedScenes: Array<{ index: number; beats?: Array<{ beatIndex: number; textSpan?: string }> }>,
+  yearStampEnabled = true
+): YearStampBeatTarget[] {
+  if (!yearStampEnabled) return [];
+  const targets: YearStampBeatTarget[] = [];
+  let lastCanonicalKey = '';
+  for (const sc of plannedScenes) {
+    for (const b of sc.beats || []) {
+      const m = extractYearStampFromText(b.textSpan || '');
+      if (!m) continue;
+      if (m.canonicalKey === lastCanonicalKey) continue;
+      lastCanonicalKey = m.canonicalKey;
+      targets.push({
+        sceneIndex: sc.index,
+        beatIndex: b.beatIndex,
+        year: m.display,
+        canonicalKey: m.canonicalKey,
+      });
+    }
+  }
+  return targets;
+}
+
+function applyMinimumStampBeatDurations(
+  plannedScenes: PlannedClipScene[],
+  yearStampEnabled: boolean
+): PlannedClipScene[] {
+  if (!yearStampEnabled) return plannedScenes;
+  const targets = resolveYearStampTargets(plannedScenes, true);
+  if (targets.length === 0) return plannedScenes;
+  const targetKeys = new Set(targets.map((t) => `${t.sceneIndex}:${t.beatIndex}`));
+
+  return plannedScenes.map((sc) => {
+    const beats = sc.beats ? sc.beats.map((b) => ({ ...b })) : [];
+    if (beats.length < 2) return sc;
+
+    for (let i = 0; i < beats.length - 1; i++) {
+      if (!targetKeys.has(`${sc.index}:${beats[i].beatIndex}`)) continue;
+      const cur = beats[i].estimatedSeconds || 0;
+      if (cur >= 1.8) continue;
+
+      let needed = Math.round((1.8 - cur) * 10) / 10;
+      for (let j = i + 1; j < beats.length && needed > 0; j++) {
+        const donor = beats[j].estimatedSeconds || 0;
+        const floor = 0.4;
+        const spare = Math.max(0, Math.round((donor - floor) * 10) / 10);
+        if (spare <= 0) continue;
+        const borrow = Math.min(needed, spare);
+        beats[j].estimatedSeconds = Math.round((donor - borrow) * 10) / 10;
+        beats[i].estimatedSeconds = Math.round((beats[i].estimatedSeconds + borrow) * 10) / 10;
+        needed = Math.round((needed - borrow) * 10) / 10;
+      }
+    }
+
+    return {
+      ...sc,
+      beats,
+      estimatedSeconds: Math.round(beats.reduce((sum, b) => sum + b.estimatedSeconds, 0) * 10) / 10,
+    };
+  });
+}
+
+function pickPaletteColorForPlate(
+  colorPalette: string | undefined,
+  preferDarkInkOnLightPlate: boolean
+): string {
+  const raw = (colorPalette || '').trim();
+  const candidates = raw
+    .split(/,|;|\band\b|\bwith\b|\bplus\b/i)
+    .map((s) =>
+      s
+        .replace(/\b(?:tones?|hues?|shades?|palette|accents?|muted|soft|rich|cohesive|natural|primarily|base)\b/gi, '')
+        .replace(/[^a-zA-Z\s-]/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+    )
+    .filter((s) => s.length >= 3 && s.split(/\s+/).length <= 3);
+
+  const isLightInk = (c: string): boolean =>
+    /\b(?:cream|ivory|parchment|gold|amber|yellow|silver|white|off-white|bone|ochre|champagne|sand)\b/i.test(c);
+  const isDarkInk = (c: string): boolean =>
+    /\b(?:black|charcoal|obsidian|ink|slate|dark|deep|brown|sepia|crimson|burgundy|navy|iron|bronze)\b/i.test(c);
+
+  if (preferDarkInkOnLightPlate) {
+    return candidates.find(isDarkInk) || candidates[0] || 'deep charcoal ink';
+  }
+  return candidates.find(isLightInk) || candidates[0] || 'warm ivory';
+}
+
+/**
+ * Code-only typography lookup table mapped from story era and art style (never shown to the model).
+ */
+export function resolveYearStampTypography(bible: {
+  era?: string;
+  worldStyle?: string;
+  styleFamily?: VisualStyleFamily;
+  colorPalette?: string;
+  yearStampTypography?: StoryBibleYearStampTypography;
+}): StoryBibleYearStampTypography {
+  if (
+    bible.yearStampTypography?.fontStyle &&
+    bible.yearStampTypography?.color &&
+    bible.yearStampTypography?.plate &&
+    !/era-matched/i.test(bible.yearStampTypography.fontStyle)
+  ) {
+    return bible.yearStampTypography;
+  }
+
+  const ws = (bible.worldStyle || '').toLowerCase();
+  const era = (bible.era || '').toLowerCase();
+  const fam = bible.styleFamily || classifyVisualStyleFamily(ws);
+
+  const yearNumMatch = era.match(/\b(\d{3,4})\b/);
+  const eraYear = yearNumMatch ? Number(yearNumMatch[1]) : null;
+  const isAntiquity =
+    /\b(?:bc|bce|ancient|antiquity|classical|roman|greek|hellenistic|egypt|pharaoh|babylon|mesopotamia|bronze\s+age)\b/.test(era) ||
+    (eraYear !== null && eraYear < 500 && !/\bad\s*[5-9]\d{2}\b/.test(era));
+  const isMedieval =
+    !isAntiquity &&
+    (/\b(?:medieval|middle\s+ages|feudal|knight|baron|magna\s+carta|king\s+john|crusade|dark\s+ages|illuminated)\b/.test(era) ||
+      (eraYear !== null && eraYear >= 500 && eraYear < 1500));
+  const isRenaissanceEarlyModern =
+    !isAntiquity &&
+    !isMedieval &&
+    (/\b(?:renaissance|tudor|elizabethan|baroque|enlightenment|georgian|colonial|1[5-7]\d{2}|18[0-4]\d)\b/.test(era) ||
+      (eraYear !== null && eraYear >= 1500 && eraYear < 1850));
+  const isEarlyPhotoDoc =
+    !isAntiquity &&
+    !isMedieval &&
+    !isRenaissanceEarlyModern &&
+    (/\b(?:victorian|edwardian|wwi|ww1|world\s+war|wwii|ww2|18[5-9]\d|19[0-6]\d|apollo|space\s+race|archival|documentary)\b/.test(
+      `${era} ${ws}`
+    ) ||
+      (eraYear !== null && eraYear >= 1850 && eraYear <= 1969));
+
+  let fontStyle = 'clean sans serif lettering';
+  let plate = 'a dark matte banner';
+  let lightPlate = false;
+
+  if (/\b(?:ps1|low[-\s]?poly|retro\s+3d|pixel|n64|90s\s+game)\b/.test(ws)) {
+    fontStyle = 'blocky pixel lettering';
+    plate = 'a beveled dark slate frame';
+  } else if (isCartoonOrAnimatedStyle(ws) || /\b(?:cartoon|rubber[-\s]?hose|193\ds\s+animation)\b/.test(ws)) {
+    fontStyle = 'bold hand-lettered display type';
+    plate = 'a crisp cream-tinted flat ribbon plaque';
+    lightPlate = true;
+  } else if (/\b(?:anime|manga|ghibli|cel[-\s]?shaded)\b/.test(ws)) {
+    fontStyle = 'clean brush script';
+    plate = 'a slender matte charcoal banner';
+  } else if (fam === 'minimalist_flat') {
+    fontStyle = 'clean geometric sans serif';
+    plate = 'a flat matte bar';
+  } else if (fam === 'stop_motion') {
+    fontStyle = 'embossed tactile block lettering';
+    plate = 'a dark stitched matte strip';
+  } else if (fam === 'illustration_2d') {
+    if (isMedieval) {
+      fontStyle = 'hand-lettered uncial script';
+      plate = 'a worn parchment strip';
+      lightPlate = true;
+    } else if (isAntiquity) {
+      fontStyle = 'carved Roman capitals';
+      plate = 'a weathered stone slab';
+      lightPlate = true;
+    } else {
+      fontStyle = 'bold ink serif lettering';
+      plate = 'a deckled cream strip';
+      lightPlate = true;
+    }
+  } else if (isAntiquity) {
+    fontStyle = 'carved serif capitals';
+    plate = 'a weathered limestone slab';
+    lightPlate = true;
+  } else if (isMedieval) {
+    fontStyle = 'hand-lettered gothic script';
+    plate = 'a worn parchment strip';
+    lightPlate = true;
+  } else if (isRenaissanceEarlyModern) {
+    fontStyle = 'engraved classic serif';
+    plate = 'an aged vellum ribbon strip';
+    lightPlate = true;
+  } else if (isEarlyPhotoDoc) {
+    fontStyle = 'plain typewriter serif';
+    plate = 'a dark archival banner';
+  } else {
+    fontStyle = 'clean archival sans serif';
+    plate = 'a dark matte slate banner';
+  }
+
+  return {
+    fontStyle,
+    color: pickPaletteColorForPlate(bible.colorPalette, lightPlate),
+    plate,
+  };
+}
+
 /**
  * Step 1: Deterministic narration split calibrated to clip duration or image beat cadence.
  * Preserves every single spoken word cleanly with zero mid-word cuts.
@@ -881,12 +1201,15 @@ export function planNarrationClips(req: GenerateStoryRequest): {
         beats,
       };
     });
+    const adjustedCustom = isVideo
+      ? plannedScenes
+      : applyMinimumStampBeatDurations(plannedScenes, req.yearStamp !== false);
     return {
       cleanNarration: prepared.cleanNarration,
       authorNotes: prepared.authorNotes,
       totalWords: prepared.words.length,
       timingSource: prepared.timingSource,
-      plannedScenes,
+      plannedScenes: adjustedCustom,
     };
   }
 
@@ -1015,12 +1338,16 @@ export function planNarrationClips(req: GenerateStoryRequest): {
     });
   }
 
+  const adjustedPlanned = isVideo
+    ? plannedScenes
+    : applyMinimumStampBeatDurations(plannedScenes, req.yearStamp !== false);
+
   return {
     cleanNarration: prepared.cleanNarration,
     authorNotes: prepared.authorNotes,
     totalWords: prepared.words.length,
     timingSource: prepared.timingSource,
-    plannedScenes,
+    plannedScenes: adjustedPlanned,
   };
 }
 
@@ -1366,19 +1693,16 @@ export function stripArgumentAndTextLeaks(
   let out = String(text || '').trim();
   if (!out) return out;
 
-  // Protect approved Year Stamp title card clause temporarily
-  let savedCard = '';
-  if (options?.expectedYearStamp) {
-    const cardRx = new RegExp(
-      `,?\\s*with\\s+an?\\s+(?:upper-third\\s+)?(?:bold\\s+)?(?:hand-lettered|illustrated|era-matched)?\\s*title\\s+card\\s+reading\\s+["']?${escapeRegExp(options.expectedYearStamp)}["']?(?:\\s+in\\s+cream\\s+and\\s+black)?`,
-      'i'
+  // Strip any model-written title card sentences so the deterministic stamp card added in code is the only one
+  out = out
+    .replace(
+      /(?:,?\s*|\.\s*)?(?:with\s+)?an?\s+upper-third\s+title\s+card\s+reads\s+["'][^"']+["'][^.]*\.?/gi,
+      ''
+    )
+    .replace(
+      /,?\s*with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?[^".,]+["']?(?:\s+in\s+cream\s+and\s+black)?/gi,
+      ''
     );
-    const m = out.match(cardRx);
-    if (m) {
-      savedCard = m[0];
-      out = out.replace(cardRx, '').trim();
-    }
-  }
 
   // Rule 10: Strip text-in-image directives, superimposed graphics, and quoted speech lines
   out = out
@@ -1413,9 +1737,6 @@ export function stripArgumentAndTextLeaks(
     .replace(/^[\s,;]+|[\s,;]+$/g, '')
     .trim();
 
-  if (savedCard) {
-    out = out ? `${out}, ${savedCard.replace(/^[,\s]+/, '')}` : savedCard.replace(/^[,\s]+/, '');
-  }
   return out;
 }
 
@@ -3106,6 +3427,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - Write a compact "styleTag" (6 to 12 words) containing ONLY medium, rendering feel, and mood with ZERO scene-specific props.
 - Write a concrete "payoffImage" for the story's climax/ending whose physical scale matches all earlier scenes cleanly and shows the final outcome directly.
 - "era": Put ONLY time period / visual era (never location names).
+- OPENING PLACE (openingPlace): Identify the story's main place (kingdom, country, city, castle, battlefield, building, or region) in openingPlace.name and list 3 to 4 recognizable exterior features (architecture, terrain, water, vegetation, banners or flags without text) in openingPlace.visualLock, plus a matching exterior locations[] entry.
 
 ${authorNotes ? `AUTHOR NOTES:\n${authorNotes}\n` : ''}STORY NARRATION SCENES & PROPOSED BEAT CUTS:
 ${sceneOutline}
@@ -3417,7 +3739,48 @@ Produce the JSON Story Bible.`;
     ...(l.devastatedLock ? { devastatedLock: stripUndeclaredColorsInMonochrome(l.devastatedLock, bibleColorCtx) || l.devastatedLock } : {}),
   }));
 
-  const parsedBible: StoryBible = {
+  const eraStr = raw?.era ? normalizeUnicodeAndDashes(String(raw.era)) : '';
+
+  // Parse openingPlace for Year Stamp wide establishing place shots
+  const rawOpeningName = raw?.openingPlace?.name
+    ? formatEntityDisplayName(String(raw.openingPlace.name))
+    : '';
+  const rawOpeningLock = raw?.openingPlace?.visualLock
+    ? stripUndeclaredColorsInMonochrome(
+        stripLightingFromLocationLock(String(raw.openingPlace.visualLock), 25),
+        bibleColorCtx
+      ) || normalizeUnicodeAndDashes(String(raw.openingPlace.visualLock)).replace(/[()]/g, '')
+    : '';
+  const fallbackExtLoc =
+    cleanedLocations.find((l) => inferLocationType(l) === 'exterior') || cleanedLocations[0];
+  const openingPlaceName = rawOpeningName || fallbackExtLoc?.name || 'Historical Setting';
+  const openingPlaceVisualLock =
+    rawOpeningLock ||
+    fallbackExtLoc?.exteriorLock ||
+    fallbackExtLoc?.visualLock ||
+    `${openingPlaceName} architecture, surrounding terrain, stone pathways, and period-accurate banners without text`;
+  let openingLocMatch =
+    (raw?.openingPlace?.locationId
+      ? cleanedLocations.find((l) => l.id === String(raw.openingPlace.locationId))
+      : undefined) ||
+    cleanedLocations.find(
+      (l) => inferLocationType(l) === 'exterior' && locationMatchesPlaceName(l.name, openingPlaceName)
+    );
+  const augmentedLocations = [...cleanedLocations];
+  if (!openingLocMatch) {
+    const newOpeningId =
+      String(raw?.openingPlace?.locationId || '').trim() || 'loc_opening_place';
+    openingLocMatch = {
+      id: newOpeningId,
+      name: openingPlaceName,
+      locationType: 'exterior',
+      visualLock: openingPlaceVisualLock,
+      exteriorLock: sanitizePoseNeutralLock(openingPlaceVisualLock, 15),
+    };
+    augmentedLocations.push(openingLocMatch);
+  }
+
+  const parsedBibleDraft: StoryBible = {
     ...(storyGist ? { storyGist } : {}),
     ...(beatNotes.length > 0 ? { beatNotes } : {}),
     cast: cleanedCast,
@@ -3430,7 +3793,7 @@ Produce the JSON Story Bible.`;
     ...(paletteAccents.length > 0 ? { paletteAccents } : {}),
     ...(stateTimeline.length > 0 ? { stateTimeline } : {}),
     threat: raw?.threat ? normalizeUnicodeAndDashes(String(raw.threat)) : '',
-    locations: cleanedLocations,
+    locations: augmentedLocations,
     ...(raw?.spatialMap ? { spatialMap: normalizeUnicodeAndDashes(String(raw.spatialMap)) } : {}),
     ...(effectLadder.length > 0 ? { effectLadder } : {}),
     ...(sceneEffectLevels.length > 0 ? { sceneEffectLevels } : {}),
@@ -3442,16 +3805,28 @@ Produce the JSON Story Bible.`;
     styleTag,
     colorPalette,
     lighting: sanitizeMotionForStillFrame(String(raw?.lighting || 'Directional natural lighting matching story atmosphere')),
-    era: raw?.era ? normalizeUnicodeAndDashes(String(raw.era)) : '',
+    era: eraStr,
     payoffImage: raw?.payoffImage ? normalizeUnicodeAndDashes(String(raw.payoffImage)) : '',
     styleFamily,
+    openingPlace: {
+      name: openingPlaceName,
+      visualLock: openingPlaceVisualLock,
+      locationId: openingLocMatch.id,
+    },
+    yearStampTypography: resolveYearStampTypography({
+      era: eraStr,
+      worldStyle,
+      styleFamily,
+      colorPalette,
+    }),
     assumptions: Array.isArray(raw?.assumptions) ? raw.assumptions.map((a: any) => normalizeUnicodeAndDashes(String(a))) : [],
     ...(Array.isArray(raw?.beatLedger) ? { beatLedger: raw.beatLedger } : {}),
   };
 
   return compileStoryBeatLedger(
-    mergeDuplicateLocations(ensureImpliedAgentsInBible(parsedBible, plannedScenes)).bible,
-    plannedScenes
+    mergeDuplicateLocations(ensureImpliedAgentsInBible(parsedBibleDraft, plannedScenes)).bible,
+    plannedScenes,
+    req.yearStamp !== false
   );
 }
 
@@ -3487,11 +3862,32 @@ const LEDGER_ANGLE_ROTATION = ['eye-level', 'low-angle', 'high-angle', 'over-the
 
 export function compileStoryBeatLedger(
   bible: StoryBible,
-  plannedScenes: PlannedClipScene[]
+  plannedScenes: PlannedClipScene[],
+  yearStampEnabled = true
 ): StoryBible {
   const enrichedBible = ensureImpliedPropsAndLocationElements(bible, plannedScenes);
   const rawEntries = Array.isArray(enrichedBible.beatLedger) ? enrichedBible.beatLedger : [];
   const compiled: StoryBibleBeatLedgerEntry[] = [];
+
+  const stampTargets = resolveYearStampTargets(plannedScenes, yearStampEnabled);
+  const stampTargetMap = new Map<string, string>(
+    stampTargets.map((t) => [`${t.sceneIndex}:${t.beatIndex}`, t.year])
+  );
+  const openingPlaceLoc =
+    (enrichedBible.openingPlace?.locationId
+      ? enrichedBible.locations.find(
+          (l) => l.id === enrichedBible.openingPlace?.locationId && inferLocationType(l, enrichedBible) === 'exterior'
+        )
+      : undefined) ||
+    (enrichedBible.openingPlace?.name
+      ? enrichedBible.locations.find(
+          (l) =>
+            inferLocationType(l, enrichedBible) === 'exterior' &&
+            locationMatchesPlaceName(l.name, enrichedBible.openingPlace!.name)
+        )
+      : undefined) ||
+    enrichedBible.locations.find((l) => inferLocationType(l, enrichedBible) === 'exterior') ||
+    enrichedBible.locations[0];
 
   // Detect beam ignition tracking across the story (e.g. Lighthouse beam stays off until ignition beat)
   const fullNarrationLower = plannedScenes.map((s) => s.narratorLine || '').join(' ').toLowerCase();
@@ -3517,11 +3913,25 @@ export function compileStoryBeatLedger(
     }
   }
 
+  let prevEventLocationId: string | undefined;
+
   for (let sPos = 0; sPos < plannedScenes.length; sPos++) {
     const ps = plannedScenes[sPos];
     const sceneLine = (ps.narratorLine || '').toLowerCase();
     const colorCue = enrichedBible.colorScript?.find((c) => c.sceneIndex === ps.index);
     const sceneWhereabouts = (enrichedBible.whereabouts || []).filter((w) => w.sceneIndex === ps.index);
+
+    // Part 21 6a: Document/charter follow-up scenes inherit prior event location unless narration names a new indoor setting
+    const isDocumentFollowUpScene =
+      /\b(?:this\s+document|the\s+document|the\s+charter|magna\s+carta|it\s+protected|it\s+established|it\s+declared|it\s+guaranteed|these\s+rights|trial\s+by\s+jury|obey\s+the\s+law)\b/i.test(
+        sceneLine
+      ) &&
+      !/\b(?:hall|chamber|abbey|church|monastery|castle|study|courtroom|room|tavern|library|palace|throne\s+room)\b/i.test(
+        sceneLine
+      );
+    const prevEventLocObj = prevEventLocationId
+      ? enrichedBible.locations.find((l) => l.id === prevEventLocationId)
+      : undefined;
 
     // Determine consistent scene-level inside/outside side
     const isArrivalExterior =
@@ -3537,124 +3947,182 @@ export function compileStoryBeatLedger(
       !isArrivalExterior &&
       (/\b(?:in\s+the\s+lantern\s+room|inside\s+the|through\s+the\s+frosted\s+glass|rushed\s+to\s+the\s+gears|grabbed\s+the\s+lever|attic|lunar\s+module|command\s+module|stepped\s+into\s+the\s+dim\s+aisle|looking\s+for\s+a\s+specific\s+music\s+box|ledger|velvet-lined\s+shelf|there\s+it\s+sat|touched\s+the\s+worn\s+wood|wound\s+the\s+key|air\s+in\s+the\s+room|assembling\s+gears|building\s+clocks|each\s+timepiece|asked\s+him\s+to\s+repair\s+it|that\s+watch\s+contained|boarded|train\s+cabin|cabin\s+door|sat\s+down)\b/i.test(sceneLine) ||
         (sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'inside')));
-    const sceneSide: 'inside' | 'outside' = explicitlyInside && !explicitlyOutside
-      ? 'inside'
-      : explicitlyOutside && !explicitlyInside
-        ? 'outside'
-        : sceneWhereabouts.some((w) => w.insideOutside === 'inside')
+    const sceneSide: 'inside' | 'outside' =
+      isDocumentFollowUpScene && prevEventLocObj
+        ? inferLocationType(prevEventLocObj, enrichedBible) === 'interior'
           ? 'inside'
-          : 'outside';
+          : 'outside'
+        : explicitlyInside && !explicitlyOutside
+          ? 'inside'
+          : explicitlyOutside && !explicitlyInside
+            ? 'outside'
+            : sceneWhereabouts.some((w) => w.insideOutside === 'inside')
+              ? 'inside'
+              : 'outside';
+
+    const locMatchesSceneSide = (loc: StoryBibleLocation | undefined): boolean => {
+      if (!loc) return false;
+      const isExtLoc = inferLocationType(loc, enrichedBible) === 'exterior';
+      return sceneSide === 'outside' ? isExtLoc : !isExtLoc;
+    };
+
+    // Resolve ONE primary scene location so beats in a scene do not randomly jump locations
+    const firstNonStampEntry = ps.beats
+      .filter((pb) => !stampTargetMap.has(`${ps.index}:${pb.beatIndex}`))
+      .map((pb) =>
+        rawEntries.find((e) => Number(e?.sceneIndex) === ps.index && Number(e?.beatIndex) === pb.beatIndex)
+      )
+      .find((e) => Boolean(e?.locationId));
+    const wbPrimaryLocId = sceneWhereabouts.find((w) => w.locationId)?.locationId;
+    const wbPrimaryLocObj = wbPrimaryLocId
+      ? enrichedBible.locations.find((l) => l.id === wbPrimaryLocId)
+      : undefined;
+    const matchedSceneLoc = enrichedBible.locations.find(
+      (l) =>
+        locMatchesSceneSide(l) &&
+        (sceneLine.includes(l.name.toLowerCase()) ||
+          sceneWhereabouts.some((w) => w.place.toLowerCase().includes(l.name.toLowerCase())))
+    );
+    const entryPrimaryLocObj = firstNonStampEntry?.locationId
+      ? enrichedBible.locations.find((l) => l.id === firstNonStampEntry.locationId)
+      : undefined;
+    const sideFallbackLoc = enrichedBible.locations.find((l) => locMatchesSceneSide(l));
+
+    let scenePrimaryLocationId: string | undefined;
+    if (isDocumentFollowUpScene && prevEventLocObj && !matchedSceneLoc) {
+      scenePrimaryLocationId = prevEventLocObj.id;
+    } else {
+      scenePrimaryLocationId =
+        (matchedSceneLoc ? matchedSceneLoc.id : undefined) ||
+        (wbPrimaryLocObj && locMatchesSceneSide(wbPrimaryLocObj) ? wbPrimaryLocObj.id : undefined) ||
+        (entryPrimaryLocObj && locMatchesSceneSide(entryPrimaryLocObj) ? entryPrimaryLocObj.id : undefined) ||
+        sideFallbackLoc?.id ||
+        enrichedBible.locations[0]?.id;
+    }
 
     const pointedDestForStory = detectPointedDestinations(plannedScenes);
     const objectLedger = enrichedBible.objectStatusLedger || [];
     const heroForScene = (enrichedBible.heroObjects || []).find((h) => h.sceneIndex === ps.index);
 
     let prevShot = '';
+    let sceneDominantNonStampLocationId: string | undefined;
 
     for (let bPos = 0; bPos < ps.beats.length; bPos++) {
       const pb = ps.beats[bPos];
       const existing = rawEntries.find(
         (e) => Number(e?.sceneIndex) === ps.index && Number(e?.beatIndex) === pb.beatIndex
       );
+      const stampYear = stampTargetMap.get(`${ps.index}:${pb.beatIndex}`);
+      const isOpeningPlaceStamp = Boolean(stampYear);
 
-      let view: BeatViewMode =
-        existing?.view === 'detail'
+      let view: BeatViewMode = isOpeningPlaceStamp
+        ? 'exterior'
+        : existing?.view === 'detail'
           ? 'detail'
           : sceneSide === 'inside'
             ? 'interior'
             : 'exterior';
-      if (existing?.view && existing.view !== 'detail') {
+      if (!isOpeningPlaceStamp && existing?.view && existing.view !== 'detail') {
         view = sceneSide === 'inside' ? 'interior' : 'exterior';
       }
-      if (heroForScene && ps.beats.length >= 2 && (bPos === 1 || bPos === 2 || (ps.beats.length === 2 && bPos === 0))) {
+      if (!isOpeningPlaceStamp && heroForScene && ps.beats.length >= 2 && (bPos === 1 || bPos === 2 || (ps.beats.length === 2 && bPos === 0))) {
         view = 'exterior';
       }
 
-      // Determine locationId consistent with sceneSide and Bible locationType
-      let locationId = existing?.locationId?.trim();
-      const locMatchesSide = (loc: StoryBibleLocation | undefined): boolean => {
-        if (!loc) return false;
-        const isExtLoc = inferLocationType(loc, enrichedBible) === 'exterior';
-        return sceneSide === 'outside' ? isExtLoc : !isExtLoc;
-      };
-      const existingLocObj = enrichedBible.locations.find((l) => l.id === locationId);
-      if (
-        !locationId ||
-        !existingLocObj ||
-        !locMatchesSide(existingLocObj) ||
-        (isCabinOrInteriorActionText(`${sceneLine} ${pb.textSpan || ''}`) && inferLocationType(existingLocObj, enrichedBible) === 'exterior')
-      ) {
-        const wbLoc = sceneWhereabouts.find((w) => w.locationId)?.locationId;
-        const wbLocObj = enrichedBible.locations.find((l) => l.id === wbLoc);
-        const matchedLoc = enrichedBible.locations.find(
-          (l) =>
-            locMatchesSide(l) &&
-            (sceneLine.includes(l.name.toLowerCase()) ||
-              sceneWhereabouts.some((w) => w.place.toLowerCase().includes(l.name.toLowerCase())))
-        );
-        const sideFallbackLoc = enrichedBible.locations.find((l) => locMatchesSide(l));
-        locationId =
-          (wbLocObj && locMatchesSide(wbLocObj) ? wbLocObj.id : undefined) ||
-          matchedLoc?.id ||
-          sideFallbackLoc?.id ||
-          enrichedBible.locations[0]?.id;
+      // Lock beat location to openingPlace (for stamp beat) or scenePrimaryLocationId (unless beat narration explicitly transitions)
+      let locationId = scenePrimaryLocationId;
+      if (isOpeningPlaceStamp) {
+        locationId = openingPlaceLoc?.id || scenePrimaryLocationId;
+      } else {
+        const beatSpanStr = pb.textSpan || '';
+        const hasExplicitBeatLocShift =
+          /\b(?:leaving|left|entered|stepped\s+into|walked\s+into|arrived\s+at|moved\s+to|returned\s+to|inside\s+the)\b/i.test(
+            beatSpanStr
+          );
+        const existingLocObj = existing?.locationId
+          ? enrichedBible.locations.find((l) => l.id === existing.locationId)
+          : undefined;
+        if (hasExplicitBeatLocShift && existingLocObj && locMatchesSceneSide(existingLocObj)) {
+          locationId = existingLocObj.id;
+        } else if (
+          isCabinOrInteriorActionText(`${sceneLine} ${beatSpanStr}`) &&
+          existingLocObj &&
+          inferLocationType(existingLocObj, enrichedBible) === 'interior'
+        ) {
+          locationId = existingLocObj.id;
+        }
+        if (!sceneDominantNonStampLocationId && locationId) {
+          sceneDominantNonStampLocationId = locationId;
+        }
       }
 
-      // Filter castIds strictly by firstSceneIndex <= ps.index and sceneSide compatibility
+      // Filter castIds strictly by firstSceneIndex <= ps.index and sceneSide compatibility (stamp beats have NO cast)
       const viewFilteredWhereabouts =
         sceneSide === 'outside'
           ? sceneWhereabouts.filter((w) => w.insideOutside !== 'inside')
           : sceneWhereabouts.filter((w) => w.insideOutside !== 'outside');
-      const rawCastIds = Array.isArray(existing?.castIds)
-        ? existing!.castIds
-        : viewFilteredWhereabouts.map((w) => w.castId);
-      const castIds = Array.from(
-        new Set(
-          rawCastIds
-            .map((cid) => {
-              const member = enrichedBible.cast.find(
-                (c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase()
-              );
-              if (!member) return '';
-              if (member.firstSceneIndex && member.firstSceneIndex > ps.index) return '';
-              return member.id;
-            })
-            .filter(Boolean)
-        )
-      );
+      const rawCastIds = isOpeningPlaceStamp
+        ? []
+        : Array.isArray(existing?.castIds)
+          ? existing!.castIds
+          : viewFilteredWhereabouts.map((w) => w.castId);
+      const castIds = isOpeningPlaceStamp
+        ? []
+        : Array.from(
+            new Set(
+              rawCastIds
+                .map((cid) => {
+                  const member = enrichedBible.cast.find(
+                    (c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase()
+                  );
+                  if (!member) return '';
+                  if (member.firstSceneIndex && member.firstSceneIndex > ps.index) return '';
+                  return member.id;
+                })
+                .filter(Boolean)
+            )
+          );
 
-      const rawVisibleIds = Array.isArray(existing?.visibleIds) ? [...existing!.visibleIds] : [];
-      for (const dest of pointedDestForStory) {
-        if (ps.index === dest.firstSceneIndex || ps.index === dest.firstSceneIndex + 1) {
-          if (!rawVisibleIds.includes(dest.propId)) {
-            rawVisibleIds.push(dest.propId);
+      const rawVisibleIds = isOpeningPlaceStamp
+        ? []
+        : Array.isArray(existing?.visibleIds)
+          ? [...existing!.visibleIds]
+          : [];
+      if (!isOpeningPlaceStamp) {
+        for (const dest of pointedDestForStory) {
+          if (ps.index === dest.firstSceneIndex || ps.index === dest.firstSceneIndex + 1) {
+            if (!rawVisibleIds.includes(dest.propId)) {
+              rawVisibleIds.push(dest.propId);
+            }
           }
         }
-      }
-      const heroProp = heroForScene
-        ? (enrichedBible.props || []).find(
-            (p) => (heroForScene.id && p.id === heroForScene.id) || p.name.toLowerCase() === heroForScene.name.toLowerCase()
-          )
-        : undefined;
-      if (heroProp && !rawVisibleIds.includes(heroProp.id)) {
-        rawVisibleIds.push(heroProp.id);
+        const heroProp = heroForScene
+          ? (enrichedBible.props || []).find(
+              (p) => (heroForScene.id && p.id === heroForScene.id) || p.name.toLowerCase() === heroForScene.name.toLowerCase()
+            )
+          : undefined;
+        if (heroProp && !rawVisibleIds.includes(heroProp.id)) {
+          rawVisibleIds.push(heroProp.id);
+        }
       }
 
-      const visibleIds = Array.from(
-        new Set(
-          rawVisibleIds.filter((vid) => {
-            const prop = (enrichedBible.props || []).find((p) => p.id === vid || p.name.toLowerCase() === String(vid).toLowerCase());
-            if (prop) {
-              if (prop.firstSceneIndex && prop.firstSceneIndex > ps.index) return false;
-              const phase = getObjectPhaseWindow(objectLedger, prop.id);
-              if (phase.foundScene !== undefined && ps.index < phase.foundScene) return false;
-            }
-            const cast = enrichedBible.cast.find((c) => c.id === vid || c.name.toLowerCase() === String(vid).toLowerCase());
-            if (cast && cast.firstSceneIndex && cast.firstSceneIndex > ps.index) return false;
-            return true;
-          })
-        )
-      );
+      const visibleIds = isOpeningPlaceStamp
+        ? []
+        : Array.from(
+            new Set(
+              rawVisibleIds.filter((vid) => {
+                const prop = (enrichedBible.props || []).find((p) => p.id === vid || p.name.toLowerCase() === String(vid).toLowerCase());
+                if (prop) {
+                  if (prop.firstSceneIndex && prop.firstSceneIndex > ps.index) return false;
+                  const phase = getObjectPhaseWindow(objectLedger, prop.id);
+                  if (phase.foundScene !== undefined && ps.index < phase.foundScene) return false;
+                }
+                const cast = enrichedBible.cast.find((c) => c.id === vid || c.name.toLowerCase() === String(vid).toLowerCase());
+                if (cast && cast.firstSceneIndex && cast.firstSceneIndex > ps.index) return false;
+                return true;
+              })
+            )
+          );
 
       // Never default interior lighting to 'overcast'
       const explicitCueHue = colorCue?.lightHue?.trim() || '';
@@ -3688,7 +4156,7 @@ export function compileStoryBeatLedger(
 
       // Compute beamState strictly from narration timing
       let beamState: 'off' | 'on' | 'pulsing' | undefined;
-      if (hasBeamMechanic) {
+      if (hasBeamMechanic && !isOpeningPlaceStamp) {
         if (igniteSceneIdx !== null && igniteBeatIdx !== null) {
           const isBeforeIgnite =
             ps.index < igniteSceneIdx ||
@@ -3708,27 +4176,32 @@ export function compileStoryBeatLedger(
         }
       }
 
-      const rawStates = Array.isArray(existing?.states) ? existing!.states.filter((st) => !/^beam:/i.test(st)) : [];
+      const rawStates =
+        !isOpeningPlaceStamp && Array.isArray(existing?.states)
+          ? existing!.states.filter((st) => !/^beam:/i.test(st))
+          : [];
       const extraPropStates: string[] = [];
-      for (const prop of enrichedBible.props || []) {
-        const phase = getObjectPhaseWindow(objectLedger, prop.id);
-        if (phase.insertedScene !== undefined) {
-          const pKey = prop.name.toLowerCase().split(/\s+/).pop() || prop.id;
-          if (!rawStates.some((s) => s.toLowerCase().startsWith(`${pKey}:`) || s.toLowerCase().startsWith(`${prop.id.toLowerCase()}:`))) {
-            if (ps.index > phase.insertedScene || (ps.index === phase.insertedScene && pb.beatIndex >= (phase.insertedBeat || 99))) {
-              extraPropStates.push(`${pKey}:inserted`);
-            } else if (phase.inHandScene !== undefined && ps.index >= phase.inHandScene) {
-              extraPropStates.push(`${pKey}:in_hand`);
-            } else if (phase.inSatchelScene !== undefined && ps.index >= phase.inSatchelScene) {
-              extraPropStates.push(`${pKey}:in_satchel`);
+      if (!isOpeningPlaceStamp) {
+        for (const prop of enrichedBible.props || []) {
+          const phase = getObjectPhaseWindow(objectLedger, prop.id);
+          if (phase.insertedScene !== undefined) {
+            const pKey = prop.name.toLowerCase().split(/\s+/).pop() || prop.id;
+            if (!rawStates.some((s) => s.toLowerCase().startsWith(`${pKey}:`) || s.toLowerCase().startsWith(`${prop.id.toLowerCase()}:`))) {
+              if (ps.index > phase.insertedScene || (ps.index === phase.insertedScene && pb.beatIndex >= (phase.insertedBeat || 99))) {
+                extraPropStates.push(`${pKey}:inserted`);
+              } else if (phase.inHandScene !== undefined && ps.index >= phase.inHandScene) {
+                extraPropStates.push(`${pKey}:in_hand`);
+              } else if (phase.inSatchelScene !== undefined && ps.index >= phase.inSatchelScene) {
+                extraPropStates.push(`${pKey}:in_satchel`);
+              }
             }
           }
-        }
-        if (phase.lockRevealedScene !== undefined && ps.index === phase.lockRevealedScene) {
-          if (pb.beatIndex < (phase.lockRevealedBeat || 99)) {
-            extraPropStates.push('door:plain_door');
-          } else {
-            extraPropStates.push('door:lock_revealed');
+          if (phase.lockRevealedScene !== undefined && ps.index === phase.lockRevealedScene) {
+            if (pb.beatIndex < (phase.lockRevealedBeat || 99)) {
+              extraPropStates.push('door:plain_door');
+            } else {
+              extraPropStates.push('door:lock_revealed');
+            }
           }
         }
       }
@@ -3736,14 +4209,16 @@ export function compileStoryBeatLedger(
         new Set([...rawStates, ...extraPropStates, ...(beamState ? [`beam:${beamState}`] : [])])
       );
 
-      let shotType = normalizeShotType(
-        existing?.shotType || pb.shotType || LEDGER_SHOT_ROTATION[(sPos + bPos) % LEDGER_SHOT_ROTATION.length]
-      );
+      let shotType = isOpeningPlaceStamp
+        ? 'Wide Establishing'
+        : normalizeShotType(
+            existing?.shotType || pb.shotType || LEDGER_SHOT_ROTATION[(sPos + bPos) % LEDGER_SHOT_ROTATION.length]
+          );
       const cameraAngle = normalizeCameraAngle(
         existing?.cameraAngle || LEDGER_ANGLE_ROTATION[(sPos + bPos) % LEDGER_ANGLE_ROTATION.length]
       );
 
-      if (prevShot && prevShot === shotType.toLowerCase()) {
+      if (!isOpeningPlaceStamp && prevShot && prevShot === shotType.toLowerCase()) {
         shotType = LEDGER_SHOT_ROTATION[(sPos + bPos + 1) % LEDGER_SHOT_ROTATION.length];
         if (prevShot === shotType.toLowerCase()) {
           shotType = LEDGER_SHOT_ROTATION[(sPos + bPos + 2) % LEDGER_SHOT_ROTATION.length];
@@ -3751,9 +4226,15 @@ export function compileStoryBeatLedger(
       }
       prevShot = shotType.toLowerCase();
 
-      const resolvedFocus =
-        heroProp && heroForScene && ps.beats.length >= 2 && (bPos === 1 || bPos === 2 || (ps.beats.length === 2 && bPos === 0))
-          ? heroProp.id
+      const heroPropForFocus = heroForScene
+        ? (enrichedBible.props || []).find(
+            (p) => (heroForScene.id && p.id === heroForScene.id) || p.name.toLowerCase() === heroForScene.name.toLowerCase()
+          )
+        : undefined;
+      const resolvedFocus = isOpeningPlaceStamp
+        ? undefined
+        : heroPropForFocus && heroForScene && ps.beats.length >= 2 && (bPos === 1 || bPos === 2 || (ps.beats.length === 2 && bPos === 0))
+          ? heroPropForFocus.id
           : existing?.focusId || castIds[0];
 
       compiled.push({
@@ -3770,6 +4251,10 @@ export function compileStoryBeatLedger(
         shotType,
         cameraAngle,
       });
+    }
+
+    if (sceneDominantNonStampLocationId || (!isDocumentFollowUpScene && scenePrimaryLocationId)) {
+      prevEventLocationId = sceneDominantNonStampLocationId || scenePrimaryLocationId;
     }
   }
 
@@ -5769,7 +6254,9 @@ export function analyzeFinalClauseOverlap(pureActionBody: string): {
   earlierText: string;
   finalClause: string;
 } {
-  const clean = (pureActionBody || '').trim();
+  const clean = (pureActionBody || '')
+    .replace(/\s*An\s+upper-third\s+title\s+card\s+reads\s+"[^"]+"\s+in\s+[^,]+,\s*[^,]+,\s*on\s+[^.]+\.?$/i, '')
+    .trim();
   const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
   let earlierText = '';
   let finalClause = '';
@@ -6069,47 +6556,66 @@ export function compileBeatFromSlots(
       .replace(/\bDetails:\s*[\s\S]*$/i, '')
       .trim();
 
-  const rawCastSource = Array.isArray(rawBeat.castIds)
-    ? rawBeat.castIds
-    : ledgerEntry?.castIds || [];
-  const mergedCastIds = Array.from(
-    new Set(
-      rawCastSource.filter((cid) => {
-        const member = bible.cast.find(
-          (c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase()
-        );
-        return !member || !member.firstSceneIndex || member.firstSceneIndex <= sceneIndex;
-      })
-    )
+  const isOpeningPlaceStampBeat = Boolean(
+    options.generationMode === 'image' && options.yearStampEnabled !== false && options.expectedYearStamp
   );
+  const openingLocIdForSlot = isOpeningPlaceStampBeat
+    ? bible.openingPlace?.locationId ||
+      bible.locations.find((l) => inferLocationType(l, bible) === 'exterior')?.id
+    : undefined;
 
-  const rawVisibleSource = Array.isArray(rawBeat.visibleIds)
-    ? rawBeat.visibleIds
-    : ledgerEntry?.visibleIds || [];
-  const mergedVisibleIds = Array.from(
-    new Set(
-      rawVisibleSource.filter((vid) => {
-        const prop = (bible.props || []).find((p) => p.id === vid || p.name.toLowerCase() === String(vid).toLowerCase());
-        if (prop && prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) return false;
-        const cast = bible.cast.find((c) => c.id === vid || c.name.toLowerCase() === String(vid).toLowerCase());
-        if (cast && cast.firstSceneIndex && cast.firstSceneIndex > sceneIndex) return false;
-        return true;
-      })
-    )
-  );
+  const rawCastSource = isOpeningPlaceStampBeat
+    ? []
+    : Array.isArray(rawBeat.castIds)
+      ? rawBeat.castIds
+      : ledgerEntry?.castIds || [];
+  const mergedCastIds = isOpeningPlaceStampBeat
+    ? []
+    : Array.from(
+        new Set(
+          rawCastSource.filter((cid) => {
+            const member = bible.cast.find(
+              (c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase()
+            );
+            return !member || !member.firstSceneIndex || member.firstSceneIndex <= sceneIndex;
+          })
+        )
+      );
 
-  const locationId = rawBeat.locationId || ledgerEntry?.locationId;
-  const view = rawBeat.view || ledgerEntry?.view;
+  const rawVisibleSource = isOpeningPlaceStampBeat
+    ? []
+    : Array.isArray(rawBeat.visibleIds)
+      ? rawBeat.visibleIds
+      : ledgerEntry?.visibleIds || [];
+  const mergedVisibleIds = isOpeningPlaceStampBeat
+    ? []
+    : Array.from(
+        new Set(
+          rawVisibleSource.filter((vid) => {
+            const prop = (bible.props || []).find((p) => p.id === vid || p.name.toLowerCase() === String(vid).toLowerCase());
+            if (prop && prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) return false;
+            const cast = bible.cast.find((c) => c.id === vid || c.name.toLowerCase() === String(vid).toLowerCase());
+            if (cast && cast.firstSceneIndex && cast.firstSceneIndex > sceneIndex) return false;
+            return true;
+          })
+        )
+      );
+
+  const locationId = isOpeningPlaceStampBeat
+    ? openingLocIdForSlot || rawBeat.locationId || ledgerEntry?.locationId
+    : rawBeat.locationId || ledgerEntry?.locationId;
+  const view = isOpeningPlaceStampBeat ? 'exterior' : rawBeat.view || ledgerEntry?.view;
   const lighting =
     typeof rawBeat.lighting === 'string' && rawBeat.lighting.trim()
       ? rawBeat.lighting.trim().toLowerCase()
       : ledgerEntry?.lighting || '';
-  const focusId = rawBeat.focusId || ledgerEntry?.focusId;
-  const shotType = rawBeat.shotType || ledgerEntry?.shotType;
+  const focusId = isOpeningPlaceStampBeat ? undefined : rawBeat.focusId || ledgerEntry?.focusId;
+  const shotType = isOpeningPlaceStampBeat ? 'Wide Establishing' : rawBeat.shotType || ledgerEntry?.shotType;
   const cameraAngle = rawBeat.cameraAngle || ledgerEntry?.cameraAngle;
-  const beamState = rawBeat.beamState || ledgerEntry?.beamState;
-  const states =
-    Array.isArray(rawBeat.states) && rawBeat.states.length > 0
+  const beamState = isOpeningPlaceStampBeat ? undefined : rawBeat.beamState || ledgerEntry?.beamState;
+  const states = isOpeningPlaceStampBeat
+    ? undefined
+    : Array.isArray(rawBeat.states) && rawBeat.states.length > 0
       ? rawBeat.states
       : ledgerEntry?.states;
 
@@ -6321,8 +6827,10 @@ function enforceCanonicalFieldOrder(
   const prep = isExteriorLocationOrView(resolvedLocation, resolvedView) ? 'At' : 'Inside';
   const locPrefix = `${prep} ${resolvedLocation.name} under ${lightSuffix}`;
 
-  // Normalize comma-separated, inverted, or hyphenated placements BEFORE deduplication
+  // Normalize comma-separated, inverted, or hyphenated placements BEFORE deduplication (Part 21 6c: strip duplicate side suffixes like right-right)
   work = work
+    .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
+    .replace(/\b(foreground|midground|background)\s+(left|center|right)(?:\s+(?:left|center|right)|-(?:left|center|right))+\b/gi, '$1 $2')
     .replace(/\b(foreground|midground|background)\s*,\s*(left|center|right)\b/gi, '$1 $2')
     .replace(/\b(?:horizon\s+center|center\s+background)\b/gi, 'background center')
     .replace(/\bcenter\s+foreground\b/gi, 'foreground center')
@@ -6335,14 +6843,17 @@ function enforceCanonicalFieldOrder(
   // Deduplicate immediate or secondary repeated placement tokens across work
   const pMatch = work.match(PLACEMENT_PHRASE_RE);
   if (pMatch && pMatch[1]) {
+    const cleanP1 = pMatch[1]
+      .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
+      .replace(/(?:-(?:left|center|right))+$/i, '');
     const dupPlacementRx = new RegExp(
-      `(${escapeRegExp(pMatch[1])}(?:\\s*,\\s*[^,]{3,45})?)\\s*,?\\s*${escapeRegExp(pMatch[1])}\\s*,\\s*`,
+      `(${escapeRegExp(cleanP1)}(?:\\s*,\\s*[^,]{3,45})?)\\s*,?\\s*${escapeRegExp(cleanP1)}\\s*,\\s*`,
       'i'
     );
     work = work.replace(dupPlacementRx, '$1, ');
 
     const firstEnd = (pMatch.index || 0) + pMatch[0].length;
-    const headPart = work.slice(0, firstEnd);
+    const headPart = work.slice(0, firstEnd).replace(/(?:-(?:left|center|right))+$/i, '');
     let tailPart = work.slice(firstEnd);
     const extraPlacementRx = new RegExp(
       `,?\\s*${PLACEMENT_PHRASE_RE.source}\\s*(?:,\\s*)?`,
@@ -6351,8 +6862,9 @@ function enforceCanonicalFieldOrder(
     tailPart = tailPart
       .replace(extraPlacementRx, ', ')
       // Strip stray standalone depth or horizontal tokens ("background", "midground", "foreground", "center") right after a full placement phrase
-      .replace(/^\s*(?:,\s*)?(?:foreground|midground|background|center|left|right)\s*(?:,\s*)?/i, ', ');
+      .replace(/^\s*(?:,\s*|-)?(?:foreground|midground|background|center|left|right)\s*(?:,\s*)?/i, ', ');
     work = `${headPart}${tailPart}`
+      .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
       .replace(/,\s*,+/g, ',')
       .replace(/^,\s*|\s*,$/g, '')
       .replace(/\s{2,}/g, ' ')
@@ -6380,36 +6892,27 @@ function enforceCanonicalFieldOrder(
 }
 
 export function extractFirstFourDigitYear(text: string): string | null {
-  const m = (text || '').match(/\b(1[5-9]\d{2}|20\d{2})\b/);
-  return m ? m[1] : null;
+  return extractYearStampFromText(text)?.display || null;
 }
 
 export function resolveFirstYearBeatTarget(
   plannedScenes: Array<{ index: number; beats?: Array<{ beatIndex: number; textSpan?: string }> }>
 ): { sceneIndex: number; beatIndex: number; year: string } | null {
-  for (const sc of plannedScenes) {
-    for (const b of sc.beats || []) {
-      const y = extractFirstFourDigitYear(b.textSpan || '');
-      if (y) {
-        return { sceneIndex: sc.index, beatIndex: b.beatIndex, year: y };
-      }
-    }
-  }
-  return null;
+  const first = resolveYearStampTargets(plannedScenes, true)[0];
+  return first ? { sceneIndex: first.sceneIndex, beatIndex: first.beatIndex, year: first.year } : null;
 }
 
 export function formatYearStampTitleCardClause(
   year: string,
-  worldStyle?: string,
+  bibleOrWorldStyle?: StoryBible | string,
   styleFamily?: VisualStyleFamily
 ): string {
-  if (isCartoonOrAnimatedStyle(worldStyle) || /\b193\ds\b/i.test(worldStyle || '')) {
-    return `with an upper-third bold hand-lettered title card reading "${year}" in cream and black`;
-  }
-  if (styleFamily === 'illustration_2d' || styleFamily === 'minimalist_flat') {
-    return `with an upper-third bold illustrated title card reading "${year}"`;
-  }
-  return `with an upper-third era-matched title card reading "${year}"`;
+  const typo = resolveYearStampTypography(
+    typeof bibleOrWorldStyle === 'object' && bibleOrWorldStyle !== null
+      ? bibleOrWorldStyle
+      : { worldStyle: bibleOrWorldStyle, styleFamily }
+  );
+  return `An upper-third title card reads "${year}" in ${typo.fontStyle}, ${typo.color}, on ${typo.plate}.`;
 }
 
 /**
@@ -6452,7 +6955,10 @@ export function validateAndSanitizeBeat(
     : undefined;
   const soundCue = rawBeat.soundCue ? replaceInternalTokensAndCamelCase(String(rawBeat.soundCue), bible) : undefined;
 
-  const shotType = normalizeShotType(rawBeat.shotType);
+  const isOpeningPlaceStampBeat = Boolean(
+    options.generationMode === 'image' && options.yearStampEnabled !== false && options.expectedYearStamp
+  );
+  const shotType = isOpeningPlaceStampBeat ? 'Wide Establishing' : normalizeShotType(rawBeat.shotType);
   const cameraAngle = normalizeCameraAngle(rawBeat.cameraAngle);
 
   const issues: string[] = [];
@@ -6466,62 +6972,86 @@ export function validateAndSanitizeBeat(
   }
 
   const promptForEntityMatch = options.isI2V ? startFramePrompt || imagePrompt : imagePrompt;
-  const resolvedCastIds = resolveBeatCastIds(
-    Array.isArray(rawBeat.castIds) ? rawBeat.castIds : undefined,
-    bible,
-    promptForEntityMatch,
-    sceneIndex
-  );
-  const resolvedPropIds = resolveBeatPropIds(
-    Array.isArray(rawBeat.visibleIds) ? rawBeat.visibleIds : undefined,
-    bible,
-    promptForEntityMatch,
-    sceneIndex,
-    options.sceneNarration
-  );
-  const resolvedLocationId = resolveBeatLocationId(
-    rawBeat.locationId,
-    bible,
-    promptForEntityMatch,
-    options.sceneNarration
-  );
+  const resolvedCastIds = isOpeningPlaceStampBeat
+    ? []
+    : resolveBeatCastIds(
+        Array.isArray(rawBeat.castIds) ? rawBeat.castIds : undefined,
+        bible,
+        promptForEntityMatch,
+        sceneIndex
+      );
+  const resolvedPropIds = isOpeningPlaceStampBeat
+    ? []
+    : resolveBeatPropIds(
+        Array.isArray(rawBeat.visibleIds) ? rawBeat.visibleIds : undefined,
+        bible,
+        promptForEntityMatch,
+        sceneIndex,
+        options.sceneNarration
+      );
+  const openingStampLoc = isOpeningPlaceStampBeat
+    ? (bible.openingPlace?.locationId
+        ? bible.locations.find(
+            (l) => l.id === bible.openingPlace?.locationId && inferLocationType(l, bible) === 'exterior'
+          )
+        : undefined) ||
+      bible.locations.find((l) => inferLocationType(l, bible) === 'exterior')
+    : undefined;
+  const resolvedLocationId = isOpeningPlaceStampBeat
+    ? openingStampLoc?.id ||
+      resolveBeatLocationId(rawBeat.locationId, bible, promptForEntityMatch, options.sceneNarration)
+    : resolveBeatLocationId(
+        rawBeat.locationId,
+        bible,
+        promptForEntityMatch,
+        options.sceneNarration
+      );
   const resolvedLocation = resolvedLocationId
     ? bible.locations.find((l) => l.id === resolvedLocationId)
     : undefined;
 
-  const mergedVisibleIds = Array.from(
-    new Set([
-      ...resolvedCastIds,
-      ...resolvedPropIds,
-      ...(Array.isArray(rawBeat.visibleIds)
-        ? rawBeat.visibleIds.map((v) => String(v || '').trim()).filter(Boolean)
-        : []),
-    ])
-  );
+  const mergedVisibleIds = isOpeningPlaceStampBeat
+    ? []
+    : Array.from(
+        new Set([
+          ...resolvedCastIds,
+          ...resolvedPropIds,
+          ...(Array.isArray(rawBeat.visibleIds)
+            ? rawBeat.visibleIds.map((v) => String(v || '').trim()).filter(Boolean)
+            : []),
+        ])
+      );
 
-  const states = Array.isArray(rawBeat.states)
-    ? rawBeat.states.map((s) => normalizeUnicodeAndDashes(String(s))).filter(Boolean)
-    : undefined;
-  const actorState = rawBeat.actorState
-    ? normalizeUnicodeAndDashes(String(rawBeat.actorState))
-    : undefined;
+  const states = isOpeningPlaceStampBeat
+    ? undefined
+    : Array.isArray(rawBeat.states)
+      ? rawBeat.states.map((s) => normalizeUnicodeAndDashes(String(s))).filter(Boolean)
+      : undefined;
+  const actorState =
+    !isOpeningPlaceStampBeat && rawBeat.actorState
+      ? normalizeUnicodeAndDashes(String(rawBeat.actorState))
+      : undefined;
 
   const firstWhereabouts = bible.whereabouts?.find((w) => w.sceneIndex === sceneIndex);
-  const resolvedView: BeatViewMode = inferBeatView(
-    rawBeat.view,
-    shotType,
-    promptForEntityMatch,
-    resolvedLocation,
-    firstWhereabouts
-  );
+  const resolvedView: BeatViewMode = isOpeningPlaceStampBeat
+    ? 'exterior'
+    : inferBeatView(
+        rawBeat.view,
+        shotType,
+        promptForEntityMatch,
+        resolvedLocation,
+        firstWhereabouts
+      );
 
-  const resolvedFocusId = resolveBeatFocusId(
-    rawBeat.focusId,
-    resolvedCastIds,
-    resolvedPropIds,
-    bible,
-    promptForEntityMatch
-  );
+  const resolvedFocusId = isOpeningPlaceStampBeat
+    ? undefined
+    : resolveBeatFocusId(
+        rawBeat.focusId,
+        resolvedCastIds,
+        resolvedPropIds,
+        bible,
+        promptForEntityMatch
+      );
   const resolvedLighting = inferBeatLighting(
     rawBeat.lighting,
     promptForEntityMatch,
@@ -6532,16 +7062,20 @@ export function validateAndSanitizeBeat(
     resolvedView
   );
 
-  const ledgerBeamState = rawBeat.beamState ||
-    (states?.find((s) => /^beam:(off|on|pulsing)$/i.test(s))?.split(':')[1]?.toLowerCase() as
-      | 'off'
-      | 'on'
-      | 'pulsing'
-      | undefined);
+  const ledgerBeamState = isOpeningPlaceStampBeat
+    ? undefined
+    : rawBeat.beamState ||
+      (states?.find((s) => /^beam:(off|on|pulsing)$/i.test(s))?.split(':')[1]?.toLowerCase() as
+        | 'off'
+        | 'on'
+        | 'pulsing'
+        | undefined);
 
   if (options.generationMode === 'image') {
     const rawForContradiction = imagePrompt;
-    const framingIssue = detectFramingContradiction(shotType, rawForContradiction, cameraAngle);
+    const framingIssue = isOpeningPlaceStampBeat
+      ? null
+      : detectFramingContradiction(shotType, rawForContradiction, cameraAngle);
     if (framingIssue) {
       issues.push(framingIssue);
     }
@@ -6794,47 +7328,88 @@ export function validateAndSanitizeBeat(
         .replace(/[.]+$/, '')
         .replace(/,\s*$/, '')
         .trim();
-      let actionClean = enforceCanonicalFieldOrder(
-        actionCleanRaw,
-        resolvedLocation,
-        resolvedView,
-        resolvedLighting,
-        bible,
-        options.sceneNarration
-      );
+      let actionClean = isOpeningPlaceStampBeat
+        ? (() => {
+            const placeName = bible.openingPlace?.name || resolvedLocation?.name || 'the historical setting';
+            const placeLock = (
+              bible.openingPlace?.visualLock ||
+              resolvedLocation?.exteriorLock ||
+              resolvedLocation?.visualLock ||
+              'stone structures, winding paths, green hills, and textless period banners along the skyline'
+            )
+              .replace(/[.]+$/, '')
+              .trim();
+            const safePlaceLock = scrubBannedStyleVocabulary(
+              stripUndeclaredColorsInMonochrome(placeLock, bible),
+              bible
+            );
+            const stampSide = sceneIndex % 2 === 1 ? 'background left' : 'background right';
+            const stampLight = formatLightSuffix(resolvedLighting || 'natural light') || 'natural daylight';
+            const locPrep = resolvedLocation ? `At ${resolvedLocation.name} under ${stampLight}` : `At ${placeName} under ${stampLight}`;
+            return `${locPrep}, ${stampSide}, facing the open sweep of ${placeName}, full uninhabited exterior view displaying ${safePlaceLock}, bathed in clear ${stampLight} beneath period-accurate empty skies with zero figures present`;
+          })()
+        : enforceCanonicalFieldOrder(
+            actionCleanRaw,
+            resolvedLocation,
+            resolvedView,
+            resolvedLighting,
+            bible,
+            options.sceneNarration
+          );
       actionClean = stripTrailingCutoffFragment(actionClean);
 
-      // Fix 3: Year Stamp title card injection (when enabled & target beat carries year) or removal (when off)
-      if (options.yearStampEnabled === false) {
-        actionClean = actionClean
-          .replace(/,?\s*with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?\d{4}["']?(?:\s+in\s+cream\s+and\s+black)?/gi, '')
-          .replace(/\s{2,}/g, ' ')
-          .replace(/,\s*$/, '')
-          .trim();
-      } else if (options.expectedYearStamp) {
-        const hasTitleCardWithYear = new RegExp(
-          `\\btitle\\s+card\\b[^.]{0,40}\\b${escapeRegExp(options.expectedYearStamp)}\\b`,
-          'i'
-        ).test(actionClean);
-        if (!hasTitleCardWithYear) {
-          const cardClause = formatYearStampTitleCardClause(
-            options.expectedYearStamp,
-            bible.worldStyle,
-            bible.styleFamily
-          );
-          actionClean = actionClean ? `${actionClean}, ${cardClause}` : cardClause;
+      // Part 21 6b: Institutions and laws get their concrete embodying object or people
+      if (!isOpeningPlaceStampBeat) {
+        const lawSpan = `${plannedBeat.textSpan || ''} ${options.sceneNarration || ''}`;
+        if (
+          /\btrial\s+by\s+jury\b/i.test(plannedBeat.textSpan || '') &&
+          !(
+            /\b(?:seated|row\s+of)\b[^.]{0,45}\b(?:citizens?|jurors?|townspeople|commoners?)\b/i.test(actionClean) &&
+            /\b(?:bench|magistrate|official)\b/i.test(actionClean)
+          )
+        ) {
+          actionClean = `${actionClean.replace(/[.]+$/, '')}, beside a row of seated ordinary citizens facing an official's wooden bench`;
         }
+        if (
+          /\b(?:king|queen|ruler|monarch)\s+must\s+obey\s+(?:the\s+)?law\b/i.test(lawSpan) &&
+          /\b(?:law|obey|king|ruler|monarch)\b/i.test(plannedBeat.textSpan || '') &&
+          !(
+            /\b(?:bow(?:s|ing|ed)?|kneel(?:s|ing|ed)?|stand(?:s|ing)?\s+lower)\b/i.test(actionClean) &&
+            /\b(?:raised|elevated|held\s+(?:up|above|high))\b[^.]{0,45}\b(?:charter|law|scroll|parchment)\b/i.test(actionClean)
+          )
+        ) {
+          actionClean = `${actionClean.replace(/[.]+$/, '')}, the ruler standing lower with bowed head beneath the written charter held raised high by surrounding officials`;
+        }
+      }
+
+      // Always strip residual title cards, then append deterministic Year Stamp sentence ONLY when Year Stamp On and target beat carries year
+      actionClean = actionClean
+        .replace(
+          /(?:,?\s*|\.\s*)?(?:with\s+)?an?\s+upper-third\s+title\s+card\s+reads\s+["'][^"']+["'][^.]*\.?/gi,
+          ''
+        )
+        .replace(
+          /,?\s*with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?[^".,]+["']?(?:\s+in\s+cream\s+and\s+black)?/gi,
+          ''
+        )
+        .replace(/\s{2,}/g, ' ')
+        .replace(/[,.\s]+$/, '')
+        .trim();
+
+      if (isOpeningPlaceStampBeat && options.expectedYearStamp) {
+        const cardSentence = formatYearStampTitleCardClause(options.expectedYearStamp, bible);
+        actionClean = actionClean ? `${actionClean}. ${cardSentence}` : cardSentence;
       }
 
       // Guard against header-only or empty stubs (Rule 11): synthesize concrete visual action grounded in beat voiceover
       const afterLocPlacementCheck = actionClean
+        .replace(/\s*An\s+upper-third\s+title\s+card\s+reads\s+"[^"]+"\s+in\s+[^,]+,\s*[^,]+,\s*on\s+[^.]+\.?$/i, '')
         .replace(/^(?:At|Inside)\s+[^,]+(?:,\s*)?/i, '')
         .replace(PLACEMENT_PHRASE_RE, '')
         .replace(/^[,\s]+/, '')
         .replace(/^(?:gazing|looking|facing|staring|glancing|watching|peering|angled)[^,]*,?\s*/i, '')
-        .replace(/,?\s*with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?\d{4}["']?(?:\s+in\s+cream\s+and\s+black)?/gi, '')
         .trim();
-      if (!afterLocPlacementCheck || afterLocPlacementCheck.split(/\s+/).length < 4) {
+      if (!isOpeningPlaceStampBeat && (!afterLocPlacementCheck || afterLocPlacementCheck.split(/\s+/).length < 4)) {
         const focusMember = bible.cast.find((c) => c.id === resolvedFocusId) || bible.cast[0];
         const focusProp = (bible.props || []).find((p) => p.id === resolvedFocusId) || (bible.props || [])[0];
         const subjectLabel = focusMember?.name || focusProp?.name || resolvedLocation?.name || 'The subject';
@@ -6853,13 +7428,15 @@ export function validateAndSanitizeBeat(
         actionClean = actionClean ? `${actionClean}, ${verbAction}` : verbAction;
       }
 
-      const focusAfterClean = resolveBeatFocusId(
-        resolvedFocusId,
-        resolvedCastIds,
-        resolvedPropIds,
-        bible,
-        actionClean
-      );
+      const focusAfterClean = isOpeningPlaceStampBeat
+        ? undefined
+        : resolveBeatFocusId(
+            resolvedFocusId,
+            resolvedCastIds,
+            resolvedPropIds,
+            bible,
+            actionClean
+          );
 
       // Build ordered view-aware, state-aware, signature-aware Details entries
       const orderedEntries: Array<{
@@ -7248,17 +7825,19 @@ export const CANONICAL_PLACEMENTS = [
 ] as const;
 
 const PLACEMENT_PHRASE_RE =
-  /\b((?:foreground|midground|background)\s*,?\s*(?:left|center|right)(?:-frame)?|(?:lower\s+center|left|right|center|centered)\s+(?:foreground|midground|background)|(?:horizon\s+center|center\s+background)|(?:foreground|midground|background)\s*,\s*center(?:-frame)?|center[-\s]?frame|centered\s+in\s+the\s+midground(?:\s+on\s+the\s+(?:left|right)\s+side)?)\b(?:\s+slightly\s+(?:left|right))?/i;
+  /\b((?:foreground|midground|background)\s*,?\s*(?:left|center|right)(?:-(?:left|center|right))*-?(?:frame)?|(?:lower\s+center|left|right|center|centered)\s+(?:foreground|midground|background)|(?:horizon\s+center|center\s+background)|(?:foreground|midground|background)\s*,\s*center(?:-frame)?|center[-\s]?frame|centered\s+in\s+the\s+midground(?:\s+on\s+the\s+(?:left|right)\s+side)?)\b(?:\s+(?:slightly\s+)?(?:left|right))?/i;
 
 const LOC_LIGHTING_BAN_RE =
   /\b(?:flat\s+(?:lighting|gr[ae]y\s+light)|muted\s+shadows|ghost[-\s]?white\s+light|ghostly\s+white\s+light|diffuse\s+light|yellowed\s+light|distorted\s+shadows|long,?\s*soft\s+shadows|warm\s+beam\s+light|dark\s+gr[ae]y\s+sky|overcast\s+sky|bioluminescent\s+glow|amber\s+flashes|lighting|light|glow)\b/i;
 
 export function extractCanonicalPlacement(promptText: string): string {
   const actionOnly = (promptText || '').split(/\bDetails:\s*/i)[0] || '';
-  const body = actionOnly.replace(
-    /^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i,
-    ''
-  );
+  const body = actionOnly
+    .replace(
+      /^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i,
+      ''
+    )
+    .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1');
   if (/\bcenter\s+frame\b/i.test(body)) {
     if (/\bslightly\s+left\b/i.test(body)) return 'midground left';
     if (/\bslightly\s+right\b/i.test(body)) return 'midground right';
@@ -7287,10 +7866,12 @@ export function extractCanonicalPlacement(promptText: string): string {
 
 function replacePlacementInPrompt(promptText: string, newPlacement: string): string {
   const parts = promptText.split(/(\bDetails:\s*[\s\S]*$)/i);
-  let head = parts[0] || '';
+  let head = (parts[0] || '').replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1');
   const tail = parts[1] || '';
   if (PLACEMENT_PHRASE_RE.test(head)) {
-    head = head.replace(PLACEMENT_PHRASE_RE, newPlacement);
+    head = head
+      .replace(PLACEMENT_PHRASE_RE, newPlacement)
+      .replace(new RegExp(`\\b${escapeRegExp(newPlacement)}(?:\\s+|\\s*-)(?:left|center|right)\\b`, 'gi'), newPlacement);
   } else {
     // 7c. Always preserve <Shot>, <angle>, <At|Inside> <Location> [under <lighting>], before inserting <placement>
     head = head.replace(
@@ -7480,6 +8061,140 @@ function detectSplitVerbObjectGap(
   return null;
 }
 
+const TITLE_CARD_SENTENCE_RE =
+  /(?:,?\s*|\.\s*)?(?:An\s+upper-third\s+title\s+card\s+reads\s+["'][^"']+["']\s+in\s+[^,]+,\s*[^,]+,\s*on\s+[^.]+\.?|with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?[^".,]+["']?(?:\s+in\s+cream\s+and\s+black)?)/gi;
+
+const SCENE_GROUP_GROWTH_RE =
+  /\b(?:more\s+(?:arrived|joined)|joined\s+(?:by|them)|reinforcements|crowd\s+grew|arrived|dozens\s+of|hundreds\s+of|swelled|multiplied|assembled\s+more)\b/i;
+
+const GROUP_NOUN_PLURALS =
+  'barons|knights|nobles|lords|soldiers|guards|rebels|monks|scholars|citizens|villagers|officials|scribes|archers|horsemen|councilors|councillors';
+
+const GROUP_COUNT_MAP: Record<string, number> = {
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  several: 99,
+  dozen: 12,
+  'a dozen': 12,
+  'dozens of': 24,
+  'scores of': 40,
+  'hundreds of': 200,
+};
+
+const GROUP_PHRASE_RE = new RegExp(
+  `\\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|a\\s+dozen|dozens\\s+of|scores\\s+of|hundreds\\s+of|\\d{1,3})\\s+((?:[a-z-]+\\s+){0,2}?)(${GROUP_NOUN_PLURALS})\\b`,
+  'gi'
+);
+
+function parseGroupCountVal(rawTok: string): number {
+  const clean = rawTok.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (clean in GROUP_COUNT_MAP) return GROUP_COUNT_MAP[clean];
+  const n = Number(clean);
+  return Number.isFinite(n) && n > 0 ? n : -1;
+}
+
+export function pruneUnusedBibleLocations(bible: StoryBible, scenes: Scene[]): StoryBible {
+  const locations = Array.isArray(bible.locations) ? bible.locations : [];
+  if (locations.length <= 1 || scenes.length === 0) return bible;
+
+  const usedIds = new Set<string>();
+  const allPrompts: string[] = [];
+  for (const sc of scenes) {
+    for (const b of sc.beats || []) {
+      if (b.locationId) usedIds.add(b.locationId);
+      if (b.imagePrompt) allPrompts.push(b.imagePrompt);
+      if (b.startFramePrompt) allPrompts.push(b.startFramePrompt);
+    }
+  }
+  const combinedPrompts = allPrompts.join('\n');
+
+  const kept = locations.filter((loc) => {
+    if (usedIds.has(loc.id)) return true;
+    const rx = new RegExp(`\\b(?:At|Inside)\\s+${escapeRegExp(loc.name)}\\b`, 'i');
+    return rx.test(combinedPrompts);
+  });
+
+  if (kept.length === 0 || kept.length === locations.length) return bible;
+  const keptIdSet = new Set(kept.map((l) => l.id));
+
+  return {
+    ...bible,
+    locations: kept,
+    ...(Array.isArray(bible.whereabouts)
+      ? { whereabouts: bible.whereabouts.filter((w) => !w.locationId || keptIdSet.has(w.locationId)) }
+      : {}),
+    ...(Array.isArray(bible.beatLedger)
+      ? { beatLedger: bible.beatLedger.filter((e) => !e.locationId || keptIdSet.has(e.locationId)) }
+      : {}),
+  };
+}
+
+export function normalizeConsecutiveGroupCounts(scenes: Scene[]): Scene[] {
+  return scenes.map((sc) => {
+    const beats = sc.beats || [];
+    if (beats.length < 2 || SCENE_GROUP_GROWTH_RE.test(sc.narratorLine || '')) return sc;
+
+    const lockedByNoun = new Map<string, { countWord: string; countVal: number }>();
+    let sceneModified = false;
+
+    const updatedBeats = beats.map((b) => {
+      const spanLow = (b.textSpan || '').toLowerCase();
+      if (SCENE_GROUP_GROWTH_RE.test(spanLow)) return b;
+
+      const rewriteCounts = (text: string): string => {
+        if (!text) return text;
+        GROUP_PHRASE_RE.lastIndex = 0;
+        return text.replace(GROUP_PHRASE_RE, (full, countTok: string, midAdj: string, noun: string) => {
+          const nounKey = noun.toLowerCase();
+          const curVal = parseGroupCountVal(countTok);
+          if (curVal <= 0) return full;
+
+          const existing = lockedByNoun.get(nounKey);
+          if (!existing) {
+            if (curVal <= 12 && !/\b(?:several|dozen|scores|hundreds)\b/i.test(countTok)) {
+              lockedByNoun.set(nounKey, { countWord: countTok, countVal: curVal });
+            }
+            return full;
+          }
+
+          if (existing.countVal !== curVal) {
+            // Preserve casing of countWord if it began a capitalized phrase
+            const replacementCount =
+              /^[A-Z]/.test(countTok) && existing.countWord.length > 0
+                ? existing.countWord.charAt(0).toUpperCase() + existing.countWord.slice(1)
+                : existing.countWord.toLowerCase();
+            sceneModified = true;
+            return `${replacementCount} ${midAdj}${noun}`;
+          }
+          return full;
+        });
+      };
+
+      const nextImg = rewriteCounts(b.imagePrompt || '');
+      const nextStart = b.startFramePrompt ? rewriteCounts(b.startFramePrompt) : undefined;
+      if (nextImg !== (b.imagePrompt || '') || nextStart !== b.startFramePrompt) {
+        return {
+          ...b,
+          imagePrompt: nextImg,
+          ...(nextStart !== undefined ? { startFramePrompt: nextStart } : {}),
+        };
+      }
+      return b;
+    });
+
+    return sceneModified ? { ...sc, beats: updatedBeats } : sc;
+  });
+}
+
 /**
  * Deterministic continuity & state-ledger validator for Image mode (Part 8-13 checks).
  */
@@ -7491,6 +8206,7 @@ export function validateContinuityAndLedger(
     yearStampEnabled?: boolean;
     expectedYearStamp?: string;
     expectedYearTarget?: { sceneIndex: number; beatIndex: number };
+    expectedYearTargets?: Array<{ sceneIndex: number; beatIndex: number; year: string }>;
   }
 ): ContinuityIssueRecord[] {
   if (generationMode === 'video') return [];
@@ -7506,6 +8222,17 @@ export function validateContinuityAndLedger(
       estimatedSeconds: b.estimatedSeconds || 1.5,
     })),
   }));
+  const resolvedYearTargets: Array<{ sceneIndex: number; beatIndex: number; year: string }> =
+    options?.yearStampEnabled === false
+      ? []
+      : Array.isArray(options?.expectedYearTargets)
+        ? options.expectedYearTargets
+        : options?.expectedYearTarget && options?.expectedYearStamp
+          ? [{ ...options.expectedYearTarget, year: options.expectedYearStamp }]
+          : resolveYearStampTargets(plannedForLedger, true);
+  const yearTargetMap = new Map<string, string>(
+    resolvedYearTargets.map((t) => [`${t.sceneIndex}:${t.beatIndex}`, t.year])
+  );
   const objectLedger =
     Array.isArray(bible.objectStatusLedger) && bible.objectStatusLedger.length > 0
       ? bible.objectStatusLedger
@@ -8060,6 +8787,8 @@ export function validateContinuityAndLedger(
         /^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i,
         ''
       )
+      .replace(TITLE_CARD_SENTENCE_RE, '')
+      .replace(/[.]+$/, '')
       .trim();
     const actionWordCount = pureActionBody ? pureActionBody.split(/\s+/).filter(Boolean).length : 0;
     const hasDepthPos = /\b(?:foreground|midground|background)\b/i.test(pureActionBody);
@@ -8081,9 +8810,10 @@ export function validateContinuityAndLedger(
     const hasLightDir = /\b(?:sunlight|daylight|light|lighting|lantern|beam|glow|glare|flash|rim[-\s]?lit|backlit|shadows?|overhead|upper\s+left|upper\s+right|from\s+above|from\s+the\s+left|from\s+the\s+right)\b/i.test(
       pureActionBody
     );
+    const isStampTargetEarly = yearTargetMap.has(`${scene.index}:${beat.beatIndex}`);
     const isDetailCropBeat =
       beat.view === 'detail' || /\b(?:close[-\s]?up|extreme\s+close[-\s]?up)\b/i.test(beat.shotType || '');
-    const minBodyWords = isDetailCropBeat ? 25 : 35;
+    const minBodyWords = isStampTargetEarly ? 18 : isDetailCropBeat ? 25 : 35;
     if (actionWordCount < minBodyWords || !hasDepthPos || !hasSidePos || !hasGaze || !hasPose || !hasLightDir) {
       const missingParts: string[] = [];
       if (actionWordCount < minBodyWords) missingParts.push(`only ${actionWordCount} words (min ${minBodyWords})`);
@@ -9968,17 +10698,9 @@ export function validateContinuityAndLedger(
   }
 
   // ============================================================================
-  // PART 16 VALIDATORS: Year Stamp, Prop Consistency & Accuracy, Lighting/Palette
+  // PART 16 & PART 21 VALIDATORS: Year Stamp & Opening Place Shot, Prop Consistency,
   // Cleanup, Show the Actors, Chronological Order, Cast/Gag Gate, Hero Variety Cap
   // ============================================================================
-  const resolvedYearTarget =
-    options?.expectedYearTarget && options?.expectedYearStamp
-      ? {
-          sceneIndex: options.expectedYearTarget.sceneIndex,
-          beatIndex: options.expectedYearTarget.beatIndex,
-          year: options.expectedYearStamp,
-        }
-      : resolveFirstYearBeatTarget(scenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })));
 
   const bibleCastTextLow = bible.cast
     .map((c) =>
@@ -10102,14 +10824,12 @@ export function validateContinuityAndLedger(
     const actLow = actOnly.toLowerCase();
     const spanLow = (beat.textSpan || '').toLowerCase();
 
-    // 1. Year Stamp validation
-    const isYearTargetBeat = Boolean(
-      resolvedYearTarget &&
-        scene.index === resolvedYearTarget.sceneIndex &&
-        beat.beatIndex === resolvedYearTarget.beatIndex
-    );
+    // 1. Part 21 Year Stamp & Opening Place Shot validation
+    const expectedYearForBeat = yearTargetMap.get(`${scene.index}:${beat.beatIndex}`);
+    const cardReadsMatch = actOnly.match(/\bAn\s+upper-third\s+title\s+card\s+reads\s+"([^"]+)"/i);
+    const anyCardMatch = /\btitle\s+card\b/i.test(actOnly);
     if (options?.yearStampEnabled === false) {
-      if (beat.yearStamp || /\btitle\s+card\b[^.]{0,50}\b(1[5-9]\d{2}|20\d{2})\b/i.test(actOnly)) {
+      if (beat.yearStamp || anyCardMatch) {
         issues.push({
           sceneIndex: scene.index,
           beatIndex: beat.beatIndex,
@@ -10117,20 +10837,37 @@ export function validateContinuityAndLedger(
           message: 'Year Stamp is Off; remove title card year stamp overlay',
         });
       }
-    } else if (isYearTargetBeat && resolvedYearTarget) {
-      const hasCardAndYear =
-        /\btitle\s+card\b/i.test(actOnly) &&
-        new RegExp(`\\b${escapeRegExp(resolvedYearTarget.year)}\\b`).test(actOnly);
-      const cartoonNeedsLettering =
-        isCartoonOrAnimatedStyle(bible.worldStyle) && !/\b(?:cream|black|hand-lettered)\b/i.test(actOnly);
-      if (!hasCardAndYear || beat.yearStamp !== resolvedYearTarget.year || cartoonNeedsLettering) {
+    } else if (expectedYearForBeat) {
+      const cardMatchesYear = Boolean(
+        cardReadsMatch && cardReadsMatch[1].trim().toLowerCase() === expectedYearForBeat.toLowerCase()
+      );
+      if (!cardMatchesYear || beat.yearStamp !== expectedYearForBeat) {
         issues.push({
           sceneIndex: scene.index,
           beatIndex: beat.beatIndex,
           code: 'missing_year_stamp',
-          message: `Scene ${scene.index} Beat ${beat.beatIndex} must include a style-matched title card reading "${resolvedYearTarget.year}"`,
+          message: `Scene ${scene.index} Beat ${beat.beatIndex} must include An upper-third title card reading "${expectedYearForBeat}"`,
         });
       }
+      if (
+        beat.shotType !== 'Wide Establishing' ||
+        beat.view !== 'exterior' ||
+        (Array.isArray(beat.castIds) && beat.castIds.length > 0)
+      ) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'missing_location',
+          message: `Stamp beat Scene ${scene.index} Beat ${beat.beatIndex} must be a Wide Establishing exterior openingPlace shot with no characters`,
+        });
+      }
+    } else if (beat.yearStamp || anyCardMatch) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'invalid_label_or_style',
+        message: `Scene ${scene.index} Beat ${beat.beatIndex} repeats or adds an unrequested year stamp card`,
+      });
     }
 
     // 2. Small-arms caliber accuracy & unlisted gloves/watches/fantasy glow
@@ -10469,10 +11206,7 @@ export function validateContinuityAndLedger(
         });
       }
 
-      const actWithoutYearCard = actOnly.replace(
-        /with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?\d{4}["']?(?:\s+in\s+cream\s+and\s+black)?/gi,
-        ''
-      );
+      const actWithoutYearCard = actOnly.replace(TITLE_CARD_SENTENCE_RE, '');
       if (
         /\b(?:displaying|showing|bearing)\s+the\s+text\b|\bsuperimposed\s+graphic\b/i.test(actWithoutYearCard) ||
         (!allowCalendarOrNewspaperStory && /\b(?:date\s+stamp|wall\s+calendar|calendar\s+page|dated\s+paper)\b/i.test(actWithoutYearCard))
@@ -10485,7 +11219,7 @@ export function validateContinuityAndLedger(
         });
       }
 
-      const bodySansPeriod = actOnly.replace(/[.]+$/, '').trim();
+      const bodySansPeriod = actWithoutYearCard.replace(/[.]+$/, '').trim();
       const lastSegment = (bodySansPeriod.split(',').pop() || '').trim();
       const lastSegTokens = lastSegment.split(/\s+/).filter(Boolean);
       const lastWord = lastSegTokens[lastSegTokens.length - 1] || '';
@@ -10676,6 +11410,98 @@ export function validateContinuityAndLedger(
           message: 'Later-time analysis scene shows earlier-era robes or costumes instead of later-era scholars',
         });
       }
+
+      // PART 21 Rule 6b & 6c checks per beat
+      const actRawForBeat = (beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
+      if (/\b(left|center|right)-(?:left|center|right)\b/i.test(actRawForBeat)) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'broken_field_order',
+          message: 'Remove duplicated placement side token (e.g. "right-right")',
+        });
+      }
+
+      if (!yearTargetMap.has(`${scene.index}:${beat.beatIndex}`)) {
+        if (
+          /\btrial\s+by\s+jury\b/i.test(spanLow) &&
+          !(
+            /\b(?:seated|row\s+of)\b[^.]{0,45}\b(?:citizens?|jurors?|townspeople|commoners?)\b/i.test(actLow) &&
+            /\b(?:bench|magistrate|official)\b/i.test(actLow)
+          )
+        ) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'missing_visual_proxy',
+            message: 'Depict "trial by jury" as a row of seated ordinary citizens facing an official\'s wooden bench',
+          });
+        }
+        if (
+          /\b(?:king|queen|ruler|monarch)\s+must\s+obey\s+(?:the\s+)?law\b/i.test(
+            `${spanLow} ${(scene.narratorLine || '').toLowerCase()}`
+          ) &&
+          /\b(?:law|obey|king|ruler|monarch)\b/i.test(spanLow) &&
+          !(
+            /\b(?:bow(?:s|ing|ed)?|kneel(?:s|ing|ed)?|stand(?:s|ing)?\s+lower)\b/i.test(actLow) &&
+            /\b(?:raised|elevated|held\s+(?:up|above|high))\b[^.]{0,45}\b(?:charter|law|scroll|parchment)\b/i.test(actLow)
+          )
+        ) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'missing_visual_proxy',
+            message: 'Depict "<ruler> must obey the law" with the ruler standing lower / bowed head beneath a raised written charter held overhead by officials',
+          });
+        }
+      }
+    }
+
+    // PART 21 Rule 6a: Lock one location per scene unless narration explicitly moves
+    const nonStampSceneBeats = beats.filter((b) => !yearTargetMap.has(`${scene.index}:${b.beatIndex}`));
+    const sceneNarrMovesLoc =
+      /\b(?:leaving|left|entered|enters|stepped\s+into|arrived\s+at|moved\s+to|returned\s+to|inside\s+the)\b/i.test(
+        scene.narratorLine || ''
+      );
+    if (nonStampSceneBeats.length >= 2 && !sceneNarrMovesLoc) {
+      const baseLocId = nonStampSceneBeats[0].locationId;
+      for (const b of nonStampSceneBeats.slice(1)) {
+        if (baseLocId && b.locationId && b.locationId !== baseLocId) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: b.beatIndex,
+            code: 'whereabouts_mismatch',
+            message: `Scene ${scene.index} Beat ${b.beatIndex} switches location mid-scene without narration movement cues`,
+          });
+        }
+      }
+    }
+
+    // PART 21 Rule 6d: Consistent group counts across consecutive beats in a scene
+    if (beats.length >= 2 && !SCENE_GROUP_GROWTH_RE.test(scene.narratorLine || '')) {
+      const sceneCounts = new Map<string, number>();
+      for (const b of beats) {
+        const bAct = (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
+        GROUP_PHRASE_RE.lastIndex = 0;
+        let gm: RegExpExecArray | null;
+        while ((gm = GROUP_PHRASE_RE.exec(bAct)) !== null) {
+          const val = parseGroupCountVal(gm[1]);
+          const nounKey = gm[3].toLowerCase();
+          if (val <= 0) continue;
+          const prevVal = sceneCounts.get(nounKey);
+          if (prevVal === undefined) {
+            sceneCounts.set(nounKey, val);
+          } else if (prevVal !== val) {
+            issues.push({
+              sceneIndex: scene.index,
+              beatIndex: b.beatIndex,
+              code: 'cast_trait_contradiction',
+              message: `Group count for "${nounKey}" changed mid-scene without narration growth`,
+            });
+            break;
+          }
+        }
+      }
     }
   }
 
@@ -10687,10 +11513,7 @@ export function validateContinuityAndLedger(
 
   for (const { scene, beat } of flat) {
     const actOnly = (beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
-    const actSansCard = actOnly.replace(
-      /with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?\d{4}["']?(?:\s+in\s+cream\s+and\s+black)?/gi,
-      ''
-    );
+    const actSansCard = actOnly.replace(TITLE_CARD_SENTENCE_RE, '');
     const actLow = actOnly.toLowerCase();
     const angleKey = (beat.cameraAngle || 'eye-level').toLowerCase();
     const objKey = (beat.focusId && props.some((p) => p.id === beat.focusId) ? beat.focusId : '') ||
@@ -10786,7 +11609,10 @@ async function generateSceneBatch(
   userSignal?: AbortSignal,
   onStatusMessage?: (msg: string) => void,
   totalPlannedScenes?: number,
-  yearStampTarget?: { sceneIndex: number; beatIndex: number; year: string } | null,
+  yearStampTarget?:
+    | Array<{ sceneIndex: number; beatIndex: number; year: string }>
+    | { sceneIndex: number; beatIndex: number; year: string }
+    | null,
   fullNarration?: string
 ): Promise<Scene[]> {
   const format = req.format || 'short';
@@ -10798,12 +11624,17 @@ async function generateSceneBatch(
   const includeVoiceover = isVideo && Boolean(req.videoVoiceoverAudio);
   const craftCue = getStyleNativeRenderCue(bible.styleFamily, bible.worldStyle);
   const styleTag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
-  const resolvedBatchYearTarget =
-    yearStampTarget !== undefined
-      ? yearStampTarget
-      : !isVideo && req.yearStamp !== false
-        ? resolveFirstYearBeatTarget(batchScenes)
-        : null;
+  const resolvedBatchYearTargets: Array<{ sceneIndex: number; beatIndex: number; year: string }> =
+    !isVideo && req.yearStamp !== false
+      ? Array.isArray(yearStampTarget)
+        ? yearStampTarget
+        : yearStampTarget
+          ? [yearStampTarget]
+          : resolveYearStampTargets(batchScenes, true)
+      : [];
+  const batchStampMap = new Map<string, string>(
+    resolvedBatchYearTargets.map((t) => [`${t.sceneIndex}:${t.beatIndex}`, t.year])
+  );
   const fullNarrationForSlots =
     fullNarration || batchScenes.map((bs) => bs.narratorLine || '').join(' ');
 
@@ -10855,15 +11686,9 @@ async function generateSceneBatch(
         .map((b, idx) => {
           const nextBeatSpan = sc.beats[idx + 1]?.textSpan;
           const splitGap = nextBeatSpan ? detectSplitVerbObjectGap(b.textSpan, nextBeatSpan, bible) : null;
-          const isYearStampBeat = Boolean(
-            !isVideo &&
-              req.yearStamp !== false &&
-              resolvedBatchYearTarget &&
-              resolvedBatchYearTarget.sceneIndex === sc.index &&
-              resolvedBatchYearTarget.beatIndex === b.beatIndex
-          );
+          const stampYear = !isVideo && req.yearStamp !== false ? batchStampMap.get(`${sc.index}:${b.beatIndex}`) : undefined;
           const noteTag = b.visualJob ? ` [Beat Context Note (internal only): ${b.visualJob}]` : '';
-          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${isYearStampBeat && resolvedBatchYearTarget ? ` [YEAR STAMP: include ${formatYearStampTitleCardClause(resolvedBatchYearTarget.year, bible.worldStyle, bible.styleFamily)}]` : ''}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}${noteTag}`;
+          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${stampYear ? ` [OPENING PLACE STAMP SHOT for "${stampYear}" — Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}", NO characters, NO event effects; year stamp appended by system]` : ''}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}${noteTag}`;
         })
         .join('\n');
       const headerParts = [`Scene ${sc.index} Narration: "${sc.narratorLine}"`];
@@ -11051,7 +11876,8 @@ RULES FOR BEAT ACCURACY, COHERENCE & CLEAN OUTPUT:
 - If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock).
 - FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end.
 - HERO OBJECTS, REVEALS & PAYOFFS: Stage pre-boarding arrivals outdoors before boarding; depict any declared heroObject with all Bible features; depict declared fixedElements in their locations.
-${!isVideo && req.yearStamp !== false && resolvedBatchYearTarget ? `- YEAR STAMP: For Scene ${resolvedBatchYearTarget.sceneIndex} Beat ${resolvedBatchYearTarget.beatIndex} ONLY, include: ${formatYearStampTitleCardClause(resolvedBatchYearTarget.year, bible.worldStyle, bible.styleFamily)}.` : !isVideo && req.yearStamp === false ? '- YEAR STAMP OFF: Do NOT add any year title card overlay to any beat.' : ''}
+${!isVideo && req.yearStamp !== false && resolvedBatchYearTargets.length > 0 ? `- OPENING PLACE STAMP SHOTS: Every beat marked [OPENING PLACE STAMP SHOT] MUST be a Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" (${bible.openingPlace?.visualLock || 'period features'}) with NO characters (castIds = []) and NO event actions; the system appends the title card automatically (never write title card text yourself).` : !isVideo && req.yearStamp === false ? '- YEAR STAMP OFF: Do NOT add any year title card overlay to any beat.' : ''}
+- INSTITUTIONS, LAWS & GROUP COUNTS: Show "trial by jury" as a row of seated ordinary citizens facing an official's wooden bench; show "<ruler> must obey the law" with the ruler standing lower with bowed head beneath a raised written charter held overhead by officials; keep every scene locked to one location unless narration says characters moved; keep numeric group counts consistent across all beats of a scene.
 - Match every sceneIndex and beatIndex below exactly.
 
 SCENES TO WRITE:
@@ -11184,12 +12010,8 @@ ${missingBlock}`,
         planned.index === totalPlannedScenes &&
         bIdx === planned.beats.length - 1;
       const expectedYearStamp =
-        !isVideo &&
-        req.yearStamp !== false &&
-        resolvedBatchYearTarget &&
-        resolvedBatchYearTarget.sceneIndex === planned.index &&
-        resolvedBatchYearTarget.beatIndex === pb.beatIndex
-          ? resolvedBatchYearTarget.year
+        !isVideo && req.yearStamp !== false
+          ? batchStampMap.get(`${planned.index}:${pb.beatIndex}`)
           : undefined;
 
       return compileBeatFromSlots(
@@ -11223,11 +12045,8 @@ ${missingBlock}`,
         const currBeat = beats[rep.index];
         const plannedBeat = planned.beats[rep.index];
         const expectedYearStampForRepair =
-          req.yearStamp !== false &&
-          resolvedBatchYearTarget &&
-          resolvedBatchYearTarget.sceneIndex === planned.index &&
-          resolvedBatchYearTarget.beatIndex === plannedBeat.beatIndex
-            ? resolvedBatchYearTarget.year
+          req.yearStamp !== false
+            ? batchStampMap.get(`${planned.index}:${plannedBeat.beatIndex}`)
             : undefined;
         try {
           const repairRaw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
@@ -11320,7 +12139,7 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
     });
   }
 
-  return scenesOut;
+  return isVideo ? scenesOut : normalizeConsecutiveGroupCounts(scenesOut);
 }
 
 function formatBeatLedgerSummary(sceneIndex: number, b: Beat): string {
@@ -11385,10 +12204,15 @@ async function repairFlaggedStoryboardBeats(
   const format = req.format || 'short';
   const totalScenes = workingScenes.length;
   const fullStoryNarration = workingScenes.map((sc) => sc.narratorLine || '').join(' ');
-  const firstYearTargetInRepair =
-    req.generationMode !== 'video' && req.yearStamp !== false
-      ? resolveFirstYearBeatTarget(workingScenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })))
-      : null;
+  const yearTargetsMapInRepair = new Map<string, string>(
+    (req.generationMode !== 'video' && req.yearStamp !== false
+      ? resolveYearStampTargets(
+          workingScenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })),
+          true
+        )
+      : []
+    ).map((t) => [`${t.sceneIndex}:${t.beatIndex}`, t.year])
+  );
 
   // One focused repair call per failing beat
   for (const target of groupedByTarget.values()) {
@@ -11450,6 +12274,7 @@ REPAIR RULES:
 - NO TEXT & NO ARGUMENT WORDING: Year appears ONLY as the Year Stamp title card, and at most ONE short named code (<=4 chars) may appear as digits in ONE Close-Up/Extreme Close-Up beat (other beats show warning lights/needles). Remove quoted speech, extra text/graphics, invisible lips behind a visor/mask, and argument words (proving, confirming, showing that, demonstrating, signifies, highlights, emphasizing).
 - ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and eliminate out-of-style editorial words.' : 'Use vocabulary faithful to ' + bible.worldStyle + '.'}
 - Vary object+angle (max 2 per story) and bring people/hands/objects in when a lone object repeats; keep prop locks appearance-only and era-accurate; keep cast traits exact; keep chronological order strict.
+- OPENING PLACE, INSTITUTIONS & COUNTS: Any beat stamped with a year must be Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" with NO characters and NO event effects (do NOT write title card text yourself; system appends it). Depict "trial by jury" as seated ordinary citizens facing an official's bench; depict "<ruler> must obey the law" with the ruler standing lower / bowed head beneath a raised written charter; keep one location per scene unless narration moves; keep group counts identical across a scene.
 - Populate updated locationId, focusId, lighting, view, castIds, visibleIds, states, actorState, showsKeyAction, showsActors, showsQuantityProxy, and imagePrompt for this beat.
 
 FLAGGED BEATS TO REWRITE:
@@ -11490,12 +12315,8 @@ ${targetBlock}`;
       const bIndex = targetSc.beats.findIndex((b) => b.beatIndex === target.beatIndex);
       if (bIndex === -1) continue;
       const expectedYearStampForTarget =
-        req.generationMode !== 'video' &&
-        req.yearStamp !== false &&
-        firstYearTargetInRepair &&
-        firstYearTargetInRepair.sceneIndex === targetSc.index &&
-        firstYearTargetInRepair.beatIndex === currRef.beat.beatIndex
-          ? firstYearTargetInRepair.year
+        req.generationMode !== 'video' && req.yearStamp !== false
+          ? yearTargetsMapInRepair.get(`${targetSc.index}:${currRef.beat.beatIndex}`)
           : undefined;
 
       const repairedStill = compileBeatFromSlots(
@@ -11562,7 +12383,7 @@ ${targetBlock}`;
     }
   }
 
-  return workingScenes;
+  return req.generationMode === 'video' ? workingScenes : normalizeConsecutiveGroupCounts(workingScenes);
 }
 
 export function assembleStoryResult(params: {
@@ -11577,43 +12398,9 @@ export function assembleStoryResult(params: {
   const { req, bible, scenes, timingSource, totalPlannedScenes, isPartial, stageLabel } = params;
   const isVideo = req.generationMode === 'video';
 
-  const characterSheet: Record<string, string> = {};
-  for (const c of bible.cast) {
-    const cleanRole = String(c.role || 'Character').replace(/[.:]+$/, '').trim();
-    const cleanedVisual = String(c.visualLock || '')
-      .replace(/\b(?:He|She|They)\s+(?:stands?|sits?|kneels?|leans?|watches?|looks?)\b[^.]*\.?/gi, '')
-      .replace(/\b[^,;.]*\bcast\s+sheet\b[^,;.]*/gi, '')
-      .replace(/\s{2,}/g, ' ')
-      .trim();
-    const grammarLock = fixBrokenArticleLockGrammar(cleanedVisual || c.visualLock);
-    const monoSafeLock = stripUndeclaredColorsInMonochrome(grammarLock, bible) || grammarLock;
-    const cleanBoots =
-      c.bootsLock && !/\bcast\s+sheet\b/i.test(c.bootsLock)
-        ? stripUndeclaredColorsInMonochrome(fixBrokenArticleLockGrammar(c.bootsLock), bible)
-        : '';
-    const bootsNote =
-      cleanBoots && !/\b(?:boots?|shoes?|puttees|footwear)\b/i.test(monoSafeLock)
-        ? ` Footwear: ${cleanBoots}.`
-        : '';
-    characterSheet[c.name] = `${cleanRole}: ${monoSafeLock}${bootsNote}`;
-  }
-
-  const locationSheet: Record<string, string> = {};
-  for (const l of bible.locations) {
-    const physicalOnly = (stripLightingFromLocationLock(l.visualLock, 25) || l.visualLock).trim();
-    const cleanLoc = stripUndeclaredColorsInMonochrome(physicalOnly, bible) || physicalOnly;
-    const cleanLocTerminated =
-      Array.isArray(l.fixedElements) && l.fixedElements.length > 0 && cleanLoc && !/[.!?]$/.test(cleanLoc)
-        ? `${cleanLoc}.`
-        : cleanLoc;
-    const fixedSuffix =
-      Array.isArray(l.fixedElements) && l.fixedElements.length > 0
-        ? ` Fixed elements: ${l.fixedElements.join(', ')}.`
-        : '';
-    locationSheet[l.name] = `${cleanLocTerminated}${fixedSuffix}`.trim();
-  }
-
-  const rawVariedScenes = isVideo ? [...scenes] : enforcePlacementVariety([...scenes]);
+  const rawVariedScenes = isVideo
+    ? [...scenes]
+    : normalizeConsecutiveGroupCounts(enforcePlacementVariety([...scenes]));
   const fullNarrationAssemble = scenes.map((sc) => sc.narratorLine || '').join(' ');
   const shortCodesForPostPass = isVideo ? [] : extractNamedShortCodes(fullNarrationAssemble);
   const usedShortCodeCloseUps = new Set<string>();
@@ -11628,10 +12415,7 @@ export function assembleStoryResult(params: {
             let nextStart = b.startFramePrompt;
             for (const codeTok of shortCodesForPostPass) {
               const rx = new RegExp(`\\b${escapeRegExp(codeTok)}\\b`, 'i');
-              const cardMask = nextImg.replace(
-                /with\s+an?\s+(?:upper-third\s+)?(?:bold\s+)?(?:hand-lettered|illustrated|era-matched)?\s*title\s+card\s+reading\s+["']?\d{4}["']?(?:\s+in\s+cream\s+and\s+black)?/gi,
-                ''
-              );
+              const cardMask = nextImg.replace(TITLE_CARD_SENTENCE_RE, '');
               if (rx.test(cardMask)) {
                 if (isClose && !usedShortCodeCloseUps.has(codeTok)) {
                   usedShortCodeCloseUps.add(codeTok);
@@ -11656,23 +12440,62 @@ export function assembleStoryResult(params: {
           }),
         }));
 
-  const era = (bible.era || '').trim();
-  const setting = bible.locations.map((l) => l.name).filter(Boolean).join(', ').trim();
+  const activeBible =
+    !isPartial && finalVariedScenes.length > 0 ? pruneUnusedBibleLocations(bible, finalVariedScenes) : bible;
+
+  const characterSheet: Record<string, string> = {};
+  for (const c of activeBible.cast) {
+    const cleanRole = String(c.role || 'Character').replace(/[.:]+$/, '').trim();
+    const cleanedVisual = String(c.visualLock || '')
+      .replace(/\b(?:He|She|They)\s+(?:stands?|sits?|kneels?|leans?|watches?|looks?)\b[^.]*\.?/gi, '')
+      .replace(/\b[^,;.]*\bcast\s+sheet\b[^,;.]*/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    const grammarLock = fixBrokenArticleLockGrammar(cleanedVisual || c.visualLock);
+    const monoSafeLock = stripUndeclaredColorsInMonochrome(grammarLock, activeBible) || grammarLock;
+    const cleanBoots =
+      c.bootsLock && !/\bcast\s+sheet\b/i.test(c.bootsLock)
+        ? stripUndeclaredColorsInMonochrome(fixBrokenArticleLockGrammar(c.bootsLock), activeBible)
+        : '';
+    const bootsNote =
+      cleanBoots && !/\b(?:boots?|shoes?|puttees|footwear)\b/i.test(monoSafeLock)
+        ? ` Footwear: ${cleanBoots}.`
+        : '';
+    characterSheet[c.name] = `${cleanRole}: ${monoSafeLock}${bootsNote}`;
+  }
+
+  const locationSheet: Record<string, string> = {};
+  for (const l of activeBible.locations) {
+    const physicalOnly = (stripLightingFromLocationLock(l.visualLock, 25) || l.visualLock).trim();
+    const cleanLoc = stripUndeclaredColorsInMonochrome(physicalOnly, activeBible) || physicalOnly;
+    const cleanLocTerminated =
+      Array.isArray(l.fixedElements) && l.fixedElements.length > 0 && cleanLoc && !/[.!?]$/.test(cleanLoc)
+        ? `${cleanLoc}.`
+        : cleanLoc;
+    const fixedSuffix =
+      Array.isArray(l.fixedElements) && l.fixedElements.length > 0
+        ? ` Fixed elements: ${l.fixedElements.join(', ')}.`
+        : '';
+    locationSheet[l.name] = `${cleanLocTerminated}${fixedSuffix}`.trim();
+  }
+
+  const era = (activeBible.era || '').trim();
+  const setting = activeBible.locations.map((l) => l.name).filter(Boolean).join(', ').trim();
   const eraAndSetting = [era, setting].filter(Boolean).join('; ') || 'Story world';
 
   const styleProfile: StyleProfile = {
-    artStyle: bible.worldStyle,
-    ...(bible.styleTag ? { styleTag: bible.styleTag } : {}),
-    colorPalette: bible.colorPalette,
-    lighting: bible.lighting,
+    artStyle: activeBible.worldStyle,
+    ...(activeBible.styleTag ? { styleTag: activeBible.styleTag } : {}),
+    colorPalette: activeBible.colorPalette,
+    lighting: activeBible.lighting,
     ...(era ? { era } : {}),
     ...(setting ? { setting } : {}),
     eraAndSetting,
-    styleFamily: bible.styleFamily,
+    styleFamily: activeBible.styleFamily,
   };
 
   const totalDurationSeconds =
-    Math.round(scenes.reduce((acc, sc) => acc + (sc.estimatedSeconds || 0), 0) * 10) / 10;
+    Math.round(finalVariedScenes.reduce((acc, sc) => acc + (sc.estimatedSeconds || 0), 0) * 10) / 10;
 
   return {
     totalDurationSeconds,
@@ -11686,8 +12509,8 @@ export function assembleStoryResult(params: {
     targetVideoDuration: isVideo ? resolveTargetVideoDuration(req) : undefined,
     openingHookPriority: req.openingHookPriority ? true : undefined,
     yearStamp: isVideo ? undefined : req.yearStamp !== false,
-    storyBible: bible,
-    assumptions: bible.assumptions,
+    storyBible: activeBible,
+    assumptions: activeBible.assumptions,
     timingSource,
     progress: isPartial
       ? {
@@ -11931,7 +12754,7 @@ export async function executeDirectPipeline(
     );
     bible = ensureImpliedAgentsInBible(bible, plannedScenes);
     plannedScenes = attachBeatNotesToPlannedScenes(plannedScenes, bible);
-    bible = compileStoryBeatLedger(bible, plannedScenes);
+    bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false);
     saveGroundedCheckpoint({
       key: checkpointKey,
       totalWords: plan.totalWords,
@@ -11943,7 +12766,7 @@ export async function executeDirectPipeline(
   }
 
   if (!Array.isArray(bible.beatLedger) || bible.beatLedger.length === 0) {
-    bible = compileStoryBeatLedger(bible, plannedScenes);
+    bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false);
   }
 
   if (onPartialResult && !userSignal?.aborted) {
@@ -11963,13 +12786,14 @@ export async function executeDirectPipeline(
     );
   }
 
-  const firstYearTarget =
-    !isVideo && req.yearStamp !== false ? resolveFirstYearBeatTarget(plannedScenes) : null;
+  const yearStampEnabledForRun = !isVideo && req.yearStamp !== false;
+  const allYearTargets = yearStampEnabledForRun ? resolveYearStampTargets(plannedScenes, true) : [];
   const validationOptions = {
-    yearStampEnabled: !isVideo && req.yearStamp !== false,
-    expectedYearStamp: firstYearTarget?.year,
-    expectedYearTarget: firstYearTarget
-      ? { sceneIndex: firstYearTarget.sceneIndex, beatIndex: firstYearTarget.beatIndex }
+    yearStampEnabled: yearStampEnabledForRun,
+    expectedYearTargets: allYearTargets,
+    expectedYearStamp: allYearTargets[0]?.year,
+    expectedYearTarget: allYearTargets[0]
+      ? { sceneIndex: allYearTargets[0].sceneIndex, beatIndex: allYearTargets[0].beatIndex }
       : undefined,
   };
 
@@ -12006,7 +12830,7 @@ export async function executeDirectPipeline(
       userSignal,
       onStatusMessage,
       plannedScenes.length,
-      firstYearTarget,
+      allYearTargets,
       plan.cleanNarration
     );
 
@@ -12080,7 +12904,7 @@ export async function executeDirectPipeline(
   let finalScenes = completedScenes;
   if ((!isVideo || isI2V) && !userSignal?.aborted) {
     if (!isVideo) {
-      finalScenes = enforcePlacementVariety(finalScenes);
+      finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
     }
     const scenesForAudit = isI2V
       ? finalScenes.map((sc) => ({
@@ -12105,7 +12929,7 @@ export async function executeDirectPipeline(
         onStatusMessage
       );
       if (!isVideo) {
-        finalScenes = enforcePlacementVariety(finalScenes);
+        finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
       }
       const postAuditScenes = isI2V
         ? finalScenes.map((sc) => ({
