@@ -182,7 +182,10 @@ USER REWRITE REQUEST:
 
 TARGET BEAT TO REWRITE (Scene ${scene.index}, Beat ${beat.beatIndex}):
 - Spoken Line (DO NOT QUOTE THIS IN VISUAL DESCRIPTION): "${beat.textSpan || ''}"
-- Current Shot Type: ${beat.shotType || 'Medium Shot'}
+${beat.claimText ? `- Claim to Prove Visually: ${beat.claimText}` : ''}
+${beat.visualJob ? `- Visual Job (Silent Viewer Takeaway): ${beat.visualJob}` : ''}
+${beat.proofElements && beat.proofElements.length > 0 ? `- Required Visible Proof Elements${beat.proofSymbolic ? ' (symbolic)' : ''}: ${beat.proofElements.join(', ')}` : ''}
+- Current Shot Type: ${beat.shotType || 'Shot'}
 - Current Camera Angle: ${beat.cameraAngle || 'eye-level'}
 - Current Camera Movement: ${beat.cameraMovement || (isVideoMode ? 'Smooth Push-In' : 'Static Crisp Frame')}
 - Current Prompt: "${beat.imagePrompt}"
@@ -193,6 +196,7 @@ IMMEDIATE NEIGHBORS (MUST STAY VISUALLY DISTINCT):
 - ${nextNeighbor}
 
 LOCKED STORY BIBLE & VISUAL CONTINUITY:
+${bible.storyGist ? `- Story Gist: ${bible.storyGist}` : ''}
 - Aspect Ratio & Orientation: ${format === 'short' ? 'Vertical 9:16 portrait composition' : 'Cinematic 16:9 widescreen composition'}
 - Visual Style (${styleFamily}): ${result.styleProfile?.artStyle || bible.worldStyle}
 - Color Palette: ${result.styleProfile?.colorPalette || bible.colorPalette || 'Consistent with style profile'}
@@ -279,6 +283,7 @@ export function normalizeRewrittenBeat(params: {
     cameraMovement: isVideoMode ? sanitized.cameraMovement : 'Static Crisp Frame',
     ...(originalBeat.yearStamp && result.yearStamp !== false ? { yearStamp: originalBeat.yearStamp } : {}),
     userRewritten: true,
+    needsReview: undefined,
     flaggedIssue: sanitized.flaggedIssue,
   };
 }

@@ -337,6 +337,7 @@ function StoryFrameMain() {
           ...(isI2V ? { i2vMotionPrompt: cleanPrompt } : {}),
           userRewritten: !options?.isUndo,
           flaggedIssue: undefined,
+          needsReview: undefined,
         };
       });
       return { ...scene, beats: updatedBeats };
