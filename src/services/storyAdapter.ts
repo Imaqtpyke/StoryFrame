@@ -90,7 +90,8 @@ const ENVIRONMENT_CUE_RULES: Array<{ rx: RegExp; theme: string }> = [
   { rx: /\b(?:speak|speaking|talking|voice|shout|scream|crowd|panic|streets?|traffic|commute|subway|train)\b/i, theme: 'Busy Subway Platform / City Intersection' },
   { rx: /\b(?:trees?|forest|leaves|wind|breeze|park|woods|nature|branch|seasons?)\b/i, theme: 'Wind-Swept City Park / Temperate Forest Avenue' },
   { rx: /\b(?:rain|storm|window|glass|droplets?|home|apartment|room|house|indoors)\b/i, theme: 'Rain-Streaked Apartment Window / Cozy Interior' },
-  { rx: /\b(?:diplomac[a-z]*|hierarch[a-z]*|government|civic|institution|treaty|senate|court|authority|reorganize|structure\s+of\s+society)\b/i, theme: 'Civic Plaza / Public Monument Steps / Neighborhood Street' },
+  { rx: /\b(?:diplomac[a-z]*|hierarch[a-z]*|government|civic|institution|treaty|senate|court|authority|reorganize|structure\s+of\s+society|geopolitic[a-z]*|nation(?:s|al)?|energy[-\s]?dependent)\b/i, theme: 'Civic Plaza / Public Monument Steps / Diplomatic Summit Hall' },
+  { rx: /\b(?:habitat|deforest|wilderness|extract|consumption|excavat|pipeline|mining|oil\s+pump|oil\s+markets?)\b/i, theme: 'Industrial Edge / Cleared Woodland Frontier' },
   { rx: /\b(?:hand|gesture|sign|finger|eyes?|eye\s+contact|communicate|communication|cafe|table|talk)\b/i, theme: 'Neighborhood Cafe Counter / Illuminated Corridor' },
   { rx: /\b(?:body|heart|lungs?|brain|blood|stomach|throat|vocal|ear|eardrum|nerve|skin|bone|muscle|cell|organ)\b/i, theme: 'Clean Anatomical Cross-Section / Macro Cutaway' },
   { rx: /\b(?:hospital|lab|laboratory|doctor|scientist|research|microscope|experiment|observatory|telemetry)\b/i, theme: 'Clinical Research Lab / Observatory Bay' },
@@ -628,12 +629,20 @@ export function selectSmartDynamicLocation(params: {
     if (isOrbitalLoc && !textAllowsOrbital) {
       score -= 20;
     }
-    if (/\b(?:diplomac[a-z]*|hierarch[a-z]*|government|treaty|institution)\b/i.test(text)) {
-      if (/\b(?:cafe|coffee|apartment|bedroom|kitchen)\b/i.test(loc.name)) {
+    if (/\b(?:diplomac[a-z]*|hierarch[a-z]*|government|treaty|institution|geopolitic[a-z]*|nation(?:s|al)?|scramble|instability)\b/i.test(text)) {
+      if (/\b(?:crosswalk|cafe|coffee|apartment|bedroom|kitchen)\b/i.test(loc.name)) {
         score -= 8;
       }
-      if (/\b(?:plaza|civic|square|street|monument|steps|hall|podium)\b/i.test(loc.name)) {
+      if (/\b(?:plaza|civic|square|monument|steps|hall|podium|capitol|summit|overlook|rooftop|control|grid)\b/i.test(loc.name)) {
         score += 6;
+      }
+    }
+    if (/\b(?:habitat|forest|wilderness|nature|trees?|park|clear(?:ing|ed)|excavat|quarry)\b/i.test(text)) {
+      if (/\b(?:crosswalk)\b/i.test(loc.name)) {
+        score -= 6;
+      }
+      if (/\b(?:park|forest|canopy|woods|clearing|meadow|hill|outpost|frontier|ridge)\b/i.test(loc.name)) {
+        score += 7;
       }
     }
     if (preferredLocationId && loc.id === preferredLocationId) {
@@ -643,12 +652,14 @@ export function selectSmartDynamicLocation(params: {
     }
     if (preferFreshLocation) {
       if (!allUsedLocationIds.has(loc.id) && (!isOrbitalLoc || textAllowsOrbital)) {
-        score += 5;
+        score += 8;
+      } else if (allUsedLocationIds.has(loc.id) && effectivePool.length > 2) {
+        score -= 3;
       }
       if (loc.id === lastLocId && effectivePool.length > 1) {
-        score -= 6;
+        score -= 7;
       } else if (recentlyUsedLocationIds.slice(-2).includes(loc.id) && effectivePool.length > 2) {
-        score -= 3;
+        score -= 4;
       }
     }
     return { loc, score, idx };
