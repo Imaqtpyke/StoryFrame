@@ -81,17 +81,19 @@ const ARCHETYPE_LABELS: Record<StoryArchetype, string> = {
 };
 
 const ENVIRONMENT_CUE_RULES: Array<{ rx: RegExp; theme: string }> = [
+  { rx: /\b(?:space|orbit|moon|sun|star|asteroid|vacuum|gravity|galaxy|cosmos|axis|wobble|lunar|solar|eclipse)\b/i, theme: 'Orbital / Cosmic Macro Vista' },
+  { rx: /\b(?:tide|tides|coast|shore|shoreline|beach|ocean|sea|water|deep|underwater|wave|ship)\b/i, theme: 'Coastal Shoreline / Open Ocean Surface' },
+  { rx: /\b(?:desert|arid|stagnant|scorch|scorching|heatwave|drought|barren|cracked\s+earth|sand)\b/i, theme: 'Arid Barren Wilderness / Cracked Wasteland' },
+  { rx: /\b(?:ice\s+age|glacier|glacial|freeze|frozen|frost|snow|arctic|blizzard)\b/i, theme: 'Frozen Glacial Horizon / Ice-Bound Valley' },
   { rx: /\b(?:world|earth|planet|globe|humanity|everywhere|cities|metropolis|skyline)\b/i, theme: 'Wide City Skyline / Public Crosswalk' },
   { rx: /\b(?:music|song|sing|guitar|piano|concert|band|orchestra|radio|speaker|instrument|melody|rhythm)\b/i, theme: 'Concert Stage / Recording Studio / Street Busker Corner' },
   { rx: /\b(?:speak|speaking|talking|voice|shout|scream|crowd|panic|streets?|traffic|commute|subway|train)\b/i, theme: 'Busy Subway Platform / City Intersection' },
-  { rx: /\b(?:trees?|forest|leaves|wind|breeze|park|woods|nature|branch)\b/i, theme: 'Wind-Swept City Park / Tree-Lined Avenue' },
+  { rx: /\b(?:trees?|forest|leaves|wind|breeze|park|woods|nature|branch|seasons?)\b/i, theme: 'Wind-Swept City Park / Temperate Forest Avenue' },
   { rx: /\b(?:rain|storm|window|glass|droplets?|home|apartment|room|house|indoors)\b/i, theme: 'Rain-Streaked Apartment Window / Cozy Interior' },
   { rx: /\b(?:hand|gesture|sign|finger|eyes?|eye\s+contact|communicate|communication|cafe|table|talk)\b/i, theme: 'Neighborhood Cafe Counter / Illuminated Corridor' },
   { rx: /\b(?:body|heart|lungs?|brain|blood|stomach|throat|vocal|ear|eardrum|nerve|skin|bone|muscle|cell|organ)\b/i, theme: 'Clean Anatomical Cross-Section / Macro Cutaway' },
-  { rx: /\b(?:space|orbit|planet|moon|sun|star|asteroid|vacuum|gravity|galaxy|cosmos)\b/i, theme: 'Orbital / Cosmic Macro Vista' },
-  { rx: /\b(?:ocean|sea|water|deep|underwater|wave|shore|beach|ship)\b/i, theme: 'Open Ocean Surface / Coastal Overlook' },
-  { rx: /\b(?:hospital|lab|laboratory|doctor|scientist|research|microscope|experiment)\b/i, theme: 'Clinical Research Lab / Observation Bay' },
-  { rx: /\b(?:soul|reveal|revelation|understood|meaning|peace|calm|future|final)\b/i, theme: 'Elevated Rooftop Overlook / Waterfront Promenade' },
+  { rx: /\b(?:hospital|lab|laboratory|doctor|scientist|research|microscope|experiment|observatory|telemetry)\b/i, theme: 'Clinical Research Lab / Observatory Bay' },
+  { rx: /\b(?:soul|reveal|revelation|understood|meaning|peace|calm|future|final|adapt|chaotic)\b/i, theme: 'Elevated Rooftop Overlook / Waterfront Promenade' },
 ];
 
 const INVISIBLE_CONCEPT_METAPHORS: Array<{ rx: RegExp; cue: string }> = [
@@ -131,6 +133,25 @@ export function isDynamicMultiLocationArchetype(archetype?: StoryArchetype): boo
     archetype === 'science_anatomy_explainer' ||
     archetype === 'listicle_fact_shorts'
   );
+}
+
+export function isCosmicOrPlanetaryBeatText(text: string): boolean {
+  const s = (text || '').trim();
+  if (!s) return false;
+  const hasCosmicForce =
+    /\b(?:moon|moonless|earth|planet|planetary|orbit(?:al|ing)?|axis|tilt|wobble|gravity|gravitational|tide|tides|ocean\s+basin|sunlight|solar|starlight|cosmic|cosmos|deep\s+space|hemisphere|equator|atmosphere|eclipse|lunar)\b/i.test(
+      s
+    );
+  if (!hasCosmicForce) return false;
+  const normalizedWithoutPossessivePlanetary = s.replace(
+    /\b(?:our|my|the)\s+(?:planet|world|moon|sun|earth|tides?|oceans?|climate|sky|nights?|skies|atmosphere|seasons?)\b/gi,
+    ' '
+  );
+  const mentionsHumanOrStreet =
+    /\b(?:person|people|human|humans|humanity|someone|everyone|everybody|anyone|you|your|crowd|street|streets|city|cities|town|village|survivor|observer|astronaut|scientist|sailor|driver|worker|hand|hands|face|eyes|heart|lung|brain|ear|skin|adapt|adapting)\b/i.test(
+      normalizedWithoutPossessivePlanetary
+    ) || /\b(?:us|we)\b/i.test(normalizedWithoutPossessivePlanetary);
+  return !mentionsHumanOrStreet;
 }
 
 export function classifyStoryArchetype(
@@ -388,8 +409,9 @@ export function buildStoryBibleAdaptationDirective(
   return `SMART STORY ADAPTER — ${profile.summary}:
 - ARCHETYPE CLASSIFICATION: Populate top-level "archetype" (e.g. "${profile.archetype}") and populate "sceneEnvironments" mapping every sceneIndex to its distinct locationId and scaleTier.
 - MULTI-ENVIRONMENT EXPANSION (CRITICAL): Do NOT trap this story in only 1 or 2 locations! Create AT LEAST ${profile.targetMinDistinctLocations} distinct, concrete locations in locations[] (plus cutaway macro/cross-section/secondary zones when narration shifts concepts) so the storyboard travels across varied real-world environments just like Zack D. Films and top faceless channels.
+- COSMIC / PLANETARY / MACRO SCALE LOCATIONS & CAST-FREE BEATS: Whenever narration mentions cosmic, orbital, planetary, tidal, axial-tilt, climate-wide, or microscopic/anatomical forces (Earth, Moon, Sun, gravity, orbit, ocean basins, cells), create dedicated global/orbital/cutaway locations in locations[] (e.g. "Orbital Earth Vista", "Global Ocean Basin", "Anatomical Cross-Section") and keep castIds = [] (empty) on pure planetary/mechanism beatLedger[] entries instead of forcing a human observer into outer space.
 - ADAPTIVE CUTAWAYS & VISUAL METAPHORS: When a sentence introduces a contrast or second phenomenon ("people stopped speaking AND music vanished", "sway of trees AND rain against windows"), create distinct settings for BOTH halves (e.g., Busy Street / Subway Platform + Concert Stage / Studio; Wind-Swept Park Trees + Rain-Streaked Apartment Window) and assign varied locationId values across whereabouts[] and beatLedger[].
-- ABSTRACT / INVISIBLE CONCEPTS: Never fall back to repetitive static figures standing in the same plaza. Translate invisible concepts (silence, sound, panic, communication, biology, gravity, time) into concrete physical visuals, scale shifts (global aerial -> human reaction -> macro/cross-section cutaway), and contrasting environments.
+- ABSTRACT / INVISIBLE CONCEPTS: Never fall back to repetitive static figures standing in the same plaza. Translate invisible concepts (silence, sound, panic, communication, biology, gravity, time) into concrete physical visuals, scale shifts (orbital/global vista -> human reaction -> macro/cross-section cutaway), and contrasting environments.
 - SCENE-BY-SCENE ENVIRONMENT MAP:
 ${sceneGuide}`;
 }
@@ -483,12 +505,17 @@ function extractContentTokens(text: string): string[] {
 }
 
 const SEMANTIC_ENV_GROUPS: Array<{ textRx: RegExp; locRx: RegExp }> = [
+  { textRx: /\b(?:moon|earth|planet|orbit|axis|tilt|wobble|gravity|solar|lunar|cosmic|cosmos|space|starlight|eclipse)\b/i, locRx: /\b(?:orbit|orbital|cosmic|cosmos|space|planet|planetary|earth|lunar|moon|observatory|void|horizon)\b/i },
+  { textRx: /\b(?:tide|tides|shore|shoreline|coast|coastal|beach|sand|ocean|sea|wave|waves|harbor)\b/i, locRx: /\b(?:shore|shoreline|coast|coastal|beach|ocean|sea|harbor|bay|waterfront|tide|cove)\b/i },
+  { textRx: /\b(?:desert|arid|stagnant|scorch|scorching|barren|drought|cracked\s+earth|heatwave)\b/i, locRx: /\b(?:arid|desert|wilderness|barren|wasteland|dune|dust|canyon|badlands)\b/i },
+  { textRx: /\b(?:ice\s+age|ice|glacier|glacial|frozen|freeze|frost|snow|arctic|blizzard)\b/i, locRx: /\b(?:ice|glacier|glacial|frozen|arctic|tundra|snow|frost)\b/i },
   { textRx: /\b(?:music|guitar|instrument|concert|stage|song|radio|speaker|piano|violin)\b/i, locRx: /\b(?:concert|stage|music|studio|theater|hall|auditorium|alley|busk|band)\b/i },
-  { textRx: /\b(?:tree|trees|sway|leaves|forest|park|wind|breeze|woods)\b/i, locRx: /\b(?:park|forest|tree|grove|garden|avenue|woods|courtyard|hill)\b/i },
+  { textRx: /\b(?:tree|trees|sway|leaves|forest|park|wind|breeze|woods|seasons?|temperate)\b/i, locRx: /\b(?:park|forest|tree|grove|garden|avenue|woods|courtyard|hill|temperate)\b/i },
   { textRx: /\b(?:rain|window|windows|glass|droplet|indoor|home|apartment)\b/i, locRx: /\b(?:window|apartment|room|house|home|interior|study|cafe|loft)\b/i },
-  { textRx: /\b(?:panic|crowd|traffic|commut|city|world|street|people|walk)\b/i, locRx: /\b(?:street|crosswalk|intersection|subway|station|platform|plaza|city|square|market|downtown)\b/i },
+  { textRx: /\b(?:panic|crowd|traffic|commut|city|world|street|people|walk|lamp|storefront|sidewalk)\b/i, locRx: /\b(?:street|crosswalk|intersection|subway|station|platform|plaza|city|square|market|downtown|urban)\b/i },
   { textRx: /\b(?:hand|gesture|sign|eye\s*contact|communicat|cafe|talk|meet)\b/i, locRx: /\b(?:cafe|coffee|diner|station|corridor|gallery|classroom|hall|plaza|street|room)\b/i },
   { textRx: /\b(?:soul|revelation|understood|peace|quiet|hear|horizon|sky)\b/i, locRx: /\b(?:rooftop|overlook|bridge|promenade|waterfront|hill|observatory|horizon|terrace)\b/i },
+  { textRx: /\b(?:research|lab|climate|monitor|screen|data|telemetry|scientist|hub)\b/i, locRx: /\b(?:lab|laboratory|research|hub|observatory|station|control|console|center|climate)\b/i },
   { textRx: /\b(?:heart|lung|brain|ear|eardrum|throat|vocal|organ|artery|cell|blood|bone|body)\b/i, locRx: /\b(?:anatomy|body|cutaway|macro|organ|ear|throat|heart|lab|medical)\b/i },
 ];
 

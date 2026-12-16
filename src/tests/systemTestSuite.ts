@@ -32,6 +32,7 @@ import {
   extractMomentInsetsFromNarration,
   extractQuantityCuesAndAgents,
   findConsecutiveBeatRepetitions,
+  fixBrokenArticleLockGrammar,
   formatLightSuffix,
   hasMalformedLockFragment,
   hasVerbEndingInIng,
@@ -40,6 +41,7 @@ import {
   isConcreteAlternateLife,
   isLightWordAllowedInPalette,
   isPropHoldingStateChange,
+  isSentenceBrokenOrCutoff,
   mergeDuplicateLocations,
   normalizeCameraAngle,
   normalizeConsecutiveGroupCounts,
@@ -66,6 +68,7 @@ import {
   buildBeatPatternDirective,
   classifyStoryArchetype,
   hybridResolveArchetype,
+  isCosmicOrPlanetaryBeatText,
   sanitizeOverlayText,
 } from '../services/storyAdapter';
 import {
@@ -7968,6 +7971,148 @@ async function runTests() {
       assistantCtx.includes('Overlay: "ZERO DECIBELS NOW"'),
     adapterSuite,
     'Sanitizes overlays, activates loop_bridge_to_hook, preserves flags in Video I2V assembly, and syncs AI Assistant context'
+  );
+
+  // Regression tests for Moon What-If audit fixes:
+  // 1) Coordinate adjectives & bare prep+det commas preserve prepositions ("against the", "into the dry, sienna-hued ground")
+  // 2) "A wide view. The night sky..." strips cleanly without leaving "A wide The night sky..."
+  // 3) "midground left, center" collapses to "midground left"
+  // 4) stripLightingFromLocationLock drops "The ceiling." stubs and avoids smashing "transparent pillars tree trunks"
+  // 5) fixBrokenArticleLockGrammar inserts comma between "translucent silhouette" and "Transparent..."
+  // 6) Dynamic ledger + slot compiler align prose location ("Coastal Shoreline") and keep pure cosmic beats cast-free
+  const coordFixed = stripTrailingCutoffFragment(
+    'The figure watches, hands pressed against the, shifting cracked earth, fingers pressing into the dry, sienna-hued ground'
+  );
+  const brokenCoord = isSentenceBrokenOrCutoff(
+    'The figure watches, framed against the vast, empty expanse beneath open stars.'
+  );
+  const locNoCeilingStub = stripLightingFromLocationLock(
+    'High-tech climate screens, steel desks. Softly illuminated ceiling. The ceiling.',
+    25
+  );
+  const locNoSmashedNouns = stripLightingFromLocationLock(
+    'Transparent pillars with softly lit tree trunks.',
+    12
+  );
+  const fixedCastGrammar = fixBrokenArticleLockGrammar(
+    'translucent silhouette Transparent bubble-like humanoid skin, glowing cyan chest core'
+  );
+  const moonSanitizedBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      lighting: 'natural',
+      locationId: 'loc_city',
+      castIds: ['observer'],
+      imagePrompt:
+        'A wide view. The night sky features a black void overhead, midground left, center, The Observer walks toward foreground center cracked curb while hands remain pressed against the foreground left, shifting stone ledge.',
+    },
+    { beatIndex: 2, textSpan: 'The night sky would turn much darker', estimatedSeconds: 3 },
+    multiLocBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, yearStampEnabled: false }
+  );
+
+  const moonPlannedScenes = [
+    {
+      index: 1,
+      narratorLine:
+        'What if the moon suddenly vanished tonight? Without the moon, our tides would immediately stop, turning coastal shorelines into stagnant deserts.',
+      estimatedSeconds: 8,
+      beats: [
+        { beatIndex: 1, textSpan: 'What if the moon suddenly vanished tonight?', estimatedSeconds: 2.5 },
+        {
+          beatIndex: 2,
+          textSpan: 'Without the moon, our tides would immediately stop, turning coastal shorelines into stagnant deserts.',
+          estimatedSeconds: 5.5,
+        },
+      ],
+    },
+  ];
+  const moonBible: StoryBible = {
+    ...multiLocBible,
+    archetype: 'what_if_speculative',
+    locations: [
+      {
+        id: 'loc_orbit',
+        name: 'Orbital Earth Vista',
+        locationType: 'exterior',
+        visualLock: 'Curving Earth horizon from low orbit beside deep starfield void',
+      },
+      {
+        id: 'loc_shore',
+        name: 'Coastal Shoreline',
+        locationType: 'exterior',
+        visualLock: 'Rocky tide pools, wet sand flat, motionless shallow surf',
+      },
+      {
+        id: 'loc_city',
+        name: 'City Plaza',
+        locationType: 'exterior',
+        visualLock: 'Paved urban crosswalk, brick facades, unlit street lamps',
+      },
+    ],
+    whereabouts: [
+      {
+        sceneIndex: 1,
+        castId: 'observer',
+        castName: 'The Observer',
+        locationId: 'loc_city',
+        place: 'City Plaza',
+        insideOutside: 'outside',
+        suited: 'unsuited',
+      },
+    ],
+  };
+  const compiledMoonBible = compileStoryBeatLedger(moonBible, moonPlannedScenes, false);
+  const s1b1Ledger = compiledMoonBible.beatLedger?.find((e) => e.sceneIndex === 1 && e.beatIndex === 1);
+  const s1b2Ledger = compiledMoonBible.beatLedger?.find((e) => e.sceneIndex === 1 && e.beatIndex === 2);
+
+  const shorelineAlignedBeat = compileBeatFromSlots(
+    {
+      beatIndex: 2,
+      locationId: 'loc_shore',
+      view: 'exterior',
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      subjectPlacement: 'midground center, facing rocky tide pools',
+      physicalAction: 'Shallow ocean waves freeze beside wet sand and stagnant coastal shorelines',
+      beatCue: 'salt crust forming along motionless beach pebbles under dim overcast light',
+      castIds: ['observer'],
+    },
+    { beatIndex: 2, textSpan: 'Without the moon, our tides would immediately stop, turning coastal shorelines into stagnant deserts.', estimatedSeconds: 5.5 },
+    compiledMoonBible,
+    {
+      sceneIndex: 1,
+      beatIndex: 2,
+      locationId: 'loc_city',
+      view: 'exterior',
+      lighting: 'overcast',
+      castIds: ['observer'],
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+    },
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, yearStampEnabled: false }
+  );
+
+  assert(
+    coordFixed.includes('against the shifting cracked earth') &&
+      coordFixed.includes('into the dry, sienna-hued ground') &&
+      !brokenCoord &&
+      !/\bThe ceiling\b/i.test(locNoCeilingStub) &&
+      locNoSmashedNouns.includes('pillars, tree trunks') &&
+      fixedCastGrammar.includes('translucent silhouette, Transparent') &&
+      !/\bA wide The night sky\b/i.test(moonSanitizedBeat.imagePrompt) &&
+      !/\bmidground left,\s*center\b/i.test(moonSanitizedBeat.imagePrompt) &&
+      moonSanitizedBeat.imagePrompt.includes('against the shifting stone ledge') &&
+      isCosmicOrPlanetaryBeatText('Without the moon, Earth would wobble on its axis.') &&
+      !isCosmicOrPlanetaryBeatText('Humanity would face constant darkness.') &&
+      (s1b1Ledger?.castIds?.length ?? 0) === 0 &&
+      s1b2Ledger?.locationId === 'loc_shore' &&
+      shorelineAlignedBeat.locationId === 'loc_shore',
+    adapterSuite,
+    'Fixes coordinate prepositions, wide-view remnants, comma placements, lock joins, dynamic shoreline alignment, and cast-free cosmic beats'
   );
 
   // ============================================================================

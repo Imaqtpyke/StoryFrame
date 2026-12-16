@@ -61,6 +61,7 @@ import {
   buildBeatPatternDirective,
   buildStoryBibleAdaptationDirective,
   hybridResolveArchetype,
+  isCosmicOrPlanetaryBeatText,
   isDynamicMultiLocationArchetype,
   sanitizeOverlayText,
   scoreLocationForText,
@@ -1649,6 +1650,10 @@ export function fixBrokenArticleLockGrammar(rawText: string | undefined): string
   return String(rawText)
     .replace(/\b[^,;.]*\bcast\s+sheet\b[^,;.]*/gi, '')
     .replace(
+      /\b(?!(?:the|a|an|and|or|with|in|on|at|to|from|by|of|for|wears|wearing|features|has|having|under|over|into|onto|beside)\b)([a-z]{3,})\s+(Transparent|Translucent|Decaying|Rotting|Decomposing|Mechanical|Clockwork|Weathered|Wooden|Skeletal|Glowing|Subtle|Hollow|Metallic|Bubble-like|Wireframe)\b/g,
+      '$1, $2'
+    )
+    .replace(
       /\b(pale|ashen|sunken|hollow|decaying|rotting|decomposing|weathered|gaunt|tattered|heavy|dull|matted|dark|muddy|torn|stained|rusted|mechanical|clockwork|wooden)\s*,\s+(?=(?:skin|eyes?|hands?|face|hair|coat|tunic|uniform|helmet|boots?|features?|jaw|cheeks?|shoulders?|limbs?|fingers?)\b)/gi,
       '$1 '
     )
@@ -1906,13 +1911,29 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
     .replace(/\b(?:dark\s+gray\s+sky|dark\s+grey\s+sky|overcast\s+sky|warm\s+beam\s+light|flat\s+lighting|flat\s+gr[ae]y\s+light|muted\s+shadows?|ghost[-\s]?white\s+light|diffuse\s+light|yellowed\s+light(?:\s+spills[^,.]*)?|warm\s+amber\s+hue(?:\s+on\s+[^,.]+)?|bioluminescent\s+glow|bright\s+golden\s+horizon\s+light|casting\s+long,?\s*distorted\s+shadows[^,.]*)\b/gi, '')
     .replace(
       /(?:,?\s*\b(?:under|in|beneath|by|with|amid|from)\s+(?:an?|the)?\s*)?(?:[a-z-]+\s+){0,2}\b(?:lighting|sunlight|moonlight|daylight|lit|illuminated|shadows?|highlights?|luminous|aesthetic)\b(?:\s+of\s+[^,.]+)?/gi,
-      ''
+      (match, offset, fullStr) => {
+        const startsWithPrep = /^(?:,?\s*\b(?:under|in|beneath|by|with|amid|from)\b)/i.test(match);
+        const tailChar = fullStr.slice(offset + match.length).trimStart().charAt(0);
+        const headWord = fullStr.slice(0, offset).trimEnd();
+        if (startsWithPrep && /[a-z0-9]$/i.test(headWord) && /[a-z]/i.test(tailChar)) {
+          return ', ';
+        }
+        return '';
+      }
     )
     .replace(/,\s*(?:through|into)\s+[^,.]+(?=[,.]|$)/gi, '')
-    .replace(/\b(?:under|in|beneath|by|with|and|on|at|of|for|from|to)\s+(?:a|an|the)?(?:\s+[a-z-]+){0,2}\s*(?=[,.;]|$)/gi, '')
+    .replace(/\b(?:under|in|beneath|by|with|and|on|at|of|for|from|to)(?:\s+(?:a|an|the))?\s*(?=[,.;]|$)/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
     .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  out = out
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s && !/^(?:(?:the|a|an)\s+)?[a-z-]{2,}\.?$/i.test(s))
+    .join(' ')
+    .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
     .trim();
 
   out = sanitizePoseNeutralLock(out, maxWords);
@@ -2177,23 +2198,79 @@ const BROKEN_INTERNAL_CLAUSE_RE =
 const DANGLING_ADJ_OF_NOUN_RE =
   /^(?:the|a|an)\s+(?:[a-z-]+,\s*)*(?:faint|distant|soft|low|muffled|spectral|pale|cold|muddy|heavy)\s+of\b/i;
 
+const BARE_PREP_DET_END_RE =
+  /\b(?:in|on|at|with|by|from|to|for|into|onto|around|against|beneath|beside|upon)\s+(?:a|an|the|his|her|their|its)\s*$/i;
+
+function endsWithCutoffTailWord(seg: string): boolean {
+  const tokens = (seg || '').replace(/[.!?]+$/, '').trim().split(/\s+/).filter(Boolean);
+  const lastTok = tokens[tokens.length - 1] || '';
+  return CUTOFF_TAIL_WORDS_RE.test(lastTok);
+}
+
+function isValidNounPhraseContinuation(nextSeg: string | undefined): boolean {
+  const s = (nextSeg || '').replace(/[.!?]+$/, '').trim();
+  if (!s || !/[a-z]{2,}/i.test(s)) return false;
+  if (
+    /^(?:and|or|but|while|when|where|as|with|in|on|at|from|to|by|for|into|onto|around|against|under|over|through|across|the|a|an|his|her|their|its|he|she|they|it|there|here|foreground|midground|background)\b/i.test(
+      s
+    )
+  ) {
+    return false;
+  }
+  if (
+    /\b(?:is|are|was|were|has|have|had|will|would|can|could|illuminates?|glows?|fills?|casts?|streams?|pours?|filters?|stands?|sits?|walks?|runs?|waits?|hangs?|lies?)\b/i.test(
+      s
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function stripTrailingCutoffFragment(text: string): string {
   let out = String(text || '').replace(/\s{2,}/g, ' ').trim();
   if (!out) return '';
 
-  // Clean internal comma clauses that lost their trailing placement/object noun (e.g. "sits in a muddy," / "The faint, distant of singing")
-  out = out
-    .split(',')
-    .map((seg) => {
-      const s = seg.trim();
-      if (!s) return '';
-      if (BROKEN_INTERNAL_CLAUSE_RE.test(s)) {
-        return s.replace(BROKEN_INTERNAL_CLAUSE_RE, '').trim();
+  // Clean internal comma clauses that lost their trailing placement/object noun,
+  // while preserving complete prepositional noun phrases ("against the shifting stone ledge")
+  // and valid coordinate adjectives ("framed against the vast, empty expanse").
+  const rawSegs = out.split(',').map((seg) => seg.trim());
+  const rebuiltSegs: string[] = [];
+  for (let i = 0; i < rawSegs.length; i++) {
+    const s = rawSegs[i];
+    if (!s) continue;
+    const nextSeg = rawSegs[i + 1];
+    const isLastSeg = i === rawSegs.length - 1;
+    const hasTrailingBareDet = BARE_PREP_DET_END_RE.test(s);
+    const hasBrokenPrepClause =
+      hasTrailingBareDet || (BROKEN_INTERNAL_CLAUSE_RE.test(s) && endsWithCutoffTailWord(s));
+
+    if (hasTrailingBareDet && !isLastSeg && isValidNounPhraseContinuation(nextSeg)) {
+      rebuiltSegs.push(`${s} ${nextSeg}`);
+      i++;
+      continue;
+    }
+
+    if (hasBrokenPrepClause) {
+      if (!isLastSeg && !hasTrailingBareDet && isValidNounPhraseContinuation(nextSeg)) {
+        rebuiltSegs.push(s);
+        continue;
       }
-      return s.replace(/\s+\b(?:a|an|the|and|or|in|on|at|with|of|to|from|by|for|into|onto|around|against)\s*$/i, '').trim();
-    })
-    .filter((seg) => seg.length > 0 && !DANGLING_PREP_CONJ_RE.test(seg) && !DANGLING_ADJ_OF_NOUN_RE.test(seg))
-    .join(', ');
+      const stripped = s.replace(BROKEN_INTERNAL_CLAUSE_RE, '').trim();
+      if (stripped && !DANGLING_PREP_CONJ_RE.test(stripped) && !DANGLING_ADJ_OF_NOUN_RE.test(stripped)) {
+        rebuiltSegs.push(stripped);
+      }
+      continue;
+    }
+
+    const trimmedTail = s
+      .replace(/\s+\b(?:a|an|the|and|or|in|on|at|with|of|to|from|by|for|into|onto|around|against)\s*$/i, '')
+      .trim();
+    if (trimmedTail && !DANGLING_PREP_CONJ_RE.test(trimmedTail) && !DANGLING_ADJ_OF_NOUN_RE.test(trimmedTail)) {
+      rebuiltSegs.push(trimmedTail);
+    }
+  }
+  out = rebuiltSegs.join(', ');
 
   // Strip trailing dangling "<prep> <det> <cutoff-adj>" (e.g., "...tightens around the cold.")
   for (let i = 0; i < 4; i++) {
@@ -2256,7 +2333,20 @@ export function isSentenceBrokenOrCutoff(sent: string): boolean {
   if (/\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*(?:faint|distant|soft|pale|cold|muddy|heavy)\s+of\b/i.test(s)) return true;
   if (/\bto\s+(?:ripples|strains|sags|vibrates|surges)\b/i.test(s)) return true;
   const segs = s.split(',').map((seg) => seg.trim());
-  if (segs.some((seg) => seg.length > 0 && BROKEN_INTERNAL_CLAUSE_RE.test(seg))) return true;
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (!seg) continue;
+    const isBrokenSeg =
+      BARE_PREP_DET_END_RE.test(seg) ||
+      (BROKEN_INTERNAL_CLAUSE_RE.test(seg) && endsWithCutoffTailWord(seg));
+    if (isBrokenSeg) {
+      const isValidCoordPhrase =
+        i < segs.length - 1 &&
+        !BARE_PREP_DET_END_RE.test(seg) &&
+        isValidNounPhraseContinuation(segs[i + 1]);
+      if (!isValidCoordPhrase) return true;
+    }
+  }
   return false;
 }
 
@@ -4793,25 +4883,30 @@ export function compileStoryBeatLedger(
           } else if (existingLocObj && locMatchesSceneSide(existingLocObj)) {
             locationId = existingLocObj.id;
           }
-        } else if (
-          isDynamicMultiLoc &&
-          adaptation.allowsBeatLocationCutaways &&
-          (beatPlan?.preferCutawayLocation ||
-            (existingLocObj && existingLocObj.id !== scenePrimaryLocationId))
-        ) {
+        } else if (isDynamicMultiLoc) {
+          const currentLocObj = locationId
+            ? enrichedBible.locations.find((l) => l.id === locationId)
+            : undefined;
+          const currentScore = currentLocObj ? scoreLocationForText(currentLocObj, beatSpanStr) : 0;
           const bestBeatLoc =
             existingLocObj && existingLocObj.id !== scenePrimaryLocationId && scoreLocationForText(existingLocObj, beatSpanStr) >= 3
               ? existingLocObj
               : selectSmartDynamicLocation({
                   locations: enrichedBible.locations,
                   text: beatSpanStr,
-                  preferredLocationId: existingLocObj?.id,
+                  preferredLocationId: existingLocObj?.id || locationId,
                   recentlyUsedLocationIds: [...recentlyUsedDynamicLocIds, ...(locationId ? [locationId] : [])],
                   allUsedLocationIds: allUsedDynamicLocIds,
                   preferFreshLocation: Boolean(beatPlan?.preferCutawayLocation),
                   inferIsExterior: (loc) => inferLocationType(loc, enrichedBible) === 'exterior',
                 });
-          if (bestBeatLoc) {
+          const bestScore = bestBeatLoc ? scoreLocationForText(bestBeatLoc, beatSpanStr) : 0;
+          const shouldSwitchToBeatLoc =
+            Boolean(bestBeatLoc) &&
+            (adaptation.allowsBeatLocationCutaways && beatPlan?.preferCutawayLocation
+              ? true
+              : bestBeatLoc!.id !== locationId && bestScore >= Math.max(3, currentScore + 3));
+          if (shouldSwitchToBeatLoc && bestBeatLoc) {
             locationId = bestBeatLoc.id;
             if (view !== 'detail') {
               view = inferLocationType(bestBeatLoc, enrichedBible) === 'interior' ? 'interior' : 'exterior';
@@ -4840,31 +4935,53 @@ export function compileStoryBeatLedger(
       }
 
       // Filter castIds strictly by firstSceneIndex <= ps.index and sceneSide compatibility (stamp beats have NO cast)
+      const resolvedBeatLocObj = locationId
+        ? enrichedBible.locations.find((l) => l.id === locationId)
+        : undefined;
+      const isOrbitalOrCosmicLoc = Boolean(
+        resolvedBeatLocObj &&
+          /\b(?:orbit|orbital|deep\s+space|cosmic|planetary|outer\s+space|starfield)\b/i.test(
+            resolvedBeatLocObj.name
+          )
+      );
+      const isCastFreeCosmicBeat =
+        isDynamicMultiLoc &&
+        !isOpeningPlaceStamp &&
+        !/\b(?:astronaut|cosmonaut|spacewalk|crew)\b/i.test(pb.textSpan || '') &&
+        (isOrbitalOrCosmicLoc ||
+          (isCosmicOrPlanetaryBeatText(pb.textSpan || '') &&
+            (beatPlan?.scaleTier === 'global_scale' ||
+              beatPlan?.pattern === 'wide_world_scale' ||
+              beatPlan?.pattern === 'cold_open_anomaly' ||
+              beatPlan?.pattern === 'macro_mechanism_cutaway')));
+
       const viewFilteredWhereabouts =
         sceneSide === 'outside'
           ? sceneWhereabouts.filter((w) => w.insideOutside !== 'inside')
           : sceneWhereabouts.filter((w) => w.insideOutside !== 'outside');
-      const rawCastIds = isOpeningPlaceStamp
-        ? []
-        : Array.isArray(existing?.castIds)
-          ? existing!.castIds
-          : viewFilteredWhereabouts.map((w) => w.castId);
-      const castIds = isOpeningPlaceStamp
-        ? []
-        : Array.from(
-            new Set(
-              rawCastIds
-                .map((cid) => {
-                  const member = enrichedBible.cast.find(
-                    (c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase()
-                  );
-                  if (!member) return '';
-                  if (member.firstSceneIndex && member.firstSceneIndex > ps.index) return '';
-                  return member.id;
-                })
-                .filter(Boolean)
-            )
-          );
+      const rawCastIds =
+        isOpeningPlaceStamp || isCastFreeCosmicBeat
+          ? []
+          : Array.isArray(existing?.castIds)
+            ? existing!.castIds
+            : viewFilteredWhereabouts.map((w) => w.castId);
+      const castIds =
+        isOpeningPlaceStamp || isCastFreeCosmicBeat
+          ? []
+          : Array.from(
+              new Set(
+                rawCastIds
+                  .map((cid) => {
+                    const member = enrichedBible.cast.find(
+                      (c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase()
+                    );
+                    if (!member) return '';
+                    if (member.firstSceneIndex && member.firstSceneIndex > ps.index) return '';
+                    return member.id;
+                  })
+                  .filter(Boolean)
+              )
+            );
 
       const rawVisibleIds = isOpeningPlaceStamp
         ? []
@@ -6580,12 +6697,12 @@ const WRITER_STYLE_PHRASES_RE =
   /\b(?:(?:classic\s+)?(?:\d{4}s\s+)?(?:(?:2d|3d|hand[-\s]?drawn|cel[-\s]?animated|cel[-\s]?shaded|vintage|slapstick|rubber[-\s]?hose)\s+)*(?:cartoon|animation|cel[-\s]?animated|illustrated|illustration)\s+style(?:\s+with\s+[^.,;]+)?|(?:classic\s+)?\d{4}s\s+(?:hand[-\s]?drawn|cel[-\s]?animated|cel[-\s]?shaded|cartoon|animated)(?:\s+style)?|classic\s+cel[-\s]?animated\s+style|hand[-\s]?drawn\s+\d{4}s\s+(?:cel[-\s]?animated|cartoon)(?:\s+style)?|1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel|intricate\s+hand[-\s]?drawn\s+ink\s+lines\s+and\s+watercolor\s+texture|hand[-\s]?drawn\s+(?:pen\s+and\s+ink|ink)(?:\s+and\s+watercolor)?\s+style|textured\s+parchment\s+paper\s+aesthetic(?:\s+throughout)?|archival\s+quality(?:\s+\d{4}s)?\s+(?:parchment\s+texture|illustration\s+style)|meticulous\s+line\s+work|documentary-style\s+(?:cinematography|industrial\s+realism)|photorealistic\s+documentary\s+aesthetic|(?:capturing\s+)?1950s\s+(?:2d\s+)?(?:cel[-\s]?shaded|hand[-\s]?drawn)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+(?:animation|cartoon|illustration)(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|1950s\s+(?:hand[-\s]?drawn|cel[-\s]?shaded)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+illustration(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|vintage\s+illustration\s+aesthetic|thick\s+charcoal\s+line\s+work|muted\s+(?:[a-z]+\s+){1,4}and\s+(?:[a-z]+\s+){1,3}palette)\b[,;\s]*/gi;
 
 const INLINE_CONFLICTING_FRAMING_RE =
-  /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:close\s+perspective\s+on|a\s+close\s+view\s+of|close\s+view\s+of|wide\s+cinematic\s+shot\s+(?:on|of)|wide\s+establishing\s+shot\s+(?:on|of)|wide\s+landscape\s+view\s+(?:of|across)?|wide\s+shot\s+(?:on|of)|establishing\s+shot\s+(?:on|of)|long\s+shot\s+(?:on|of)|extreme\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|tight\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+shot\s+(?:on|of)|close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|over[-\s]?the[-\s]?shoulder\s+(?:shot|view)\s+(?:on|of)|from\s+a\s+(?:low|high)[-\s]?angle(?:\s+perspective)?)\b[,:\s]*/gi;
+  /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:close\s+perspective\s+on|a\s+close\s+view\s+of|close\s+view\s+of|wide\s+cinematic\s+shot\s+(?:on|of)|wide\s+establishing\s+shot\s+(?:on|of)|wide\s+landscape\s+view\s+(?:of|across)?|wide\s+(?:shot|view)\s*(?:(?:on|of)\b|[.,])|establishing\s+shot\s+(?:on|of)|long\s+shot\s+(?:on|of)|extreme\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|tight\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|medium\s+(?:shot|view)\s*(?:(?:on|of)\b|[.,])|close[-\s]?up\s+(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)|over[-\s]?the[-\s]?shoulder\s+(?:shot|view)\s+(?:on|of)|from\s+a\s+(?:low|high)[-\s]?angle(?:\s+perspective)?)\b[,:\s]*/gi;
 
 function stripProseFramingOpeners(text: string): string {
   let out = text.trim();
   const proseOpenerRe =
-    /^(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:wide\s+cinematic|wide\s+establishing|wide\s+landscape|atmospheric\s+cinematic\s+realism|extreme\s+wide|establishing|long|medium\s+close[-\s]?up|medium|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:cinematic\s+|atmospheric\s+|establishing\s+)?(?:shot|view|frame|angle|perspective|landscape\s+shot)\s*(?:,\s*)?(?:of\s+|on\s+|focusing\s+on\s+|showing\s+)?/i;
+    /^(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:wide\s+cinematic|wide\s+establishing|wide\s+landscape|wide|atmospheric\s+cinematic\s+realism|extreme\s+wide|establishing|long|medium\s+close[-\s]?up|medium|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:cinematic\s+|atmospheric\s+|establishing\s+)?(?:shot|view|frame|angle|perspective|landscape\s+shot)\s*(?:[.,]\s*)?(?:of\s+|on\s+|focusing\s+on\s+|showing\s+)?/i;
   for (let pass = 0; pass < 2; pass++) {
     out = out.replace(proseOpenerRe, '').trim();
   }
@@ -7747,16 +7864,86 @@ export function compileBeatFromSlots(
       );
 
   const isDynamicMode = isDynamicMultiLocationArchetype(bible.archetype);
-  const locationId = isOpeningPlaceStampBeat
+  const slotProseForLoc = [
+    rawBeat.subjectPlacement,
+    rawBeat.physicalAction,
+    rawBeat.beatCue,
+    rawBeat.imagePrompt,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+
+  let locationId = isOpeningPlaceStampBeat
     ? openingLocIdForSlot || rawBeat.locationId || ledgerEntry?.locationId
-    : isDynamicMode && ledgerEntry?.locationId
-      ? ledgerEntry.locationId
-      : rawBeat.locationId || ledgerEntry?.locationId;
-  const view = isOpeningPlaceStampBeat
+    : rawBeat.locationId || ledgerEntry?.locationId;
+  let view = isOpeningPlaceStampBeat
     ? 'exterior'
-    : isDynamicMode && ledgerEntry?.view && ledgerEntry?.locationId && rawBeat.view !== 'detail'
-      ? ledgerEntry.view
-      : rawBeat.view || ledgerEntry?.view;
+    : rawBeat.view || ledgerEntry?.view;
+
+  if (!isOpeningPlaceStampBeat && isDynamicMode) {
+    const ledgerLoc = ledgerEntry?.locationId
+      ? bible.locations.find((l) => l.id === ledgerEntry.locationId)
+      : undefined;
+    const rawLoc = rawBeat.locationId
+      ? bible.locations.find(
+          (l) => l.id === rawBeat.locationId || l.name.toLowerCase() === String(rawBeat.locationId).toLowerCase()
+        )
+      : undefined;
+
+    if (slotProseForLoc && bible.locations.length > 0) {
+      const sortedByName = [...bible.locations].sort((a, b) => b.name.length - a.name.length);
+      const explicitNameMatch = sortedByName.find((l) =>
+        new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(slotProseForLoc)
+      );
+      const ledgerScore = ledgerLoc ? scoreLocationForText(ledgerLoc, slotProseForLoc) : -1;
+      const rawScore = rawLoc ? scoreLocationForText(rawLoc, slotProseForLoc) : -1;
+      const rankedProseLocs = [...bible.locations]
+        .map((loc) => ({ loc, score: scoreLocationForText(loc, slotProseForLoc) }))
+        .sort((a, b) => b.score - a.score);
+      const bestProseLoc = rankedProseLocs[0];
+
+      if (explicitNameMatch) {
+        locationId = explicitNameMatch.id;
+      } else if (rawLoc && rawLoc.id !== ledgerLoc?.id && rawScore >= Math.max(3, ledgerScore + 3)) {
+        locationId = rawLoc.id;
+      } else if (
+        bestProseLoc &&
+        bestProseLoc.loc.id !== ledgerLoc?.id &&
+        bestProseLoc.score >= Math.max(4, ledgerScore + 4)
+      ) {
+        locationId = bestProseLoc.loc.id;
+      } else if (ledgerEntry?.locationId) {
+        locationId = ledgerEntry.locationId;
+      }
+    } else if (ledgerEntry?.locationId) {
+      locationId = ledgerEntry.locationId;
+    }
+
+    const resolvedLocObjForView = locationId
+      ? bible.locations.find((l) => l.id === locationId)
+      : undefined;
+    if (rawBeat.view === 'detail') {
+      view = 'detail';
+    } else if (ledgerEntry?.view && ledgerEntry.locationId === locationId) {
+      view = ledgerEntry.view;
+    } else if (resolvedLocObjForView) {
+      view = inferLocationType(resolvedLocObjForView, bible);
+    } else if (ledgerEntry?.view) {
+      view = ledgerEntry.view;
+    }
+  }
+
+  // Respect cast-free cosmic/planetary ledger slots when beat prose does not introduce cast members
+  const finalCastIdsForSlots =
+    !isOpeningPlaceStampBeat &&
+    isDynamicMode &&
+    ledgerEntry &&
+    Array.isArray(ledgerEntry.castIds) &&
+    ledgerEntry.castIds.length === 0 &&
+    !bible.cast.some((c) => isCastMemberMentionedInText(c, slotProseForLoc, bible.cast))
+      ? []
+      : mergedCastIds;
   const lighting =
     typeof rawBeat.lighting === 'string' && rawBeat.lighting.trim()
       ? rawBeat.lighting.trim().toLowerCase()
@@ -7808,7 +7995,7 @@ export function compileBeatFromSlots(
       effectiveViewForMarkers === 'detail' &&
       (isHandsLeverObjectCrop(combinedSlotText) || isBootsOnlyCrop(combinedSlotText));
     if (!skipBodyStateForCrop) {
-      for (const cid of mergedCastIds) {
+      for (const cid of finalCastIdsForSlots) {
         const member = bible.cast.find((c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase());
         if (!member) continue;
         const markers = getActiveCharacterStateMarkers(
@@ -7879,7 +8066,7 @@ export function compileBeatFromSlots(
           view,
           focusId,
           lighting: lighting || undefined,
-          castIds: mergedCastIds,
+          castIds: finalCastIdsForSlots,
           locationId,
           visibleIds: mergedVisibleIds,
           states,
@@ -7923,7 +8110,7 @@ export function compileBeatFromSlots(
       view,
       focusId,
       lighting: lighting || undefined,
-      castIds: mergedCastIds,
+      castIds: finalCastIdsForSlots,
       locationId,
       visibleIds: mergedVisibleIds,
       states,
@@ -8008,9 +8195,10 @@ function enforceCanonicalFieldOrder(
   const prep = isExteriorLocationOrView(resolvedLocation, resolvedView) ? 'At' : 'Inside';
   const locPrefix = `${prep} ${resolvedLocation.name} under ${lightSuffix}`;
 
-  // Normalize comma-separated, inverted, or hyphenated placements BEFORE deduplication (Part 21 6c: strip duplicate side suffixes like right-right)
+  // Normalize comma-separated, inverted, or hyphenated placements BEFORE deduplication (Part 21 6c: strip duplicate side suffixes like right-right or left, center)
   work = work
     .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
+    .replace(/\b(foreground|midground|background)\s+(left|center|right)(?:\s*,\s*(?:left|center|right))+\b/gi, '$1 $2')
     .replace(/\b(foreground|midground|background)\s+(left|center|right)(?:\s+(?:left|center|right)|-(?:left|center|right))+\b/gi, '$1 $2')
     .replace(/\b(foreground|midground|background)\s*,\s*(left|center|right)\b/gi, '$1 $2')
     .replace(/\b(?:horizon\s+center|center\s+background)\b/gi, 'background center')
@@ -8044,14 +8232,29 @@ function enforceCanonicalFieldOrder(
       `(\\b[A-Za-z][^,.;]{1,40}?)\\s+\\b(?:in(?:\\s+the)?|on|at)\\s+${PLACEMENT_PHRASE_RE.source}`,
       'gi'
     );
-    const extraPlacementRx = new RegExp(
-      `,?\\s*${PLACEMENT_PHRASE_RE.source}\\s*(?:,\\s*)?`,
+    const detThenPlacementRx = new RegExp(
+      `\\b(the|a|an|his|her|their|its)\\s+${PLACEMENT_PHRASE_RE.source}(?:\\s*,\\s*)?`,
+      'gi'
+    );
+    const prepThenPlacementRx = new RegExp(
+      `,?\\s*\\b(?:located|positioned|placed)?\\s*(?:in|on|at)\\s+(?:the\\s+)?${PLACEMENT_PHRASE_RE.source}\\s*(?:,\\s*)?`,
+      'gi'
+    );
+    const commaExtraPlacementRx = new RegExp(
+      `(?:,\\s*${PLACEMENT_PHRASE_RE.source}\\s*(?:,\\s*)?|\\s+${PLACEMENT_PHRASE_RE.source}\\s*,\\s*)`,
+      'gi'
+    );
+    const bareExtraPlacementRx = new RegExp(
+      `\\s*${PLACEMENT_PHRASE_RE.source}\\s*`,
       'gi'
     );
     tailPart = tailPart
       .replace(conjPlacementRx, '')
+      .replace(detThenPlacementRx, '$1 ')
       .replace(subjInPlacementRx, '$1 standing nearby')
-      .replace(extraPlacementRx, ', ')
+      .replace(prepThenPlacementRx, ', ')
+      .replace(commaExtraPlacementRx, ', ')
+      .replace(bareExtraPlacementRx, ' ')
       // Strip stray standalone depth or horizontal tokens ("background", "midground", "foreground", "center") right after a full placement phrase
       .replace(/^\s*(?:,\s*|-)?(?:foreground|midground|background|center|left|right)\s*(?:,\s*)?/i, ', ');
     work = stripTrailingCutoffFragment(
@@ -8317,6 +8520,10 @@ export function validateAndSanitizeBeat(
         (beforeFramingStrip.split(/\s+/).filter(Boolean).length >= 15 || hasFiniteOrActionVerb(beforeFramingStrip))
       ) {
         body = beforeFramingStrip
+          .replace(
+            /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:Wide\s+Establishing|Wide\s+Shot|Medium\s+Shot|Close-Up|Extreme\s+Close-Up|(?:extreme\s+wide|wide(?:\s+(?:establishing|cinematic|landscape))?|establishing|long|medium(?:\s+close[-\s]?up)?|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:shot|view|frame|angle|perspective))(?:\s+(?:of|on))?\b[,\s.]*/gi,
+            ''
+          )
           .replace(/\b(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up|shot|view)\b/gi, '')
           .replace(/^[,\s]+/, '')
           .replace(/\s{2,}/g, ' ')
@@ -9214,7 +9421,8 @@ export function extractCanonicalPlacement(promptText: string): string {
       /^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i,
       ''
     )
-    .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1');
+    .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
+    .replace(/\b(foreground|midground|background)\s+(left|center|right)(?:\s*,\s*(?:left|center|right))+\b/gi, '$1 $2');
   if (/\bcenter\s+frame\b/i.test(body)) {
     if (/\bslightly\s+left\b/i.test(body)) return 'midground left';
     if (/\bslightly\s+right\b/i.test(body)) return 'midground right';
@@ -13528,7 +13736,23 @@ async function generateSceneBatch(
             !stampYear && prevLocForHint && isPlaceContrastBeatText(b.textSpan)
               ? ` [PLACE CONTRAST BEAT — keep one visible feature of "${prevLocForHint.name}" in frame]`
               : '';
-          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${stampYear ? ` [OPENING PLACE STAMP SHOT for "${stampYear}" — Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}", NO characters, NO event effects; year stamp appended by system]` : ''}${patternTag}${metaphorTag}${contrastHint}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}${noteTag}`;
+          const ledgerEntryForBeat =
+            ledgerIdxForHint >= 0 ? bible.beatLedger?.[ledgerIdxForHint] : undefined;
+          const ledgerLocForBeat = ledgerEntryForBeat?.locationId
+            ? bible.locations.find((l) => l.id === ledgerEntryForBeat.locationId)
+            : undefined;
+          const locInlineTag =
+            !stampYear && ledgerLocForBeat
+              ? ` [SETTING: "${ledgerLocForBeat.name}" (${ledgerEntryForBeat?.view || 'exterior'})]`
+              : '';
+          const castInlineTag =
+            batchAdaptation.isMultiLocationDynamic &&
+            !stampYear &&
+            ledgerEntryForBeat &&
+            (ledgerEntryForBeat.castIds || []).length === 0
+              ? ' [CAST: NONE — Pure orbital/planetary/environmental/macro shot, do NOT include human characters]'
+              : '';
+          return `  Beat ${b.beatIndex} (${isVideo ? `${targetClipSec}s` : `${b.estimatedSeconds}s`}): "${b.textSpan}"${nextBeatSpan ? ` (Next beat: "${nextBeatSpan}")` : ''}${splitGap ? ` [Show ${splitGap.targetLabel} now so visuals do not lag]` : ''}${stampYear ? ` [OPENING PLACE STAMP SHOT for "${stampYear}" — Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}", NO characters, NO event effects; year stamp appended by system]` : ''}${locInlineTag}${castInlineTag}${patternTag}${metaphorTag}${contrastHint}${b.shotType ? ` [Requested shot: ${b.shotType}]` : ''}${noteTag}`;
         })
         .join('\n');
       const headerParts = [`Scene ${sc.index} Narration: "${sc.narratorLine}"`];
