@@ -96,6 +96,8 @@ const ENVIRONMENT_CUE_RULES: Array<{ rx: RegExp; theme: string }> = [
   { rx: /\b(?:grocery|supermarket|aisle|store|shelf|shelves|honey\s+jar|kitchen|pantry)\b/i, theme: 'Grocery Store Aisle / Retail Shelf' },
   { rx: /\b(?:bacteria|microbe|microscopic|ph\s+level|acidic|moisture|spore|spoil(?:s|ing)?|germs?)\b/i, theme: 'Microscopic Cutaway / Chemical Surface' },
   { rx: /\b(?:archaeolog(?:ist|ists|y)|tomb|tombs|cave|caves|egypt(?:ian)?|pharaoh|pyramid|hieroglyph|ruins|relic|excavat|earthenware|clay\s+pot)\b/i, theme: 'Ancient Stone Tomb / Archaeological Dig' },
+  { rx: /\b(?:soup|bowl|diner|restaurant|napkin|spoon|tablecloth|culinary|tip|dish|meal)\b/i, theme: 'Diner Table / Miniature Interview Desk' },
+  { rx: /\b(?:squirrel|acorn|nuts?|oak\s+tree|canopy|inventory|clipboard|spreadsheet)\b/i, theme: 'City Park Oak / Tree Canopy Lookout' },
   { rx: /\b(?:soul|reveal|revelation|understood|meaning|peace|calm|future|final|adapt|chaotic)\b/i, theme: 'Elevated Rooftop Overlook / Waterfront Promenade' },
 ];
 
@@ -285,9 +287,13 @@ function inferMatchedEnvironmentTheme(text: string): string | undefined {
   return undefined;
 }
 
-function inferSettingThemeForText(text: string, fallbackIdx: number): string {
+function inferSettingThemeForText(text: string, fallbackIdx: number, storyContext?: string): string {
   const matched = inferMatchedEnvironmentTheme(text);
   if (matched) return matched;
+  if (storyContext) {
+    const contextMatched = inferMatchedEnvironmentTheme(storyContext);
+    if (contextMatched) return contextMatched;
+  }
   const rotatingFallbacks = [
     'City Crosswalk / Public Square',
     'Subway Transit Platform',
@@ -336,7 +342,7 @@ export function analyzeStoryAdaptation(
     const line = sc.narratorLine || '';
     const isFirstScene = sIdx === 0;
     const isLastScene = sIdx === plannedScenes.length - 1;
-    const suggestedSettingTheme = inferSettingThemeForText(line, sIdx);
+    const suggestedSettingTheme = inferSettingThemeForText(line, sIdx, fullNarration);
     const visualMetaphorHints = extractVisualMetaphors(line);
 
     const hasContrastClause =
@@ -526,6 +532,9 @@ const SEMANTIC_ENV_GROUPS: Array<{ textRx: RegExp; locRx: RegExp }> = [
   { textRx: /\b(?:heart|lung|brain|ear|eardrum|throat|vocal|organ|artery|cell|blood|bone|body|bacteria|microbe|moisture|acidic|ph)\b/i, locRx: /\b(?:anatomy|body|cutaway|macro|organ|ear|throat|heart|lab|medical|microscop|chemical|surface|honey)\b/i },
   { textRx: /\b(?:grocery|supermarket|store|aisle|shelf|shelves|buy|shopper|honey\s+jar)\b/i, locRx: /\b(?:grocery|supermarket|store|aisle|shop|market|shelf|pantry|counter)\b/i },
   { textRx: /\b(?:archaeolog|tomb|tombs|cave|egypt|egyptian|pharaoh|pyramid|hieroglyph|ruins|earthenware|clay\s+pot|thousand\s+years)\b/i, locRx: /\b(?:tomb|cave|crypt|ruin|archaeolog|temple|excavat|egypt|chamber|catacomb|cavern)\b/i },
+  { textRx: /\b(?:soup|bowl|diner|spoon|tip|coin|meal|finish\s+the\s+bowl|delicious)\b/i, locRx: /\b(?:diner|table|dining|cafe|booth)\b/i },
+  { textRx: /\b(?:interview|napkin|culinary\s+preferences)\b/i, locRx: /\b(?:interview|booth|desk|napkin)\b/i },
+  { textRx: /\b(?:squirrel|acorn|nuts?|oak|canopy|burying|inventory|spreadsheet|clipboard|branch)\b/i, locRx: /\b(?:park|forest|oak|canopy|woods|tree)\b/i },
 ];
 
 export function scoreLocationForText(loc: StoryBibleLocation, text: string): number {
@@ -604,12 +613,20 @@ export function selectSmartDynamicLocation(params: {
         score += 6;
       }
     }
-    if (/\b(?:habitat|forest|wilderness|nature|trees?|park|clear(?:ing|ed)|excavat|quarry)\b/i.test(text)) {
-      if (/\b(?:crosswalk)\b/i.test(loc.name)) {
+    if (/\b(?:habitat|forest|wilderness|nature|trees?|park|clear(?:ing|ed)|excavat|quarry|squirrel|acorn|oak|canopy)\b/i.test(text)) {
+      if (/\b(?:crosswalk|subway|platform|street\s+market)\b/i.test(loc.name)) {
+        score -= 7;
+      }
+      if (/\b(?:park|forest|canopy|oak|woods|clearing|meadow|hill|outpost|frontier|ridge)\b/i.test(loc.name)) {
+        score += 7;
+      }
+    }
+    if (/\b(?:soup|bowl|your\s+soup|finish\s+the\s+bowl|diner)\b/i.test(text)) {
+      if (/\b(?:kitchen\s+counter|interview\s+booth)\b/i.test(loc.name)) {
         score -= 6;
       }
-      if (/\b(?:park|forest|canopy|woods|clearing|meadow|hill|outpost|frontier|ridge)\b/i.test(loc.name)) {
-        score += 7;
+      if (/\b(?:diner\s+table|dining\s+table|table)\b/i.test(loc.name)) {
+        score += 8;
       }
     }
     if (preferredLocationId && loc.id === preferredLocationId) {
