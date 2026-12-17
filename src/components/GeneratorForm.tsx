@@ -9,7 +9,6 @@ import {
   CustomSceneDefinition,
   ActivePage,
   GeminiModelQuality,
-  StoryAdaptationMode,
 } from '../types';
 import { stripInlineBeatMarkers } from '../services/stage0Prepare';
 import {
@@ -75,16 +74,6 @@ const BEAT_PACING_OPTIONS: DropdownOption[] = [
 const ASPECT_RATIO_OPTIONS: DropdownOption[] = [
   { value: 'short', label: '9:16 Short' },
   { value: 'long', label: '16:9 Long' },
-];
-
-const STORY_ADAPTER_OPTIONS: DropdownOption[] = [
-  { value: 'auto', label: 'Auto-Detect (Smart)', sublabel: 'Adapts locations & cutaways', badge: 'Smart', badgeColor: 'emerald' },
-  { value: 'what_if_speculative', label: 'What-If / Speculative', sublabel: 'Multi-location + Zack D. cutaways' },
-  { value: 'science_anatomy_explainer', label: 'Science & Mechanism (Zack D.)', sublabel: 'Macro, X-ray & reaction cuts' },
-  { value: 'listicle_fact_shorts', label: 'Faceless Facts / Listicle', sublabel: 'Rapid environment shifts' },
-  { value: 'historical_documentary', label: 'Historical Documentary', sublabel: 'Era & place continuity lock' },
-  { value: 'mystery_thriller', label: 'Mystery / Thriller', sublabel: 'Suspense & withheld reveal lock' },
-  { value: 'character_narrative', label: 'Character Narrative', sublabel: 'Single-arc continuity lock' },
 ];
 
 const VIDEO_DURATIONS: DropdownOption[] = [
@@ -191,20 +180,8 @@ export default function GeneratorForm({
   const [customVideoSeconds, setCustomVideoSeconds] = useState(
     initialVideoDurationIsPreset ? '' : initialVideoDurationStr
   );
-  const [openingHookPriority, setOpeningHookPriority] = useState<boolean>(
-    Boolean(initialValues?.openingHookPriority)
-  );
-  const [yearStamp, setYearStamp] = useState<boolean>(
-    initialValues?.yearStamp !== undefined ? Boolean(initialValues.yearStamp) : true
-  );
   const [videoVoiceoverAudio, setVideoVoiceoverAudio] = useState<boolean>(
     initialValues?.videoVoiceoverAudio !== undefined ? Boolean(initialValues.videoVoiceoverAudio) : true
-  );
-  const [storyMode, setStoryMode] = useState<StoryAdaptationMode>(
-    initialValues?.storyMode || 'auto'
-  );
-  const [enableOverlayCallouts, setEnableOverlayCallouts] = useState<boolean>(
-    Boolean(initialValues?.enableOverlayCallouts)
   );
   const [loopEndingToHook, setLoopEndingToHook] = useState<boolean>(
     Boolean(initialValues?.loopEndingToHook)
@@ -280,11 +257,7 @@ export default function GeneratorForm({
           ? (loadedQuality as GeminiModelQuality)
           : 'standard'
       );
-      setOpeningHookPriority(Boolean(initialValues.openingHookPriority));
-      setYearStamp(initialValues.yearStamp !== undefined ? Boolean(initialValues.yearStamp) : true);
       setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
-      setStoryMode(initialValues.storyMode || 'auto');
-      setEnableOverlayCallouts(Boolean(initialValues.enableOverlayCallouts));
       setLoopEndingToHook(Boolean(initialValues.loopEndingToHook));
     }
   }, [initialValues, setModelQuality]);
@@ -649,10 +622,8 @@ export default function GeneratorForm({
       targetVideoDuration,
       beatMode: effectiveBeatMode,
       customScenes: parsedCustomScenes,
-      openingHookPriority: openingHookPriority || undefined,
-      yearStamp: generationMode === 'video' ? undefined : yearStamp,
-      storyMode,
-      enableOverlayCallouts: enableOverlayCallouts || undefined,
+      yearStamp: generationMode === 'video' ? undefined : true,
+      storyMode: 'auto',
       loopEndingToHook: loopEndingToHook || undefined,
     });
   };
@@ -663,24 +634,10 @@ export default function GeneratorForm({
     videoDurationValue === 'custom'
       ? Math.max(1, Number(customVideoSeconds) || 5)
       : Number(videoDurationValue) || 5;
-  const adapterShortLabel =
-    storyMode === 'auto'
-      ? 'Smart Auto'
-      : storyMode === 'what_if_speculative'
-        ? 'What-If'
-        : storyMode === 'science_anatomy_explainer'
-          ? 'Zack D. Style'
-          : storyMode === 'listicle_fact_shorts'
-            ? 'Faceless Facts'
-            : storyMode === 'historical_documentary'
-              ? 'Historical'
-              : storyMode === 'mystery_thriller'
-                ? 'Mystery'
-                : 'Narrative';
   const directorControlsSummary =
     generationMode === 'video'
-      ? `${adapterShortLabel} · ${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s ${videoWorkflow === 'i2v' ? 'Flow I2V' : 'Standard'}`
-      : `${adapterShortLabel} · ${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
+      ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s ${videoWorkflow === 'i2v' ? 'Flow I2V' : 'Standard'}`
+      : `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
   const activeModelSummary =
     modelQuality === 'high'
       ? 'Gemini 3.1 Pro Preview'
@@ -1097,15 +1054,6 @@ export default function GeneratorForm({
 
                 <div className="space-y-3.5">
                   <CustomDropdown
-                    id="story-adapter-select"
-                    label="Story Adapter"
-                    options={STORY_ADAPTER_OPTIONS}
-                    selectedValue={storyMode}
-                    onSelect={(val: string) => setStoryMode(val as StoryAdaptationMode)}
-                    disabled={isLoading}
-                  />
-
-                  <CustomDropdown
                     id="platform-select"
                     label="Distribution Platform"
                     options={format === 'short' ? SHORT_PLATFORMS : LONG_PLATFORMS}
@@ -1200,44 +1148,6 @@ export default function GeneratorForm({
                   ) : null}
 
                   <div className="pt-2.5 border-t border-white/10 space-y-2">
-                    <label
-                      htmlFor="opening-hook-priority-checkbox"
-                      title="Sharpens Scene 1 Beat 1 framing contrast and focal intrigue for stronger cold opens."
-                      className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
-                    >
-                      <span className="text-xs font-display font-medium text-white">
-                        Opening 3s Visual Hook Priority
-                      </span>
-                      <input
-                        type="checkbox"
-                        id="opening-hook-priority-checkbox"
-                        checked={openingHookPriority}
-                        onChange={(e) => setOpeningHookPriority(e.target.checked)}
-                        disabled={isLoading}
-                        className="editorial-checkbox shrink-0"
-                      />
-                    </label>
-
-                    {generationMode !== 'video' && (
-                      <label
-                        htmlFor="year-stamp-checkbox"
-                        title="Adds an upper-third title card matching the story style on beats that introduce a new year or date."
-                        className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
-                      >
-                        <span className="text-xs font-display font-medium text-white">
-                          Year Stamp
-                        </span>
-                        <input
-                          type="checkbox"
-                          id="year-stamp-checkbox"
-                          checked={yearStamp}
-                          onChange={(e) => setYearStamp(e.target.checked)}
-                          disabled={isLoading}
-                          className="editorial-checkbox shrink-0"
-                        />
-                      </label>
-                    )}
-
                     {generationMode === 'video' && (
                       <label
                         htmlFor="video-voiceover-audio-checkbox"
@@ -1257,24 +1167,6 @@ export default function GeneratorForm({
                         />
                       </label>
                     )}
-
-                    <label
-                      htmlFor="overlay-callouts-checkbox"
-                      title="Generates crisp 1-3 word faceless editor screen labels (shown below beat prompts & exported in Markdown)."
-                      className="flex items-center justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
-                    >
-                      <span className="text-xs font-display font-medium text-white">
-                        Faceless Micro-Overlays (1-3 Words)
-                      </span>
-                      <input
-                        type="checkbox"
-                        id="overlay-callouts-checkbox"
-                        checked={enableOverlayCallouts}
-                        onChange={(e) => setEnableOverlayCallouts(e.target.checked)}
-                        disabled={isLoading}
-                        className="editorial-checkbox shrink-0"
-                      />
-                    </label>
 
                     <label
                       htmlFor="loop-ending-checkbox"

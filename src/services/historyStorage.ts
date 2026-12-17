@@ -198,7 +198,6 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
   const incomingVideoDuration = incomingMode === 'video' ? request.targetVideoDuration || 5 : undefined;
   const incomingVoiceover = incomingMode === 'video' ? Boolean(request.videoVoiceoverAudio) : undefined;
   const incomingBeatMode = request.beatMode || 'automatic';
-  const incomingHookPriority = Boolean(request.openingHookPriority);
   const incomingYearStamp = incomingMode === 'video' ? undefined : request.yearStamp !== false;
   const incomingDurationMode = request.durationMode || 'automatic';
   const incomingDurationSeconds =
@@ -214,7 +213,6 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
   const itemVideoDuration = itemMode === 'video' ? item.request?.targetVideoDuration || 5 : undefined;
   const itemVoiceover = itemMode === 'video' ? Boolean(item.request?.videoVoiceoverAudio) : undefined;
   const itemBeatMode = item.request?.beatMode || 'automatic';
-  const itemHookPriority = Boolean(item.request?.openingHookPriority);
   const itemYearStamp = itemMode === 'video' ? undefined : item.request?.yearStamp !== false;
   const itemDurationMode = item.request?.durationMode || 'automatic';
   const itemDurationSeconds =
@@ -232,7 +230,6 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
     itemVideoDuration === incomingVideoDuration &&
     itemVoiceover === incomingVoiceover &&
     itemBeatMode === incomingBeatMode &&
-    itemHookPriority === incomingHookPriority &&
     itemYearStamp === incomingYearStamp &&
     itemDurationMode === incomingDurationMode &&
     itemDurationSeconds === incomingDurationSeconds &&

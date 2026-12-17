@@ -362,16 +362,6 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
             currentBeat.textSpan = val;
           } else if (key === 'year stamp') {
             currentBeat.yearStamp = val;
-          } else if (key === 'overlay text') {
-            const ovMatch = val.match(/^(.+?)\s*\(([^,]+),\s*([^,]+),\s*(\d+(?:\.\d+)?)\s*s?\)$/i);
-            if (ovMatch) {
-              currentBeat.overlayText = {
-                text: ovMatch[1].trim(),
-                suggestedFont: ovMatch[2].trim(),
-                position: ovMatch[3].trim() === 'upper_third' ? 'upper_third' : 'upper_third',
-                duration: parseFloat(ovMatch[4]) || currentBeat.estimatedSeconds || 2,
-              };
-            }
           } else if (key.includes('start frame')) {
             currentBeat.startFramePrompt = val;
           } else if (key.includes('flow motion')) {

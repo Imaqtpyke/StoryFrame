@@ -1079,14 +1079,6 @@ export default function ResultsView({
                           ? `Rushed (~${scenePacing.wordsPerMinute} WPM)`
                           : `~${scenePacing.wordsPerMinute} WPM`}
                       </span>
-                      {scene.index === 1 && result.openingHookPriority && (
-                        <span
-                          className="text-xs font-mono text-amber-300"
-                          title="Opening 3-second visual hook priority active on Scene 1"
-                        >
-                          · 3s Hook
-                        </span>
-                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -1226,11 +1218,6 @@ export default function ResultsView({
                                   {beat.yearStamp ? (
                                     <span className="ml-1.5 font-mono text-[10px] text-amber-300">
                                       · Year {beat.yearStamp}
-                                    </span>
-                                  ) : null}
-                                  {beat.overlayText ? (
-                                    <span className="ml-1.5 font-mono text-[10px] text-sky-300">
-                                      · &ldquo;{beat.overlayText.text}&rdquo;
                                     </span>
                                   ) : null}
                                 </div>
@@ -1504,21 +1491,6 @@ export default function ResultsView({
                         >
                           <AlertTriangle size={14} className="text-amber-400 shrink-0 mt-0.5" />
                           <span>{inspPaceWarning.message}</span>
-                        </div>
-                      )}
-                      {inspBeat.overlayText && (
-                        <div className="p-2.5 bg-[#0C0C0B] border border-white/15 rounded-[3px] text-xs flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="font-mono text-[10px] uppercase tracking-wider text-[#9C9C96] block">
-                              Editor Overlay Callout
-                            </span>
-                            <span className="font-display font-semibold text-white tracking-wide">
-                              {inspBeat.overlayText.text}
-                            </span>
-                          </div>
-                          <span className="font-mono text-[10px] text-[#A8A8A2] shrink-0">
-                            {inspBeat.overlayText.position.replace('_', ' ')} · {inspBeat.overlayText.duration}s
-                          </span>
                         </div>
                       )}
                       {inspBeat.flaggedIssue && (

@@ -65,7 +65,6 @@ import {
   isDynamicMultiLocationArchetype,
   isOrbitalOrCosmicLocationName,
   isOrbitalOrCosmicTextAppropriate,
-  sanitizeOverlayText,
   scoreLocationForText,
   selectSmartDynamicLocation,
   StoryAdaptationProfile,
@@ -638,17 +637,6 @@ const SCENE_BATCH_SCHEMA = {
                   description: 'For Video I2V mode: continuous motion + camera move + audio prompt without --ar flag.',
                 },
                 soundCue: { type: 'STRING', description: 'Concrete ambient sound or brief audio note with zero square brackets.' },
-                overlayText: {
-                  type: 'OBJECT',
-                  description: 'Optional faceless micro-overlay card (ONLY populate when overlay callouts are requested): 1-3 crisp impactful uppercase words for editing timelines.',
-                  properties: {
-                    text: { type: 'STRING' },
-                    suggestedFont: { type: 'STRING' },
-                    position: { type: 'STRING', enum: ['upper_third', 'lower_third', 'center'] },
-                    duration: { type: 'NUMBER' },
-                  },
-                  required: ['text'],
-                },
               },
               required: ['beatIndex', 'shotType', 'cameraAngle', 'cameraMovement', 'view', 'focusId', 'lighting'],
             },
@@ -667,7 +655,9 @@ function resolveTargetVideoDuration(req: GenerateStoryRequest): number | undefin
 }
 
 const NON_ACTOR_PROPER_NOUNS = new Set([
-  'The', 'On', 'In', 'After', 'When', 'They', 'This', 'That', 'Despite', 'During', 'Surrounded', 'However',
+  'The', 'On', 'In', 'After', 'When', 'They', 'This', 'That', 'These', 'Those', 'Despite', 'During', 'Surrounded', 'However',
+  'Massive', 'Healthy', 'Survival', 'Evolution', 'Beneath', 'Inside', 'Outside', 'Without', 'Across', 'Beyond', 'Under', 'Above',
+  'Many', 'Most', 'Some', 'Every', 'Both', 'Each', 'Such', 'Here', 'There', 'Now', 'Then', 'Today',
   'Apollo', 'Saturn', 'Kennedy', 'Kennedy Space Center', 'Space', 'Center', 'Sea', 'Sea Of Tranquility',
   'Tranquility', 'Moon', 'Earth', 'Pacific', 'Pacific Ocean', 'Ocean', 'Argonne', 'France', 'French',
   'German', 'American', 'Australian', 'Australia', 'Western', 'Western Australia', 'Lewis', 'Croix', 'Guerre', 'World', 'War', 'History',
@@ -783,9 +773,13 @@ export function extractSceneKeyActionAndActors(sentence: string): {
     actorSet.add(ag);
   }
   if (actorSet.size === 0) {
-    const singleCaps = s.match(/\b[A-Z][a-z]{2,}\b/g) || [];
-    for (const cap of singleCaps) {
-      if (!NON_ACTOR_PROPER_NOUNS.has(cap)) {
+    const capRx = /\b([A-Z][a-z]{2,})\b/g;
+    let cm: RegExpExecArray | null;
+    while ((cm = capRx.exec(s)) !== null) {
+      const cap = cm[1];
+      const before = s.slice(0, cm.index);
+      const isSentenceStart = cm.index === 0 || /[.!?]\s+$/.test(before);
+      if (!isSentenceStart && !NON_ACTOR_PROPER_NOUNS.has(cap)) {
         actorSet.add(cap);
       }
     }
@@ -1649,8 +1643,13 @@ export function hasVerbEndingInIng(text: string): boolean {
 
 export function fixBrokenArticleLockGrammar(rawText: string | undefined): string {
   if (!rawText) return '';
+  const coordAdjRx =
+    /\b(translucent|glowing|dense|hollow|jagged|small|large|tiny|massive|thick|thin|viscous|smooth|rough|gaunt|gnarled|knotted|twisted|compacted|weathered|pale|dark|ashen|sunken|decaying|rotting|decomposing|tattered|heavy|dull|matted|muddy|torn|stained|rusted|mechanical|clockwork|wooden)\s*,\s+(?=[a-z0-9-]+\s+[a-z0-9-]+)/gi;
   return String(rawText)
     .replace(/\b[^,;.]*\bcast\s+sheet\b[^,;.]*/gi, '')
+    .replace(coordAdjRx, '$1 ')
+    .replace(coordAdjRx, '$1 ')
+    .replace(/\b(eye\s+sockets?)\s+(thick|viscous|amber|glowing|knotted)\b/gi, '$1, $2')
     .replace(
       /\b(?!(?:the|a|an|and|or|with|in|on|at|to|from|by|of|for|wears|wearing|features|has|having|under|over|into|onto|beside)\b)([a-z]{3,})\s+(Transparent|Translucent|Decaying|Rotting|Decomposing|Mechanical|Clockwork|Weathered|Wooden|Skeletal|Glowing|Subtle|Hollow|Metallic|Bubble-like|Wireframe)\b/g,
       '$1, $2'
@@ -1671,6 +1670,7 @@ export function fixBrokenArticleLockGrammar(rawText: string | undefined): string
       /\b((?:the\s+|an?\s+)?(?:man|woman|boy|girl|astronaut|commander|pilot|engineer|soldier|officer|figure|character|person|crewmember|explorer|scientist|worker|specialist))\s+(a|an)\s+(?=[a-z])/gi,
       '$1 wears $2 '
     )
+    .replace(/\s+\b(?:and|or)\b(?=\s*(?:[,.;]|$))/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/\s{2,}/g, ' ')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
@@ -1825,7 +1825,9 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
 
   out = cleanedTokens
     .join(' ')
-    .replace(/\b(?:with|and|in|on|at|from|of|along)\s+(?=[,.;]|$)/gi, '')
+    .replace(/\b(?:with|and|or|in|on|at|from|of|along)\s+(?=[,.;]|$)/gi, '')
+    .replace(/(?:^|,\s*)(?:geometry|posture)\b(?=\s*(?:[,.;]|$))/gi, '')
+    .replace(/(?:^|,\s*)mandibles\b(?=\s*(?:[,.;]|$))/gi, (m) => m.replace(/mandibles/i, 'sharp mandibles'))
     .replace(/,\s*(?:and|or)\s*,/gi, ', ')
     .replace(/\bwith\s+and\b/gi, 'with')
     .replace(/\bwith\s+with\b/gi, 'with')
@@ -2254,7 +2256,7 @@ function stripUnlistedWearableAccessories(
 }
 
 const CUTOFF_TAIL_WORDS_RE =
-  /^(?:a|an|the|and|or|but|with|in|on|at|to|for|of|by|from|into|onto|upon|under|over|through|across|toward|towards|around|about|against|beneath|beside|between|behind|near|out|away|apart|his|her|their|its|this|that|these|those|sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|silver|white|black|gray|grey|crisp|stark|still|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|iron|stone|metal|metallic|brushed|polished|earthy|moss|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|blinding|sickly|translucent|flat|grid-like|blocky|pixelated|cubic|geometric|rectangular|uniform)$/i;
+  /^(?:a|an|the|and|or|but|with|in|on|at|to|for|of|by|from|into|onto|upon|under|over|through|across|toward|towards|around|about|against|beneath|beside|between|behind|near|out|away|apart|his|her|their|its|this|that|these|those|sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|silver|white|black|gray|grey|crisp|stark|still|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|iron|stone|metal|metallic|brushed|polished|earthy|moss|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|gnarled|knotted|craggy|blinding|sickly|translucent|flat|grid-like|blocky|pixelated|cubic|geometric|rectangular|uniform)$/i;
 
 const PREDICATIVE_SAFE_ADJ_RE =
   /^(?:empty|vacant|abandoned|sterile|barren|hollow|still|dark|cold|warm|soft|pale|broken|cracked|wet|dry|icy|frozen|distant|nearby|quiet|silent|flat|uniform|apart)$/i;
@@ -2281,7 +2283,7 @@ function isCutoffTailClause(clause: string): boolean {
 }
 
 const TRAILING_DANGLING_PREP_ADJ_RE =
-  /\s+(?:of|in|on|at|with|by|from|to|for|into|onto|toward|towards|under|over|through|against|beside|beneath|behind|between|above|below|near|upon|around|across|amid|among)\s+(?:the|a|an|his|her|their|its|this|that|these|those)\s+(?:sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|crisp|stark|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|brushed|polished|earthy|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|blinding|sickly|translucent|flat|grid-like|blocky|pixelated|cubic|geometric|rectangular|uniform)\s*[,.;!?]*$|\s+(?:(?:and|or)\s+)?(?:rows|piles|stacks|clusters|lines|columns|sheets|layers|shards|pieces|heaps|mounds|scattered)\s+of\s+(?:(?:the|a|an|his|her|their|its)\s+)?(?:empty|vacant|abandoned|sterile|barren|hollow|broken|cracked|rusted|weathered|dark|pale|cold|faint|dim|heavy|sharp|jagged|tattered|chipped|frayed|tangled|twisted)\s*[,.;!?]*$/i;
+  /\s+(?:of|in|on|at|with|by|from|to|for|into|onto|toward|towards|under|over|through|against|beside|beneath|behind|between|above|below|near|upon|around|across|amid|among)\s+(?:(?:the|a|an|his|her|their|its|this|that|these|those)\s+)?(?:sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|crisp|stark|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|brushed|polished|earthy|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|gnarled|knotted|craggy|blinding|sickly|translucent|flat|grid-like|blocky|pixelated|cubic|geometric|rectangular|uniform)\s*[,.;!?]*$|\s+(?:(?:and|or)\s+)?(?:rows|piles|stacks|clusters|lines|columns|sheets|layers|shards|pieces|heaps|mounds|scattered)\s+of\s+(?:(?:the|a|an|his|her|their|its)\s+)?(?:empty|vacant|abandoned|sterile|barren|hollow|broken|cracked|rusted|weathered|dark|pale|cold|faint|dim|heavy|sharp|jagged|tattered|chipped|frayed|tangled|twisted|gnarled|knotted)\s*[,.;!?]*$/i;
 
 const DANGLING_PREP_CONJ_RE =
   /\b(?:a|an|the|and|or|but|in|on|at|with|of|to|from|by|into|onto|toward|towards|for|as|around|against|beneath|beside|between|behind|near|upon|his|her|their|its)\s*$/i;
@@ -3231,35 +3233,52 @@ export function extractClaimStateTransitions(
       }
 
       if (/\b(?:tuck(?:ed|ing)?|slip(?:ped|ping)?|conceal(?:ed|ing)?)\s+(?:it|the\s+[a-z0-9\s-]{2,28})?\s*(?:under|beneath|inside)\b/i.test(text)) {
-        const itemA = findPropNameInText(combined) || props[0]?.name || 'object';
-        transitions.push({
-          sceneIndex: sc.index,
-          beatIndex,
-          kind: 'conceal',
-          itemA,
-        });
+        const itemA = findPropNameInText(combined);
+        if (itemA) {
+          transitions.push({
+            sceneIndex: sc.index,
+            beatIndex,
+            kind: 'conceal',
+            itemA,
+          });
+        }
       }
 
-      if (/\b(?:hid(?:den)?|hide|kept|stashed|locked\s+away)\b[^.]{0,45}\b(?:under|inside|in|beneath)\s+(?:a|an|the|his|her)?\s*([a-z][a-z0-9\s-]{2,30})\b/i.test(text)) {
+      const isPassiveNaturalHiddenPhrase =
+        /\bhidden\s+(?:beneath\s+(?:our\s+)?feet|underground|below\s+ground|beneath\s+the\s+(?:surface|soil|forest|earth|waves|skin)|within\s+the\s+(?:body|earth|soil)|from\s+(?:view|sight|the\s+naked\s+eye))\b/i.test(
+          text
+        );
+      if (
+        !isPassiveNaturalHiddenPhrase &&
+        /\b(?:hid(?:den)?|hide|kept|stashed|locked\s+away)\b[^.]{0,45}\b(?:under|inside|in|beneath)\s+(?:a|an|the|his|her)?\s*([a-z][a-z0-9\s-]{2,30})\b/i.test(text)
+      ) {
         const hideLocMatch = text.match(/\b(?:under|inside|in|beneath)\s+(?:a|an|the|his|her)?\s*([a-z][a-z0-9\s-]{2,30})/i);
-        const itemA = findPropNameInText(combined) || props[0]?.name || 'object';
-        transitions.push({
-          sceneIndex: sc.index,
-          beatIndex,
-          kind: 'hide',
-          itemA,
-          locationHint: hideLocMatch ? hideLocMatch[1].trim() : undefined,
-        });
+        const itemA = findPropNameInText(combined);
+        const hideTarget = hideLocMatch ? hideLocMatch[1].trim() : '';
+        const isContainerOrActiveHide =
+          /\b(?:hid|hiding|kept|stashed|locked\s+away)\b/i.test(text) ||
+          /\b(?:trunk|chest|closet|cupboard|drawer|floorboard|cabinet|attic|cellar|pocket|box|bed|bag|case)\b/i.test(hideTarget);
+        if (itemA && isContainerOrActiveHide) {
+          transitions.push({
+            sceneIndex: sc.index,
+            beatIndex,
+            kind: 'hide',
+            itemA,
+            locationHint: hideTarget || undefined,
+          });
+        }
       }
 
       if (/\b(?:missing|vanished|stolen|gone|empty\s+(?:space|wall|spot|hook))\b/i.test(text)) {
-        const itemA = findPropNameInText(combined) || props[0]?.name || 'object';
-        transitions.push({
-          sceneIndex: sc.index,
-          beatIndex,
-          kind: 'absent',
-          itemA,
-        });
+        const itemA = findPropNameInText(combined);
+        if (itemA) {
+          transitions.push({
+            sceneIndex: sc.index,
+            beatIndex,
+            kind: 'absent',
+            itemA,
+          });
+        }
       }
     }
   }
@@ -5659,6 +5678,12 @@ const GENERIC_CAST_NAME_TOKENS = new Set([
   'store',
   'shop',
   'rooftop',
+  'entity',
+  'entities',
+  'being',
+  'beings',
+  'organism',
+  'organisms',
 ]);
 
 function isCastMemberMentionedInText(
@@ -5688,6 +5713,14 @@ function isCastMemberMentionedInText(
   for (const tok of memberTokens) {
     const low = tok.toLowerCase();
     if (otherTokens.has(low)) continue;
+    if (
+      low === 'tree' &&
+      memberTokens.length >= 2 &&
+      /\btree\s+(?:roots?|trunks?|bark|branch(?:es)?|canop(?:y|ies)|rings?|stumps?|sap|leaves)\b/i.test(text) &&
+      !new RegExp(`\\b${escapeRegExp(memberTokens[0])}\\b`, 'i').test(text)
+    ) {
+      continue;
+    }
     if (new RegExp(`\\b${escapeRegExp(tok)}(?:['’]s)?\\b`, 'i').test(text)) {
       return true;
     }
@@ -7331,8 +7364,8 @@ export function repairBrokenPeriodPunctuation(text: string): string {
     .replace(/([.!?])\s*,+\s*/g, '$1 ')
     .replace(/,\s*\./g, '.')
     .replace(
-      /\.\s+(casting|marking|merging|leaving|revealing|exposing|illuminating|projecting|creating|forming|reflecting|sending|drifting|rippling|swirling|glowing|shimmering|their|its|his|her)\b/g,
-      ', $1'
+      /\.\s+(casting|marking|merging|leaving|revealing|exposing|illuminating|projecting|creating|forming|reflecting|reacting|sending|drifting|rippling|swirling|glowing|shimmering|their|its|his|her)\b/gi,
+      (_, tok: string) => `, ${tok.toLowerCase()}`
     )
     .replace(/\.\s+([a-z])/g, (_, ch: string) => `. ${ch.toUpperCase()}`)
     .replace(/\s{2,}/g, ' ')
@@ -7768,11 +7801,18 @@ export function detectSoundWordsInImagePrompt(promptText: string): string[] {
 export function sanitizeSoundWordsForImagePrompt(text: string): string {
   let out = text || '';
   if (detectSoundWordsInImagePrompt(out).length === 0) return out;
+  const isMusicBoxOrClockContext = /\b(?:music\s+box|brass\s+(?:comb|cylinder)|clapper|clock(?:work)?|shop)\b/i.test(out);
   out = out
     .replace(/\bcausing\s+the\s+rusted\s+iron\s+clapper\s+to\s+swing\s+and\s+softly\s+ring\s+once\b/gi, 'leaving a pendulum frozen mid-swing behind the brass chime')
     .replace(/\b(?:to\s+swing\s+and\s+)?(?:softly\s+|loudly\s+)?(?:ring(?:ing)?(?:\s+once)?|rang)\b/gi, 'frozen mid-swing')
-    .replace(/\ba\s+(?:slow,?\s+discordant\s+)?clicking\s+sound\s+that\s+echoes\s+through\s+the\s+small\s+shop\b/gi, 'tiny brass teeth catching visibly against the stationary steel comb')
-    .replace(/\b(?:slow,?\s+discordant\s+)?clicks?(?:ing(?:\s+sound)?)?\b/gi, 'brass teeth pausing against the steel comb')
+    .replace(
+      /\ba\s+(?:slow,?\s+discordant\s+)?clicking\s+sound\s+that\s+echoes\s+through\s+the\s+small\s+shop\b/gi,
+      'tiny brass teeth catching visibly against the stationary steel comb'
+    )
+    .replace(
+      /\b(?:slow,?\s+discordant\s+)?clicks?(?:ing(?:\s+sound)?)?\b/gi,
+      isMusicBoxOrClockContext ? 'brass teeth pausing against the steel comb' : 'snapping visibly'
+    )
     // Handle infinitives ("to echo", "to groan", "to creak", "to rumble", "to roar") before inflected forms so we never produce "begins to ripples"
     .replace(/\bto\s+echo(?:es|ed|ing)?\b/gi, 'to ripple subtly across suspended dust')
     .replace(/\becho(?:es|ed|ing)?\b/gi, 'ripples subtly across suspended dust')
@@ -8168,7 +8208,6 @@ export function compileBeatFromSlots(
     isAbstractNarration?: boolean;
     prevLocation?: StoryBibleLocation;
     visualPattern?: string;
-    enableOverlayCallouts?: boolean;
   }
 ): Beat {
   const sceneIndex = options.sceneIndex ?? 1;
@@ -8507,10 +8546,6 @@ export function compileBeatFromSlots(
   }
 
   const compiledVisualPattern = rawBeat.visualPattern || options.visualPattern;
-  const compiledOverlayText =
-    options.enableOverlayCallouts || rawBeat.overlayText
-      ? sanitizeOverlayText(rawBeat.overlayText, durationSec)
-      : undefined;
 
   return validateAndSanitizeBeat(
     {
@@ -8526,7 +8561,6 @@ export function compileBeatFromSlots(
       states,
       ...(beamState ? { beamState } : {}),
       ...(compiledVisualPattern ? { visualPattern: compiledVisualPattern } : {}),
-      ...(compiledOverlayText ? { overlayText: compiledOverlayText } : {}),
       imagePrompt: assembledStillBody || rawBeat.imagePrompt,
       ...(assembledStartFrame ? { startFramePrompt: assembledStartFrame } : {}),
       ...(assembledMotion ? { i2vMotionPrompt: assembledMotion } : {}),
@@ -9500,7 +9534,7 @@ export function validateAndSanitizeBeat(
                   ? `${subjectLabel} holds open palms toward the crackling embers beside ${propObject}`
                   : /\b(?:paint(?:ed|ing)?|draw(?:ing)?|ochre|stencil|cave\s+wall|handprint)\b/i.test(spanHint)
                     ? `${subjectLabel} presses mineral pigment with steady fingers against the damp rock wall`
-                    : `${subjectLabel} steadies both hands upon ${propObject} with braced posture and clear contact`;
+                    : `${subjectLabel} steadies both extended hands firmly upon ${propObject} with braced posture and clear surface contact under ${effectiveBeatLighting || 'natural'} light across ${resolvedLocation?.name || 'the scene'}`;
         actionClean = actionClean ? `${actionClean}, ${verbAction}` : verbAction;
       }
 
@@ -9711,7 +9745,13 @@ export function validateAndSanitizeBeat(
         );
         nextLock = neutralizeForbiddenSceneHues(nextLock, beatSceneColor);
         nextLock = stripUndeclaredColorsInMonochrome(nextLock, bible);
-        nextLock = fixBrokenArticleLockGrammar(nextLock);
+        nextLock = fixBrokenArticleLockGrammar(nextLock)
+          .replace(/(?:^|,\s*)(?:geometry|posture)\b(?=\s*(?:[,.;]|$))/gi, '')
+          .replace(/(?:^|,\s*)mandibles\b(?=\s*(?:[,.;]|$))/gi, (m) => m.replace(/mandibles/i, 'sharp mandibles'))
+          .replace(/,\s*,+/g, ',')
+          .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
+          .trim();
+        nextLock = stripTrailingCutoffFragment(nextLock);
         if (locStyleInfoForTag.isMoodSplitStory && !isGardenForEntries) {
           nextLock = nextLock
             .replace(/\b(?:ethereal|dreamlike)\b/gi, 'pale')
@@ -9886,7 +9926,6 @@ export function validateAndSanitizeBeat(
     ...(typeof rawBeat.showsQuantityProxy === 'boolean' ? { showsQuantityProxy: rawBeat.showsQuantityProxy } : {}),
     ...(options.isAbstractNarration ? { isAbstractNarration: true } : {}),
     ...(rawBeat.visualPattern ? { visualPattern: rawBeat.visualPattern } : {}),
-    ...(rawBeat.overlayText ? { overlayText: rawBeat.overlayText } : {}),
     soundCue,
     ...(startFramePrompt ? { startFramePrompt } : {}),
     ...(i2vMotionPrompt ? { i2vMotionPrompt } : {}),
@@ -11165,13 +11204,20 @@ export function validateContinuityAndLedger(
     const isDetailCropBeat =
       beat.view === 'detail' || /\b(?:close[-\s]?up|extreme\s+close[-\s]?up)\b/i.test(beat.shotType || '');
     const isFaceProfileDetailBeat = isDetailCropBeat && isFaceEyesCrop(pureActionBody);
+    const isOrganicSurfaceDetailBeat =
+      isDetailCropBeat &&
+      /\b(?:sap|bark|fissures?|resin|roots?|filaments?|threads?|mycelium|soil|torso|wood)\b/i.test(pureActionBody) &&
+      /\b(?:ooz(?:e|es|ed|ing)|harden(?:s|ed|ing)?|seep(?:s|ed|ing)?|leak(?:s|ed|ing)?|widens?|widening|react(?:s|ed|ing)?|puls(?:e|es|ed|ing)|glow(?:s|ed|ing)?|coil(?:s|ed|ing)?|wrap(?:s|ped|ping)?|weav(?:e|es|ing)|spread(?:s|ing)?)\b/i.test(
+        pureActionBody
+      );
     const hasPose =
       !hasAnimatedSubject ||
       isFaceProfileDetailBeat ||
+      isOrganicSurfaceDetailBeat ||
       /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|step|steps|stepping|walk|walks|walking|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|hang|hangs|hanging|dangle|dangles|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|unclasp|unclasping|clasps?|hunch(?:es|ed)?|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|head|beak)\b/i.test(
         pureActionBody
       );
-    const hasLightDir = /\b(?:sunlight|daylight|light|lighting|lantern|beam|glow|glare|flash|rim[-\s]?lit|backlit|shadows?|overhead|upper\s+left|upper\s+right|from\s+above|from\s+the\s+left|from\s+the\s+right)\b/i.test(
+    const hasLightDir = /\b(?:sunlight|daylight|light|lighting|lantern|beam|glow(?:s|ed|ing)?|glare|flash(?:es|ing)?|rim[-\s]?lit|backlit|shadows?|overhead|upper\s+left|upper\s+right|from\s+above|from\s+the\s+left|from\s+the\s+right|bioluminescen(?:t|ce)|luminescen(?:t|ce)|illuminat(?:e|es|ed|ing)|radiat(?:e|es|ed|ing)|puls(?:e|es|ing))\b/i.test(
       pureActionBody
     );
     const isStampTargetEarly = yearTargetMap.has(`${scene.index}:${beat.beatIndex}`);
@@ -11180,7 +11226,7 @@ export function validateContinuityAndLedger(
       actionWordCount < minBodyWords ||
       !hasDepthPos ||
       !hasSidePos ||
-      (hasAnimatedSubject && !hasGaze) ||
+      (hasAnimatedSubject && !hasGaze && !isOrganicSurfaceDetailBeat) ||
       !hasPose ||
       !hasLightDir
     ) {
@@ -11490,13 +11536,27 @@ export function validateContinuityAndLedger(
       const expectedSigs = selectVisibleSignatureFeatures(member, beat.view || 'exterior', pureActionBody, memberWb);
       if (expectedSigs.length > 0 && !isHandsOrBootsClose) {
         const hasSig = expectedSigs.some((sig) => {
-          const coreTokens = sig.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+          const coreTokens = sig
+            .toLowerCase()
+            .split(/\s+/)
+            .filter((w) => w.length >= 4 || /^(?:eye|sap|cap|red|hat|fur)$/i.test(w));
           const eyewearEquivalent =
             /\b(?:glasses|spectacles)\b/i.test(sig) && /\b(?:glasses|spectacles)\b/i.test(combinedVisibleText);
+          const woodLimbEquivalent =
+            /\b(?:knotted|gnarled|wood(?:en)?|vine[-\s]?like)\b[^.]{0,30}\b(?:limbs?|roots?|hands?|fingers?|arms?)\b/i.test(sig) &&
+            /\b(?:knotted|gnarled|wood(?:en|[- ]like)?|vine[-\s]?like)\b[^.]{0,30}\b(?:limbs?|roots?|hands?|fingers?|arms?)\b/i.test(
+              combinedVisibleText
+            );
+          const eyeSocketEquivalent =
+            /\bhollow\b[^.]{0,20}\beye\s*sockets?\b/i.test(sig) &&
+            /\bhollow\b[^.]{0,20}\beye\s*sockets?\b/i.test(combinedVisibleText);
+          const tokenHits = coreTokens.filter((t) => combinedVisibleText.includes(t)).length;
           return (
             eyewearEquivalent ||
+            woodLimbEquivalent ||
+            eyeSocketEquivalent ||
             combinedVisibleText.includes(sig.toLowerCase()) ||
-            (coreTokens.length > 0 && coreTokens.every((t) => combinedVisibleText.includes(t)))
+            (coreTokens.length > 0 && (tokenHits === coreTokens.length || (coreTokens.length >= 3 && tokenHits >= coreTokens.length - 1)))
           );
         });
         if (!hasSig) {
@@ -13781,7 +13841,7 @@ export function validateContinuityAndLedger(
             const locText = `${locObj?.name || ''} ${actOnly}`.toLowerCase();
             const isInPrivateHidingPlace = tr.locationHint
               ? locText.includes(tr.locationHint.toLowerCase())
-              : /\b(?:trunk|chest|closet|cupboard|bedroom|apartment|under\s+(?:the\s+)?(?:bed|floorboard|table))\b/i.test(
+              : /\b(?:trunk|chest|closet|cupboard|bedroom|apartment|subterranean|underground|under\s+(?:the\s+)?(?:bed|floorboard|table))\b/i.test(
                   locText
                 );
             const isExplicitEmptyReference = /\b(?:empty\s+(?:wall|space|hook|frame|spot)|missing|absent)\b/i.test(actLow);
@@ -14025,7 +14085,11 @@ export function validateContinuityAndLedger(
     const actSansCard = actOnly.replace(TITLE_CARD_SENTENCE_RE, '');
     const actLow = actOnly.toLowerCase();
     const angleKey = (beat.cameraAngle || 'eye-level').toLowerCase();
-    const objKey = (beat.focusId && props.some((p) => p.id === beat.focusId) ? beat.focusId : '') ||
+    const focusPropObj = beat.focusId ? props.find((p) => p.id === beat.focusId) : undefined;
+    const isEnvironmentalNetworkProp = Boolean(
+      focusPropObj && /\b(?:network|web|system|forest|ocean|atmosphere|sky)\b/i.test(focusPropObj.name)
+    );
+    const objKey = (focusPropObj && !isEnvironmentalNetworkProp ? focusPropObj.id : '') ||
       (/\b(?:manuscript|codex|book)\b/i.test(actLow)
         ? 'manuscript'
         : /\b(?:computer|monitor|(?:digital|glass|lit|glowing|wall|kiosk|holo(?:graphic)?)\s+display|screen|console|panel)\b/i.test(actLow)
@@ -14510,8 +14574,6 @@ async function generateSceneBatch(
       : bible.archetype || 'auto';
   const batchAdaptation = analyzeStoryAdaptation(batchScenes, {
     storyMode: effectiveBatchMode,
-    openingHookPriority: req.openingHookPriority,
-    enableOverlayCallouts: req.enableOverlayCallouts,
     loopEndingToHook: req.loopEndingToHook,
   });
   const openingHookReference = fullNarrationForSlots.split(/[.!?]+/).map((s) => s.trim()).filter(Boolean)[0] || '';
@@ -14727,11 +14789,11 @@ ${bible.paletteAccents && bible.paletteAccents.length > 0 ? `- Allowed Accents (
 ${bible.era ? `- Era Context: ${bible.era}` : ''}
 ${bible.payoffImage ? `- Climax Payoff Target (for the final beat of the story): ${bible.payoffImage}` : ''}
 ${bible.styleFamily === 'minimalist_flat' || bible.styleFamily === 'illustration_2d' ? '- IMPORTANT: Never inject photoreal camera jargon (no 24mm, 85mm, bokeh, shallow depth of field, skin pores, or Kelvin numbers).' : ''}
-${req.openingHookPriority || batchAdaptation.usesZackDPatterns ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
+${batchAdaptation.usesZackDPatterns ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
 ${batchAdaptation.usesZackDPatterns ? `- ZACK D. FILMS & FACELESS SHORTS DIRECTION (${batchAdaptation.archetypeLabel}):
   * DYNAMIC MULTI-LOCATION PROGRESSION: Follow the Locked Beat State Ledger locations so scenes travel across distinct environments rather than camping in 1-2 spots (applies to Still Images, Text to Video, and Flow I2V alike).
   * CONSTANT SCALE & PERSPECTIVE SHIFTS: Alternate Wide/Establishing global or city vistas, Medium everyman reactions, and Extreme Close-Up macro/cross-section mechanism cutaways across consecutive beats.
-  * VISUALIZE THE INVISIBLE: Turn abstract ideas (silence, music vanishing, listening, panic, communication, biology, physics) into bold, immediate visual proof (frozen instruments, suspended dust motes, ripples on glass, expressive hands/eyes, physical cross-sections).${req.loopEndingToHook ? `\n  * LOOP ENDING TO HOOK: On the final beat of the story, compose a visual callback to Scene 1 Beat 1 ("${openingHookReference.slice(0, 80)}") so playback loops cleanly.` : ''}` : req.loopEndingToHook ? `- LOOP ENDING TO HOOK: On the final beat of the story, echo the opening Scene 1 Beat 1 visual motif and composition.` : ''}${req.enableOverlayCallouts ? `\n- FACELESS MICRO-OVERLAYS REQUESTED: Populate beat.overlayText ({ text: "1-3 UPPERCASE WORDS", suggestedFont: "Bold Condensed Sans", position: "upper_third" | "lower_third" | "center", duration: 1.5 }) ONLY for punchy 1-3 word callouts (zero sentences or emojis; keep image prompts clean of extra text).` : ''}
+  * VISUALIZE THE INVISIBLE: Turn abstract ideas (silence, music vanishing, listening, panic, communication, biology, physics) into bold, immediate visual proof (frozen instruments, suspended dust motes, ripples on glass, expressive hands/eyes, physical cross-sections).${req.loopEndingToHook ? `\n  * LOOP ENDING TO HOOK: On the final beat of the story, compose a visual callback to Scene 1 Beat 1 ("${openingHookReference.slice(0, 80)}") so playback loops cleanly.` : ''}` : req.loopEndingToHook ? `- LOOP ENDING TO HOOK: On the final beat of the story, echo the opening Scene 1 Beat 1 visual motif and composition.` : ''}
 
 ACTIVE CAST (follow Whereabouts strictly; NEVER contradict locked <feature> colors/traits or show characters before their narrated arrival):
 ${scopedCastSummary}
@@ -14963,7 +15025,6 @@ ${missingBlock}`,
             isAbstractNarration: planned.isAbstractNarration,
             prevLocation: prevLocationForBeat,
             visualPattern: resolvedVisualPattern,
-            enableOverlayCallouts: req.enableOverlayCallouts,
           }
         )
       );
@@ -15067,7 +15128,6 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
                 isAbstractNarration: planned.isAbstractNarration,
                 prevLocation: prevRepairLoc,
                 visualPattern: currBeat.visualPattern,
-                enableOverlayCallouts: req.enableOverlayCallouts,
               }
             );
             beats[repIdx] = repaired;
@@ -15329,7 +15389,6 @@ ${targetBlock}`;
           isAbstractNarration: targetSc.isAbstractNarration,
           prevLocation: prevLocForRepair,
           visualPattern: currRef.beat.visualPattern,
-          enableOverlayCallouts: req.enableOverlayCallouts,
         }
       );
 
@@ -15347,7 +15406,6 @@ ${targetBlock}`;
             startFramePrompt: repairedStill.imagePrompt,
             flaggedIssue: repairedStill.flaggedIssue,
             ...(repairedStill.visualPattern ? { visualPattern: repairedStill.visualPattern } : {}),
-            ...(repairedStill.overlayText ? { overlayText: repairedStill.overlayText } : {}),
           }
         : repairedStill;
 
@@ -15507,11 +15565,9 @@ export function assembleStoryResult(params: {
     videoWorkflow: isVideo ? req.videoWorkflow || 'standard' : undefined,
     videoVoiceoverAudio: isVideo ? Boolean(req.videoVoiceoverAudio) : undefined,
     targetVideoDuration: isVideo ? resolveTargetVideoDuration(req) : undefined,
-    openingHookPriority: req.openingHookPriority ? true : undefined,
     yearStamp: isVideo ? undefined : (req.yearStamp !== false && (anyYearStampedBeat || Boolean(isPartial))),
     ...(req.storyMode ? { storyMode: req.storyMode } : {}),
     ...(activeBible.archetype ? { resolvedArchetype: activeBible.archetype } : {}),
-    ...(req.enableOverlayCallouts ? { enableOverlayCallouts: true } : {}),
     ...(req.loopEndingToHook ? { loopEndingToHook: true } : {}),
     storyBible: activeBible,
     assumptions: activeBible.assumptions,
@@ -15547,7 +15603,6 @@ export function getGroundedProgressForRequest(
     req.modelQuality || 'standard',
     req.characterStyle,
     resolveTargetVideoDuration(req),
-    req.openingHookPriority,
     isVideo ? req.videoWorkflow : undefined,
     isVideo ? req.videoVoiceoverAudio : undefined,
     {
@@ -15555,7 +15610,6 @@ export function getGroundedProgressForRequest(
       customScenes: req.customScenes,
       yearStamp: req.yearStamp,
       storyMode: req.storyMode,
-      enableOverlayCallouts: req.enableOverlayCallouts,
       loopEndingToHook: req.loopEndingToHook,
     }
   );
@@ -15578,7 +15632,6 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
     req.modelQuality || 'standard',
     req.characterStyle,
     resolveTargetVideoDuration(req),
-    req.openingHookPriority,
     isVideo ? req.videoWorkflow : undefined,
     isVideo ? req.videoVoiceoverAudio : undefined,
     {
@@ -15586,7 +15639,6 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
       customScenes: req.customScenes,
       yearStamp: req.yearStamp,
       storyMode: req.storyMode,
-      enableOverlayCallouts: req.enableOverlayCallouts,
       loopEndingToHook: req.loopEndingToHook,
     }
   );
@@ -15706,7 +15758,6 @@ export async function executeDirectPipeline(
     req.modelQuality || 'standard',
     req.characterStyle,
     resolveTargetVideoDuration(req),
-    req.openingHookPriority,
     isVideo ? req.videoWorkflow : undefined,
     isVideo ? req.videoVoiceoverAudio : undefined,
     {
@@ -15714,7 +15765,6 @@ export async function executeDirectPipeline(
       customScenes: req.customScenes,
       yearStamp: req.yearStamp,
       storyMode: req.storyMode,
-      enableOverlayCallouts: req.enableOverlayCallouts,
       loopEndingToHook: req.loopEndingToHook,
     }
   );

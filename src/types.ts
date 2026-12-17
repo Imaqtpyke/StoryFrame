@@ -280,19 +280,11 @@ export interface Beat {
   visualJob?: string;
   visualPattern?: string;
   yearStamp?: string;
-  overlayText?: BeatOverlayText;
   soundCue?: string;
   startFramePrompt?: string;
   i2vMotionPrompt?: string;
   flaggedIssue?: string;
   userRewritten?: boolean;
-}
-
-export interface BeatOverlayText {
-  text: string;
-  suggestedFont: string;
-  position: 'upper_third' | 'lower_third' | 'center';
-  duration: number;
 }
 
 export interface Scene {
@@ -326,11 +318,9 @@ export interface StoryGenerationResult {
   videoWorkflow?: VideoWorkflowMode;
   videoVoiceoverAudio?: boolean;
   targetVideoDuration?: number;
-  openingHookPriority?: boolean;
   yearStamp?: boolean;
   storyMode?: StoryAdaptationMode;
   resolvedArchetype?: StoryArchetype;
-  enableOverlayCallouts?: boolean;
   loopEndingToHook?: boolean;
   storyBible?: StoryBible;
   assumptions?: string[];
@@ -375,10 +365,8 @@ export interface GenerateStoryRequest {
   targetVideoDuration?: number;
   beatMode?: 'automatic' | 'custom';
   customScenes?: CustomSceneDefinition[];
-  openingHookPriority?: boolean;
   yearStamp?: boolean;
   storyMode?: StoryAdaptationMode;
-  enableOverlayCallouts?: boolean;
   loopEndingToHook?: boolean;
 }
 

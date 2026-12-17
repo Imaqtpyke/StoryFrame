@@ -71,7 +71,6 @@ export function buildCheckpointKey(
   modelQuality: string,
   characterStyle?: string,
   targetVideoDuration?: number,
-  openingHookPriority?: boolean,
   videoWorkflow?: string,
   videoVoiceoverAudio?: boolean,
   options?: {
@@ -79,7 +78,6 @@ export function buildCheckpointKey(
     customScenes?: unknown[];
     yearStamp?: boolean;
     storyMode?: string;
-    enableOverlayCallouts?: boolean;
     loopEndingToHook?: boolean;
   }
 ): string {
@@ -89,14 +87,12 @@ export function buildCheckpointKey(
     options?.beatMode === 'custom'
       ? `_custom_${hashText(JSON.stringify(options.customScenes || []))}`
       : '';
-  const hookTag = openingHookPriority ? '_hook3s' : '';
   const yearTag = generationMode !== 'video' && options?.yearStamp === false ? '_noYear' : '';
   const modeTag = options?.storyMode && options.storyMode !== 'auto' ? `_mode_${options.storyMode}` : '';
-  const overlayTag = options?.enableOverlayCallouts ? '_ovl' : '';
   const loopTag = options?.loopEndingToHook ? '_loop' : '';
   const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${hookTag}${yearTag}${modeTag}${overlayTag}${loopTag}${workflowTag}${voiceoverTag}`;
+  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${yearTag}${modeTag}${loopTag}${workflowTag}${voiceoverTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {

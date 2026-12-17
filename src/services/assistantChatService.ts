@@ -342,12 +342,10 @@ export function buildStoryContextSummary(result: StoryGenerationResult, format?:
   );
   if (result.resolvedArchetype || result.storyMode) {
     parts.push(
-      `Story Adapter: ${result.resolvedArchetype || result.storyMode}${result.loopEndingToHook ? '; Loop Ending to Hook: enabled' : ''}${result.enableOverlayCallouts ? '; Editor Overlay Callouts: enabled' : ''}`
+      `Story Adapter: ${result.resolvedArchetype || result.storyMode}${result.loopEndingToHook ? '; Loop Ending to Hook: enabled' : ''}`
     );
-  } else if (result.loopEndingToHook || result.enableOverlayCallouts) {
-    parts.push(
-      `Director Options: ${[result.loopEndingToHook ? 'Loop Ending to Hook: enabled' : '', result.enableOverlayCallouts ? 'Editor Overlay Callouts: enabled' : ''].filter(Boolean).join('; ')}`
-    );
+  } else if (result.loopEndingToHook) {
+    parts.push('Director Options: Loop Ending to Hook: enabled');
   }
   if (result.styleProfile) {
     const eraPart = result.styleProfile.era ? `; Era: ${result.styleProfile.era}` : '';
@@ -394,11 +392,8 @@ export function buildStoryContextSummary(result: StoryGenerationResult, format?:
       if (Array.isArray(s.beats)) {
         s.beats.forEach((b) => {
           const patternNote = b.visualPattern ? `, Pattern: ${b.visualPattern}` : '';
-          const overlayNote = b.overlayText
-            ? `, Overlay: "${b.overlayText.text}" (${b.overlayText.position}, ${b.overlayText.duration}s)`
-            : '';
           parts.push(
-            `  - Beat ${b.beatIndex} (Line: "${b.textSpan}", Shot: ${b.shotType || 'Standard'}, Angle: ${b.cameraAngle || 'eye-level'}${patternNote}${overlayNote}): Prompt: "${b.startFramePrompt || b.imagePrompt}"`
+            `  - Beat ${b.beatIndex} (Line: "${b.textSpan}", Shot: ${b.shotType || 'Standard'}, Angle: ${b.cameraAngle || 'eye-level'}${patternNote}): Prompt: "${b.startFramePrompt || b.imagePrompt}"`
           );
         });
       }

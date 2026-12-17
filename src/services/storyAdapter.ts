@@ -1,5 +1,4 @@
 import {
-  BeatOverlayText,
   GenerateStoryRequest,
   StoryAdaptationMode,
   StoryArchetype,
@@ -50,7 +49,6 @@ export interface StoryAdaptationProfile {
   allowsBeatLocationCutaways: boolean;
   targetMinDistinctLocations: number;
   usesZackDPatterns: boolean;
-  enableOverlayCallouts: boolean;
   loopEndingToHook: boolean;
   summary: string;
   scenePlans: SceneAdaptationPlan[];
@@ -304,10 +302,7 @@ function extractVisualMetaphors(text: string): string[] {
 
 export function analyzeStoryAdaptation(
   plannedScenes: AdapterSceneInput[],
-  req?: Pick<
-    GenerateStoryRequest,
-    'storyMode' | 'openingHookPriority' | 'enableOverlayCallouts' | 'loopEndingToHook'
-  >
+  req?: Pick<GenerateStoryRequest, 'storyMode' | 'loopEndingToHook'>
 ): StoryAdaptationProfile {
   const fullNarration = plannedScenes.map((s) => s.narratorLine || '').join(' ');
   const archetype = classifyStoryArchetype(fullNarration, req?.storyMode);
@@ -322,7 +317,6 @@ export function analyzeStoryAdaptation(
       plannedScenes.length >= 4);
 
   const allowsBeatLocationCutaways = usesZackDPatterns;
-  const enableOverlayCallouts = Boolean(req?.enableOverlayCallouts);
   const loopEndingToHook = Boolean(req?.loopEndingToHook);
 
   const targetMinDistinctLocations = isMultiLocationDynamic
@@ -385,10 +379,7 @@ export function analyzeStoryAdaptation(
           scaleTier = 'everyman_reaction';
         }
       } else {
-        if (req?.openingHookPriority && isFirstScene && bIdx === 0) {
-          pattern = 'cold_open_anomaly';
-          scaleTier = 'environment_wide';
-        } else if (loopEndingToHook && isFinalStoryBeat) {
+        if (loopEndingToHook && isFinalStoryBeat) {
           pattern = 'loop_bridge_to_hook';
           scaleTier = 'loop_payoff';
         }
@@ -426,7 +417,6 @@ export function analyzeStoryAdaptation(
     allowsBeatLocationCutaways,
     targetMinDistinctLocations,
     usesZackDPatterns,
-    enableOverlayCallouts,
     loopEndingToHook,
     summary,
     scenePlans,
@@ -483,51 +473,6 @@ export function buildBeatPatternDirective(
     default:
       return '';
   }
-}
-
-export function sanitizeOverlayText(
-  raw: any,
-  beatEstimatedSeconds = 2.0
-): BeatOverlayText | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const rawText = typeof raw.text === 'string' ? raw.text : '';
-  const cleaned = rawText
-    .replace(/[\u2014\u2013]/g, ' ')
-    .replace(/["'“”‘’]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return undefined;
-  // Clamp to crisp 1-3 word faceless impact label (or short stat like "0 dB" / "3:14 AM")
-  const words = cleaned.split(/\s+/).filter(Boolean).slice(0, 3);
-  const compact = words.join(' ').toUpperCase();
-  if (!compact || compact.length > 26) return undefined;
-
-  const rawPos = String(raw.position || '').toLowerCase();
-  const position: BeatOverlayText['position'] =
-    rawPos === 'lower_third' || rawPos === 'lower-third'
-      ? 'lower_third'
-      : rawPos === 'center'
-        ? 'center'
-        : 'upper_third';
-
-  const suggestedFont =
-    typeof raw.suggestedFont === 'string' && raw.suggestedFont.trim()
-      ? raw.suggestedFont.replace(/[\u2014\u2013]/g, '-').trim().slice(0, 48)
-      : 'Bold Condensed Sans';
-
-  const durationNum = Number(raw.duration);
-  const maxDur = Math.max(1.0, Math.round((beatEstimatedSeconds || 2) * 10) / 10);
-  const duration =
-    Number.isFinite(durationNum) && durationNum > 0
-      ? Math.min(maxDur, Math.max(0.8, Math.round(durationNum * 10) / 10))
-      : Math.min(maxDur, 1.8);
-
-  return {
-    text: compact,
-    suggestedFont,
-    position,
-    duration,
-  };
 }
 
 const STOPWORDS = new Set([

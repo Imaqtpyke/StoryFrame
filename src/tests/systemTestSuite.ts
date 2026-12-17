@@ -34,6 +34,7 @@ import {
   extractHeroObjectsFromNarration,
   extractMomentInsetsFromNarration,
   extractQuantityCuesAndAgents,
+  extractSceneKeyActionAndActors,
   findConsecutiveBeatRepetitions,
   fixBrokenArticleLockGrammar,
   formatLightSuffix,
@@ -75,7 +76,6 @@ import {
   classifyStoryArchetype,
   hybridResolveArchetype,
   isCosmicOrPlanetaryBeatText,
-  sanitizeOverlayText,
 } from '../services/storyAdapter';
 import {
   assertSceneBeatsJoinToNarration,
@@ -7894,12 +7894,6 @@ async function runTests() {
       subjectPlacement: 'foreground right, facing the glass pane',
       physicalAction: 'The Observer watches raindrops trailing steadily down the cool apartment window glass',
       beatCue: 'warm tungsten glow grazing wooden sash frames',
-      overlayText: {
-        text: 'zero decibels now please extra words',
-        suggestedFont: 'Bold Condensed Sans',
-        position: 'center',
-        duration: 6.5,
-      },
     },
     { beatIndex: 2, textSpan: 'and the patter of rain against windows.', estimatedSeconds: 2.8 },
     multiLocBible,
@@ -7913,25 +7907,20 @@ async function runTests() {
       fullNarration: silentWorldScenes.map((s) => s.narratorLine).join(' '),
       yearStampEnabled: false,
       visualPattern: 'contrast_environment_cut',
-      enableOverlayCallouts: true,
     }
   );
   assert(
     compiledCutawayBeat.locationId === 'loc_window' &&
       compiledCutawayBeat.view === 'interior' &&
-      compiledCutawayBeat.visualPattern === 'contrast_environment_cut' &&
-      compiledCutawayBeat.overlayText?.text === 'ZERO DECIBELS NOW' &&
-      compiledCutawayBeat.overlayText?.duration === 2.8,
+      compiledCutawayBeat.visualPattern === 'contrast_environment_cut',
     adapterSuite,
-    'Dynamic slot compiler enforces ledger cutaway location/view, visualPattern, and clamped overlayText'
+    'Dynamic slot compiler enforces ledger cutaway location/view and visualPattern'
   );
 
-  // sanitizeOverlayText, loop_bridge_to_hook, Video assembly & AI Assistant summary parity
-  const clampedOverlay = sanitizeOverlayText({ text: '  3:14   AM   sharp!  ', position: 'lower-third', duration: 9 }, 1.6);
+  // loop_bridge_to_hook, Video assembly & AI Assistant summary parity
   const loopProfile = analyzeStoryAdaptation(silentWorldScenes, {
     storyMode: 'what_if_speculative',
     loopEndingToHook: true,
-    enableOverlayCallouts: true,
   });
   const loopBeatPlan = loopProfile.scenePlans[6]?.beats[1];
   const loopDirective = buildBeatPatternDirective(loopBeatPlan, 'What if one day the world went completely silent');
@@ -7946,7 +7935,6 @@ async function runTests() {
       videoWorkflow: 'i2v',
       targetVideoDuration: 5,
       storyMode: 'what_if_speculative',
-      enableOverlayCallouts: true,
       loopEndingToHook: true,
     },
     bible: {
@@ -7964,19 +7952,14 @@ async function runTests() {
   });
   const assistantCtx = buildStoryContextSummary(videoAssembled, 'short');
   assert(
-    clampedOverlay?.text === '3:14 AM SHARP!' &&
-      clampedOverlay.position === 'lower_third' &&
-      clampedOverlay.duration === 1.6 &&
-      loopBeatPlan?.pattern === 'loop_bridge_to_hook' &&
+    loopBeatPlan?.pattern === 'loop_bridge_to_hook' &&
       loopDirective.includes('LOOP BRIDGE TO HOOK') &&
-      videoAssembled.enableOverlayCallouts === true &&
       videoAssembled.loopEndingToHook === true &&
       assistantCtx.includes('Story Adapter: what_if_speculative') &&
       assistantCtx.includes('Loop Ending to Hook: enabled') &&
-      assistantCtx.includes('Pattern: contrast_environment_cut') &&
-      assistantCtx.includes('Overlay: "ZERO DECIBELS NOW"'),
+      assistantCtx.includes('Pattern: contrast_environment_cut'),
     adapterSuite,
-    'Sanitizes overlays, activates loop_bridge_to_hook, preserves flags in Video I2V assembly, and syncs AI Assistant context'
+    'Activates loop_bridge_to_hook, preserves flags in Video I2V assembly, and syncs AI Assistant context'
   );
 
   // Regression tests for Moon What-If audit fixes:
@@ -8411,6 +8394,221 @@ async function runTests() {
     adapterSuite,
     'Fixes wing lock dedup/archetype order, Space void ribbons, mid-header splice & ., collisions, forbidden hue leak, vanishing prop setup, . reflecting overlap & mid-scene lighting drift',
     memoriesValidationIssues.length > 0 ? `issues=${memoriesValidationIssues.map((i) => `${i.sceneIndex}.${i.beatIndex}:${i.code}`).join('|')}` : 'clean'
+  );
+
+  // Regression tests for Wood Wide Web science/ecology audit fixes:
+  // 1) "Massive underground networks..." never treats sentence-initial "Massive" as keyActors
+  // 2) "hidden beneath our feet" never puts "Fungal Network" into hidden state-ledger lock
+  // 3) Coordinate adjectives in locks ("Translucent, glowing, vein-like fungal threads", "Dense, compacted soil walls", "Hollow, jagged eye sockets") flatten cleanly without broken comma fragments
+  // 4) Non-music-box "clicking" on insect mandibles does NOT inject "brass teeth pausing against the steel comb"
+  // 5) Bioluminescent/glowing/pulsing cues satisfy light direction checks; sap/bark detail crops satisfy pose checks + fix ". Reacting" period
+  // 6) "hollow eye sockets" & "gnarled wood-like hand" satisfy "hollow jagged eye sockets" / "knotted wood limbs" signature checks
+  // 7) Multi-scene environmental network focusId ("myceliumNetwork") is not capped at 2 high-angle shots across the whole story
+  const woodScene2Meta = extractSceneKeyActionAndActors(
+    'Massive underground networks of fungi, known as mycorrhizae, connect individual trees to form a collaborative social structure.'
+  );
+  const fungalPropClean = sanitizePoseNeutralLock(
+    'Translucent, glowing, vein-like fungal threads, geometry, bioluminescent blue core',
+    14
+  );
+  const fungalLocClean = stripLightingFromLocationLock(
+    'Dense, compacted soil walls, twisted root systems, vast dark voids',
+    14
+  );
+  const choppedForestClean = stripTrailingCutoffFragment('An uneven forest floor choked with gnarled.');
+  const beetleMandibleClean = sanitizeSoundWordsForImagePrompt(
+    'The beetles move in rhythmic patterns, their sharp mandibles clicking against the bark surface.'
+  );
+  const woodBible: StoryBible = {
+    cast: [
+      {
+        id: 'elder_tree',
+        name: 'Elder Tree Entity',
+        role: 'Ancient woodland organism',
+        visualLock: 'Gnarled wood-like body, gaunt bark-textured face, hollow jagged eye sockets, knotted wood limbs, amber tree sap.',
+        shortLock: 'Gnarled wood-like body, gaunt bark-textured face, hollow jagged eye sockets, knotted wood limbs',
+        signature: ['hollow jagged eye sockets', 'knotted wood limbs'],
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'sapling',
+        name: 'Sapling Entity',
+        role: 'Young forest tree',
+        visualLock: 'Smooth pale bark face, thin vine-like limbs, fibrous inner-wood, posture.',
+        shortLock: 'Smooth pale bark face, thin vine-like limbs, fibrous inner-wood, posture',
+        signature: ['smooth pale bark face', 'vine-like limbs'],
+        firstSceneIndex: 2,
+      },
+    ],
+    props: [
+      {
+        id: 'myceliumNetwork',
+        name: 'Fungal Network',
+        shortLock: 'Translucent, glowing, vein-like fungal threads, geometry, bioluminescent blue core',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'subterranean_fungal_network',
+        name: 'Subterranean Fungal Network',
+        locationType: 'exterior',
+        visualLock: 'Dense, compacted soil walls, twisted root systems, vast dark voids.',
+      },
+      {
+        id: 'forest_floor',
+        name: 'Forest Floor',
+        locationType: 'exterior',
+        visualLock: 'Leaf litter, ancient tree trunks, gnarled roots, mossy rocks.',
+      },
+    ],
+    whereabouts: [
+      { sceneIndex: 1, castId: 'elder_tree', castName: 'Elder Tree Entity', locationId: 'subterranean_fungal_network', place: 'Subterranean Fungal Network', insideOutside: 'outside', suited: 'unsuited' },
+      { sceneIndex: 2, castId: 'elder_tree', castName: 'Elder Tree Entity', locationId: 'subterranean_fungal_network', place: 'Subterranean Fungal Network', insideOutside: 'outside', suited: 'unsuited' },
+      { sceneIndex: 2, castId: 'sapling', castName: 'Sapling Entity', locationId: 'subterranean_fungal_network', place: 'Subterranean Fungal Network', insideOutside: 'outside', suited: 'unsuited' },
+      { sceneIndex: 4, castId: 'elder_tree', castName: 'Elder Tree Entity', locationId: 'forest_floor', place: 'Forest Floor', insideOutside: 'outside', suited: 'unsuited' },
+    ],
+    motifs: ['bioluminescent fungal threads', 'amber sap'],
+    events: ['Underground fungal network', 'Chemical warnings'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Photorealistic environmental texture with surreal, wood-like creature anatomy',
+    styleTag: 'Photorealistic environmental texture with surreal, wood-like creature anatomy',
+    colorPalette: 'Bioluminescent electric blue, deep soil umber, amber resin',
+    lighting: 'Dim bioluminescent blue',
+    era: 'Timeless biological forest ecosystem',
+    styleFamily: 'photoreal',
+    archetype: 'science_anatomy_explainer',
+    assumptions: [],
+  };
+
+  const woodS1B2 = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Medium Shot',
+      cameraAngle: 'low-angle',
+      view: 'exterior',
+      focusId: 'myceliumNetwork',
+      locationId: 'subterranean_fungal_network',
+      lighting: 'dim bioluminescent blue',
+      castIds: ['elder_tree'],
+      visibleIds: ['myceliumNetwork'],
+      imagePrompt:
+        'At Subterranean Fungal Network under dim bioluminescent blue light, foreground center, facing the fungal network, Elder Tree Entity kneels in the cavern, extending a skeletal gnarled wood-like hand toward the central bioluminescent fungal threads while weeping viscous amber sap from hollow eye sockets onto glowing blue filaments.',
+    },
+    { beatIndex: 2, textSpan: 'is not just science fiction', estimatedSeconds: 2.1 },
+    woodBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, yearStampEnabled: false }
+  );
+  const woodS1B4 = validateAndSanitizeBeat(
+    {
+      beatIndex: 4,
+      shotType: 'Wide Shot',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      focusId: 'myceliumNetwork',
+      locationId: 'subterranean_fungal_network',
+      lighting: 'dim bioluminescent blue',
+      visibleIds: ['myceliumNetwork'],
+      imagePrompt:
+        'At Subterranean Fungal Network under dim bioluminescent blue light, background left, facing downward toward deep soil, Compacted earth crevices widen along ancient roots as bright electric blue fungal filaments pulse steadily across damp soil walls beneath the forest.',
+    },
+    { beatIndex: 4, textSpan: 'hidden beneath our feet.', estimatedSeconds: 1.7 },
+    woodBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, yearStampEnabled: false }
+  );
+  const woodS2B2 = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Close-Up',
+      cameraAngle: 'dutch-angle',
+      view: 'exterior',
+      focusId: 'myceliumNetwork',
+      locationId: 'subterranean_fungal_network',
+      lighting: 'bioluminescent blue',
+      visibleIds: ['myceliumNetwork'],
+      imagePrompt:
+        'At Subterranean Fungal Network under bioluminescent blue light, foreground right, glowing filaments wrapping tightly around dark bark fibers, Translucent fungal strands coil closely around a knotted ancient tree root, pulsing rhythmically with vivid electric blue illumination against dark compacted soil walls.',
+    },
+    { beatIndex: 2, textSpan: 'known as mycorrhizae,', estimatedSeconds: 1.5 },
+    woodBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2, yearStampEnabled: false }
+  );
+  const woodS3B4 = validateAndSanitizeBeat(
+    {
+      beatIndex: 4,
+      shotType: 'Medium Shot',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      focusId: 'myceliumNetwork',
+      locationId: 'subterranean_fungal_network',
+      lighting: 'bioluminescent blue',
+      visibleIds: ['myceliumNetwork'],
+      imagePrompt:
+        'At Subterranean Fungal Network under bioluminescent blue light, midground right, gaze downward, Gnarled wooden root tips embedded in dark damp soil release rapid vibrating pulses of electric blue light into the vast network of glowing fungal threads.',
+    },
+    { beatIndex: 4, textSpan: 'it transmits chemical signals', estimatedSeconds: 1.7 },
+    woodBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3, yearStampEnabled: false }
+  );
+  const woodS4B2 = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'detail',
+      locationId: 'forest_floor',
+      lighting: 'bioluminescent blue',
+      castIds: ['elder_tree'],
+      imagePrompt:
+        'At Forest Floor under bioluminescent blue light, midground left, facing forward, Viscous amber sap oozes from jagged bark fissures on the Elder Tree Entity\'s cracked torso while defensive resin hardens across fibrous wood-like skin textures. Reacting to the electric blue fungal signal.',
+    },
+    { beatIndex: 2, textSpan: 'and begin producing defensive toxins', estimatedSeconds: 2.1 },
+    woodBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 4, yearStampEnabled: false }
+  );
+  const woodS6B1 = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Wide Shot',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      focusId: 'myceliumNetwork',
+      locationId: 'subterranean_fungal_network',
+      lighting: 'bioluminescent blue',
+      visibleIds: ['myceliumNetwork'],
+      imagePrompt:
+        'At Subterranean Fungal Network under bioluminescent blue light, background right, facing inward, Ancient root systems weave tightly along damp subterranean soil walls as bright electric blue fungal filaments connect surrounding gnarled woody trunks into a unified pulsing lattice beneath the dark earth canopy.',
+    },
+    { beatIndex: 1, textSpan: 'Evolution here favors the collective.', estimatedSeconds: 2.1 },
+    woodBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 6, yearStampEnabled: false }
+  );
+
+  const woodIssues = validateContinuityAndLedger(
+    [
+      { index: 1, narratorLine: 'The wood wide web is not just science fiction but a complex reality hidden beneath our feet.', estimatedSeconds: 7.2, beats: [woodS1B2, woodS1B4] },
+      { index: 2, narratorLine: 'Massive underground networks of fungi, known as mycorrhizae, connect individual trees.', estimatedSeconds: 7.3, beats: [woodS2B2] },
+      { index: 3, narratorLine: 'When one tree faces danger, it transmits chemical signals across this fungal superhighway.', estimatedSeconds: 8.1, beats: [woodS3B4] },
+      { index: 4, narratorLine: 'Healthy neighbors receive these warnings and begin producing defensive toxins.', estimatedSeconds: 6.3, beats: [woodS4B2] },
+      { index: 6, narratorLine: 'Evolution here favors the collective.', estimatedSeconds: 2.1, beats: [woodS6B1] },
+    ],
+    woodBible,
+    'image'
+  );
+
+  assert(
+    !woodScene2Meta.keyActors.includes('Massive') &&
+      !hasMalformedLockFragment(fungalPropClean) &&
+      !hasMalformedLockFragment(fungalLocClean) &&
+      !/\bgeometry\b/i.test(fungalPropClean) &&
+      !/\bgnarled\b/i.test(choppedForestClean) &&
+      !beetleMandibleClean.includes('brass teeth') &&
+      !/\.\s+Reacting\b/i.test(woodS4B2.imagePrompt) &&
+      woodIssues.length === 0,
+    adapterSuite,
+    'Fixes Wood Wide Web keyActors false positive, hidden-beneath state lock, coordinate-adj locks, mandible click leak, bioluminescence light, sap pose & network composition',
+    woodIssues.length > 0 ? `issues=${woodIssues.map((i) => `${i.sceneIndex}.${i.beatIndex}:${i.code}`).join('|')}` : 'clean'
   );
 
   // ============================================================================

@@ -123,11 +123,6 @@ export function generateProductionMarkdown(
       if (beat.yearStamp) {
         lines.push(`- **Year Stamp:** ${beat.yearStamp}`);
       }
-      if (beat.overlayText) {
-        lines.push(
-          `- **Overlay Text:** ${beat.overlayText.text} (${beat.overlayText.suggestedFont}, ${beat.overlayText.position}, ${beat.overlayText.duration}s)`
-        );
-      }
       if (isI2V && startFramePrompt) {
         lines.push(`- **Start Frame (Still):** \`${startFramePrompt}\``);
         lines.push(`- **Flow Motion Prompt:** \`${primaryPrompt}\``);
@@ -273,16 +268,13 @@ export function buildCopyAllPromptsText(result: StoryGenerationResult): string {
         ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
         : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
       const yearStampLine = beat.yearStamp ? `\nYear Stamp: ${beat.yearStamp}` : '';
-      const overlayLine = beat.overlayText
-        ? `\nOverlay Text: ${beat.overlayText.text} (${beat.overlayText.suggestedFont}, ${beat.overlayText.position}, ${beat.overlayText.duration}s)`
-        : '';
       if (isI2V && startFramePrompt) {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${yearStampLine}${overlayLine}\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${yearStampLine}\nStart Frame:\n${startFramePrompt}\n\nFlow Motion:\n${primaryPrompt}`
         );
       } else {
         blocks.push(
-          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${yearStampLine}${overlayLine}\nPrompt:\n${primaryPrompt}`
+          `[Scene ${scene.index} · Beat ${beat.beatIndex} · ${beatDur}s]\nVoiceover: "${beat.textSpan}"${yearStampLine}\nPrompt:\n${primaryPrompt}`
         );
       }
     }
