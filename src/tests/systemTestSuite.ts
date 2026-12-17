@@ -8835,6 +8835,210 @@ async function runTests() {
     `scenes=${honeyPlan.plannedScenes.length}, qty=[${honeyQty.quantityCues.join('|')}], locs=${honeyS1B1Loc}->${honeyS1B2Loc}, issues=${honeyAntiquityIssues.map((i) => `${i.sceneIndex}.${i.beatIndex}:${i.code}`).join('|')}`
   );
 
+  // Venus Retrograde Rotation Regression Checks:
+  // 1) 43-word single-sentence story splits cleanly at ", meaning" & "after a day" into 3 chronological scenes
+  // 2) Style tag strips orphaned "with geometry" after stripping "blocky"
+  // 3) Beat 1 drops restated trailing clause ("sun marker rising over the horizon") -> zero restated_final_clause
+  // 4) Beat 8 ("Close-Up, over-the-shoulder" looking at distant horizon) auto-widens to Medium Shot
+  // 5) Beats 11-13 fix "The blocky The Observer" -> "The Observer", strip "mechanical increments" on cast,
+  //    eliminate "rests standing nearby" on wrist interface, allow blurred-background horizon in Extreme Close-Up,
+  //    and resolve distinct actions/poses without false "stand" streaks or inanimate "sun_marker" stand poses
+  const venusStory =
+    'Venus is the only planet in our solar system that rotates clockwise on its axis, meaning that if you could stand on its scorching surface, you would watch the sun rise in the west and set in the east after a day that lasts longer than its year.';
+  const venusPlan = planNarrationClips({
+    story: venusStory,
+    characterStyle: 'Low polygon pixelated graphics with blocky geometry',
+    generationMode: 'image',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+  });
+  const venusJoined = venusPlan.plannedScenes.map((s) => s.narratorLine).join(' ');
+
+  const venusBible: any = {
+    characterSheet: 'The Observer: Blocky geometric figure, solid suit, featureless flat face.',
+    locationSheet: 'Venus Surface: Jagged ochre craters, flat horizon, haze layer.',
+    cast: [
+      {
+        id: 'the_observer',
+        name: 'The Observer',
+        role: 'Explorer',
+        visualLock: 'Blocky geometric figure, mechanical increments, solid suit, featureless flat face',
+        handsLock: 'Blocky polygon hands',
+      },
+    ],
+    props: [
+      {
+        id: 'venus',
+        name: 'Venus',
+        visualLock: 'Low-polygon sphere with patchy ochre-colored terrain textures and thick atmosphere',
+      },
+      {
+        id: 'sun_marker',
+        name: 'Sun Marker',
+        visualLock: 'Glowing simple yellow pixelated circle, bright and low-detail',
+      },
+      {
+        id: 'wrist_interface',
+        name: 'Wrist Interface',
+        visualLock: 'Blocky mechanical wrist timer projecting bright yellow pixelated digits',
+      },
+    ],
+    locations: [
+      {
+        id: 'venus_orbit',
+        name: 'Solar System Orbit',
+        locationType: 'exterior',
+        visualLock: 'Deep dark space void with planetary horizon arc',
+      },
+      {
+        id: 'venus_surface',
+        name: 'Venus Surface',
+        locationType: 'exterior',
+        visualLock: 'Jagged ochre craters, flat horizon, haze layer',
+      },
+    ],
+    whereabouts: [],
+    motifs: ['sun marker', 'wrist timer digits'],
+    events: ['Clockwise rotation', 'Western sunrise and eastern sunset', 'Day longer than year'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Low polygon pixelated graphics with blocky geometry',
+    styleTag: 'Low polygon pixelated graphics with blocky geometry',
+    colorPalette: 'Amber atmospheric glow, ochre terrain, bright yellow sun marker',
+    lighting: 'Amber atmospheric glow',
+    era: 'Timeless planetary astronomy explainer',
+    styleFamily: 'stylized_3d',
+    archetype: 'science_anatomy_explainer',
+    assumptions: [],
+  };
+
+  const venusB1 = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Wide Establishing',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      focusId: 'venus',
+      locationId: 'venus_orbit',
+      lighting: 'amber atmospheric glow',
+      visibleIds: ['venus', 'sun_marker'],
+      imagePrompt:
+        'At Venus Surface under amber atmospheric glow, midground center, horizon, A low-polygon sphere rotates clockwise on its vertical axis while a yellow pixelated sun marker hovers above the jagged, blocky cratered horizon, sun marker rising over the horizon.',
+    },
+    { beatIndex: 1, textSpan: 'Venus is the only planet', estimatedSeconds: 2.1 },
+    venusBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, yearStampEnabled: false }
+  );
+
+  const venusB8 = validateAndSanitizeBeat(
+    {
+      beatIndex: 8,
+      shotType: 'Close-Up',
+      cameraAngle: 'over-the-shoulder',
+      view: 'exterior',
+      focusId: 'the_observer',
+      locationId: 'venus_surface',
+      lighting: 'amber atmospheric glow',
+      castIds: ['the_observer'],
+      visibleIds: ['sun_marker'],
+      imagePrompt:
+        'At Venus Surface under amber atmospheric glow, foreground right, facing western horizon, The Observer shifts from a kneeling position to standing, tilting their blocky featureless head upward toward the distant western horizon as the yellow sun marker rises.',
+    },
+    { beatIndex: 8, textSpan: 'you would watch', estimatedSeconds: 1.3 },
+    venusBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2, yearStampEnabled: false }
+  );
+
+  const venusB11 = validateAndSanitizeBeat(
+    {
+      beatIndex: 11,
+      shotType: 'Wide Shot',
+      cameraAngle: 'low-angle',
+      view: 'exterior',
+      focusId: 'sun_marker',
+      locationId: 'venus_surface',
+      lighting: 'amber atmospheric glow',
+      castIds: ['the_observer'],
+      visibleIds: ['sun_marker'],
+      imagePrompt:
+        'At Venus Surface under amber atmospheric glow, midground right, facing east, The blocky The Observer stands rigid upon the jagged ochre surface as the bright yellow Sun Marker sinks slowly behind the horizon.',
+    },
+    { beatIndex: 11, textSpan: 'and set in the east', estimatedSeconds: 2.1 },
+    venusBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2, yearStampEnabled: false }
+  );
+
+  const venusB12 = validateAndSanitizeBeat(
+    {
+      beatIndex: 12,
+      shotType: 'Medium Shot',
+      cameraAngle: 'over-the-shoulder',
+      view: 'exterior',
+      focusId: 'the_observer',
+      locationId: 'venus_surface',
+      lighting: 'amber atmospheric glow',
+      castIds: ['the_observer'],
+      visibleIds: ['wrist_interface'],
+      imagePrompt:
+        'At Venus Surface under amber atmospheric glow, foreground right, facing left toward center wrist, The blocky The Observer stands on jagged ochre ground, head tilted to gaze at an outstretched left arm while a Wrist Interface projects yellow digits.',
+    },
+    { beatIndex: 12, textSpan: 'after a day that lasts', estimatedSeconds: 2.1 },
+    venusBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3, yearStampEnabled: false }
+  );
+
+  const venusB13 = validateAndSanitizeBeat(
+    {
+      beatIndex: 13,
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'high-angle',
+      view: 'detail',
+      focusId: 'wrist_interface',
+      locationId: 'venus_surface',
+      lighting: 'amber atmospheric glow',
+      visibleIds: ['wrist_interface', 'venus'],
+      imagePrompt:
+        'At Venus Surface under amber atmospheric glow, foreground center, digits facing viewer, A blocky mechanical wrist interface rests in the foreground center, displaying large bright yellow pixelated numbers. In the blurred background, the jagged ochre-colored Venus surface meets a dark horizon.',
+    },
+    { beatIndex: 13, textSpan: 'longer than its year.', estimatedSeconds: 1.7 },
+    venusBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3, yearStampEnabled: false }
+  );
+
+  const venusAuditIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: venusPlan.plannedScenes[0]?.narratorLine || venusStory,
+        estimatedSeconds: 7,
+        beats: [venusB1, venusB8, venusB11, venusB12, venusB13],
+      },
+    ],
+    venusBible,
+    'image'
+  ).filter((i) =>
+    ['restated_final_clause', 'duplicate_action_run', 'consecutive_duplicate_state'].includes(i.code)
+  );
+
+  assert(
+    venusPlan.plannedScenes.length >= 3 &&
+      venusJoined === venusStory &&
+      !/\bwith geometry\b/i.test(venusB1.imagePrompt) &&
+      !/\bsun marker rising over the horizon\b/i.test(venusB1.imagePrompt) &&
+      venusB8.shotType === 'Medium Shot' &&
+      !venusB8.flaggedIssue &&
+      !/The blocky The Observer/i.test(venusB11.imagePrompt) &&
+      !/The blocky The Observer/i.test(venusB12.imagePrompt) &&
+      !/mechanical increments/i.test(venusB11.imagePrompt) &&
+      !/rests standing nearby/i.test(venusB13.imagePrompt) &&
+      !venusB13.flaggedIssue &&
+      venusAuditIssues.length === 0,
+    adapterSuite,
+    'Venus regression: splits scene-by-scene, cleans geometry/overlap/double-The/rests-standing/increments, widens OTS Close-Up, and validates poses cleanly',
+    `scenes=${venusPlan.plannedScenes.length}, b8=${venusB8.shotType}:${venusB8.flaggedIssue || 'ok'}, b13=${venusB13.flaggedIssue || 'ok'}, issues=${venusAuditIssues.map((i) => `${i.beatIndex}:${i.code}`).join('|')}`
+  );
+
   // ============================================================================
   // SUMMARY REPORT
   // ============================================================================

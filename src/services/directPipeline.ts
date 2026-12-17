@@ -1503,7 +1503,9 @@ export function planNarrationClips(req: GenerateStoryRequest): {
       if (words.length < minThreshold) return [sent];
 
       const rawSegments = sent
-        .split(/(?<=[,;:])\s+(?=(?:allowing|causing|forcing|revealing|leaving|creating|turning|while|where|which|when|before|after|until|but|yet|and)\b)|\s+(?=because\b)/i)
+        .split(
+          /(?<=[,;:])\s+(?=(?:allowing|causing|forcing|revealing|leaving|creating|turning|meaning|resulting|making|proving|showing|while|where|which|when|before|after|until|but|yet|and)\b)|\s+(?=because\b|after\s+(?:a|an|the|decades|centuries|years|days|hours|months)\b)/i
+        )
         .map((p) => p.trim())
         .filter(Boolean);
       if (rawSegments.length < 2) return [sent];
@@ -2561,7 +2563,9 @@ function clampStyleTag(rawTag: string | undefined, fallbackWorldStyle: string): 
   const cleaned = normalizeUnicodeAndDashes(String(rawTag || fallbackWorldStyle || 'Cohesive visual storytelling'))
     .replace(/\s*--ar\s+[0-9:]+/gi, '')
     .replace(/\s*\b(?:focusing on|tactile textures of)\b[^.]*/gi, '')
+    .replace(/,?\s*\b(?:with|and|featuring|of)\s+(?:(?:blocky|rectangular|prismatic|jagged)\s+)?geometry\b(?=\s*(?:[,.;]|$))/gi, '')
     .replace(/\b(?:blocky|rectangular|prismatic|jagged)\b,?\s*/gi, '')
+    .replace(/,?\s*\bgeometry\b(?=\s*(?:[,.;]|$))/gi, '')
     .replace(/[.]+$/g, '')
     .replace(/,\s*,+/g, ',')
     .replace(/^,\s*|\s*,$/g, '')
@@ -7094,10 +7098,14 @@ function stripProseFramingOpeners(text: string): string {
 }
 
 function detectFramingContradiction(shotType: string, rawText: string, cameraAngle?: string): string | null {
+  const textWithoutBlurredBg = (rawText || '').replace(
+    /\bin\s+(?:the\s+)?(?:blurred|soft|out-of-focus|defocused)\s+background\b[^.]*(?:\.|$)/gi,
+    ' '
+  );
   if (
     /\bclose[-\s]?up\b/i.test(shotType) &&
     /\b(?:wide\s+landscape|horizon|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart|stands?\s+firmly|standing\s+firmly|gazing\s+toward\s+the\s+distant|distant,\s+[a-z-]+\s+(?:pier|ruins|horizon|skyline))\b/i.test(
-      rawText
+      textWithoutBlurredBg
     )
   ) {
     return 'Close-Up label conflicts with wide scene description';
@@ -7645,7 +7653,10 @@ export function resolveStyleTagForLocation(
   isFirelightLocation: boolean;
   isColdExteriorLocation: boolean;
 } {
-  const rawTag = bible.styleTag || clampStyleTag(undefined, bible.worldStyle);
+  const rawTag = (bible.styleTag || clampStyleTag(undefined, bible.worldStyle))
+    .replace(/,?\s*\b(?:with|and|featuring|of)\s+(?:(?:blocky|rectangular|prismatic|jagged)\s+)?geometry\b(?=\s*(?:[,.;]|$))/gi, '')
+    .replace(/,?\s*\bgeometry\b(?=\s*(?:[,.;]|$))/gi, '')
+    .trim();
   const hasGardenOrDreamLoc = (bible.locations || []).some(
     (l) => /\b(?:memory\s+garden|dreamscape|dream\s+garden)\b/i.test(l.name) || Boolean(l.moodTag)
   );
@@ -7993,7 +8004,7 @@ function dropRestatedFinalClauseIfLongEnough(pureActionBody: string, minWords: n
   const analysis = analyzeFinalClauseOverlap(pureActionBody);
   if (!analysis.isRestatement || !analysis.earlierText) return pureActionBody;
   const candidate = analysis.earlierText.replace(/[,;\s]+$/, '').trim();
-  const safeMin = Math.max(minWords, 15);
+  const safeMin = Math.min(Math.max(minWords, 15), 18);
   const finalCommaParts = analysis.finalClause.split(/\s*,\s*/).map((s) => s.trim()).filter(Boolean);
   if (finalCommaParts.length >= 2) {
     const freshTail = finalCommaParts[finalCommaParts.length - 1].replace(/^[A-Z]/, (c) => c);
@@ -8798,7 +8809,20 @@ export function enforceCanonicalFieldOrder(
     tailPart = tailPart
       .replace(conjPlacementRx, '')
       .replace(detThenPlacementRx, '$1 ')
-      .replace(subjInPlacementRx, '$1 standing nearby')
+      .replace(subjInPlacementRx, (_, lead: string) => {
+        const cleanLead = lead.trim();
+        if (
+          /\b(?:stands?|standing|sits?|sitting|kneels?|kneeling|crouch(?:es|ing)?|lies?|lying|rests?|resting|hangs?|hanging|hovers?|hovering|floats?|floating|gleams?|gleaming|glows?|glowing|displays?|projects?|rotates?|turns?|waits?|waiting|perch(?:es|ed|ing)?|sprawls?|settles?)\s*$/i.test(
+            cleanLead
+          ) ||
+          /\b(?:interface|device|screen|monitor|display|timer|dial|gauge|console|panel|watch|jar|pot|orb|sphere|planet|sun|marker|instrument|machine)\b/i.test(
+            cleanLead
+          )
+        ) {
+          return cleanLead;
+        }
+        return `${cleanLead} standing nearby`;
+      })
       .replace(prepThenPlacementRx, commaUnlessSentenceStart)
       .replace(commaExtraPlacementRx, commaUnlessSentenceStart)
       .replace(bareExtraPlacementRx, ' ')
@@ -8969,7 +8993,7 @@ export function validateAndSanitizeBeat(
   const isOpeningPlaceStampBeat = Boolean(
     options.generationMode === 'image' && options.yearStampEnabled !== false && options.expectedYearStamp
   );
-  const shotType = isOpeningPlaceStampBeat ? 'Wide Establishing' : normalizeShotType(rawBeat.shotType);
+  let shotType = isOpeningPlaceStampBeat ? 'Wide Establishing' : normalizeShotType(rawBeat.shotType);
   const cameraAngle = normalizeCameraAngle(rawBeat.cameraAngle);
 
   const issues: string[] = [];
@@ -9046,6 +9070,16 @@ export function validateAndSanitizeBeat(
   const firstWhereabouts = isDynamicMultiLocationArchetype(bible.archetype)
     ? undefined
     : bible.whereabouts?.find((w) => w.sceneIndex === sceneIndex);
+  if (
+    !isOpeningPlaceStampBeat &&
+    options.generationMode === 'image' &&
+    shotType === 'Close-Up' &&
+    cameraAngle === 'over-the-shoulder' &&
+    detectFramingContradiction(shotType, promptForEntityMatch, cameraAngle) ===
+      'Close-Up label conflicts with wide scene description'
+  ) {
+    shotType = 'Medium Shot';
+  }
   const resolvedView: BeatViewMode = isOpeningPlaceStampBeat
     ? 'exterior'
     : inferBeatView(
@@ -9422,7 +9456,7 @@ export function validateAndSanitizeBeat(
       body = stripUndeclaredColorsInMonochrome(body, bible);
       body = body.replace(/\b[^,;.]*\bcast\s+sheet\b[^,;.]*/gi, '').replace(/\s{2,}/g, ' ').trim();
       body = deduplicatePromptSentences(body);
-      const minBodyWordsForSanitizer = Math.max(resolvedView === 'detail' ? 25 : 35, 15);
+      const minBodyWordsForSanitizer = Math.max(resolvedView === 'detail' ? 18 : 20, 15);
       body = dropRestatedFinalClauseIfLongEnough(body, minBodyWordsForSanitizer);
       const beforeCutoffStrip = body;
       const afterCutoffStrip = stripTrailingCutoffFragment(body);
@@ -9450,13 +9484,27 @@ export function validateAndSanitizeBeat(
             suffix.length >= 4 &&
             bible.cast.filter((other) => other.name.toLowerCase().endsWith(suffix.toLowerCase())).length === 1;
           if (isSuffixUnique && !/^(?:man|woman|figure|person|guard|worker)$/i.test(suffix)) {
-            body = body.replace(
-              new RegExp(`(?<!\\b${escapeRegExp(prefix)}\\s+)\\b${escapeRegExp(suffix)}\\b`, 'g'),
-              member.name
-            );
+            if (/^(?:the|an?)$/i.test(prefix)) {
+              body = body.replace(
+                new RegExp(`(?<!\\b(?:the|a|an)(?:\\s+[a-z0-9-]+){0,3}\\s+)\\b${escapeRegExp(suffix)}\\b`, 'g'),
+                member.name
+              );
+            } else {
+              body = body.replace(
+                new RegExp(`(?<!\\b${escapeRegExp(prefix)}\\s+)\\b${escapeRegExp(suffix)}\\b`, 'g'),
+                member.name
+              );
+            }
           }
         }
+        if (/^(?:the|an?)\s+/i.test(member.name)) {
+          body = body.replace(
+            new RegExp(`\\b(?:the|a|an)\\s+(?:[a-z-]+\\s+){1,2}(${escapeRegExp(member.name)})\\b`, 'gi'),
+            member.name
+          );
+        }
       }
+      body = body.replace(/\b(the|a|an)\s+\1\b/gi, '$1');
       body = restoreLocationPlaceNames(body, bible);
 
       const actionCleanRaw = body
@@ -9497,6 +9545,18 @@ export function validateAndSanitizeBeat(
           beatSceneColor
         )
       );
+      if (!isOpeningPlaceStampBeat) {
+        actionClean = dropRestatedFinalClauseIfLongEnough(actionClean, 18);
+        for (const member of bible.cast || []) {
+          if (/^(?:the|an?)\s+/i.test(member.name)) {
+            actionClean = actionClean.replace(
+              new RegExp(`\\b(?:the|a|an)\\s+(?:[a-z-]+\\s+){1,2}(${escapeRegExp(member.name)})\\b`, 'gi'),
+              member.name
+            );
+          }
+        }
+        actionClean = actionClean.replace(/\b(the|a|an)\s+\1\b/gi, '$1');
+      }
 
       // Part 21 6b: Institutions and laws get their concrete embodying object or people
       if (!isOpeningPlaceStampBeat) {
@@ -9791,9 +9851,11 @@ export function validateAndSanitizeBeat(
         );
         nextLock = neutralizeForbiddenSceneHues(nextLock, beatSceneColor);
         nextLock = stripUndeclaredColorsInMonochrome(nextLock, bible);
+        const isCastEntry = sortedCastMembers.some((m) => m.name.toLowerCase() === entry.label.toLowerCase());
         nextLock = deduplicateLockClauses(
           fixBrokenArticleLockGrammar(nextLock)
             .replace(/(?:^|,\s*)(?:geometry|posture)\b(?=\s*(?:[,.;]|$))/gi, '')
+            .replace(isCastEntry ? /(?:^|,\s*)(?:mechanical\s+)?increments?\b(?=\s*(?:[,.;]|$))/gi : /(?!)/, '')
             .replace(/(?:^|,\s*)mandibles\b(?=\s*(?:[,.;]|$))/gi, (m) => m.replace(/mandibles/i, 'sharp mandibles'))
             .replace(/,\s*,+/g, ',')
             .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
@@ -9896,10 +9958,14 @@ export function validateAndSanitizeBeat(
     i2vMotionPrompt = cleanMotion;
     imagePrompt = cleanMotion;
 
+    const i2vContradictionText = (startFramePrompt || '').replace(
+      /\bin\s+(?:the\s+)?(?:blurred|soft|out-of-focus|defocused)\s+background\b[^.]*(?:\.|$)/gi,
+      ' '
+    );
     if (
       /\bclose[-\s]?up\b/i.test(shotType) &&
       /\b(?:wide\s+landscape|horizon|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart)\b/i.test(
-        startFramePrompt || ''
+        i2vContradictionText
       )
     ) {
       issues.push('Close-Up label conflicts with wide scene description');
@@ -10383,7 +10449,7 @@ function extractPrimaryActionVerbLemma(actionBody: string): string {
     .replace(/\b(?:pocket|broken|tarnished|bronze|a|the|that)\s+watch\b/gi, '')
     .replace(/\bwatch\s+(?:crystal|glass|casing|housing|dial|rim|hands?|gears?)\b/gi, '');
   const m = cleaned.match(
-    /\b(stand|stands|standing|stare|stares|staring|gaze|gazes|gazing|lean|leans|leaning|sit|sits|sitting|hunch|hunches|hunching|grip|grips|gripping|clutch|clutches|clutching|press|presses|pressing|rush|rushes|rushing|crank|cranks|cranking|pull|pulls|pulling|push|pushes|pushing|watch|watches|watching|look|looks|looking|crouch|crouches|crouching|soar|soars|soaring|fly|flies|flying|aim|aims|aiming|wait|waits|waiting|wipe|wipes|wiping|polish|polishes|polishing|grind|grinds|grinding|freeze|freezes|freezing|stop|stops|stopping|recoil|recoils|recoiling|ris|rises|rising|swell|swells|swelling|surge|surges|surging|flood|floods|flooding|march|marches|marching|walk|walks|walking|step|steps|stepping|advance|advances|advancing|charge|charges|charging|sail|sails|sailing|row|rows|rowing|disembark|disembarks|disembarking|kneel|kneels|kneeling|raise|raises|raising|point|points|pointing|hold|holds|holding|carry|carries|carrying|turn|turns|turning|stride|strides|striding|approach|approaches|approaching)\b/i
+    /\b(stand|stands|standing|stare|stares|staring|gaze|gazes|gazing|lean|leans|leaning|sit|sits|sitting|hunch|hunches|hunching|grip|grips|gripping|clutch|clutches|clutching|press|presses|pressing|rush|rushes|rushing|crank|cranks|cranking|pull|pulls|pulling|push|pushes|pushing|watch|watches|watching|look|looks|looking|crouch|crouches|crouching|soar|soars|soaring|fly|flies|flying|aim|aims|aiming|wait|waits|waiting|wipe|wipes|wiping|polish|polishes|polishing|grind|grinds|grinding|freeze|freezes|freezing|stop|stops|stopping|recoil|recoils|recoiling|ris|rises|rising|sink|sinks|sinking|swell|swells|swelling|surge|surges|surging|flood|floods|flooding|march|marches|marching|walk|walks|walking|step|steps|stepping|advance|advances|advancing|charge|charges|charging|sail|sails|sailing|row|rows|rowing|disembark|disembarks|disembarking|kneel|kneels|kneeling|raise|raises|raising|point|points|pointing|hold|holds|holding|carry|carries|carrying|turn|turns|turning|stride|strides|striding|approach|approaches|approaching|tilt|tilts|tilting|extend|extends|extending|display|displays|displaying|project|projects|projecting|rotate|rotates|rotating|increment|increments|incrementing)\b/i
   );
   if (!m) return '';
   let root = m[1].toLowerCase();
@@ -13136,11 +13202,14 @@ export function validateContinuityAndLedger(
         if (raw.startsWith('steady') || raw.startsWith('steadie')) return 'steady';
         const baseVerb = raw.replace(/(?:es|s)$/, '');
         if (baseVerb === 'stand' || baseVerb === 'sit') {
-          const afterMatch = pure.slice((finiteMatch.index || 0) + finiteMatch[0].length).split(/[.!?]/)[0] || '';
+          const afterMatch = pure.slice((finiteMatch.index || 0) + finiteMatch[0].length);
           const activeParticiple = afterMatch.match(
-            /\b(pressing|pushing|pulling|reaching|gripping|holding|inserting|winding|folding|tapping|typing|tracing|vibrating|plucking|lifting|inspecting|examining|writing|reading|adjusting|kneeling)\b/i
+            /\b(pressing|pushing|pulling|reaching|gripping|holding|inserting|winding|folding|tapping|typing|tracing|vibrating|plucking|lifting|inspecting|examining|writing|reading|adjusting|kneeling|tilting|tilted|extending|outstretched|displaying|projecting|projects|incrementing|increments)\b/i
           );
           if (activeParticiple) {
+            const pLow = activeParticiple[1].toLowerCase();
+            if (pLow === 'tilted') return 'tilt';
+            if (pLow === 'outstretched') return 'extend';
             return extractPrimaryActionVerbLemma(activeParticiple[1]);
           }
         }
@@ -14471,9 +14540,25 @@ export function validateContinuityAndLedger(
       const subj0 = (s0.beat.focusId || s0.beat.castIds?.[0] || '').toLowerCase();
       const subj1 = (s1.beat.focusId || s1.beat.castIds?.[0] || '').toLowerCase();
       const subj2 = (s2.beat.focusId || s2.beat.castIds?.[0] || '').toLowerCase();
-      const pose0 = normalizePoseFamily(extractPrimaryActionVerbLemma((s0.beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || ''));
-      const pose1 = normalizePoseFamily(extractPrimaryActionVerbLemma((s1.beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || ''));
-      const pose2 = normalizePoseFamily(extractPrimaryActionVerbLemma(actOnly));
+      const resolveSubjectPose = (beatItem: Beat, bodyStr: string): string => {
+        const fid = (beatItem.focusId || '').toLowerCase();
+        const isPropFocus =
+          Boolean(fid) &&
+          props.some((p) => p.id.toLowerCase() === fid) &&
+          !bible.cast.some((c) => c.id.toLowerCase() === fid);
+        if (isPropFocus) {
+          const propAction = bodyStr.match(
+            /\b(hover|hovers|hovering|sink|sinks|sinking|rise|rises|rising|rotate|rotates|rotating|glow|glows|glowing|pulse|pulses|pulsing|display|displays|displaying|project|projects|projecting|increment|increments|incrementing|set|sets|setting)\b/i
+          );
+          if (propAction) {
+            return normalizePoseFamily(extractPrimaryActionVerbLemma(propAction[1]));
+          }
+        }
+        return normalizePoseFamily(extractPrimaryActionVerbLemma(bodyStr));
+      };
+      const pose0 = resolveSubjectPose(s0.beat, (s0.beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '');
+      const pose1 = resolveSubjectPose(s1.beat, (s1.beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '');
+      const pose2 = resolveSubjectPose(s2.beat, actOnly);
       const loc0 = (s0.beat.locationId || '').toLowerCase();
       const loc1 = (s1.beat.locationId || '').toLowerCase();
       const loc2 = (s2.beat.locationId || '').toLowerCase();
