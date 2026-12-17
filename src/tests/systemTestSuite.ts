@@ -19,6 +19,7 @@ import {
   deriveStyleVocabulary,
   detectEraAnachronisms,
   detectMentalStateWords,
+  detectMissingSettingNames,
   detectSoundWordsInImagePrompt,
   detectVisualPunchlines,
   dropMalformedLockFragments,
@@ -40,6 +41,7 @@ import {
   formatLightSuffix,
   hasMalformedLockFragment,
   hasVerbEndingInIng,
+  inferLocationType,
   injectCastVisualLocks,
   injectPropVisualLocks,
   isConcreteAlternateLife,
@@ -148,6 +150,7 @@ import {
   PLANNER_VERSION,
   saveGroundedCheckpoint,
   summarizeGroundedCheckpoint,
+  type PlannedClipScene,
 } from '../services/groundedCheckpoint';
 import { extractStoryTitle } from '../services/historyStorage';
 import {
@@ -11824,6 +11827,423 @@ async function runTests() {
     r10Suite,
     '28.1 Fixes grinch/smile leaks, opened scroll/unplugged cord/unlit lamp states, lighting sync, grammar/placement/facing/clause dups, negative absence, and 2075/vanished-keeper auditor false positives',
     `scroll="${r10OpenedScrollBeat.imagePrompt.slice(0, 220)}", doubt="${r10DoubtBeat.imagePrompt}", vanish="${r10UnlitVanishBeat.imagePrompt.slice(0, 180)}", empty="${r10EmptyRoomBeat.imagePrompt}", toaster="${r10ToasterGlitchBeat.imagePrompt}", issues=${JSON.stringify(r10AuditIssues)}`
+  );
+
+  // ============================================================================
+  // 29. WHALE ANATOMY, ANCIENT CHAMBER LEVER & DESERT BOTANIST AUDIT REGRESSIONS
+  // ============================================================================
+  const phaseFourSuite = '29. Whale Anatomy, Chamber Lever & Botanist Audit Regressions';
+
+  // 29.1 Whale Anatomy & Scale (0e1dfb12): interior anatomy type, missing setting detection, scale cast retention, anatomy cast exclusion, inline blocky strip + comma splice repair
+  const whaleBible: StoryBible = {
+    worldStyle: '1990s low polygon pixelated retro video game graphics',
+    styleFamily: classifyVisualStyleFamily('1990s low polygon pixelated retro video game graphics'),
+    styleTag: '1990s low-polygon pixelated graphics.',
+    colorPalette: 'Deep ocean blue, pale slate grey, muted crimson',
+    lighting: 'Diffused underwater light filtering from above',
+    archetype: 'science_anatomy_explainer',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'blue_whale',
+        name: 'Blue Whale',
+        role: 'animal subject',
+        visualLock: 'Streamlined massive blue whale with grooved belly, dark tail flukes, white barnacles',
+        shortLock: 'Massive blue whale with dark tail flukes and barnacles',
+        detailLock: 'Deep blue grooved skin with pale barnacles along tail flukes',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'african_elephant',
+        name: 'African Elephant',
+        role: 'scale comparison subject',
+        visualLock: 'Stout grey blocky elephant with wide ears and curved ivory tusks',
+        shortLock: 'Grey elephant with wide ears and curved tusks',
+        detailLock: 'Wrinkled grey hide and curved ivory tusks',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'whale_tongue',
+        name: 'Whale Tongue',
+        shortLock: 'Massive pink ridged flesh organ mass',
+        detailLock: 'Dense fleshy ridges on metallic balance pan',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'scale',
+        name: 'Metallic Balance Scale',
+        shortLock: 'Twin metallic balance pans suspended from steel beam',
+        detailLock: 'Brushed metallic balance arm resting horizontally',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'deep_ocean',
+        name: 'Deep Ocean',
+        locationType: 'exterior',
+        visualLock: 'Open abyssal blue water illuminated from overhead',
+        fixedElements: ['water', 'light rays'],
+      },
+    ],
+  };
+  const whalePlanned: PlannedClipScene[] = [
+    {
+      index: 1,
+      narratorLine: 'The tongue of a blue whale weighs as much as an elephant.',
+      estimatedSeconds: 4.5,
+      beats: [
+        { beatIndex: 1, textSpan: 'The tongue of a blue whale', estimatedSeconds: 2.2 },
+        { beatIndex: 2, textSpan: 'weighs as much as an elephant.', estimatedSeconds: 2.3 },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'Its heart is so large a human could swim cleanly through its arteries.',
+      estimatedSeconds: 5.0,
+      beats: [
+        { beatIndex: 1, textSpan: 'Its heart is so large', estimatedSeconds: 2.5 },
+        { beatIndex: 2, textSpan: 'a human could swim cleanly through its arteries.', estimatedSeconds: 2.5 },
+      ],
+    },
+  ];
+  const whaleMissingSettings = detectMissingSettingNames(whaleBible, whalePlanned);
+  const anatomyLocType = inferLocationType({
+    id: 'internal_anatomy',
+    name: 'Internal Anatomy Cross Section',
+    visualLock: 'Enclosed muscular crimson chamber and wide arterial walls',
+  });
+  const whaleWithAnatomyBible: StoryBible = {
+    ...whaleBible,
+    locations: [
+      ...whaleBible.locations,
+      {
+        id: 'internal_anatomy_cross_section',
+        name: 'Internal Anatomy Cross Section',
+        locationType: anatomyLocType,
+        visualLock: 'Crimson muscular tunnel inside thick arterial walls',
+        fixedElements: ['arterial walls'],
+      },
+    ],
+  };
+  const whaleCompiledBible = compileStoryBeatLedger(whaleWithAnatomyBible, whalePlanned, false);
+  const arteryLedger = (whaleCompiledBible.beatLedger || []).find((e) => e.sceneIndex === 2 && e.beatIndex === 2);
+
+  const whaleScaleCompareBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'detail',
+      locationId: 'deep_ocean',
+      focusId: 'whale_tongue',
+      castIds: ['blue_whale', 'african_elephant'],
+      visibleIds: ['whale_tongue', 'scale'],
+      imagePrompt:
+        'A grey African Elephant stands on the left metallic pan, balancing evenly against a massive pink whale tongue resting on the opposite pan, blocky geometry, sharp edges, drift gently, The elephant lowers thick grey legs onto the balanced platform.',
+    },
+    { beatIndex: 2, textSpan: 'weighs as much as an elephant.', estimatedSeconds: 2.3 },
+    whaleWithAnatomyBible,
+    { format: 'long', generationMode: 'image', isI2V: false, sceneIndex: 1 }
+  );
+  const whaleArteryBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'internal_anatomy_cross_section',
+      castIds: ['blue_whale'],
+      imagePrompt:
+        'Inside the wide crimson whale artery cutaway tunnel, glowing red blood cells drift past ribbed muscular chamber walls toward the dark cavernous valve.',
+    },
+    { beatIndex: 2, textSpan: 'a human could swim cleanly through its arteries.', estimatedSeconds: 2.5 },
+    whaleWithAnatomyBible,
+    { format: 'long', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+  const scaleDetOnly = (whaleScaleCompareBeat.imagePrompt.split('Details:')[1] || '').trim();
+  const arteryDetOnly = (whaleArteryBeat.imagePrompt.split('Details:')[1] || '').trim();
+  assert(
+    anatomyLocType === 'interior' &&
+      whaleMissingSettings.some((m) => /internal\s+anatomy/i.test(m.name)) &&
+      Boolean(arteryLedger && !(arteryLedger.castIds || []).includes('blue_whale')) &&
+      /African\s+Elephant:/i.test(scaleDetOnly) &&
+      !/Blue\s+Whale:/i.test(scaleDetOnly) &&
+      !/Blue\s+Whale:/i.test(arteryDetOnly) &&
+      !/blocky\s+geometry/i.test(whaleScaleCompareBeat.imagePrompt) &&
+      !/drift\s+gently,\s+The\s+elephant/i.test(whaleScaleCompareBeat.imagePrompt),
+    phaseFourSuite,
+    '29.1 Infers interior for anatomy cross sections, queues missing anatomy setting, excludes whale skin/flukes on organ scale & artery cutaways while retaining African Elephant, and strips blocky/comma splice',
+    `locType=${anatomyLocType}, missing=${JSON.stringify(whaleMissingSettings.map((m) => m.name))}, arteryLedgerCast=${JSON.stringify(arteryLedger?.castIds)}, scaleDet="${scaleDetOnly}", arteryDet="${arteryDetOnly}"`
+  );
+
+  // 29.2 Ancient Chamber / Lever (712cd222): Hidden Wall Compartment missing check, Inside enclosure resolution, single-protagonist mechanism anchor, concise lighting header, sound-word scrub ("wordlessly", "emits a deep grinding")
+  const chamberBible: StoryBible = {
+    worldStyle: 'Retro low-polygon 3D adventure graphics',
+    styleFamily: classifyVisualStyleFamily('Retro low-polygon 3D adventure graphics'),
+    styleTag: 'Retro low-polygon 3D visuals.',
+    colorPalette: 'Slate grey stone, warm amber shaft light, dull tarnished brass',
+    lighting: 'Vertical shaft of warm light filtering down from overhead',
+    archetype: 'character_narrative',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'girl',
+        name: 'The Explorer',
+        role: 'protagonist',
+        visualLock: 'Woman wearing a dusty olive canvas jacket and leather satchel',
+        shortLock: 'Dusty olive canvas jacket, leather satchel',
+        handsLock: 'Tanned bare fingers gripping rough stone edges',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'brass_lever',
+        name: 'Brass Lever',
+        shortLock: 'Heavy corroded brass lever bolted to stone plinth',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'stone_chamber',
+        name: 'Ancient Stone Chamber',
+        locationType: 'interior',
+        visualLock: 'Tall mossy granite blocks lit by an overhead circular skylight',
+        fixedElements: ['granite blocks', 'stone plinth'],
+      },
+    ],
+  };
+  const chamberPlanned: PlannedClipScene[] = [
+    {
+      index: 1,
+      narratorLine: 'She pulled the lever. A hidden compartment groaned open. Inside, wooden gears turned silently.',
+      estimatedSeconds: 6.0,
+      beats: [
+        { beatIndex: 1, textSpan: 'She pulled the lever.', estimatedSeconds: 2.0 },
+        { beatIndex: 2, textSpan: 'A hidden compartment groaned open.', estimatedSeconds: 2.0 },
+        { beatIndex: 3, textSpan: 'Inside, wooden gears turned silently.', estimatedSeconds: 2.0 },
+      ],
+    },
+  ];
+  const chamberMissingLocs = detectMissingSettingNames(chamberBible, chamberPlanned);
+  const chamberWithWallBible: StoryBible = {
+    ...chamberBible,
+    locations: [
+      ...chamberBible.locations,
+      {
+        id: 'hidden_wall_compartment',
+        name: 'Hidden Wall Compartment',
+        locationType: 'interior',
+        visualLock: 'Narrow dark stone recess packed with interlocking wooden gears',
+        fixedElements: ['wooden gears', 'recessed stone panel'],
+      },
+    ],
+  };
+  const chamberCompiledBible = compileStoryBeatLedger(chamberWithWallBible, chamberPlanned, false);
+  const chamberMechBeat = (chamberCompiledBible.beatLedger || []).find((e) => e.sceneIndex === 1 && e.beatIndex === 2);
+  const chamberInsideBeat = (chamberCompiledBible.beatLedger || []).find((e) => e.sceneIndex === 1 && e.beatIndex === 3);
+  const chamberLightFmt = formatLightSuffix(
+    'vertical shaft of bright warm light filtering down from above, soft ambient room light'
+  );
+  const scrubbedChamberSound = sanitizeSoundWordsForImagePrompt(
+    'The mechanism emits a deep grinding straining outward while The Explorer watches wordlessly.'
+  );
+  assert(
+    chamberMissingLocs.some((m) => /hidden\s+wall\s+compartment/i.test(m.name)) &&
+      Boolean(chamberMechBeat?.castIds?.includes('girl')) &&
+      chamberInsideBeat?.locationId === 'hidden_wall_compartment' &&
+      !chamberLightFmt.includes(',') &&
+      !/wordlessly/i.test(scrubbedChamberSound) &&
+      !/emits\s+a\s+deep\s+grinding/i.test(scrubbedChamberSound) &&
+      detectSoundWordsInImagePrompt('She stands wordlessly beside the lever.').includes('wordlessly'),
+    phaseFourSuite,
+    '29.2 Queues Hidden Wall Compartment, routes Inside enclosure beats accurately, anchors single protagonist across causal mechanism beat, simplifies multi-clause lighting, and strips wordlessly/grinding leaks',
+    `missing=${JSON.stringify(chamberMissingLocs.map((m) => m.name))}, mechCast=${JSON.stringify(chamberMechBeat?.castIds)}, insideLoc=${chamberInsideBeat?.locationId}, light="${chamberLightFmt}", sound="${scrubbedChamberSound}"`
+  );
+
+  // 29.3 Desert Botanist (befe403c) & Phase 4 Continuity Validators: boots Medium Shot promotion + bootsLock, blocky style strip, Glowing blue pale blue collapse, under fading strip, ECU foreground placement, and all 6 new audit flags
+  const botanistBible: StoryBible = {
+    worldStyle: 'Retro low polygon pixelated graphics',
+    styleFamily: classifyVisualStyleFamily('Retro low polygon pixelated graphics'),
+    styleTag: 'Low polygon pixelated graphics.',
+    colorPalette: 'Burnt ochre, grey granite, icy blue',
+    lighting: 'Warm arid daylight from overhead',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'botanist',
+        name: 'The Botanist',
+        role: 'protagonist',
+        visualLock: 'Tan canvas jumpsuit, heavy leather boots, worn leather utility belt, braided hair, tanned skin',
+        shortLock: 'Tan canvas jumpsuit, heavy leather boots',
+        bootsLock: 'Heavy brown leather boots caked in ochre dust',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'ancient_flower',
+        name: 'Ancient Flower',
+        shortLock: 'Glowing blue petal clusters with thin stem',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'desert_dunes',
+        name: 'Desert Dunes',
+        locationType: 'exterior',
+        visualLock: 'Vast coarse orange sand dunes beneath clear sky',
+        fixedElements: ['sand dunes'],
+      },
+      {
+        id: 'icy_peak',
+        name: 'Icy Peak',
+        locationType: 'exterior',
+        visualLock: 'Slick blue ice plateaus and jagged stone crags',
+        fixedElements: ['ice plateau'],
+      },
+    ],
+  };
+  const bootsPromotedBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'low-angle',
+      locationId: 'desert_dunes',
+      castIds: ['botanist'],
+      lighting: 'warm yellow light',
+      imagePrompt:
+        'Heavy brown leather boots press deeply into the scorched orange sand dunes, kicking up gritty dust clouds.',
+    },
+    { beatIndex: 2, textSpan: 'scorched her boots', estimatedSeconds: 1.5 },
+    botanistBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1 }
+  );
+  const botanistCleanBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'high-angle',
+      locationId: 'icy_peak',
+      castIds: ['botanist'],
+      visibleIds: ['ancient_flower'],
+      lighting: 'cold blue light',
+      imagePrompt:
+        'The ground features blocky, low polygon pixelated geometry with distinct vertex surface details in icy blue tones throughout. The Botanist reaches toward the Glowing blue pale blue flower under fading.',
+    },
+    { beatIndex: 1, textSpan: 'where the ancient, glowing flower pulsed', estimatedSeconds: 2.0 },
+    botanistBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+  const ecuMidgroundInputScene: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'The flower pulsed brightly.',
+      estimatedSeconds: 2,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'The flower pulsed brightly.',
+          estimatedSeconds: 2,
+          shotType: 'Extreme Close-Up',
+          cameraAngle: 'eye-level',
+          view: 'detail',
+          locationId: 'icy_peak',
+          imagePrompt:
+            'Extreme Close-Up, eye-level, At Icy Peak under cold blue light, midground right, focused forward, The ancient flower pulses with vivid light across slick ice. Low polygon pixelated graphics. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const ecuPlacedVaried = enforcePlacementVariety(ecuMidgroundInputScene);
+  const ecuPlacedStr = extractCanonicalPlacement(ecuPlacedVaried[0].beats[0].imagePrompt || '');
+
+  // Audit synthetic scenes triggering all 6 new continuity validators
+  const auditPhase4Scenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'She pulled the lever as gears turned.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'She pulled the lever',
+          estimatedSeconds: 2,
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+          view: 'interior',
+          locationId: 'stone_chamber',
+          lighting: 'vertical shaft of bright warm light filtering down from above, soft ambient room light',
+          castIds: ['girl'],
+          imagePrompt:
+            'Medium Shot, low-angle, Inside Ancient Stone Chamber under vertical shaft of bright warm light filtering down from above, soft ambient room light, foreground left, facing center, Heavy leather boots step across cracked stone while The Explorer pulls the corroded brass lever downward. Retro low-polygon 3D visuals. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'as gears turned.',
+          estimatedSeconds: 2,
+          shotType: 'Extreme Close-Up',
+          cameraAngle: 'eye-level',
+          view: 'detail',
+          locationId: 'hidden_wall_compartment',
+          lighting: 'warm light',
+          castIds: [],
+          imagePrompt:
+            'Extreme Close-Up, eye-level, Inside Hidden Wall Compartment under warm light, background right, facing center, Large wooden gears rotate sharply inside the recessed stone panel. Retro low-polygon 3D visuals. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'boots scorched in the sand',
+          estimatedSeconds: 2,
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          locationId: 'desert_dunes',
+          lighting: 'warm daylight',
+          castIds: ['botanist'],
+          imagePrompt:
+            'Medium Shot, low-angle, At Desert Dunes under warm daylight, foreground center, facing forward, Heavy brown leather boots sink into blistering ochre sand dunes under glowing blue pale blue glare. Details: Blue Whale: Massive body with dark tail flukes and pale barnacles. Retro low-polygon 3D visuals. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const combinedAuditBible: StoryBible = {
+    ...chamberWithWallBible,
+    locations: [...chamberWithWallBible.locations, ...botanistBible.locations, ...whaleWithAnatomyBible.locations],
+  };
+  auditPhase4Scenes[0].beats[2].locationId = 'internal_anatomy_cross_section';
+  const phase4Issues = validateContinuityAndLedger(auditPhase4Scenes, combinedAuditBible, 'image', {
+    yearStampEnabled: false,
+  });
+  const bootsDetOnly = (bootsPromotedBeat.imagePrompt.split('Details:')[1] || '').trim();
+  assert(
+    bootsPromotedBeat.shotType === 'Close-Up' &&
+      bootsPromotedBeat.view === 'detail' &&
+      /Heavy brown leather boots caked in ochre dust/i.test(bootsDetOnly) &&
+      !/Tan canvas jumpsuit/i.test(bootsDetOnly) &&
+      !/blocky,\s*low\s+polygon\s+pixelated\s+geometry/i.test(botanistCleanBeat.imagePrompt) &&
+      !/glowing\s+blue\s+pale\s+blue/i.test(botanistCleanBeat.imagePrompt) &&
+      !/under\s+fading/i.test(botanistCleanBeat.imagePrompt) &&
+      ecuPlacedStr.startsWith('foreground') &&
+      phase4Issues.some((i) => i.code === 'broken_field_order' && i.beatIndex === 2) &&
+      phase4Issues.some((i) => i.code === 'wrong_view_lock' && i.beatIndex === 3) &&
+      phase4Issues.some((i) => i.code === 'wrong_entity_detail_lock' && i.beatIndex === 3) &&
+      phase4Issues.some((i) => i.code === 'palette_out_of_bounds' && i.beatIndex === 3) &&
+      phase4Issues.some((i) => i.code === 'repeated_lighting_phrase' && i.beatIndex === 1) &&
+      phase4Issues.some((i) => i.code === 'whereabouts_mismatch' && i.beatIndex === 2),
+    phaseFourSuite,
+    '29.3 Promotes pure boots Medium Shot to Close-Up+bootsLock, strips inline blocky/vertex leaks, collapses double colors, strips "under fading.", forces ECU to foreground, and catches all 6 continuity rules',
+    `bootsShot=${bootsPromotedBeat.shotType}/${bootsPromotedBeat.view}, bootsDet="${bootsDetOnly}", bot="${botanistCleanBeat.imagePrompt.slice(0, 220)}", ecuPlaced="${ecuPlacedStr}", codes=${JSON.stringify(phase4Issues.map((i) => `${i.beatIndex}:${i.code}`))}`
   );
 
   // ============================================================================

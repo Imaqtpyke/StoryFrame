@@ -91,7 +91,9 @@ const ENVIRONMENT_CUE_RULES: Array<{ rx: RegExp; theme: string }> = [
   { rx: /\b(?:diplomac[a-z]*|hierarch[a-z]*|government|civic|institution|treaty|senate|court|authority|reorganize|structure\s+of\s+society|geopolitic[a-z]*|nation(?:s|al)?|energy[-\s]?dependent)\b/i, theme: 'Civic Plaza / Public Monument Steps / Diplomatic Summit Hall' },
   { rx: /\b(?:habitat|deforest|wilderness|extract|consumption|excavat|pipeline|mining|oil\s+pump|oil\s+markets?)\b/i, theme: 'Industrial Edge / Cleared Woodland Frontier' },
   { rx: /\b(?:hand|gesture|sign|finger|eyes?|eye\s+contact|communicate|communication|cafe|table|talk)\b/i, theme: 'Neighborhood Cafe Counter / Illuminated Corridor' },
-  { rx: /\b(?:body|heart|lungs?|brain|blood|stomach|throat|vocal|ear|eardrum|nerve|skin|bone|muscle|cell|organ)\b/i, theme: 'Clean Anatomical Cross-Section / Macro Cutaway' },
+  { rx: /\b(?:body|heart|lungs?|brain|blood|stomach|throat|vocal|ear|eardrum|nerve|skin|bone|muscle|cell|organ|tongue|baleen|arter(?:y|ies)|veins?|cross[-\s]?section|internal\s+anatomy)\b/i, theme: 'Clean Anatomical Cross-Section / Macro Cutaway' },
+  { rx: /\b(?:hidden\s+compartment|alcove|recess|secret\s+panel|behind\s+the\s+stone\s+wall)\b/i, theme: 'Hidden Stone Wall Compartment / Recessed Alcove' },
+  { rx: /\b(?:foothills?|cliff|ridge|granite|steep|climb|ascent|mountain(?:s)?)\b/i, theme: 'Jagged Granite Mountain Ridge / Ascent Slope' },
   { rx: /\b(?:hospital|lab|laboratory|doctor|scientist|research|microscope|experiment|observatory|telemetry)\b/i, theme: 'Clinical Research Lab / Observatory Bay' },
   { rx: /\b(?:grocery|supermarket|aisle|store|shelf|shelves|honey\s+jar|kitchen|pantry)\b/i, theme: 'Grocery Store Aisle / Retail Shelf' },
   { rx: /\b(?:bacteria|microbe|microscopic|ph\s+level|acidic|moisture|spore|spoil(?:s|ing)?|germs?)\b/i, theme: 'Microscopic Cutaway / Chemical Surface' },
@@ -153,6 +155,14 @@ const INVISIBLE_CONCEPT_METAPHORS: Array<{ rx: RegExp; cue: string }> = [
   {
     rx: /\b(?:as\s+if\s+it\s+were|prestige\s+television\s+drama|high-end\s+luxury\s+apartment|telemarketer|extended\s+warranties|real\s+estate\s+upgrades)\b/i,
     cue: 'Stage similes ("as if it were X") physically inside the true setting (theatrical monologue under flickering elevator light; realtor tour hand gestures framing a log; aggressive clipboard pitch while hovering shark stays put until the actual retreat beat) without teleporting to unrelated locations.',
+  },
+  {
+    rx: /\b(?:weighs?\s+as\s+much|as\s+an\s+entire|roughly\s+the\s+size\s+of|size\s+of\s+a|tongue\s+of\s+a|tons?\s+of\s+krill)\b/i,
+    cue: 'Isolate the EXACT compared body part or quantity directly on a physical balance scale or grounded scale comparison (e.g., for "The tongue of a blue whale weighs as much as an entire elephant", showcase the open baleen mouth/tongue in Beat 1, isolate the massive whale tongue alone on one pan of a giant physical balance scale in Beat 2, and place the elephant on the opposite pan in Beat 3; for tons of krill, show a colossal physical cloud/pile beside a concrete scale anchor—NEVER invent an un-narrated floating prism).',
+  },
+  {
+    rx: /\b(?:pulled\s+the\s+lever|mechanism\s+groan|gears\s+grinding|hidden\s+compartment)\b/i,
+    cue: 'Preserve chronological cause-and-effect and protagonist continuity: keep the protagonist anchored across the pull and mechanism reaction (hands/silhouette), lock the lever into its stop BEFORE gears engage/spin, and resolve any subsequent "Inside," directly into the opened wall compartment rather than a central room pedestal.',
   },
 ];
 
@@ -418,7 +428,7 @@ export function analyzeStoryAdaptation(
       let preferCutawayLocation = false;
       const isFinalStoryBeat = isLastScene && bIdx === (sc.beats?.length || 1) - 1;
       const hasExplicitMacroCue =
-        /\b(?:ear|eardrum|vocal|throat|heart|lung|brain|blood|atom|molecule|cell|bacteria|microbe|microscopic|ph\s+level|acidic|moisture|vibration|ripple|raindrop|strings?|needle|gears?|pupil|iris|nerve|skin|bone|micro|close|tiny|detail)\b/i.test(
+        /\b(?:ear|eardrum|vocal|throat|heart|lung|brain|blood|tongue|baleen|arter(?:y|ies)|veins?|weighs|tons?\s+of\s+krill|size\s+of|atom|molecule|cell|bacteria|microbe|microscopic|ph\s+level|acidic|moisture|vibration|ripple|raindrop|strings?|needle|gears?|pupil|iris|nerve|skin|bone|micro|close|tiny|detail)\b/i.test(
           span
         );
 
@@ -509,10 +519,6 @@ export function buildStoryBibleAdaptationDirective(
   profile: StoryAdaptationProfile,
   plannedScenes: AdapterSceneInput[]
 ): string {
-  if (!profile.isMultiLocationDynamic) {
-    return `STORY ADAPTER PROFILE: ${profile.summary}. Set archetype to "${profile.archetype}" unless the story clearly belongs to another archetype. Follow strict location/time/era continuity from the narration.`;
-  }
-
   const sceneGuide = profile.scenePlans
     .map((sp, idx) => {
       const sc = plannedScenes[idx];
@@ -522,10 +528,24 @@ export function buildStoryBibleAdaptationDirective(
     })
     .join('\n');
 
+  if (!profile.isMultiLocationDynamic) {
+    const hasCompartmentOrJourney = plannedScenes.some((s) =>
+      /\b(?:hidden\s+compartment|alcove|recess|secret\s+panel|inside,\s+a\s+single|trekked|desert|mountains?|icy\s+peak)\b/i.test(
+        s.narratorLine || ''
+      )
+    );
+    return `STORY ADAPTER PROFILE: ${profile.summary}. Set archetype to "${profile.archetype}" unless the story clearly belongs to another archetype. Follow strict location/time/era continuity from the narration.${
+      hasCompartmentOrJourney
+        ? `\n- SETTING EXPANSION & SPATIAL ANTECEDENTS: Create distinct locations[] entries for every terrain stage or newly opened sub-zone implied by the script (e.g. both "Hidden Wall Compartment" and the main chamber when narration reveals an alcove and later says "Inside, ..."; or transitional lower slopes/approaches between distant horizons and peaks) so subsequent "Inside," beats stage objects INSIDE that newly revealed space rather than the center of the room.\n- SCENE-BY-SCENE SETTING & SPATIAL GUIDE:\n${sceneGuide}`
+        : ''
+    }`;
+  }
+
   return `SMART STORY ADAPTER — ${profile.summary}:
 - ARCHETYPE CLASSIFICATION: Populate top-level "archetype" (e.g. "${profile.archetype}") and populate "sceneEnvironments" mapping every sceneIndex to its distinct locationId and scaleTier.
 - MULTI-ENVIRONMENT EXPANSION (CRITICAL): Do NOT trap this story in only 1 or 2 locations! Create AT LEAST ${profile.targetMinDistinctLocations} distinct, concrete locations in locations[] (plus cutaway macro/cross-section/secondary zones when narration shifts concepts) so the storyboard travels across varied real-world environments just like Zack D. Films and top faceless channels.
-- COSMIC / PLANETARY / MACRO SCALE LOCATIONS & CAST-FREE BEATS: Whenever narration mentions cosmic, orbital, planetary, tidal, axial-tilt, climate-wide, or microscopic/anatomical forces (Earth, Moon, Sun, gravity, orbit, ocean basins, cells), create dedicated global/orbital/cutaway locations in locations[] (e.g. "Orbital Earth Vista", "Global Ocean Basin", "Anatomical Cross-Section") and keep castIds = [] (empty) on pure planetary/mechanism beatLedger[] entries instead of forcing a human observer into outer space.
+- SUBJECT-PART & SCALE COMPARISONS (CRITICAL): Whenever narration compares a specific organ/part/quantity ("The tongue of a blue whale weighs as much as an entire elephant", "hearts the size of a bumper car", "four tons of krill"), register dedicated props for BOTH the isolated part/organ (e.g., "Whale Tongue", "Whale Heart", "Balance Scale") AND the comparison object. Stage the isolated organ directly on the scale/comparison beat rather than showing the whole unbroken exterior animal, and keep external skin/tail locks OUT of internal anatomical cross-section beats.
+- COSMIC / PLANETARY / MACRO SCALE LOCATIONS & CAST-FREE BEATS: Whenever narration mentions cosmic, orbital, planetary, tidal, axial-tilt, climate-wide, or microscopic/anatomical forces (Earth, Moon, Sun, gravity, orbit, ocean basins, cells, arteries, organs), create dedicated global/orbital/cutaway locations in locations[] (e.g. "Orbital Earth Vista", "Global Ocean Basin", "Internal Anatomy Cross Section") and keep castIds = [] (empty) on pure planetary/mechanism/internal-organ beatLedger[] entries instead of forcing a human observer into outer space or external full-animal traits into internal artery cutaways.
 - ADAPTIVE CUTAWAYS & VISUAL METAPHORS: When a sentence introduces a contrast or second phenomenon ("people stopped speaking AND music vanished", "sway of trees AND rain against windows"), create distinct settings for BOTH halves (e.g., Busy Street / Subway Platform + Concert Stage / Studio; Wind-Swept Park Trees + Rain-Streaked Apartment Window) and assign varied locationId values across whereabouts[] and beatLedger[].
 - ABSTRACT / INVISIBLE CONCEPTS: Never fall back to repetitive static figures standing in the same plaza. Translate invisible concepts (silence, sound, panic, communication, biology, gravity, time) into concrete physical visuals, scale shifts (orbital/global vista -> human reaction -> macro/cross-section cutaway), and contrasting environments.
 - SCENE-BY-SCENE ENVIRONMENT MAP:
@@ -588,9 +608,10 @@ const SEMANTIC_ENV_GROUPS: Array<{ textRx: RegExp; locRx: RegExp }> = [
   { textRx: /\b(?:soul|revelation|understood|peace|quiet|hear|horizon|sky)\b/i, locRx: /\b(?:rooftop|overlook|bridge|promenade|waterfront|hill|observatory|horizon|terrace)\b/i },
   { textRx: /\b(?:research|lab|climate|monitor|screen|data|telemetry|scientist|hub)\b/i, locRx: /\b(?:lab|laboratory|research|hub|observatory|station|control|console|center|climate)\b/i },
   { textRx: /\b(?:diplomac[a-z]*|hierarch[a-z]*|government|civic|institution|treaty|court|law|order|society|public)\b/i, locRx: /\b(?:plaza|civic|square|street|building|steps|podium|courthouse|capitol|hall|district|monument|crosswalk)\b/i },
-  { textRx: /\b(?:heart|lung|brain|ear|eardrum|throat|vocal|organ|artery|cell|blood|bone|body|bacteria|microbe|moisture|acidic|ph)\b/i, locRx: /\b(?:anatomy|body|cutaway|macro|organ|ear|throat|heart|lab|medical|microscop|chemical|surface|honey)\b/i },
+  { textRx: /\b(?:heart|lung|brain|ear|eardrum|throat|vocal|organ|artery|arteries|vein|veins|tongue|baleen|cell|blood|bone|body|bacteria|microbe|moisture|acidic|ph)\b/i, locRx: /\b(?:anatomy|body|cutaway|macro|organ|ear|throat|heart|lab|medical|microscop|chemical|surface|honey)\b/i },
   { textRx: /\b(?:grocery|supermarket|store|aisle|shelf|shelves|buy|shopper|honey\s+jar)\b/i, locRx: /\b(?:grocery|supermarket|store|aisle|shop|market|shelf|pantry|counter)\b/i },
   { textRx: /\b(?:archaeolog|tomb|tombs|cave|egypt|egyptian|pharaoh|pyramid|hieroglyph|ruins|earthenware|clay\s+pot|thousand\s+years)\b/i, locRx: /\b(?:tomb|cave|crypt|ruin|archaeolog|temple|excavat|egypt|chamber|catacomb|cavern)\b/i },
+  { textRx: /\b(?:hidden\s+compartment|wall\s+recess|alcove|inside,\s+a\s+single|velvet\s+pedestal)\b/i, locRx: /\b(?:compartment|alcove|recess|niche|wall|chamber)\b/i },
   { textRx: /\b(?:soup|bowl|diner|spoon|tip|coin|meal|finish\s+the\s+bowl|delicious)\b/i, locRx: /\b(?:diner|table|dining|cafe|booth)\b/i },
   { textRx: /\b(?:interview|napkin|culinary\s+preferences)\b/i, locRx: /\b(?:interview|booth|desk|napkin)\b/i },
   { textRx: /\b(?:squirrel|acorn|nuts?|oak|canopy|burying|inventory|spreadsheet|clipboard|branch)\b/i, locRx: /\b(?:park|forest|oak|canopy|woods|tree)\b/i },
