@@ -11637,6 +11637,196 @@ async function runTests() {
   );
 
   // ============================================================================
+  // 28. ROUND 10: TOASTER & LIGHTHOUSE STORYBOARD REGRESSIONS
+  // ============================================================================
+  const r10Suite = '28. Toaster & Lighthouse Regressions';
+  console.log(`\n--- Running Test Suite 28: ${r10Suite} ---`);
+
+  const r10LighthouseBible: StoryBible = {
+    era: 'Timeless Maritime',
+    styleFamily: 'stylized_3d',
+    worldStyle: 'Retro low polygon pixelated graphics like PS1 graphics',
+    styleTag: 'low polygon, pixelated, eerie surface feel',
+    colorPalette: 'Deep blues, murky greys, tarnished brass, off-white parchment, glowing yellow accents',
+    lighting: 'Low key moonlight and internal flickering brass lamp light',
+    cast: [
+      {
+        id: 'keeper',
+        name: 'Lighthouse Keeper',
+        role: 'Protagonist',
+        visualLock: 'Hunched man in tattered brown wool sweater and worn grey trousers',
+        shortLock: 'Hunched man, tattered brown wool sweater, worn grey trousers, wide grinch-like smile, unblinking eyes',
+        signature: ['wide unsettling smile', 'unblinking eyes'],
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'lighthouse_int',
+        name: 'Lighthouse Interior',
+        locationType: 'interior',
+        visualLock: 'Circular stone room with iron ladder, brass-caged glass lamp, control levers, wooden floorboards',
+        fixedElements: ['iron ladder', 'glass lamp housing', 'control levers', 'floorboards', 'window'],
+      },
+    ],
+    props: [
+      {
+        id: 'bottle_msg',
+        name: 'Message In A Bottle',
+        shortLock: 'Clear cylindrical glass bottle, cork stopper, rolled parchment scroll inside',
+      },
+      {
+        id: 'lamp',
+        name: 'Lighthouse Lamp',
+        shortLock: 'Large brass-caged glass lens, interior light bulb, mechanical rotation gears',
+      },
+      {
+        id: 'cord',
+        name: 'Electrical Cord',
+        shortLock: 'Black rubberized cable connected to a wall plug',
+      },
+    ],
+    motifs: [],
+    events: [],
+    whereabouts: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  // 28.1 Prop states (opened scroll, unplugged cord, unlit lamp + lighting sync), grinch-like & doubt smile strip, negative phrasing & empty-room signature skip
+  const r10OpenedScrollBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'detail',
+      locationId: 'lighthouse_int',
+      castIds: ['keeper'],
+      visibleIds: ['keeper', 'bottle_msg'],
+      showsQuantityProxy: true,
+      lighting: 'dim yellow and brass mechanical glow',
+      imagePrompt:
+        'Inside Lighthouse Interior under dim yellow and brass mechanical glow, foreground center, Bottom-right, gaze downward, The hunched keeper holds the opened parchment flat with both hands, exposing bold black ink digits reading 2075, while glowing yellow light illuminates the paper, glowing yellow light hits the off-white parchment.',
+    },
+    { beatIndex: 1, textSpan: 'It was dated fifty years', estimatedSeconds: 2.1 },
+    r10LighthouseBible,
+    { sceneIndex: 2, format: 'short', generationMode: 'image', isI2V: false, sceneNarration: 'It was dated fifty years in the future.' }
+  );
+
+  const r10DoubtBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Wide Shot',
+      cameraAngle: 'over-the-shoulder',
+      view: 'interior',
+      locationId: 'lighthouse_int',
+      castIds: ['keeper'],
+      visibleIds: ['keeper'],
+      lighting: 'dim moonlight mixed with fading lamp light',
+      imagePrompt:
+        'Inside Lighthouse Interior under dim moonlight mixed with fading lamp light, midground left, gazing toward the window, The hunched keeper hesitates at the window, gazing out at the churning dark ocean, his wide eyes betraying sudden doubt.',
+    },
+    { beatIndex: 1, textSpan: 'He hesitated, looking at the dark ocean.', estimatedSeconds: 3 },
+    r10LighthouseBible,
+    { sceneIndex: 4, format: 'short', generationMode: 'image', isI2V: false }
+  );
+
+  const r10UnlitVanishBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'lighthouse_int',
+      castIds: ['keeper'],
+      visibleIds: ['keeper', 'lamp'],
+      beamState: 'off',
+      lighting: 'flickering brass lamp light',
+      imagePrompt:
+        'Inside Lighthouse Interior under flickering brass lamp light, background left, facing toward the center of the lamp mechanism, facing the brass-caged lens, the hunched lighthouse keeper appears partially transparent while the lighthouse lamp lens turns pitch black, stripping the room of color.',
+    },
+    { beatIndex: 3, textSpan: 'the ships but vanish', estimatedSeconds: 1.7 },
+    r10LighthouseBible,
+    { sceneIndex: 5, format: 'short', generationMode: 'image', isI2V: false }
+  );
+
+  const r10EmptyRoomBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'lighthouse_int',
+      castIds: [],
+      visibleIds: [],
+      beamState: 'off',
+      lighting: 'flickering brass lamp light',
+      imagePrompt:
+        'Inside Lighthouse Interior under flickering brass lamp light, midground left, The circular room stands completely empty, revealing vacant floorboards where the keeper once stood, with dark shadows across the cold iron ladder and the unlit brass-caged glass lens. With no trace of the keeper remaining on the floorboards.',
+    },
+    { beatIndex: 4, textSpan: 'from the history books forever.', estimatedSeconds: 2.1 },
+    r10LighthouseBible,
+    { sceneIndex: 5, format: 'short', generationMode: 'image', isI2V: false }
+  );
+
+  const r10ToasterGlitchBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'lighthouse_int',
+      castIds: ['keeper'],
+      visibleIds: ['keeper', 'cord'],
+      lighting: 'sharp overhead artificial light',
+      imagePrompt:
+        'Inside Lighthouse Interior under sharp overhead artificial light, foreground right, The Man is positioned,; a pile of golden-brown toast rises, consistent with early 3D console graphics, pixelated, hard-edged, throughout. The man steadies gaze the impossible origin while yanking the plug head out of the wall outlet, leaving the cord severed, and the disconnected electrical cord lies motionless on the floor.',
+    },
+    { beatIndex: 1, textSpan: 'He unplugged the cord,', estimatedSeconds: 1.7 },
+    r10LighthouseBible,
+    { sceneIndex: 4, format: 'short', generationMode: 'image', isI2V: false }
+  );
+
+  const r10AuditIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 2,
+        narratorLine: 'It was dated fifty years in the future.',
+        estimatedSeconds: 3.4,
+        quantityCues: ['fifty years'],
+        beats: [r10OpenedScrollBeat],
+      },
+      {
+        index: 5,
+        narratorLine: 'If he obeyed, he would save the ships but vanish from the history books forever.',
+        estimatedSeconds: 6.4,
+        beats: [r10UnlitVanishBeat, r10EmptyRoomBeat],
+      },
+    ],
+    r10LighthouseBible,
+    'image'
+  );
+
+  assert(
+    !/grinch/i.test(r10DoubtBeat.imagePrompt) &&
+      !/smile/i.test((r10DoubtBeat.imagePrompt.split('Details:')[1] || '')) &&
+      !/rolled\s+parchment\s+scroll\s+inside/i.test(r10OpenedScrollBeat.imagePrompt) &&
+      !/bottom-right/i.test(r10OpenedScrollBeat.imagePrompt) &&
+      !/glowing\s+yellow\s+light\s+hits\s+the\s+off-white\s+parchment/i.test(r10OpenedScrollBeat.imagePrompt) &&
+      !/facing\s+toward\s+the\s+center\s+of\s+the\s+lamp\s+mechanism,\s*facing/i.test(r10UnlitVanishBeat.imagePrompt) &&
+      !/flickering\s+brass\s+lamp\s+light/i.test(r10UnlitVanishBeat.imagePrompt) &&
+      !/flickering\s+brass\s+lamp\s+light/i.test(r10EmptyRoomBeat.imagePrompt) &&
+      !/interior\s+light\s+bulb/i.test(r10UnlitVanishBeat.imagePrompt) &&
+      !/no\s+trace\s+of/i.test(r10EmptyRoomBeat.imagePrompt) &&
+      !/positioned,;/i.test(r10ToasterGlitchBeat.imagePrompt) &&
+      !/steadies\s+gaze\s+the/i.test(r10ToasterGlitchBeat.imagePrompt) &&
+      !/cord\s+severed/i.test(r10ToasterGlitchBeat.imagePrompt) &&
+      !/connected\s+to\s+a\s+wall\s+plug/i.test(r10ToasterGlitchBeat.imagePrompt) &&
+      !/consistent\s+with\s+early\s+3D\s+console/i.test(r10ToasterGlitchBeat.imagePrompt) &&
+      !r10AuditIssues.some((i) => i.code === 'missing_quantity_proxy') &&
+      !r10AuditIssues.some((i) => i.code === 'missing_signature_feature' && i.sceneIndex === 5 && i.beatIndex === 4),
+    r10Suite,
+    '28.1 Fixes grinch/smile leaks, opened scroll/unplugged cord/unlit lamp states, lighting sync, grammar/placement/facing/clause dups, negative absence, and 2075/vanished-keeper auditor false positives',
+    `scroll="${r10OpenedScrollBeat.imagePrompt.slice(0, 220)}", doubt="${r10DoubtBeat.imagePrompt}", vanish="${r10UnlitVanishBeat.imagePrompt.slice(0, 180)}", empty="${r10EmptyRoomBeat.imagePrompt}", toaster="${r10ToasterGlitchBeat.imagePrompt}", issues=${JSON.stringify(r10AuditIssues)}`
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');
