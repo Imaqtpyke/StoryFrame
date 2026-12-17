@@ -218,20 +218,15 @@ export function isCosmicOrPlanetaryBeatText(text: string): boolean {
 }
 
 export function isConfinedSingleSettingStory(text: string): boolean {
-  const low = (text || '').toLowerCase().trim();
+  const low = (text || '').toLowerCase();
   const hasGlobalScope =
-    /\b(?:around\s+the\s+world|across\s+the\s+world|every\s+(?:human|person|city|country)\b|millions\s+of|humanity|civilization|planet\s+earth|earth\s+stopped|moon\s+vanished|alien\s+mothership|hurtling\s+toward\s+earth|inside\s+(?:your|the)\s+(?:body|stomach|brain|heart|lungs?)|black\s+hole|size\s+of\s+an?\s+atom|solar\s+system|gravity\s+(?:reversed|stopped|vanished)|sun\s+disappeared|everyone\s+on\s+earth)\b/i.test(
+    /\b(?:around\s+the\s+world|across\s+the\s+world|every\s+(?:human|person|city|country)\b|millions\s+of|humanity|civilization|planet\s+earth|earth\s+stopped|moon\s+vanished|alien\s+mothership|hurtling\s+toward\s+earth)\b/i.test(
       low
     );
   if (hasGlobalScope) return false;
-  if (
-    /\b(?:trapped\s+in\s+(?:an?\s+)?(?:elevator|lift|room|closet|bunker|cave|car|submarine)|behind\s+the\s+wheel\s+of\s+(?:a\s+)?car|circling\s+you\s+in\s+the\s+open\s+ocean|breaks?\s+into\s+your\s+house|(?:chased|followed|stalked|pursued)\s+by\b[^.?!]{0,50}\b(?:wolves|bear|predator|ghost|spirit|shapeshifter|monster|zombie)|swarmed\s+by\b[^.?!]{0,40}\b(?:bees|wasps|hornets)|encounter(?:ing)?\s+(?:a\s+)?time\s+traveler|abducted\s+by\s+aliens?|through\s+a\s+haunted\s+house|steal\s+your\s+breakfast)\b/i.test(
-      low
-    )
-  ) {
-    return true;
-  }
-  return /^(?:if\s+you(?:\s+find\s+yourself)?)\b/i.test(low);
+  return /\b(?:trapped\s+in\s+(?:an?\s+)?(?:elevator|lift|room|closet|bunker|cave|car|submarine)|behind\s+the\s+wheel\s+of\s+(?:a\s+)?car|circling\s+you\s+in\s+the\s+open\s+ocean|breaks?\s+into\s+your\s+house|chased\s+by\b[^.?!]{0,40}\b(?:wolves|bear|predator)|swarmed\s+by\b[^.?!]{0,40}\b(?:bees|wasps|hornets))\b/i.test(
+    low
+  );
 }
 
 export function classifyStoryArchetype(
@@ -260,15 +255,6 @@ export function classifyStoryArchetype(
       low
     );
 
-  const isSecondPersonModernScenario =
-    isSecondPersonScenarioIf &&
-    !/\b(?:world\s+war|apollo\s+11|magna\s+carta|library\s+of\s+alexandria|roman\s+empire|medieval|ancient\s+(?:rome|egypt|greece))\b/i.test(
-      low
-    ) &&
-    !/^if\s+you\s+(?:lived|were\s+born|had\s+been\s+born|were\s+(?:a|an)\s+[^.?!]{0,30}\b(?:soldier|knight|peasant|gladiator|king|queen|emperor|pharaoh|pirate|viking|sailor|villager|citizen)\s+in)\b/i.test(
-      low
-    );
-
   const isWhatIf =
     isSecondPersonScenarioIf ||
     /\b(?:what\s+if|imagine\s+if|suppose\s+(?:that|one\s+day)|what\s+would\s+happen\s+if|what\s+happens\s+if|if\s+the\s+world|if\s+every\s+human|if\s+gravity|if\s+the\s+sun|if\s+everyone\s+on\s+earth|if\s+(?:an?\s+)?(?:alien|ufo|mothership|asteroid|meteor|comet)\b[^.!?]{0,60}\b(?:descends?|arrives?|hits?|strikes?|lands?|city|earth|world)|suddenly\s+stopped|went\s+completely\s+silent|disappeared\s+overnight)\b/i.test(
@@ -291,7 +277,7 @@ export function classifyStoryArchetype(
     );
 
   if (isScienceAnatomy && !isHistorical) return 'science_anatomy_explainer';
-  if (isWhatIf && (!isHistorical || isSecondPersonModernScenario)) return 'what_if_speculative';
+  if (isWhatIf && !isHistorical) return 'what_if_speculative';
   if (isScienceAnatomy) return 'science_anatomy_explainer';
   if (isListicle && !isHistorical) return 'listicle_fact_shorts';
   if (isHistorical) return 'historical_documentary';
