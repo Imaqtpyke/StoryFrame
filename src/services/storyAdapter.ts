@@ -264,7 +264,7 @@ export function classifyStoryArchetype(
   const low = text.toLowerCase();
 
   const isHistorical =
-    /\b(?:in\s+\d{3,4}(?:\s*ad|\s*bc)?|\d{1,2}(?:st|nd|rd|th)\s+century|world\s+war|apollo\s+11|magna\s+carta|library\s+of\s+alexandria|king\s+john|australian\s+military|nasa\s+launched|voyager|roman\s+empire|medieval|ancient\s+(?:rome|egypt|greece))\b/i.test(
+    /\b(?:the\s+year\s+\d{3,4}|\d{3,4}\s+(?:brought|marked|saw|changed)|in\s+\d{3,4}(?:\s*ad|\s*bc)?|\d{1,2}(?:st|nd|rd|th)\s+century|world\s+war|apollo\s+11|magna\s+carta|library\s+of\s+alexandria|king\s+john|australian\s+military|nasa\s+launched|voyager|roman\s+empire|medieval|ancient\s+(?:rome|egypt|greece))\b/i.test(
       low
     );
 

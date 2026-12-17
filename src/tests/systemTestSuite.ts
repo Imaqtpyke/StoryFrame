@@ -12247,6 +12247,21 @@ async function runTests() {
   );
 
   // ============================================================================
+  // 30. BLACK DEATH & MAGNA CARTA HISTORICAL AUDIT REGRESSIONS
+  // ============================================================================
+  const historicalSuite = '30. Black Death & Magna Carta Historical Audit Regressions';
+  const blackDeathNarration = 'The year 1347 brought terror to Europe with the arrival of the Black Death across Sicilian docks and medieval cities.';
+  const magnaCartaNarration = 'In 1215, English barons forced King John to sign the Magna Carta at Runnymede meadow.';
+  const blackDeathArch = classifyStoryArchetype(blackDeathNarration);
+  const magnaCartaArch = classifyStoryArchetype(magnaCartaNarration);
+  assert(
+    blackDeathArch === 'historical_documentary' && magnaCartaArch === 'historical_documentary',
+    historicalSuite,
+    '30.1 Correctly classifies historical narrations starting with "The year 1347" and "In 1215" as historical_documentary',
+    `blackDeath=${blackDeathArch}, magnaCarta=${magnaCartaArch}`
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');
