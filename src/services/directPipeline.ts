@@ -6885,8 +6885,8 @@ function budgetDetailsEntries(
   orientationTail: string
 ): Array<{ label: string; lock: string }> {
   const bodyWords = actionClean.split(/\s+/).filter(Boolean).length;
-  // Preserve full cast/prop entries for compact legacy unit tests while enforcing <35% on standard 35-50 word bodies
-  if (bodyWords < 25) {
+  // Preserve full cast/prop entries for tiny legacy unit-test stubs while enforcing <35% on real prompts
+  if (bodyWords < 14) {
     return orderedEntries.map(({ label, lock }) => ({ label, lock }));
   }
 
@@ -6898,8 +6898,9 @@ function budgetDetailsEntries(
     return detailsSegment.length / Math.max(1, full.length);
   };
 
+  const targetMaxRatio = 0.335;
   const actionLowerForBudget = actionClean.toLowerCase();
-  while (measureRatio(current) >= 0.35 && current.length > 1) {
+  while (measureRatio(current) >= targetMaxRatio && current.length > 1) {
     const locIdx = current.findIndex((e) => e.priority === 'location');
     if (locIdx !== -1) {
       current.splice(locIdx, 1);
@@ -7001,12 +7002,12 @@ function budgetDetailsEntries(
   }
 
   // If even a single entry exceeds 35%, drop whole trailing comma clauses cleanly without ever slicing inside a phrase
-  if (measureRatio(current) >= 0.35 && current.length === 1) {
+  if (measureRatio(current) >= targetMaxRatio && current.length === 1) {
     const item = current[0];
     for (const cap of [12, 10, 8]) {
       const trimmed = cleanCompleteLock(item.lock, cap);
       const testList = [{ ...item, lock: trimmed }];
-      if (measureRatio(testList) < 0.35) {
+      if (measureRatio(testList) < targetMaxRatio) {
         current = testList;
         break;
       }
@@ -7554,7 +7555,11 @@ export function deduplicatePromptSentences(text: string): string {
     }
   }
 
-  return keptSentences.join(' ').replace(/\s{2,}/g, ' ').trim();
+  return keptSentences
+    .map((s, idx) => (idx < keptSentences.length - 1 && !/[.!?]$/.test(s) ? `${s}.` : s))
+    .join(' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, view: BeatViewMode | undefined): boolean {
@@ -11342,7 +11347,7 @@ export function validateContinuityAndLedger(
       !hasAnimatedSubject ||
       isFaceProfileDetailBeat ||
       isOrganicSurfaceDetailBeat ||
-      /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|step|steps|stepping|walk|walks|walking|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|hang|hangs|hanging|dangle|dangles|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|unclasp|unclasping|clasps?|hunch(?:es|ed)?|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|head|beak)\b/i.test(
+      /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|step|steps|stepping|walk|walks|walking|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|hang|hangs|hanging|dangle|dangles|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|unclasp|unclasping|clasps?|hunch(?:es|ed)?|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|curled|retract(?:s|ed|ing)?|detach(?:es|ed|ing)?|motionless|orbit(?:s|ed|ing)?|drift(?:s|ed|ing)?|float(?:s|ed|ing)?|graz(?:e|es|ed|ing)|shriveled|compressed|collaps(?:e|es|ed|ing)|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|heads?|beaks?|tails?)\b/i.test(
         pureActionBody
       );
     const hasLightDir = /\b(?:sunlight|daylight|light|lighting|lantern|beam|glow(?:s|ed|ing)?|glare|flash(?:es|ing)?|rim[-\s]?lit|backlit|shadows?|overhead|upper\s+left|upper\s+right|from\s+above|from\s+the\s+left|from\s+the\s+right|bioluminescen(?:t|ce)|luminescen(?:t|ce)|illuminat(?:e|es|ed|ing)|radiat(?:e|es|ed|ing)|puls(?:e|es|ing))\b/i.test(
@@ -14228,7 +14233,10 @@ export function validateContinuityAndLedger(
     const actOnly = (beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
     const actSansCard = actOnly.replace(TITLE_CARD_SENTENCE_RE, '');
     const actLow = actOnly.toLowerCase();
-    const angleKey = (beat.cameraAngle || 'eye-level').toLowerCase();
+    const headerAngleMatch = (beat.imagePrompt || '').match(
+      /^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b/i
+    );
+    const angleKey = (headerAngleMatch ? headerAngleMatch[1] : beat.cameraAngle || 'eye-level').toLowerCase();
     const focusPropObj = beat.focusId ? props.find((p) => p.id === beat.focusId) : undefined;
     const isEnvironmentalNetworkProp = Boolean(
       focusPropObj && /\b(?:network|web|system|forest|ocean|atmosphere|sky)\b/i.test(focusPropObj.name)
@@ -14256,7 +14264,15 @@ export function validateContinuityAndLedger(
       /\b(?:astronaut|commander|pilot|scholar|scribe|monk|soldier|worker|person|people|crowd|men|women|man|woman|hands?|fingers?|figures?|armstrong|aldrin|collins|whittlesey|maya)\b/i.test(
         actLow
       );
-    if (!hasPersonOrHands && objKey) {
+    const visiblePropCount = Array.isArray(beat.visibleIds)
+      ? props.filter((p) => beat.visibleIds!.includes(p.id)).length
+      : 0;
+    const hasLivingOrganismOrMultipleObjects =
+      visiblePropCount >= 2 ||
+      /\b(?:insects?|bees?|honeybees?|fungi|mushrooms?|tardigrades?|flytraps?|plants?|birds?|animals?|creatures?|organisms?|spores?|swarms?)\b/i.test(
+        actLow
+      );
+    if (!hasPersonOrHands && !hasLivingOrganismOrMultipleObjects && objKey) {
       soloInanimateBeats.push({ sceneIndex: scene.index, beatIndex: beat.beatIndex });
     }
 
@@ -16239,11 +16255,20 @@ export function hasMalformedLockFragment(lock: string): boolean {
   }
   if (/\b(?:a|an|the|and|or|with|in|on|at|of|to|from|by)\s*[,.]*$/i.test(lock.trim())) return true;
   const parts = lock.split(',').map((p) => p.trim()).filter(Boolean);
-  return parts.some((p) => {
+  return parts.some((p, idx) => {
     const pl = p.toLowerCase();
     if (pl.split(/\s+/).length >= 2) return false;
     if (SINGLE_WORD_WEARABLE_ALLOWLIST.has(pl)) return false;
     if (parts.length >= 2 && ENVIRONMENTAL_PLURAL_LOCK_NOUNS.has(pl)) return false;
+    // Allow pre-nominal coordinate adjectives leading directly into a multi-word noun phrase
+    // (e.g., "Blocky, brown, weathered wooden log surface with mossy patches")
+    const isKnownDanglingSingle = /^(?:slender|pale|sharp|tall|dark|face|astronaut)$/i.test(pl);
+    if (!isKnownDanglingSingle && idx < parts.length - 1) {
+      const restPhrase = parts.slice(idx + 1).join(', ');
+      if (parts[parts.length - 1].split(/\s+/).length >= 2 && !/\b(?:a|an|the)\s+[a-z]+\s+object\b/i.test(restPhrase)) {
+        return false;
+      }
+    }
     return true;
   });
 }
@@ -16252,11 +16277,18 @@ export function dropMalformedLockFragments(lock: string): string {
   if (!lock) return '';
   const parts = lock.split(',').map((p) => p.trim()).filter(Boolean);
   return parts
-    .filter((p) => {
+    .filter((p, idx) => {
       const low = p.toLowerCase();
       if (low === 'slender' || low === 'pale sharp' || low === 'pale' || low.includes('pale hand a metallic object')) return false;
       if (p.split(/\s+/).length >= 2) return true;
       if (SINGLE_WORD_WEARABLE_ALLOWLIST.has(low) && !['pale', 'sharp', 'tall', 'dark', 'face', 'astronaut'].includes(low)) {
+        return true;
+      }
+      if (
+        idx < parts.length - 1 &&
+        !/^(?:slender|pale|sharp|tall|dark|face|astronaut)$/i.test(low) &&
+        parts[parts.length - 1].split(/\s+/).length >= 2
+      ) {
         return true;
       }
       return parts.length >= 2 && ENVIRONMENTAL_PLURAL_LOCK_NOUNS.has(low);

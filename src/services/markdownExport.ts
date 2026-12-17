@@ -27,6 +27,65 @@ export function getDisplayPromptForBeat(
   return { primaryPrompt: beat.imagePrompt || '' };
 }
 
+interface BeatIssueEntry {
+  sceneIndex: number;
+  beatIndex: number;
+  beatDur: number;
+  shotType: string;
+  cameraAngle: string;
+  textSpan: string;
+  notes: string[];
+  primaryPrompt: string;
+  startFramePrompt?: string;
+}
+
+function collectBeatIssueEntries(result: StoryGenerationResult): {
+  issueEntries: BeatIssueEntry[];
+  notesByBeatKey: Map<string, string[]>;
+} {
+  const isVideo = result.generationMode === 'video';
+  const includeVoiceoverAudio = isVideo && Boolean(result.videoVoiceoverAudio);
+  const issueEntries: BeatIssueEntry[] = [];
+  const notesByBeatKey = new Map<string, string[]>();
+
+  for (const scene of result.scenes || []) {
+    for (const beat of scene.beats || []) {
+      const beatDur = isVideo
+        ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
+        : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
+      const notes: string[] = [];
+      const flagged = (beat.flaggedIssue || '').trim();
+      if (flagged) {
+        notes.push(flagged);
+      }
+      if (includeVoiceoverAudio) {
+        const paceWarning = evaluateVideoClipVoiceoverPace(beat.textSpan || '', beatDur);
+        if (paceWarning.isTight && paceWarning.message) {
+          notes.push(paceWarning.message);
+        }
+      }
+      if (notes.length > 0) {
+        const key = `${scene.index}:${beat.beatIndex}`;
+        notesByBeatKey.set(key, notes);
+        const { primaryPrompt, startFramePrompt } = getDisplayPromptForBeat(beat, result);
+        issueEntries.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          beatDur,
+          shotType: beat.shotType || 'Medium Shot',
+          cameraAngle: beat.cameraAngle || 'eye-level',
+          textSpan: beat.textSpan || '',
+          notes,
+          primaryPrompt,
+          startFramePrompt,
+        });
+      }
+    }
+  }
+
+  return { issueEntries, notesByBeatKey };
+}
+
 export function generateProductionMarkdown(
   result: StoryGenerationResult,
   format: StoryFormat,
@@ -34,10 +93,19 @@ export function generateProductionMarkdown(
 ): string {
   const isVideo = result.generationMode === 'video';
   const isI2V = isVideo && result.videoWorkflow === 'i2v';
+  const scenes = result.scenes || [];
+  const fullStory = scenes
+    .map((s) => (s.narratorLine || '').trim())
+    .filter(Boolean)
+    .join(' ');
+  const { issueEntries, notesByBeatKey } = collectBeatIssueEntries(result);
   const lines: string[] = [];
 
   lines.push('# Production Storyboard & Shot List');
   lines.push('');
+  if (result.title?.trim()) {
+    lines.push(`- **Title:** ${result.title.trim()}`);
+  }
   lines.push(`- **Platform:** ${platform} (${format === 'long' ? '16:9 Widescreen' : '9:16 Vertical'})`);
   lines.push(
     `- **Mode:** ${isVideo ? (isI2V ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Video') : 'Text to Image'}`
@@ -58,8 +126,26 @@ export function generateProductionMarkdown(
   } else if (result.yearStamp !== undefined) {
     lines.push(`- **Year Stamp:** ${result.yearStamp ? 'On' : 'Off'}`);
   }
-  lines.push(`- **Total Duration:** ${result.totalDurationSeconds}s across ${result.scenes.length} scenes`);
+  lines.push(`- **Total Duration:** ${result.totalDurationSeconds}s across ${scenes.length} scenes`);
+  lines.push(`- **Flagged Beats:** ${issueEntries.length}`);
   lines.push('');
+
+  lines.push('## Story');
+  lines.push('');
+  lines.push(fullStory || '_No narration text available._');
+  lines.push('');
+
+  if (scenes.length > 0) {
+    lines.push('### Scene Narration Breakdown');
+    lines.push('');
+    for (const scene of scenes) {
+      const clipSec = isVideo
+        ? result.targetVideoDuration || scene.estimatedSeconds || 5
+        : scene.estimatedSeconds;
+      lines.push(`- **Scene ${scene.index} (${clipSec}s):** "${scene.narratorLine}"`);
+    }
+    lines.push('');
+  }
 
   if (result.styleProfile) {
     lines.push('## Visual Style Profile');
@@ -101,7 +187,7 @@ export function generateProductionMarkdown(
   lines.push('## Director Shot List Breakdown');
   lines.push('');
 
-  for (const scene of result.scenes) {
+  for (const scene of scenes) {
     const clipSec = isVideo
       ? result.targetVideoDuration || scene.estimatedSeconds || 5
       : scene.estimatedSeconds;
@@ -114,6 +200,7 @@ export function generateProductionMarkdown(
       const beatDur = isVideo
         ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
         : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
+      const beatNotes = notesByBeatKey.get(`${scene.index}:${beat.beatIndex}`) || [];
       lines.push(
         `#### Beat ${beat.beatIndex} (${beatDur}s) (${beat.shotType || 'Medium Shot'} · ${beat.cameraAngle || 'eye-level'} · ${beat.cameraMovement || (isVideo ? 'Smooth Push-In' : 'Static')})`
       );
@@ -123,11 +210,41 @@ export function generateProductionMarkdown(
       if (beat.yearStamp) {
         lines.push(`- **Year Stamp:** ${beat.yearStamp}`);
       }
+      for (const note of beatNotes) {
+        lines.push(`- **Issue Note:** ${note}`);
+      }
       if (isI2V && startFramePrompt) {
         lines.push(`- **Start Frame (Still):** \`${startFramePrompt}\``);
         lines.push(`- **Flow Motion Prompt:** \`${primaryPrompt}\``);
       } else {
         lines.push(`- **Prompt:** \`${primaryPrompt}\``);
+      }
+      lines.push('');
+    }
+  }
+
+  lines.push('## Beat Issue Notes');
+  lines.push('');
+
+  if (issueEntries.length === 0) {
+    lines.push('No beat issue notes were flagged in this storyboard.');
+    lines.push('');
+  } else {
+    for (const entry of issueEntries) {
+      lines.push(
+        `### Scene ${entry.sceneIndex} · Beat ${entry.beatIndex} (${entry.beatDur}s · ${entry.shotType} · ${entry.cameraAngle})`
+      );
+      if (entry.textSpan) {
+        lines.push(`- **Voiceover Line:** "${entry.textSpan}"`);
+      }
+      for (const note of entry.notes) {
+        lines.push(`- **Note:** ${note}`);
+      }
+      if (isI2V && entry.startFramePrompt) {
+        lines.push(`- **Start Frame (Still):** \`${entry.startFramePrompt}\``);
+        lines.push(`- **Flow Motion Prompt:** \`${entry.primaryPrompt}\``);
+      } else if (entry.primaryPrompt) {
+        lines.push(`- **Prompt:** \`${entry.primaryPrompt}\``);
       }
       lines.push('');
     }
@@ -143,57 +260,12 @@ export function generateStoryAndIssuesMarkdown(
 ): string {
   const isVideo = result.generationMode === 'video';
   const isI2V = isVideo && result.videoWorkflow === 'i2v';
-  const includeVoiceoverAudio = isVideo && Boolean(result.videoVoiceoverAudio);
   const scenes = result.scenes || [];
   const fullStory = scenes
     .map((s) => (s.narratorLine || '').trim())
     .filter(Boolean)
     .join(' ');
-
-  const issueEntries: Array<{
-    sceneIndex: number;
-    beatIndex: number;
-    beatDur: number;
-    shotType: string;
-    cameraAngle: string;
-    textSpan: string;
-    notes: string[];
-    primaryPrompt: string;
-    startFramePrompt?: string;
-  }> = [];
-
-  for (const scene of scenes) {
-    for (const beat of scene.beats || []) {
-      const beatDur = isVideo
-        ? resolveBeatClipSeconds(beat, scene, result.targetVideoDuration)
-        : Math.round((beat.estimatedSeconds || 0.8) * 10) / 10;
-      const notes: string[] = [];
-      const flagged = (beat.flaggedIssue || '').trim();
-      if (flagged) {
-        notes.push(flagged);
-      }
-      if (includeVoiceoverAudio) {
-        const paceWarning = evaluateVideoClipVoiceoverPace(beat.textSpan || '', beatDur);
-        if (paceWarning.isTight && paceWarning.message) {
-          notes.push(paceWarning.message);
-        }
-      }
-      if (notes.length > 0) {
-        const { primaryPrompt, startFramePrompt } = getDisplayPromptForBeat(beat, result);
-        issueEntries.push({
-          sceneIndex: scene.index,
-          beatIndex: beat.beatIndex,
-          beatDur,
-          shotType: beat.shotType || 'Medium Shot',
-          cameraAngle: beat.cameraAngle || 'eye-level',
-          textSpan: beat.textSpan || '',
-          notes,
-          primaryPrompt,
-          startFramePrompt,
-        });
-      }
-    }
-  }
+  const { issueEntries } = collectBeatIssueEntries(result);
 
   const lines: string[] = [];
   lines.push('# Story & Beat Issue Notes');

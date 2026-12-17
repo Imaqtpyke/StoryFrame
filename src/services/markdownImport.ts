@@ -362,6 +362,10 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
             currentBeat.textSpan = val;
           } else if (key === 'year stamp') {
             currentBeat.yearStamp = val;
+          } else if (key === 'issue note' || key === 'note') {
+            currentBeat.flaggedIssue = currentBeat.flaggedIssue
+              ? `${currentBeat.flaggedIssue}; ${val}`
+              : val;
           } else if (key.includes('start frame')) {
             currentBeat.startFramePrompt = val;
           } else if (key.includes('flow motion')) {
