@@ -1242,6 +1242,18 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2000;
           }
         }
+
+        // Soft penalty for visually empty 2-4 word setup lead-ins so they attach to a concrete action/noun when <=8w fits
+        if (
+          !endsWithClausePunct &&
+          len <= 4 &&
+          n - i >= 5 &&
+          /^(?:(?:if|when|once)\s+(?:you|they|we|he|she)\s+(?:find\s+yourself|happen(?:\s+to(?:\s+be)?)?|are|were|get|become|will\s+become)|if\s+(?:a|an)\s+[a-z-]+|(?:they|you|we|he|she|it)\s+will\s+(?:become|be|start|begin|try)|use\s+the\s+time|do\s+not\s+(?:waste|try|forget|hesitate|let)|and\s+ask\s+them|to\s+log\s+a\s+formal)$/i.test(
+            sliceText
+          )
+        ) {
+          chunkCost += 420;
+        }
       }
 
       // Cut priority (lower cost = stronger preference)

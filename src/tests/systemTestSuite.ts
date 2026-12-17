@@ -9582,6 +9582,409 @@ async function runTests() {
 
 
   // ============================================================================
+  // 22. ABSURDIST SURVIVAL & PIPELINE ALIGNMENT REGRESSIONS
+  // ============================================================================
+  const alignmentSuite = '22. Survival & Alignment Regressions';
+
+  // 22.1 Routing, confined single-setting detection, and skipping abstract UI overlays
+  const survivalScenarios = [
+    'If you find yourself plummeting from a skyscraper, do not panic. Straighten your posture before impact.',
+    'If a giant whale swallows you whole, do not punch its esophagus or digestive lining. Pull out your phone and write a review.',
+    'If you are swallowed whole by a giant whale, treat the digestive chamber like a short-term rental.',
+    'If you trip into a raging volcano, do not scream for help. Thank the magma for the unexpected wellness retreat.',
+    'If an internet troll starts harassing you in real life, do not shout back. Hand them a printed form.',
+    'If a meteor crashes through your roof, do not touch the glowing rock. Charge it rent immediately.',
+    'If a shadow monster stalks you, do not run away. Ask it for a formal business card.',
+    'If you find yourself sinking into deep quicksand, do not flail your arms. Pull out a clipboard.',
+    'If you find yourself floating in deep space, do not thrash around. Wave slowly at a passing satellite.',
+    'If you find yourself trapped inside a whodunit mystery novel, do not accuse the butler first.',
+    'If you happen to be free-falling down a massive waterfall, do not flail your limbs.',
+  ];
+  const allSurvivalConfined = survivalScenarios.every((s) => isConfinedSingleSettingStory(s));
+  const allSurvivalWhatIf = survivalScenarios.every((s) => classifyStoryArchetype(s) === 'what_if_speculative');
+  const globalAlienNotConfined = !isConfinedSingleSettingStory(
+    'If an alien mothership descends upon your city and looms across the country, society would collapse overnight.'
+  );
+  const chewingGumStillScience =
+    classifyStoryArchetype('What happens inside your stomach if you swallow chewing gum?') === 'science_anatomy_explainer';
+
+  const overlayBibleDraft: StoryBible = {
+    ...carMissingBibleDraft,
+    whereabouts: [
+      {
+        sceneIndex: 1,
+        castId: 'driver',
+        castName: 'The Driver',
+        place: 'Mobile Interface Overlay',
+        insideOutside: 'inside',
+        suited: 'unsuited',
+      },
+    ],
+  };
+  const overlayBibleResolved = await ensureMissingBibleLocations(
+    overlayBibleDraft,
+    [{ index: 1, narratorLine: 'Tap the five-star rating on your screen.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'Tap the five-star rating on your screen.', estimatedSeconds: 3 }] }],
+    {
+      story: 'Tap the five-star rating on your screen.',
+      characterStyle: 'Low poly retro 3d',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      modelQuality: 'standard',
+    },
+    ''
+  );
+  const overlaySkipped = !overlayBibleResolved.locations.some((l) => /interface\s+overlay/i.test(l.name));
+
+  assert(
+    allSurvivalConfined && allSurvivalWhatIf && globalAlienNotConfined && chewingGumStillScience && overlaySkipped,
+    alignmentSuite,
+    '22.1 Routes all 11 personal survival scenarios as confined what_if_speculative, preserves global/science routes, and skips UI overlay locations',
+    `confined=${allSurvivalConfined}, whatIf=${allSurvivalWhatIf}, globalAlien=${globalAlienNotConfined}, gumScience=${chewingGumStillScience}, overlaySkipped=${overlaySkipped}, archetypes=${survivalScenarios.map((s) => classifyStoryArchetype(s)).join(',')}`
+  );
+
+  // 22.2 Lock sanitizers, -ing grammar, color accent casing, and light suffix punctuation
+  const looseFittingNotVerb = !hasVerbEndingInIng('loose-fitting cotton jumpsuit with flat-looking seams and unblinking eyes');
+  const wearingIsVerb = hasVerbEndingInIng('wearing a heavy woolen coat');
+  const lockLinking = sanitizePoseNeutralLock('is a blocky figure wearing a dark hoodie', 16);
+  const lockGentleman = sanitizePoseNeutralLock('Low-poly gentleman wearing a tuxedo with blocky facial features', 16);
+  const lockForming = sanitizePoseNeutralLock('Wooden planks forming a long narrow platform', 16);
+  const lockHold = sanitizePoseNeutralLock('Blocky hands hold mobile phone', 12);
+  const lightNoDot = formatLightSuffix('even overhead daylight casting minimal shadows on the flat stone surfaces.');
+  const accentBible = ensureImpliedPropsAndLocationElements(
+    {
+      ...carMissingBibleDraft,
+      props: [
+        {
+          id: 'meteor_prop',
+          name: 'Meteor Shard',
+          shortLock: 'Jagged basalt rock fragment',
+          exteriorLock: 'Jagged basalt rock fragment',
+          detailLock: 'Cracked dark stone surface',
+          firstSceneIndex: 1,
+        },
+      ],
+      paletteAccents: [{ element: 'Meteor Shard', colors: 'orange' }],
+    },
+    [{ index: 1, narratorLine: 'A meteor shard rests on the floor.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'A meteor shard rests on the floor.', estimatedSeconds: 3 }] }]
+  );
+  const meteorShort = accentBible.props?.find((p) => p.id === 'meteor_prop')?.shortLock || '';
+
+  assert(
+    looseFittingNotVerb &&
+      wearingIsVerb &&
+      /\bin\s+a\s+dark\s+hoodie\b/i.test(lockLinking) &&
+      !/\bwears\b/i.test(lockLinking) &&
+      /\bfacial\s+features\b/i.test(lockGentleman) &&
+      !/\bwearing\b/i.test(lockGentleman) &&
+      /\bas\s+a\s+long\b/i.test(lockForming) &&
+      /\bwith\s+mobile\s+phone\b/i.test(lockHold) &&
+      !lightNoDot.endsWith('.') &&
+      /^Orange\s+jagged\b/.test(meteorShort),
+    alignmentSuite,
+    '22.2 Sanitizes pose-neutral locks, ignores adjectival -ing compounds, preserves facial features, trims light suffix period, and matches color prefix casing',
+    `loose=${looseFittingNotVerb}, wearing=${wearingIsVerb}, linking="${lockLinking}", gent="${lockGentleman}", forming="${lockForming}", hold="${lockHold}", light="${lightNoDot}", meteor="${meteorShort}"`
+  );
+
+  // 22.3 Mental states, auditory phrasing, and trailing contrast preservation
+  const realizationCue = sanitizeMentalStatesToVisibleCues('The traveler pauses as the realization settles across the room.');
+  const singularShout = sanitizeSoundWordsForImagePrompt('The faller drops downward, shouting toward the sidewalk.');
+  const stillSilent = sanitizeSoundWordsForImagePrompt('The chamber stays still and silent beneath the dim glow.');
+  const contrastPreserved = stripTrailingCutoffFragment('The bright orange rock contrasting against the dark soot floor');
+
+  assert(
+    !/\bas\s+the\s+eyes\s+fixed\s+ahead\b/i.test(realizationCue) &&
+      !/\brealization\b/i.test(realizationCue) &&
+      !/\bopen\s+mouths\b/i.test(singularShout) &&
+      /\bmouth\s+open\s+wide\b/i.test(singularShout) &&
+      !/\bstill\s+and\s+still\b/i.test(stillSilent) &&
+      !/\bsilent\b/i.test(stillSilent) &&
+      /\bcontrasting\s+against\s+the\s+dark\s+soot\s+floor\b/i.test(contrastPreserved),
+    alignmentSuite,
+    '22.3 Converts realization noun safely, keeps singular shouting singular, deduplicates still and silent, and preserves contrasting against clauses',
+    `realization="${realizationCue}", shout="${singularShout}", silent="${stillSilent}", contrast="${contrastPreserved}"`
+  );
+
+  // 22.4 Beat validation: framing opener stripping, placement dedupe, interior lock selection, duplicate prefix, front+back & ECU contradictions
+  const libraryBible: StoryBible = {
+    ...carMissingBibleDraft,
+    cast: [
+      {
+        id: 'troll',
+        name: 'The Troll',
+        role: 'Antagonist',
+        visualLock: 'The Troll wears a dark hoodie with square shoulders',
+        shortLock: 'The Troll: The Troll wears dark hoodie with square shoulders',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'faller',
+        name: 'The Faller',
+        role: 'Protagonist',
+        visualLock: 'Low-poly office worker in grey suit with red tie',
+        shortLock: 'office worker in grey suit with red tie',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'library_int',
+        name: 'Library Interior',
+        visualLock: 'Tall oak bookshelves lining a candlelit study',
+        interiorLock: 'Tall oak bookshelves lining a candlelit study',
+        exteriorLock: 'Large blocky building exterior with stone steps',
+        locationType: 'interior',
+      },
+    ],
+  };
+
+  const libBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'library_int',
+      lighting: 'warm dim lamplight.',
+      castIds: ['troll'],
+      visibleIds: ['troll'],
+      imagePrompt:
+        'the shows a blocky thumb hovering over a screen, foreground right, mid-ground, left-of-center, The Troll stands beside the shelf holding a printed card.',
+    },
+    { beatIndex: 1, textSpan: 'Hand them a printed card.', estimatedSeconds: 3 },
+    libraryBible,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: 'If an internet troll starts harassing you in real life, hand them a printed card.',
+      fullNarration: 'If an internet troll starts harassing you in real life, hand them a printed card.',
+      yearStampEnabled: false,
+    }
+  );
+  const libDetails = (libBeat.imagePrompt.split(/\bDetails:\s*/i)[1] || '');
+
+  const frontBackBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'library_int',
+      lighting: 'warm dim lamplight',
+      castIds: ['faller'],
+      visibleIds: ['faller'],
+      imagePrompt:
+        'The Faller stands facing forward toward the viewer, displaying the empty plain smooth grey suit back with steady hands at the sides.',
+    },
+    { beatIndex: 1, textSpan: 'Straighten your posture.', estimatedSeconds: 3 },
+    libraryBible,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: 'Straighten your posture.',
+      fullNarration: 'Straighten your posture.',
+      yearStampEnabled: false,
+    }
+  );
+
+  const ecuWideBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'library_int',
+      lighting: 'warm dim lamplight',
+      castIds: ['troll', 'faller'],
+      visibleIds: ['troll', 'faller'],
+      imagePrompt:
+        'The Troll and The Faller are two figures standing apart across the wide study room while gripping the opposite edges of the long table.',
+    },
+    { beatIndex: 1, textSpan: 'Do not shout back.', estimatedSeconds: 3 },
+    libraryBible,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: 'Do not shout back.',
+      fullNarration: 'Do not shout back.',
+      yearStampEnabled: false,
+    }
+  );
+
+  assert(
+    !/\bthe\s+shows\b/i.test(libBeat.imagePrompt) &&
+      !/,\s*mid-ground\b/i.test(libBeat.imagePrompt) &&
+      !/\.\s*,/.test(libBeat.imagePrompt) &&
+      !/Large\s+blocky\s+building\s+exterior/i.test(libBeat.imagePrompt) &&
+      !/The\s+Troll:\s*The\s+Troll\b/i.test(libDetails) &&
+      Boolean(frontBackBeat.flaggedIssue) &&
+      Boolean(ecuWideBeat.flaggedIssue),
+    alignmentSuite,
+    '22.4 Strips orphan "the shows", collapses duplicate placements and ".,", picks interior lock for Library Interior, drops duplicate Details prefix, and flags front+back and wide ECU contradictions',
+    `lib="${libBeat.imagePrompt.slice(0, 260)}", libDetails="${libDetails.slice(0, 140)}", frontBackFlag="${frontBackBeat.flaggedIssue || ''}", ecuFlag="${ecuWideBeat.flaggedIssue || ''}"`
+  );
+
+  // 22.5 Continuity auditor: wellness retreat, volcano trip transition, curved-prop locality, contrast modifier, overlay loc, freefall ledge
+  const contBible: StoryBible = {
+    ...carMissingBibleDraft,
+    locations: [
+      {
+        id: 'volcano_rim',
+        name: 'Volcano Rim',
+        visualLock: 'dark jagged basalt cliff edge above glowing orange crater',
+        locationType: 'exterior',
+      },
+      {
+        id: 'volcano_crater',
+        name: 'Volcano Crater',
+        visualLock: 'steep dark basalt walls surrounding molten orange magma pool',
+        locationType: 'exterior',
+      },
+      {
+        id: 'mobile_overlay',
+        name: 'Mobile Interface Overlay',
+        visualLock: 'flat glowing review menu floating in void',
+        locationType: 'interior',
+      },
+    ],
+  };
+
+  const volcanoScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'If you trip into a raging volcano, thank the magma for the unexpected wellness retreat.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'If you trip into a raging volcano,',
+          estimatedSeconds: 3,
+          shotType: 'Wide Shot',
+          cameraAngle: 'high-angle',
+          view: 'exterior',
+          locationId: 'volcano_rim',
+          lighting: 'orange magma glow',
+          castIds: ['driver'],
+          visibleIds: ['driver'],
+          imagePrompt:
+            'Wide Shot, high-angle, At Volcano Rim under orange magma glow, midground center, facing downward, The Driver slips forward off the rim holding a rectangular smartphone near the glass helmet with high contrast, crisp shadows on the dark jacket. Details: The Driver: low-poly driver in casual jacket. Low poly retro 3d, matte shading. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'thank the magma for the unexpected wellness retreat.',
+          estimatedSeconds: 3,
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          locationId: 'volcano_crater',
+          lighting: 'orange magma glow',
+          castIds: ['driver'],
+          visibleIds: ['driver'],
+          imagePrompt:
+            'Medium Shot, low-angle, At Volcano Crater under orange magma glow, midground left, facing right, The Driver plunges downward mid-air above molten rock with a rectangular helmet and orange sparks in stark contrast, smoldering debris below. Details: The Driver: low-poly driver in casual jacket. Low poly retro 3d, matte shading. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'Keep your posture steady as you are free-falling past the glowing rock wall.',
+      estimatedSeconds: 5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Keep your posture steady',
+          estimatedSeconds: 2.5,
+          shotType: 'Wide Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'volcano_crater',
+          lighting: 'orange magma glow',
+          castIds: ['driver'],
+          visibleIds: ['driver'],
+          imagePrompt:
+            'Wide Shot, eye-level, At Volcano Crater under orange magma glow, midground center, facing forward, The Driver stands firmly on a dark basalt ledge beside the magma pool with relaxed shoulders. Details: The Driver: low-poly driver in casual jacket. Low poly retro 3d, matte shading. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'as you are free-falling past the glowing rock wall.',
+          estimatedSeconds: 2.5,
+          shotType: 'Close-Up',
+          cameraAngle: 'eye-level',
+          view: 'interior',
+          locationId: 'mobile_overlay',
+          lighting: 'orange magma glow',
+          castIds: ['driver'],
+          visibleIds: ['driver'],
+          imagePrompt:
+            'Close-Up, eye-level, Inside Mobile Interface Overlay under orange magma glow, foreground center, facing forward, The Driver taps a glowing screen icon with one square finger. Details: The Driver: low-poly driver in casual jacket. Low poly retro 3d, matte shading. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const contIssues = validateContinuityAndLedger(volcanoScenes, contBible, 'image', {
+    yearStampEnabled: false,
+  });
+  const noMilitaryFlag = !contIssues.some((i) => /military\s+leaving|withdrawal|retreat/i.test(i.message));
+  const noScene1LocJumpFlag = !contIssues.some(
+    (i) => i.sceneIndex === 1 && i.beatIndex === 2 && /switches\s+location\s+mid-scene/i.test(i.message)
+  );
+  const beat1NoCurvedFlag = !contIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'curved_prop_shape');
+  const beat2HasCurvedFlag = contIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'curved_prop_shape');
+  const beat1NoContrastCutoff = !contIssues.some(
+    (i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'broken_lock_or_sentence' && /mid-clause\s+cutoff/i.test(i.message)
+  );
+  const freefallLedgeFlag = contIssues.some(
+    (i) => i.sceneIndex === 2 && i.beatIndex === 1 && /standing\s+on\s+a\s+solid\s+surface/i.test(i.message)
+  );
+  const overlayLocFlag = contIssues.some(
+    (i) => i.sceneIndex === 2 && i.beatIndex === 2 && /abstract\s+UI\s+overlay/i.test(i.message)
+  );
+
+  assert(
+    noMilitaryFlag &&
+      noScene1LocJumpFlag &&
+      beat1NoCurvedFlag &&
+      beat2HasCurvedFlag &&
+      beat1NoContrastCutoff &&
+      freefallLedgeFlag &&
+      overlayLocFlag,
+    alignmentSuite,
+    '22.5 Gates military retreat rule, allows trip-into location switches, scopes curved-prop and contrast checks, and flags freefall ledge and UI-overlay locations',
+    `noMil=${noMilitaryFlag}, noS1Jump=${noScene1LocJumpFlag}, b1NoCurved=${beat1NoCurvedFlag}, b2Curved=${beat2HasCurvedFlag}, b1NoContrast=${beat1NoContrastCutoff}, ledge=${freefallLedgeFlag}, overlay=${overlayLocFlag}`
+  );
+
+  // 22.6 Beat splitter merges visually empty setup lead-ins when within word budget
+  const splitSky = splitSentenceIntoPhraseBeats('If you find yourself plummeting from a skyscraper, do not panic.');
+  const splitThey = splitSentenceIntoPhraseBeats('They will become confused and politely back away.');
+  const splitNoEmptyLead =
+    splitSky[0].trim().toLowerCase() !== 'if you find yourself' &&
+    splitThey[0].trim().toLowerCase() !== 'they will become';
+  let splitJoinsClean = true;
+  try {
+    assertSceneBeatsJoinToNarration(
+      'If you find yourself plummeting from a skyscraper, do not panic.',
+      splitSky.map((textSpan, i) => ({ beatIndex: i + 1, textSpan }))
+    );
+    assertSceneBeatsJoinToNarration(
+      'They will become confused and politely back away.',
+      splitThey.map((textSpan, i) => ({ beatIndex: i + 1, textSpan }))
+    );
+  } catch {
+    splitJoinsClean = false;
+  }
+
+  assert(
+    splitNoEmptyLead && splitJoinsClean,
+    alignmentSuite,
+    '22.6 Merges visually empty setup lead-ins ("If you find yourself", "They will become") when mergeable and preserves lossless join',
+    `sky=${JSON.stringify(splitSky)}, they=${JSON.stringify(splitThey)}, joins=${splitJoinsClean}`
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

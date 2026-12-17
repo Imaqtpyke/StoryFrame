@@ -218,15 +218,28 @@ export function isCosmicOrPlanetaryBeatText(text: string): boolean {
 }
 
 export function isConfinedSingleSettingStory(text: string): boolean {
-  const low = (text || '').toLowerCase();
+  const low = (text || '').trim().toLowerCase();
   const hasGlobalScope =
-    /\b(?:around\s+the\s+world|across\s+the\s+world|every\s+(?:human|person|city|country)\b|millions\s+of|humanity|civilization|planet\s+earth|earth\s+stopped|moon\s+vanished|alien\s+mothership|hurtling\s+toward\s+earth)\b/i.test(
+    /\b(?:around\s+the\s+world|across\s+the\s+world|around\s+the\s+globe|every\s+(?:human|person|city|country)\b|millions\s+of|humanity|civilization|planet\s+earth|earth\s+stopped|moon\s+vanished|alien\s+mothership|hurtling\s+toward\s+earth|upon\s+your\s+city|across\s+the\s+country|society\s+would)\b/i.test(
       low
     );
   if (hasGlobalScope) return false;
-  return /\b(?:trapped\s+in\s+(?:an?\s+)?(?:elevator|lift|room|closet|bunker|cave|car|submarine)|behind\s+the\s+wheel\s+of\s+(?:a\s+)?car|circling\s+you\s+in\s+the\s+open\s+ocean|breaks?\s+into\s+your\s+house|chased\s+by\b[^.?!]{0,40}\b(?:wolves|bear|predator)|swarmed\s+by\b[^.?!]{0,40}\b(?:bees|wasps|hornets))\b/i.test(
-    low
-  );
+  if (
+    /\b(?:trapped\s+(?:in|inside)\s+(?:an?\s+)?(?:elevator|lift|room|closet|bunker|cave|car|submarine|novel|book|mystery)|behind\s+the\s+wheel\s+of\s+(?:a\s+)?car|circling\s+you\s+in\s+the\s+open\s+ocean|breaks?\s+into\s+your\s+house|crashes?\s+through\s+your\s+roof|chased\s+by\b[^.?!]{0,40}\b(?:wolves|bear|predator)|stalks?\s+you|swarmed\s+by\b[^.?!]{0,40}\b(?:bees|wasps|hornets)|swallowed\s+(?:whole\s+)?by\s+(?:a\s+|an\s+)?(?:giant\s+)?whale|swallows?\s+you\s+whole|plummeting\s+from\s+(?:a\s+)?skyscraper|free[-\s]?falling\s+down\s+(?:the\s+side\s+of\s+)?(?:a\s+)?(?:massive\s+)?waterfall|trip\s+into\s+(?:a\s+)?(?:raging\s+)?volcano|sinking\s+into\s+(?:deep\s+)?quicksand|floating\s+in\s+deep\s+space|harassing\s+you\s+in\s+real\s+life)\b/i.test(
+      low
+    )
+  ) {
+    return true;
+  }
+  const startsAsPersonalIfScenario =
+    /^(?:if\s+you(?:\s+(?:find\s+yourself|happen\s+to|are|get|trip|fall|sink|float|ever))?|if\s+(?:a|an)\s+(?:[a-z-]+\s+){1,3}(?:breaks?|begins?|starts?|charges?|swarms?|crashes?|stalks?|attacks?|chases?|swallows?|lands?|enters?|approaches?|appears?|stops?|gets?|tries?|wants?))\b/i.test(
+      low
+    );
+  const hasSecondPersonDirective =
+    /\b(?:do\s+not|don't|instead|simply|make\s+sure|never|pull\s+out\s+your|hand\s+them|demand\s+a|your)\b/i.test(
+      low
+    );
+  return startsAsPersonalIfScenario && hasSecondPersonDirective;
 }
 
 export function classifyStoryArchetype(
@@ -251,7 +264,7 @@ export function classifyStoryArchetype(
     );
 
   const isSecondPersonScenarioIf =
-    /^(?:if\s+you(?:\s+find\s+yourself)?|if\s+(?:a|an)\s+[a-z-]+\s+(?:breaks?|begins?|charges?|swarms?|descends?|is\s+hurtling|stops?|gets?))\b/i.test(
+    /^(?:if\s+you(?:\s+(?:find\s+yourself|happen\s+to|are|get|trip|fall|sink|float|ever))?|if\s+(?:a|an)\s+(?:[a-z-]+\s+){1,3}(?:breaks?|begins?|starts?|charges?|swarms?|descends?|crashes?|stalks?|attacks?|chases?|swallows?|lands?|enters?|approaches?|appears?|is\s+hurtling|stops?|gets?|tries?|wants?))\b/i.test(
       low
     );
 
@@ -276,6 +289,7 @@ export function classifyStoryArchetype(
       low
     );
 
+  if (isSecondPersonScenarioIf && !isHistorical) return 'what_if_speculative';
   if (isScienceAnatomy && !isHistorical) return 'science_anatomy_explainer';
   if (isWhatIf && !isHistorical) return 'what_if_speculative';
   if (isScienceAnatomy) return 'science_anatomy_explainer';
