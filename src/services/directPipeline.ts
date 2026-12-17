@@ -1577,7 +1577,7 @@ export function planNarrationClips(req: GenerateStoryRequest): {
 }
 
 const CURVED_PROP_NAME_RE =
-  /\b(?:violin|cello|viola|guitar|lute|mandolin|banjo|fiddle|bow|violin\s+case|instrument\s+case|case|lantern|orb|globe|bottle|vase|cup|bowl|watch|pocket\s+watch|clock|arch|dome|wheel|ring|moon|pearl|shell|crown|helmet)\b/i;
+  /\b(?:violin|cello|viola|guitar|lute|mandolin|banjo|fiddle|bow|violin\s+case|instrument\s+case|case|lantern|orb|globe|bottle|vase|(?<!suction\s)cup|bowl|watch|pocket\s+watch|clock|arch|dome|wheel|ring|moon|pearl|shell|crown|helmet)\b/i;
 
 const CURVED_SHAPE_BANNED_RE =
   /\b(?:blocky|rectangular|prismatic|jagged|cube[-\s]?shaped|square[-\s]?shaped|box[-\s]?shaped)\b/gi;
@@ -2300,7 +2300,7 @@ function stripUnlistedWearableAccessories(
 }
 
 const CUTOFF_TAIL_WORDS_RE =
-  /^(?:a|an|the|and|or|but|with|in|on|at|to|for|of|by|from|into|onto|upon|under|over|through|across|toward|towards|around|about|against|beneath|beside|between|behind|near|out|away|apart|his|her|their|its|this|that|these|those|sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|silver|white|black|gray|grey|crisp|stark|still|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|iron|stone|metal|metallic|brushed|polished|earthy|moss|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|gnarled|knotted|craggy|blinding|sickly|translucent|flat|grid-like|blocky|pixelated|cubic|geometric|rectangular|uniform)$/i;
+  /^(?:a|an|the|and|or|but|with|in|on|at|to|for|of|by|from|into|onto|upon|under|over|through|across|toward|towards|around|about|against|beneath|beside|between|behind|near|out|away|apart|his|her|their|its|this|that|these|those|sharp|long|tall|wide|dark|bright|pale|cold|warm|soft|harsh|deep|heavy|thin|thick|small|large|tiny|massive|giant|silver|white|black|gray|grey|crisp|stark|still|faint|dim|muted|dull|rough|smooth|jagged|ragged|ancient|weathered|broken|cracked|wooden|iron|stone|metal|metallic|brushed|polished|earthy|moss|wet|dry|muddy|bloody|distant|nearby|shallow|icy|frozen|diffuse|spectral|rusted|tarnished|splintered|empty|vacant|abandoned|sterile|barren|hollow|sunken|gaunt|fragile|delicate|chipped|frayed|tangled|twisted|gnarled|knotted|craggy|blinding|sickly|translucent|flat|grid-like|blocky|pixelated|cubic|geometric|rectangular|uniform|constant|steady|continuous)$/i;
 
 const PREDICATIVE_SAFE_ADJ_RE =
   /^(?:empty|vacant|abandoned|sterile|barren|hollow|still|dark|cold|warm|soft|pale|broken|cracked|wet|dry|icy|frozen|distant|nearby|quiet|silent|flat|uniform|apart)$/i;
@@ -2745,8 +2745,14 @@ export function ensureImpliedAgentsInBible(
   const hasPluralSoldierGroup = cast.some((c) =>
     /\b(?:soldiers|troops|squad|platoon|company|ranks|infantry|gunners)\b/i.test(`${c.id} ${c.name} ${c.role}`)
   );
+  const hasMilitaryNarrationContext =
+    /\b(?:soldiers?|military|army|troops?|battalion|regiment|platoon|infantry|artillery|gunners?|war(?:fare)?|battle|trench(?:es)?|frontline|commander|general|major|officer|rifles?|muskets?|barons?|knights?)\b/i.test(
+      fullNarrationText
+    );
   if (
-    /\b(?:soldiers?|military|army|troops?|thousands|hundreds|men|in\s+some\s+areas)\b/i.test(fullNarrationText) &&
+    (/\b(?:soldiers?|military|army|troops?)\b/i.test(fullNarrationText) ||
+      (/\b(?:thousands|hundreds)\s+of\s+(?:soldiers?|troops?|men|fighters?|warriors?)\b/i.test(fullNarrationText)) ||
+      (hasMilitaryNarrationContext && /\b(?:thousands|hundreds|men|in\s+some\s+areas)\b/i.test(fullNarrationText))) &&
     !hasPluralSoldierGroup
   ) {
     const firstSoldierScene =
@@ -9884,6 +9890,7 @@ export function validateAndSanitizeBeat(
         (resolvedFocusId ? bible.props?.find((p) => p.id === resolvedFocusId)?.name : undefined);
       actionClean = actionClean
         .replace(/\bchunk\s+earthenware\b/gi, 'chunky earthenware')
+        .replace(/\b([a-z]{3,})\s+\1\b/gi, '$1')
         .replace(
           /\.?\s*\b(?:gaze|eyes?)\s+fixed\s+on\s+object\b\.?/gi,
           focusPropName ? `, gaze fixed on the ${focusPropName.toLowerCase()}.` : ''
@@ -10421,14 +10428,13 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
       }
 
       const looksUpward = /\b(?:looking|gazing|facing|peering)\s+(?:straight\s+)?up(?:ward|wards)?\b/i.test(actOnly);
+      const angleCandidates = (looksUpward
+        ? ['low-angle', 'dutch-angle', 'high-angle', 'eye-level', 'overhead']
+        : ['high-angle', 'low-angle', 'eye-level', 'dutch-angle', 'overhead']
+      ).filter((a) => a !== angleKey);
       const nextAngle =
-        angleKey === 'eye-level'
-          ? looksUpward
-            ? 'low-angle'
-            : 'high-angle'
-          : angleKey === 'high-angle'
-            ? 'eye-level'
-            : 'high-angle';
+        angleCandidates.find((cand) => (objectAngleCount.get(`${objKey}:${cand}`) || 0) < 2) ||
+        (angleKey === 'eye-level' ? (looksUpward ? 'low-angle' : 'high-angle') : 'eye-level');
       const nextBucketKey = `${objKey}:${nextAngle}`;
       objectAngleCount.set(nextBucketKey, (objectAngleCount.get(nextBucketKey) || 0) + 1);
 
@@ -10439,11 +10445,24 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
           `$1${nextAngle}$2`
         );
       };
+      const cleanedFlagged = beat.flaggedIssue
+        ? beat.flaggedIssue
+            .split('; ')
+            .filter(
+              (msg) =>
+                Boolean(msg) &&
+                !/^Same object and angle\b/i.test(msg) &&
+                !/^Hero composition\b/i.test(msg) &&
+                !/^Repeats previous beat shotType and cameraAngle$/i.test(msg)
+            )
+            .join('; ')
+        : undefined;
       return {
         ...beat,
         cameraAngle: nextAngle,
         imagePrompt: swapAnglePrefix(beat.imagePrompt) || beat.imagePrompt,
         ...(beat.startFramePrompt ? { startFramePrompt: swapAnglePrefix(beat.startFramePrompt) } : {}),
+        ...(beat.flaggedIssue !== undefined ? { flaggedIssue: cleanedFlagged || undefined } : {}),
       };
     }),
   }));
@@ -10451,6 +10470,11 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
 
 function extractPrimaryActionVerbLemma(actionBody: string): string {
   const cleaned = (actionBody || '')
+    .replace(
+      /^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*(?:At|Inside)\s+[^,]+?(?:\s+under\s+[^,]+?)?,\s*/i,
+      ''
+    )
+    .replace(/\b(?:point\s+light(?:ing)?|point\s+of\s+(?:contact|view)|(?:geometric|focal|vanishing|connection|starting|entry|reference)\s+points?)\b/gi, '')
     .replace(/\b(?:pocket|broken|tarnished|bronze|a|the|that)\s+watch\b/gi, '')
     .replace(/\bwatch\s+(?:crystal|glass|casing|housing|dial|rim|hands?|gears?)\b/gi, '');
   const m = cleaned.match(
@@ -10863,15 +10887,24 @@ export function validateContinuityAndLedger(
     }
 
     // (c) blocky/rectangular/prismatic/jagged on a curved-prop beat
+    const isLowPolyStyle = /\b(?:low[-\s]?poly(?:gon)?|ps1|pixelated\s+graphics|flat[-\s]?shaded)\b/i.test(
+      bible.worldStyle || ''
+    );
     const sentences = body.split(/(?<=[.!?])\s+/).filter(Boolean);
     for (const sentence of sentences) {
       const sentenceHasCurvedProp = CURVED_PROP_NAME_RE.test(sentence);
       if (!sentenceHasCurvedProp) continue;
-      // Exempt explicit rectilinear room/furniture words in the same sentence so "wooden trunks" isn't false-flagged
+      // Exempt explicit rectilinear room/furniture words (and low-poly suction cup / organic creature textures)
       const maskedSentence = sentence
         .replace(
-          /\b(?:blocky|rectangular|prismatic|jagged|square[-\s]?shaped)\s+(?:[a-z]+\s+){0,2}(?:trunks?|beams?|rafters?|walls?|crates?|floors?|planks?|platforms?|grid|pillars?|doorway|shadows?|particles?)\b/gi,
+          /\b(?:blocky|rectangular|prismatic|jagged|square[-\s]?shaped)\s+(?:[a-z]+\s+){0,2}(?:trunks?|beams?|rafters?|walls?|crates?|floors?|planks?|platforms?|grid|pillars?|doorway|shadows?|particles?|suction\s+cups?)\b/gi,
           'woodwork'
+        )
+        .replace(
+          isLowPolyStyle
+            ? /\b(?:blocky|jagged)\s+(?:[a-z]+\s+){0,2}(?:low[-\s]?poly(?:gon)?|surfaces?|textures?|edges?|tentacles?|limbs?|geometry)\b/gi
+            : /(?!)/,
+          'geometry'
         );
       if (CURVED_SHAPE_BANNED_RE.test(maskedSentence)) {
         issues.push({
