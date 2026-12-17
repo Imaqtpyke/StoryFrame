@@ -146,6 +146,14 @@ const INVISIBLE_CONCEPT_METAPHORS: Array<{ rx: RegExp; cue: string }> = [
     rx: /\b(?:bureaucrac[a-z]*|zoning|paperwork|tax\s+returns?|utility\s+bills?)\b/i,
     cue: 'Visualize bureaucracy and zoning concretely using stamped multi-page tax forms, color-coded folders, parcel maps, or towering paper stacks.',
   },
+  {
+    rx: /\b(?:no\s+brakes|food\s+critic|dietary\s+restrictions?|crust\s+consistency|cheese\s+distribution|waiting\s+for\s+(?:the\s+)?delivery)\b/i,
+    cue: 'Show concrete physical cues: on "no brakes", show a foot pressing a flat brake pedal with steep road blurring past the windshield; on verbal phone orders/critiques, show the character talking into the phone held near their mouth with expressive free-hand gestures (NEVER frantic button-mashing); on waiting/car deciding to move, show the stationary red car poised on the steep road edge as the driver peers out along the road.',
+  },
+  {
+    rx: /\b(?:as\s+if\s+it\s+were|prestige\s+television\s+drama|high-end\s+luxury\s+apartment|telemarketer|extended\s+warranties|real\s+estate\s+upgrades)\b/i,
+    cue: 'Stage similes ("as if it were X") physically inside the true setting (theatrical monologue under flickering elevator light; realtor tour hand gestures framing a log; aggressive clipboard pitch while hovering shark stays put until the actual retreat beat) without teleporting to unrelated locations.',
+  },
 ];
 
 export function isDynamicMultiLocationArchetype(archetype?: StoryArchetype): boolean {
@@ -209,6 +217,18 @@ export function isCosmicOrPlanetaryBeatText(text: string): boolean {
   return !mentionsHumanOrStreet;
 }
 
+export function isConfinedSingleSettingStory(text: string): boolean {
+  const low = (text || '').toLowerCase();
+  const hasGlobalScope =
+    /\b(?:around\s+the\s+world|across\s+the\s+world|every\s+(?:human|person|city|country)\b|millions\s+of|humanity|civilization|planet\s+earth|earth\s+stopped|moon\s+vanished|alien\s+mothership|hurtling\s+toward\s+earth)\b/i.test(
+      low
+    );
+  if (hasGlobalScope) return false;
+  return /\b(?:trapped\s+in\s+(?:an?\s+)?(?:elevator|lift|room|closet|bunker|cave|car|submarine)|behind\s+the\s+wheel\s+of\s+(?:a\s+)?car|circling\s+you\s+in\s+the\s+open\s+ocean|breaks?\s+into\s+your\s+house|chased\s+by\b[^.?!]{0,40}\b(?:wolves|bear|predator)|swarmed\s+by\b[^.?!]{0,40}\b(?:bees|wasps|hornets))\b/i.test(
+    low
+  );
+}
+
 export function classifyStoryArchetype(
   fullNarration: string,
   requestedMode?: StoryAdaptationMode
@@ -230,7 +250,13 @@ export function classifyStoryArchetype(
       low
     );
 
+  const isSecondPersonScenarioIf =
+    /^(?:if\s+you(?:\s+find\s+yourself)?|if\s+(?:a|an)\s+[a-z-]+\s+(?:breaks?|begins?|charges?|swarms?|descends?|is\s+hurtling|stops?|gets?))\b/i.test(
+      low
+    );
+
   const isWhatIf =
+    isSecondPersonScenarioIf ||
     /\b(?:what\s+if|imagine\s+if|suppose\s+(?:that|one\s+day)|what\s+would\s+happen\s+if|what\s+happens\s+if|if\s+the\s+world|if\s+every\s+human|if\s+gravity|if\s+the\s+sun|if\s+everyone\s+on\s+earth|if\s+(?:an?\s+)?(?:alien|ufo|mothership|asteroid|meteor|comet)\b[^.!?]{0,60}\b(?:descends?|arrives?|hits?|strikes?|lands?|city|earth|world)|suddenly\s+stopped|went\s+completely\s+silent|disappeared\s+overnight)\b/i.test(
       low
     ) ||
@@ -334,16 +360,18 @@ export function analyzeStoryAdaptation(
   const fullNarration = plannedScenes.map((s) => s.narratorLine || '').join(' ');
   const archetype = classifyStoryArchetype(fullNarration, req?.storyMode);
   const archetypeLabel = ARCHETYPE_LABELS[archetype];
-  const usesZackDPatterns = isDynamicMultiLocationArchetype(archetype);
+  const confinedSingleSetting = isConfinedSingleSettingStory(fullNarration);
+  const usesZackDPatterns = isDynamicMultiLocationArchetype(archetype) && !confinedSingleSetting;
 
   const isMultiLocationDynamic =
-    usesZackDPatterns ||
-    (/\b(?:across\s+the\s+world|around\s+the\s+globe|humanity|every\s+city|different\s+places)\b/i.test(
-      fullNarration
-    ) &&
-      plannedScenes.length >= 4);
+    !confinedSingleSetting &&
+    (usesZackDPatterns ||
+      (/\b(?:across\s+the\s+world|around\s+the\s+globe|humanity|every\s+city|different\s+places)\b/i.test(
+        fullNarration
+      ) &&
+        plannedScenes.length >= 4));
 
-  const allowsBeatLocationCutaways = usesZackDPatterns;
+  const allowsBeatLocationCutaways = usesZackDPatterns && !confinedSingleSetting;
   const loopEndingToHook = Boolean(req?.loopEndingToHook);
 
   const targetMinDistinctLocations = isMultiLocationDynamic

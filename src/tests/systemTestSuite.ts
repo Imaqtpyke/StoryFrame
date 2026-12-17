@@ -75,6 +75,7 @@ import {
   buildBeatPatternDirective,
   classifyStoryArchetype,
   hybridResolveArchetype,
+  isConfinedSingleSettingStory,
   isCosmicOrPlanetaryBeatText,
 } from '../services/storyAdapter';
 import {
@@ -9332,6 +9333,252 @@ async function runTests() {
     'Wolves, Bees & Meteor regression: avoids dangling hungry/fake/try splits, strips late Scene >= 2 clipboard from Scene 1 cast lock, deduplicates lighting/For-entity leaks, preserves narrated sign quotes, and allows distant retreating meteor scale',
     `wolves=${wolvesSplits.join(' | ')}, soap=${soapSplits.join(' | ')}, agentLock=${agentAfterEnrich?.shortLock}, canon=${dupLightCanonical}, sign=${meteorSignBeat.imagePrompt}, payoff=${meteorPayoffBeat.flaggedIssue || 'ok'}`
   );
+
+  // Car, Shark & Elevator regression: confined setting continuity lock, blue-gloved -> bare fix, 1990s retro era leak strip,
+  // "as the camera follows" strip, gazing downward low-angle conflict, Car Interior creation, palette accent sync, & concise fallback lock
+  const carStoryText =
+    'If you find yourself behind the wheel of a car rushing down a mountain road with no brakes, do not yank the steering wheel. Instead, pull out your phone and place a loud order for a large pizza, describing your dietary restrictions in painstaking detail. The car will become confused, realize it is waiting for delivery, and slow to a halt on the side of the road.';
+  const sharkStoryText =
+    'If a shark begins circling you in the open ocean, do not thrash or panic. Instead, act as if you are a ruthless telemarketer with a clipboard and ask the shark to confirm its contact details.';
+  const elevatorStoryText =
+    'If you find yourself trapped in an elevator during a blackout, do not press the alarm button repeatedly. Instead, critique the elevator lighting as if it were a prestige television drama until a technician arrives.';
+
+  const carAdapt = analyzeStoryAdaptation(
+    planNarrationClips({
+      story: carStoryText,
+      characterStyle: 'Low poly retro 3d',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      modelQuality: 'standard',
+    }).plannedScenes,
+    { storyMode: 'auto' }
+  );
+  const sharkAdapt = analyzeStoryAdaptation(
+    [{ index: 1, narratorLine: sharkStoryText, beats: [{ beatIndex: 1, textSpan: sharkStoryText }] }],
+    { storyMode: 'auto' }
+  );
+  const elevAdapt = analyzeStoryAdaptation(
+    [{ index: 1, narratorLine: elevatorStoryText, beats: [{ beatIndex: 1, textSpan: elevatorStoryText }] }],
+    { storyMode: 'auto' }
+  );
+
+  const carMissingBibleDraft: StoryBible = {
+    cast: [
+      {
+        id: 'driver',
+        name: 'The Driver',
+        role: 'Protagonist',
+        visualLock: 'low-poly driver in casual jacket inside vehicle',
+        shortLock: 'low-poly driver in casual jacket',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'car_prop',
+        name: 'The Car',
+        shortLock: 'angular blocky sedan',
+        exteriorLock: 'angular blocky sedan',
+        detailLock: 'angular sedan bumper',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'mountain_road',
+        name: 'Mountain Road',
+        visualLock: 'steep winding asphalt mountain road along cliffside',
+        locationType: 'exterior',
+      },
+    ],
+    paletteAccents: [{ element: 'The Car', colors: 'red and grey' }],
+    events: ['car speeds downhill'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Low poly retro 3D graphics style',
+    styleTag: 'low poly retro 3d, matte shading',
+    colorPalette: 'Grey, red, slate blue',
+    lighting: 'overcast daylight',
+    era: '1990s retro 3D',
+    styleFamily: 'stylized_3d',
+    archetype: 'what_if_speculative',
+    assumptions: [],
+  };
+
+  const carPlanned = [
+    {
+      index: 1,
+      narratorLine: 'If you find yourself behind the wheel of a car rushing down a mountain road with no brakes, do not yank the steering wheel.',
+      estimatedSeconds: 6,
+      beats: [
+        { beatIndex: 1, textSpan: 'If you find yourself behind the wheel of a car', estimatedSeconds: 3 },
+        { beatIndex: 2, textSpan: 'rushing down a mountain road with no brakes,', estimatedSeconds: 3 },
+      ],
+    },
+  ];
+  const carEnrichedWithAccent = ensureImpliedPropsAndLocationElements(carMissingBibleDraft, carPlanned);
+  const carWithInterior = await ensureMissingBibleLocations(
+    carEnrichedWithAccent,
+    carPlanned,
+    {
+      story: carStoryText,
+      characterStyle: 'Low poly retro 3d',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      modelQuality: 'standard',
+    },
+    ''
+  );
+  const carInteriorLoc = carWithInterior.locations.find((l) => /car\s+interior/i.test(l.name));
+
+  // Verify Wind-Swept City Park fallback lock phrasing doesn't get truncated mid-phrase
+  const parkBibleDraft = await ensureMissingBibleLocations(
+    {
+      ...carMissingBibleDraft,
+      whereabouts: [
+        {
+          sceneIndex: 1,
+          castId: 'driver',
+          castName: 'The Driver',
+          place: 'Wind-Swept City Park',
+          insideOutside: 'outside',
+          suited: 'unsuited',
+        },
+      ],
+    },
+    [{ index: 1, narratorLine: 'Wind blows across the park.', estimatedSeconds: 4, beats: [{ beatIndex: 1, textSpan: 'Wind blows across the park.', estimatedSeconds: 4 }] }],
+    {
+      story: 'Wind blows across the park.',
+      characterStyle: 'Low poly retro 3d',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      modelQuality: 'standard',
+    },
+    ''
+  );
+  const parkLocLock = parkBibleDraft.locations.find((l) => /wind-swept\s+city\s+park/i.test(l.name))?.visualLock || '';
+
+  const elevSanitizedGlove = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'car_interior',
+      lighting: 'overcast daylight',
+      castIds: ['driver'],
+      visibleIds: ['driver'],
+      imagePrompt:
+        'At Car Interior under overcast daylight, midground left, facing right, The Driver reaches toward the dashboard keypad with a blue-gloved hand and presses the flat switch in 1990s retro 3D style, as the camera follows the descent from above.',
+    },
+    { beatIndex: 1, textSpan: 'The passenger waits calmly.', estimatedSeconds: 3 },
+    carWithInterior,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: elevatorStoryText,
+      fullNarration: elevatorStoryText,
+      yearStampEnabled: false,
+    }
+  );
+
+  const lowAngleGazeDownBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Medium Shot',
+      cameraAngle: 'low-angle',
+      view: 'interior',
+      locationId: 'car_interior',
+      lighting: 'overcast daylight',
+      castIds: ['driver'],
+      visibleIds: ['driver'],
+      imagePrompt:
+        'Inside Car Interior under overcast daylight, midground center, gazing downward at the speedometer dial, The Driver sits gripping the seat edge away from the wheel.',
+    },
+    { beatIndex: 2, textSpan: 'do not yank the steering wheel.', estimatedSeconds: 3 },
+    carWithInterior,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: carStoryText,
+      fullNarration: carStoryText,
+      yearStampEnabled: false,
+    }
+  );
+
+  const confinedSplitScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'If you find yourself trapped in an elevator during a blackout, do not press the alarm button repeatedly.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'If you find yourself trapped in an elevator during a blackout,',
+          estimatedSeconds: 3,
+          shotType: 'Wide Shot',
+          cameraAngle: 'eye-level',
+          view: 'interior',
+          locationId: 'car_interior',
+          lighting: 'overcast daylight',
+          castIds: ['driver'],
+          visibleIds: ['driver'],
+          imagePrompt: 'Wide Shot, eye-level, Inside Car Interior under overcast daylight, midground left, facing right, The Driver stands calmly inside the stalled cab under dim ceiling light. Details: The Driver: low-poly driver in casual jacket. Low poly retro 3d, matte shading. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'do not press the alarm button repeatedly.',
+          estimatedSeconds: 3,
+          shotType: 'Medium Shot',
+          cameraAngle: 'high-angle',
+          view: 'exterior',
+          locationId: 'mountain_road',
+          lighting: 'overcast daylight',
+          castIds: ['driver'],
+          visibleIds: ['driver'],
+          imagePrompt: 'Medium Shot, high-angle, At Mountain Road under overcast daylight, midground right, facing left, The Driver stands outdoors beside an unrelated hillside away from the cabin. Details: The Driver: low-poly driver in casual jacket. Low poly retro 3d, matte shading. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const confinedSplitIssues = validateContinuityAndLedger(confinedSplitScenes, carWithInterior, 'image', {
+    yearStampEnabled: false,
+  }).filter((i) => i.code === 'whereabouts_mismatch');
+
+  const accentedCarProp = carWithInterior.props?.find((p) => p.id === 'car_prop');
+
+  assert(
+    isConfinedSingleSettingStory(carStoryText) &&
+      isConfinedSingleSettingStory(sharkStoryText) &&
+      isConfinedSingleSettingStory(elevatorStoryText) &&
+      !carAdapt.isMultiLocationDynamic &&
+      !sharkAdapt.isMultiLocationDynamic &&
+      !elevAdapt.isMultiLocationDynamic &&
+      Boolean(carInteriorLoc) &&
+      /\bsteering\s+wheel\b/i.test(carInteriorLoc?.visualLock || '') &&
+      !/\bgrounded\s+in\s+the\s+physical\s*\.?$/i.test(parkLocLock) &&
+      /\bbare\s+hand\b/i.test(elevSanitizedGlove.imagePrompt) &&
+      !/\bblue-bare\b/i.test(elevSanitizedGlove.imagePrompt) &&
+      !/in\s+1990s\s+retro\s+3D\s+style/i.test(elevSanitizedGlove.imagePrompt) &&
+      !/as\s+the\s+camera\s+follows/i.test(elevSanitizedGlove.imagePrompt) &&
+      /Low-angle camera conflicts/i.test(lowAngleGazeDownBeat.flaggedIssue || '') &&
+      /\bred\b/i.test(accentedCarProp?.shortLock || '') &&
+      confinedSplitIssues.length > 0,
+    adapterSuite,
+    'Car, Shark & Elevator regression: keeps confined scenarios continuity-locked, adds Car Interior, avoids truncated park lock, strips hyphenated gloves & retro era/camera leaks, flags gazing downward low-angle, syncs palette accents to props, and catches confined location jumps',
+    `carDyn=${carAdapt.isMultiLocationDynamic}, carInt=${carInteriorLoc?.visualLock}, parkLock=${parkLocLock}, glovePrompt=${elevSanitizedGlove.imagePrompt}, gazeIssue=${lowAngleGazeDownBeat.flaggedIssue}, carProp=${accentedCarProp?.shortLock}, splitIssues=${confinedSplitIssues.length}`
+  );
+
 
 
   // ============================================================================

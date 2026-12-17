@@ -61,6 +61,7 @@ import {
   buildBeatPatternDirective,
   buildStoryBibleAdaptationDirective,
   hybridResolveArchetype,
+  isConfinedSingleSettingStory,
   isCosmicOrPlanetaryBeatText,
   isDynamicMultiLocationArchetype,
   isOrbitalOrCosmicLocationName,
@@ -1657,6 +1658,7 @@ const NON_VERB_ING_WORDS = new Set([
   'ring', 'wing', 'sling', 'spring', 'string', 'thing', 'king', 'lining', 'clothing',
   'marking', 'markings', 'ceiling', 'rigging', 'railing', 'padding', 'piping', 'stitching',
   'webbing', 'striping', 'trimming', 'lettering', 'shading', 'rendering', 'lighting',
+  'steering', 'paneling', 'flooring', 'casing',
   'clearing', 'morning', 'evening', 'wedding', 'building', 'painting', 'carving',
   'landing', 'homing', 'sterling', 'silvering', 'edging',
   'glowing', 'decaying', 'decomposing', 'rotting', 'gleaming', 'glinting', 'shimmering',
@@ -2329,7 +2331,7 @@ function stripUnlistedWearableAccessories(
     out = out
       .replace(/\bwith\s+gloved\s+hands\b/gi, 'with bare hands')
       .replace(/\bgloved\s+hands\b/gi, 'bare hands')
-      .replace(/\bleather-gloved\b/gi, 'bare')
+      .replace(/\b[a-z-]+-gloved\b/gi, 'bare')
       .replace(/\bgloved\b/gi, 'bare')
       .replace(
         /,?\s*\b(?:wearing|wears?|with|in|pulling\s+on|holding)?\s*(?:(?:a|an|the|his|her|their)\s+)?(?:[a-z-]+\s+){0,3}\bgloves?\b/gi,
@@ -4111,6 +4113,32 @@ export function ensureImpliedPropsAndLocationElements(
     });
   }
 
+  for (const accent of paletteAccents) {
+    const elementCore = (accent.element || '').replace(/^(?:the|a|an)\s+/i, '').trim().toLowerCase();
+    const colorMatches =
+      (accent.colors || '').match(
+        /\b(?:red|crimson|scarlet|blue|cobalt|navy|green|emerald|olive|yellow|amber|gold|orange|purple|violet|silver|grey|gray|white|black|brown|tan)\b/gi
+      ) || [];
+    const firstColor = colorMatches[0];
+    if (!elementCore || elementCore.length < 3 || !firstColor) continue;
+    const primaryColor = firstColor.toLowerCase();
+    for (const p of props) {
+      if (p.outOfPlace) continue;
+      const pNameLow = p.name.toLowerCase();
+      if (!(pNameLow.includes(elementCore) || elementCore.includes(pNameLow))) continue;
+      const combinedPropLock = `${p.shortLock || ''} ${p.exteriorLock || ''} ${p.detailLock || ''}`;
+      if (!colorMatches.some((col) => new RegExp(`\\b${escapeRegExp(col)}\\b`, 'i').test(combinedPropLock))) {
+        p.shortLock = sanitizePoseNeutralLock(`${primaryColor} ${p.shortLock}`, 15) || `${primaryColor} ${p.shortLock}`;
+        if (p.exteriorLock) {
+          p.exteriorLock = sanitizePoseNeutralLock(`${primaryColor} ${p.exteriorLock}`, 15) || p.exteriorLock;
+        }
+        if (p.detailLock) {
+          p.detailLock = sanitizePoseNeutralLock(`${primaryColor} ${p.detailLock}`, 15) || p.detailLock;
+        }
+      }
+    }
+  }
+
   const styleVocabulary = deriveStyleVocabulary(bible.styleFamily, bible.worldStyle, bible.styleVocabulary);
 
   // Rule 7 & Part 18 Rule 12-14: Ensure focus locks exist only when grounded; NEVER leak "cast sheet" instructions or undeclared monochrome colors
@@ -4548,7 +4576,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
   1. STORY GIST (storyGist): Write 2 concise sentences stating what the story is about and its central turn. Used ONLY as writer context (never exported or shown).
   2. PER-BEAT NOTES (beatNotes[]): Review EVERY proposed beat under each scene without merging or dropping any beat. Write a concise 1-sentence internal note stating what that beat's own voiceover words say (including every part of a multi-part phrase such as "<A>, then <B>"). For any negative directive ("do not call the police", "do not panic or flee"), state the concrete POSITIVE visual contrast (e.g., pausing with hand pulled back from an untouched telephone; standing calm and steady rather than fleeing) with ZERO negative wording. Used ONLY as writer context.
 - POSE-NEUTRAL, GRAMMATICAL CAST & PROP LOCKS (12 WORDS OR FEWER EACH, COMPLETE PHRASES): Write every lock as a complete 12-word-or-fewer phrase joined with a clear verb (e.g. "<Subject> wears <outfit>, <feature>") — NEVER cut mid-phrase, NEVER insert stray commas between adjective and noun ("Pale, skin"), ALWAYS keep style-defining traits (decaying, rotting, mechanical, etc.), NEVER put temporary Scene >= 2 held props (e.g. clipboard, folder, umbrella, broom) into a Scene 1 cast member's permanent visualLock/shortLock, and NEVER invent cloaks, wraps, capes, or jackets where visualLock says tunic, dress, or vest unless narration/Bible declares a variant. NEVER write broken fragments like "<Subject> a <item>" or instruction text like "cast sheet". Omit bootsLock/handsLock if footwear or hands are unknown. Remove ALL movement verbs, gerunds (-ing words), lighting words, sky, orientation phrases, and placement phrases.
-- PHYSICAL-ONLY LOCATION LOCKS & STATE-AWARE LOCKS: locations[].visualLock and sub-locks must describe the real physical place (shapes, terrain/architecture surfaces, fixed objects, real named-place character when known, keeping exact apostrophes in place names) and NEVER contain lighting or style sentences (no "aesthetic", "film", "mood", "lighting", or "sky"). Set locations[].locationType to "interior" for enclosed interiors and "exterior" for open air (always "exterior" when name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). When a location changes between intact and decayed/ruined states, provide BOTH intactLock and devastatedLock (plus damageSceneIndex / damageBeatIndex) using ONLY materials listed in visualLock (never mix wood vs marble/stone). ${adaptation.isMultiLocationDynamic ? `MULTI-LOCATION REQUIREMENT: This story spans multiple concepts/environments — create at least ${adaptation.targetMinDistinctLocations} distinct locations[] matching each scene's narrative focus and assign varied locationId values across whereabouts[] and beatLedger[].` : 'NEVER split one place or cabin into two locations unless opposite rival sides occupy separate camps/trenches before meeting.'} In monochrome styles, do NOT use chromatic color words anywhere except declared paletteAccents[].
+- PHYSICAL-ONLY LOCATION LOCKS & STATE-AWARE LOCKS: locations[].visualLock and sub-locks must describe the real physical place (shapes, terrain/architecture surfaces, fixed objects, real named-place character when known, keeping exact apostrophes in place names) and NEVER contain lighting or style sentences (no "aesthetic", "film", "mood", "lighting", or "sky"). Set locations[].locationType to "interior" for enclosed interiors and "exterior" for open air (always "exterior" when name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). When a location changes between intact and decayed/ruined states, provide BOTH intactLock and devastatedLock (plus damageSceneIndex / damageBeatIndex) using ONLY materials listed in visualLock (never mix wood vs marble/stone). ${adaptation.isMultiLocationDynamic ? `MULTI-LOCATION REQUIREMENT: This story spans multiple concepts/environments — create at least ${adaptation.targetMinDistinctLocations} distinct locations[] matching each scene's narrative focus and assign varied locationId values across whereabouts[] and beatLedger[].` : 'SINGLE-SCENARIO CONTINUITY: Keep ALL locations[] grounded strictly in the immediate story setting (for vehicle/cabin stories, include BOTH the exterior route such as Mountain Road AND the enclosed vehicle cabin such as Car Interior; NEVER invent unrelated parks, offices, or filler locations absent from narration, and NEVER split a single room unless opposite rival sides occupy separate camps/trenches before meeting).'} In monochrome styles, do NOT use chromatic color words anywhere except declared paletteAccents[].
 - YEAR RULE: NEVER create a calendar, dated paper, Date Stamp, or typography prop in props[]. A story year appears ONLY on the Year Stamp title card if enabled.
 - COUNTED GROUPS & OCCASION CUES: Whenever narration names a counted group ("three <role>"), create ONE separate cast entry per member with its own lock and a distinct visual accent; for "soldiers", "men", "thousands", or general crowds, add plural group cast entries preserving style traits (e.g. "Decaying British Soldiers"). When narration names a holiday, occasion, season, or ceremony, add period-natural visual cues (candles, lanterns, evergreen sprigs, ribbons) to props[] and motifs[] without inventing historical facts.
 - FIXED ELEMENTS & REAL-WORLD POSTURES (locations[].fixedElements[]): List EVERY fixed room, structural, or natural element beats may use here (e.g. restraint harnesses, control console, columns, shelves). Writers may NOT introduce unlisted fixtures or contradict them (e.g., if restraint harnesses exist without seats, crew stand or are strapped in — NEVER seated).
@@ -5825,6 +5853,18 @@ function detectMissingSettingNames(
     if (/\bmission\s+control\b/i.test(line)) {
       queueMissing('mission_control', 'Mission Control', true, line);
     }
+    if (
+      /\b(?:behind\s+the\s+wheel\s+of\s+(?:a\s+)?car|car\s+cabin|steering\s+wheel|brake\s+pedal|speedometer|inside\s+(?:the\s+)?car)\b/i.test(
+        line
+      ) &&
+      !bible.locations.some(
+        (l) =>
+          inferLocationType(l, bible) === 'interior' &&
+          /\b(?:car|vehicle|sedan|cabin|cockpit|interior)\b/i.test(l.name)
+      )
+    ) {
+      queueMissing('car_interior', 'Car Interior', true, line);
+    }
   }
 
   // For dynamic multi-location stories (What-If / Zack D. / Listicle), guarantee at least targetMinDistinctLocations
@@ -5933,11 +5973,14 @@ Return JSON locations[] with visualLock, exteriorLock, interiorLock, and detailL
       mergedLocations.push(fromGemini);
       continue;
     }
+    const isCarInteriorMissing = /\b(?:car|vehicle|sedan)\b/i.test(m.name);
     const rawBaseDesc = m.isInterior
-      ? `Enclosed cabin interior of ${m.name} with instrument panels, toggle switches, console dials`
+      ? isCarInteriorMissing
+        ? `Enclosed blocky ${m.name.toLowerCase()} with steering wheel, speedometer dashboard, brake pedal, and windshield`
+        : `Enclosed cabin interior of ${m.name} with instrument panels, toggle switches, console dials`
       : /\bocean\b/i.test(m.name)
         ? `Wide ocean water surface with white-capped waves and crisp horizon`
-        : `${m.name} terrain and surface features grounded in the physical setting`;
+        : `${m.name} ground surface, outer perimeter, and natural horizon`;
     const baseDesc = stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(rawBaseDesc, 25), bible) || rawBaseDesc;
     mergedLocations.push({
       id: m.id,
@@ -5945,7 +5988,12 @@ Return JSON locations[] with visualLock, exteriorLock, interiorLock, and detailL
       locationType: inferLocationType({ name: m.name, locationType: m.isInterior ? 'interior' : 'exterior' }),
       visualLock: `${baseDesc}.`,
       ...(m.isInterior
-        ? { interiorLock: sanitizePoseNeutralLock(baseDesc, 15), detailLock: 'instrument dial panels, toggle switches, bulkhead rivets' }
+        ? {
+            interiorLock: sanitizePoseNeutralLock(baseDesc, 15),
+            detailLock: isCarInteriorMissing
+              ? 'plastic steering wheel, speedometer needle, flat brake pedal'
+              : 'instrument dial panels, toggle switches, bulkhead rivets',
+          }
         : { exteriorLock: sanitizePoseNeutralLock(baseDesc, 15), detailLock: 'surface ripples, ridges, and horizon line' }),
     });
   }
@@ -7400,6 +7448,7 @@ function stripProseFramingOpeners(text: string): string {
     out = out.replace(proseOpenerRe, '').trim();
   }
   out = out.replace(INLINE_CONFLICTING_FRAMING_RE, ' ');
+  out = out.replace(/,?\s*\bas\s+the\s+camera\s+(?:observes|watches|follows|views|captures|frames|pans\s+across|tracks)\b[^.,;]*/gi, '');
   out = out.replace(/(?:^|,\s*)the\s+camera\s+(?:observes|watches|follows|views|captures|frames|pans\s+across|tracks)\s+(?:as\s+)?/gi, ', ');
   out = out.replace(/(?:^|,\s*)static(?:\s+crisp\s+frame)?(?=\s*,|\s*$)/gi, '');
   out = out.replace(/^(?:looking\s+(?:down|out|up|across)\s+(?:at|into|toward|from)\s+|from\s+(?:high\s+above|eye[-\s]?level|low[-\s]?angle|high[-\s]?angle)[,\s]+)/i, '');
@@ -7437,7 +7486,7 @@ function detectFramingContradiction(shotType: string, rawText: string, cameraAng
   if (
     cameraAngle &&
     /\blow-angle\b/i.test(cameraAngle) &&
-    /\b(?:looking|facing)\s+down(?:ward|wards)?\b/i.test(rawText)
+    /\b(?:looking|facing|gazing|staring)\s+down(?:ward|wards)?\b/i.test(rawText)
   ) {
     return 'Low-angle camera conflicts with downward floor-looking framing';
   }
@@ -7615,6 +7664,16 @@ function stripDuplicateStyleTagsFromBody(
       out = out.replace(new RegExp(`[,\\s.]*(?:The\\s+)?${escapeRegExp(wsBase)}[.]*`, 'gi'), ' ');
     }
   }
+  if (bible.era && /\b(?:3d|2d|retro|ps1|console|poly|pixel|anime|cartoon|clay|style|aesthetic)\b/i.test(bible.era)) {
+    const eraBase = bible.era.replace(/[.]+$/, '').trim();
+    if (eraBase) {
+      out = out.replace(new RegExp(`[,\\s.]*(?:\\bin\\s+)?${escapeRegExp(eraBase)}(?:\\s+(?:style|aesthetic))?[.]*`, 'gi'), ' ');
+    }
+  }
+  out = out.replace(
+    /,?\s*\b(?:in\s+)?(?:1990s|90s|late\s+90s)\s+(?:retro\s+)?(?:3d|ps1|console)(?:\s+graphics)?\s+(?:style|aesthetic)\b[.,]*/gi,
+    ' '
+  );
   out = out.replace(WRITER_STYLE_PHRASES_RE, ' ');
   // Remove legacy ", set in <Location>" stubs and orphaned trailing articles like ", The." or ". The."
   out = out.replace(/,\s*set\s+in\s+[^.,;]+(?=[.,;]|$)/gi, '');
@@ -8683,7 +8742,9 @@ export function compileBeatFromSlots(
         )
       );
 
-  const isDynamicMode = isDynamicMultiLocationArchetype(bible.archetype);
+  const isDynamicMode =
+    isDynamicMultiLocationArchetype(bible.archetype) &&
+    !isConfinedSingleSettingStory(options.fullNarration || options.sceneNarration || '');
   const slotProseForLoc = [
     rawBeat.subjectPlacement,
     rawBeat.physicalAction,
@@ -9439,7 +9500,10 @@ export function validateAndSanitizeBeat(
       ? normalizeUnicodeAndDashes(String(rawBeat.actorState))
       : undefined;
 
-  const firstWhereabouts = isDynamicMultiLocationArchetype(bible.archetype)
+  const isDynamicSanitizeStory =
+    isDynamicMultiLocationArchetype(bible.archetype) &&
+    !isConfinedSingleSettingStory(options.fullNarration || options.sceneNarration || '');
+  const firstWhereabouts = isDynamicSanitizeStory
     ? undefined
     : bible.whereabouts?.find((w) => w.sceneIndex === sceneIndex);
   if (
@@ -11163,6 +11227,10 @@ export function validateContinuityAndLedger(
   if (generationMode === 'video') return [];
   const issues: ContinuityIssueRecord[] = [];
   const props = Array.isArray(bible.props) ? bible.props : [];
+  const fullNarrationForContinuity = scenes.map((sc) => sc.narratorLine || '').join(' ');
+  const isDynamicContinuityStory =
+    isDynamicMultiLocationArchetype(bible.archetype) &&
+    !isConfinedSingleSettingStory(fullNarrationForContinuity);
   const plannedForLedger: PlannedClipScene[] = scenes.map((sc) => ({
     index: sc.index,
     narratorLine: sc.narratorLine || '',
@@ -11583,7 +11651,7 @@ export function validateContinuityAndLedger(
 
     // Part 8 (4): Whereabouts validation (inside/outside + premature appearance + suited status)
     if (Array.isArray(bible.whereabouts) && bible.whereabouts.length > 0) {
-      const isDynamicWhereaboutsBypass = isDynamicMultiLocationArchetype(bible.archetype);
+      const isDynamicWhereaboutsBypass = isDynamicContinuityStory;
       const beatCastSet = new Set<string>();
       for (const c of bible.cast) {
         if (isCastMemberMentionedInText(c, actionPartOnly, bible.cast)) {
@@ -12464,7 +12532,7 @@ export function validateContinuityAndLedger(
   }
 
   // Scene inside/outside consistency check (allowing unpeopled exterior vehicle cutaways AND dynamic multi-location cutaways)
-  if (!isDynamicMultiLocationArchetype(bible.archetype)) {
+  if (!isDynamicContinuityStory) {
     for (const scene of scenes) {
       const beats = scene.beats || [];
       if (beats.length < 2) continue;
@@ -14713,7 +14781,7 @@ export function validateContinuityAndLedger(
       /\b(?:leaving|left|entered|enters|stepped\s+into|arrived\s+at|moved\s+to|returned\s+to|inside\s+the)\b|\b(?:leave|leaves|flee|flees|fled|walked\s+out|ran\s+out)\s+(?:your\s+|the\s+)?(?:property|house|home|building|yard|door)\b/i.test(
         scene.narratorLine || ''
       );
-    if (!isDynamicMultiLocationArchetype(bible.archetype) && nonStampSceneBeats.length >= 2 && !sceneNarrMovesLoc) {
+    if (!isDynamicContinuityStory && nonStampSceneBeats.length >= 2 && !sceneNarrMovesLoc) {
       const baseLocId = nonStampSceneBeats[0].locationId;
       for (const b of nonStampSceneBeats.slice(1)) {
         if (baseLocId && b.locationId && b.locationId !== baseLocId) {
@@ -15534,8 +15602,11 @@ ${previousBeatSummaries.length > 0 ? previousBeatSummaries.join('\n') : 'None (t
 ${modeInstructions}
 
 RULES FOR BEAT ACCURACY, COHERENCE & CLEAN OUTPUT:
-- EVERY BEAT SHOWS A PROOF PICTURE FOR ITS OWN PHRASE (NO PREMATURE SPOILING): Each beat's visual slots MUST show a concrete visible element matching its own voiceover phrase (and every part of a multi-part phrase such as "<A>, then <B>"). Do NOT jump ahead to a character entrance, confrontation, or prop belonging to a later beat or later scene (e.g., on "to steal your belongings", show the intruder eyeing/reaching for valuables rather than jumping ahead to the homeowner confronting them; on "offer household chores", gesture toward the room/closet rather than dumping later beats' specific vacuum/dishes/sheets all at once). On pursuit/chase beats ("being chased by..."), show active running/lunging pursuit motion (NEVER freeze into a standing/halting pose before a later "stop immediately" beat). On simile phrases ("as if it were a <noun/setting>"), have the character physically enact the comparison in the current location (e.g. sweeping arms wide in a grand realtor showcase gesture framing the hollow log) rather than cutting to an unrelated close-up.
-  * Negative directives ("do not <action>", e.g., "do not call the police", "do not panic or flee"): translate into POSITIVE visual contrast (e.g., hand hovering near and pulling back from an untouched telephone; calm steady posture looking upward) with ZERO negative phrasing ("no sign of", "without", "not").
+- EVERY BEAT SHOWS A PROOF PICTURE FOR ITS OWN PHRASE (NO PREMATURE SPOILING OR RETREAT): Each beat's visual slots MUST show a concrete visible element matching its own voiceover phrase (and every part of a multi-part phrase such as "<A>, then <B>"). Do NOT jump ahead to a character entrance, confrontation, retreat/fleeing reaction, or prop belonging to a later beat or later scene (e.g., on "to steal your belongings", show the intruder eyeing/reaching for valuables rather than jumping ahead; on "offer household chores", gesture toward the room/closet rather than dumping later beats' specific items; on shark/predator pitch monologues before a "swims away" beat, keep the predator hovering right in front of the speaker rather than retreating early; never show a technician/rescuer before their arrival beat). On pursuit/chase beats ("being chased by..."), show active running/lunging pursuit motion (NEVER freeze into a standing/halting pose before a later "stop immediately" beat). On simile phrases ("as if it were a <noun/setting>"), have the character physically enact the comparison in the current location (e.g. sweeping arms wide in a showcase gesture framing the walls, adjusting tie/collar dramatically) rather than cutting to an unrelated close-up.
+  * Verbal phone calls, orders & critiques ("place a loud order", "describing your dietary restrictions", "critique"): show the speaker talking into the phone held near mouth/ear with expressive free-hand gestures — NEVER frantic finger-tapping on a flat screen or adding unrequested UI buttons like "confirm order"; when forbidden from touching a control ("do not yank the steering wheel"), keep hands away from that control across the scene.
+  * Mechanical / hesitation proof ("no brakes", "car stops", "waiting for delivery", "decides whether to continue"): show concrete visual proof (foot pressing a flat pedal / exterior declared-color vehicle poised on the road / driver peering out down the empty road), not merely an unrelated dial or phone icon.
+  * Negative directives ("do not <action>", e.g., "do not call the police", "do not panic or flee"): translate into POSITIVE visual contrast (e.g., hand hovering near and pulling back from an untouched telephone; calm steady posture) with ZERO negative phrasing ("no sign of", "without", "not").
+  * Ocean realism: in Open Ocean scenes, swimmers always "tread water" or "float upright" — NEVER write "stands" or "stands tall" on deep ocean water.
   * A city, country, or named place shows 2 or more recognizable place features (architecture, terrain, water, plants, skyline), NEVER just a face or a generic hall.
   * A time phrase ("in the <N>th century", "centuries of ...", "<N> minutes before ...") shows a visible time cue (period tools/attire, candle/lamp type, dust/wear, clock, or changing light).
   * A budget or funding claim shows its visible result (empty strongbox, locked chest, idle workers, unattended stacks).
@@ -15546,14 +15617,14 @@ RULES FOR BEAT ACCURACY, COHERENCE & CLEAN OUTPUT:
 - VERBS SHOW THE ACT, NOT ONLY THE RESULT: When a beat introduces an arrival/landing split across beats ("What if a fly lands" -> "in your soup?"), show the mid-air landing approach (wings angled, legs/gear descending just above the target before contact/ripples) on the first beat and full surface touchdown + impact on the follow-up beat (never reverse back onto a dry rim afterward); on a single completed "<landed>" beat show touchdown contact & dust plume; "<returned>" shows the return trip (e.g. descending/splashing down), NOT the place left behind; "<stepped>" shows foot & surface together with figure or ladder.
 - TIME SPANS & GROUPS: For time spans ("for <N> days", "<N> years", "until <event>"), show a visible difference between the first and last beat of that scene (light, distance, dust, object position) without repeating the same composition. For a group or "the world", show several members across more than one place; "in awe" shows faces and postures, never silhouettes only.
 - CODES & TEXT: The year stamp is the only text allowed in an image, EXCEPT (a) one short named code or number (<=4 chars) from the narration may appear as digits in at most ONE large Close-Up/Extreme Close-Up beat, and (b) an explicit quoted phrase on a narrated sign/board/note (e.g., a sign that says "You are late.") MAY appear verbatim in quotes on that sign. Every other beat shows physical effects (warning lights, needles, reflections). NEVER draw calendars, dated paper, Date Stamp, ungrounded quoted speech, or invisible lips behind a visor/mask; NEVER write argument/commentary words. Also populate timeFrame and eraOfPeople on every output scene.
-- Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue, min 25 for detail crops) using complete grammatical sentences (NEVER end in a cut-off fragment or restate the previous clause). Never use placeholders ("N/A", "cast sheet"), never repeat a sentence, never write "Interior of ...", and NEVER copy 5+ consecutive words verbatim from narration (paraphrase multi-word narrated objects and actions, e.g. "giant woven doormat" instead of "oversized welcome mat").
+- Write concrete, vivid creative slots (38 to 50 total words combined across subjectPlacement + physicalAction + beatCue, strictly >= 35 words; min 28 for detail crops) using complete grammatical subject + finite verb + object sentences (NEVER start with dangling participle + possessive fragments like "Standing at the threshold, Passenger's wild gestures...", NEVER end in a cut-off fragment or restate the previous clause). Never use placeholders ("N/A", "cast sheet"), never repeat a sentence, never write "Interior of ...", and NEVER copy 5+ consecutive words verbatim from narration (paraphrase multi-word narrated objects and actions, e.g. "giant woven doormat" instead of "oversized welcome mat").
 - LOCATION & WORDING: Use "Inside <Location>" ONLY for enclosed interiors and "At <Location>" for exterior places (ALWAYS "At" when the name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). Cabin/cockpit interior shots must use an interior location (never "At Lunar Surface").
-- LIGHTING & PALETTE: Keep one time-of-day lighting state matching "${bible.lighting}" unless narration shifts time/setting (never overcast on interior beats). NEVER repeat lighting phrases ("<light>, <light>") or write "sun light", "lighting light", or "<X> lights light".
-- STYLE VOCABULARY: ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use authentic cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and NEVER use realistic or editorial prose.' : 'Use vocabulary authentic to ' + bible.worldStyle + ' and avoid out-of-style photoreal/editorial jargon.'}
+- LIGHTING & PALETTE: Keep one time-of-day lighting state matching "${bible.lighting}" unless narration shifts time/setting (never overcast on interior beats). Explicitly apply declared paletteAccents colors onto the matching object or vehicle (e.g. "red blocky car", never substituting an unlisted neutral color like dark/grey). NEVER repeat lighting phrases ("<light>, <light>") or write "sun light", "lighting light", or "<X> lights light".
+- STYLE VOCABULARY: ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use authentic cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and NEVER use realistic or editorial prose.' : 'Use vocabulary authentic to ' + bible.worldStyle + ' (placed ONLY in styleTag at end, never mid-sentence inside slots like "in 1990s retro 3D style") and avoid out-of-style photoreal/editorial jargon.'}
 - OBJECTS, CAST TRAITS & CHRONOLOGY: Keep every <object> faithful to its Story Bible era, material, and appearance lock; keep cast <feature> colors exact (never add mechanical limbs to a cast member who only has a mechanical face/mask); never invent stone ruins inside a timber settlement; never show outcomes, next-clause offers/props, or departing vehicles before their own clause is spoken, and never revert a calmed or seated character back into attacking in a later scene.
-- VISUAL VARIETY (NO REPEATED VISUAL): Show the same object or screen from the same angle in AT MOST 2 beats across the story (switch to hand pressing a key, alarm lamp, visor reflection, side of unit, or human reaction). Never show one inanimate subject alone in more than half the beats — bring people, hands, or other objects in. Vary shotType, cameraAngle, primary action verb, and frame placement ("midground center" <= 20%, never repeat a neighbor's placement). NEVER pair cameraAngle = "low-angle" with "looking downward" or "facing downward" (always use forward/upward gaze for low-angle, or high-angle/eye-level when looking down). Within every multi-beat scene, advance the physical action stage-by-stage chronologically instead of repeating the same standing/gazing pose; on Wide Establishing beats keep wide spatial scale (no lone foreground figure blocking an empty vista unless narration centers on a solitary arrival); and match large collective nouns ("massive coalition", "army") with numerous visible figures or wide ranks rather than tiny numbers ("Three warriors").
+- VISUAL VARIETY (NO REPEATED VISUAL): Show the same object or screen from the same angle in AT MOST 2 beats across the story (switch to hand pressing a key, alarm lamp, visor reflection, side of unit, or human reaction). Never show one inanimate subject alone in more than half the beats — bring people, hands, or other objects in. Vary shotType, cameraAngle, primary action verb, and frame placement ("midground center" <= 20%, never repeat a neighbor's placement). NEVER pair cameraAngle = "low-angle" with "looking downward" or "facing downward" or "gazing downward" (always use forward/upward gaze for low-angle, or high-angle/eye-level when looking down). Within every multi-beat scene, advance the physical action stage-by-stage chronologically instead of repeating the same standing/gazing pose; on Wide Establishing beats keep wide spatial scale (no lone foreground figure blocking an empty vista unless narration centers on a solitary arrival); and match large collective nouns ("massive coalition", "army") with numerous visible figures or wide ranks rather than tiny numbers ("Three warriors").
 - If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock) without adding distant background gaze tails.
-- FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end. Never write "The camera observes/watches/follows...", "facing the camera", or stray "static" tokens inside slots, and avoid blank "gazing at empty air", solo empty-bench trust shots, or literal heavy stone boulders on shoulders indoors.
+- FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end. Never write "The camera observes/watches/follows...", "as the camera follows...", "facing the camera", or stray "static" tokens inside slots, and avoid blank "gazing at empty air", solo empty-bench trust shots, or literal heavy stone boulders on shoulders indoors.
 - HERO OBJECTS, REVEALS & PAYOFFS: Stage pre-boarding arrivals outdoors before boarding; depict any declared heroObject with all Bible features; depict declared fixedElements in their locations.
 ${!isVideo && req.yearStamp !== false && resolvedBatchYearTargets.length > 0 ? `- OPENING PLACE STAMP SHOTS: Every beat marked [OPENING PLACE STAMP SHOT] MUST be a Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" (${bible.openingPlace?.visualLock || 'period features'}) with NO characters (castIds = []) and NO event actions; the system appends the title card automatically (never write title card text yourself).` : !isVideo && req.yearStamp === false ? '- YEAR STAMP OFF: Do NOT add any year title card overlay to any beat.' : ''}
 - INSTITUTIONS, LAWS, PLACE CONTRAST & CLEAN SLOTS: Show "trial by jury" as a row of seated ordinary citizens facing an official's wooden bench; show "<ruler> must obey the law" with the ruler standing lower with bowed head beneath a raised written charter held overhead by officials; keep every scene locked to one location unless narration says characters moved; keep numeric group counts consistent across all beats of a scene. On contrast beats ("Outside,", "Inside,", "Meanwhile at ..."), keep one visible link to the previous location in frame. Write complete slots stating who/what, a concrete finite verb, and an object (never placement-only or ending in "and," / "in,"), never invent cloaks/wraps over a declared tunic/dress, and never append "light" after "firelight", "daylight", "sunlight", or "moonlight".
@@ -15955,6 +16026,8 @@ async function repairFlaggedStoryboardBeats(
   const format = req.format || 'short';
   const totalScenes = workingScenes.length;
   const fullStoryNarration = workingScenes.map((sc) => sc.narratorLine || '').join(' ');
+  const isDynamicRepairStory =
+    isDynamicMultiLocationArchetype(bible.archetype) && !isConfinedSingleSettingStory(fullStoryNarration);
   const yearTargetsMapInRepair = new Map<string, string>(
     (req.generationMode !== 'video' && req.yearStamp !== false
       ? resolveYearStampTargets(
@@ -16019,13 +16092,13 @@ ${bible.motifs?.length ? `- Motifs (for abstract narration): ${bible.motifs.join
 ${Array.isArray(bible.claimStateTransitions) && bible.claimStateTransitions.length > 0 ? `- State Transitions:\n${bible.claimStateTransitions.map((t) => `  S${t.sceneIndex}B${t.beatIndex} ${t.kind}: ${t.itemA}${t.itemB ? ` <-> ${t.itemB}` : ''}${t.locationHint ? ` (${t.locationHint})` : ''}`).join('\n')}` : ''}
 
 REPAIR RULES:
-- Action sentence(s) ONLY inside imagePrompt, 35 to 50 words (min 25 for detail crops) stating who or what acts with a concrete finite verb and object, frame position, gaze/facing direction, hand/body pose, light direction, and concrete proof-picture visual action matching the beat's own phrase (places: 2+ recognizable features; time phrases: visible period/time cue; budget claims: concrete visible result; "world's greatest": varied crowd, never 3 identical figures; decline/unsolved/absence: show cracks/open pages/empty spot, never intact/closed; place contrasts: keep one visible link to the previous location; pursuit/chase: active running/lunging before any stop beat; similes: physically enact the comparison in the current setting).
-- Eliminate any trailing cut-off fragment, dangling "and," / "in," clause, restated clause (>70% overlap), or <4-word tail; fix field order to "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." NEVER pair cameraAngle = "low-angle" with "looking downward" or "facing downward", and NEVER copy 5+ consecutive words verbatim from narration. Use "Inside" ONLY for interiors and "At" for exteriors (always "At" for Exterior/Surface/Courtyard/Field/Street/Plaza/Shore; cabin shots never "At Lunar Surface"); NEVER write "sun light", "firelight light", "lighting light", "<X> lights light", repeat a lighting phrase, write "cast sheet", invent cloaks/wraps over a declared tunic/dress, or slice Details locks mid-word.
+- Action sentence(s) ONLY inside imagePrompt, 38 to 50 words (strictly >= 35 words; min 28 for detail crops) stating who or what acts with a concrete finite subject + verb + object, frame position, gaze/facing direction, hand/body pose, light direction, and concrete proof-picture visual action matching the beat's own phrase (places: 2+ recognizable features; time phrases: visible period/time cue; budget claims: concrete visible result; "world's greatest": varied crowd, never 3 identical figures; decline/unsolved/absence: show cracks/open pages/empty spot, never intact/closed; place contrasts: keep one visible link to the previous location; pursuit/chase: active running/lunging before any stop beat; similes: physically enact comparison in the current setting; phone calls/critiques: talk into phone near ear/mouth with free-hand gestures, never button-mashing or UI buttons; ocean scenes: tread water/float upright, never "stands"; mechanical/hesitation claims: show brake pedal/poised declared-color vehicle on road; keep predators hovering rather than retreating early before their swim-away beat; apply declared paletteAccents colors to the named vehicle/prop).
+- Eliminate any trailing cut-off fragment, dangling participle+possessive opener, dangling "and," / "in," clause, restated clause (>70% overlap), or <4-word tail; fix field order to "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." NEVER pair cameraAngle = "low-angle" with "looking downward", "facing downward", or "gazing downward", NEVER write "as the camera follows..." or inline style phrases ("in 1990s retro 3D style"), and NEVER copy 5+ consecutive words verbatim from narration. Use "Inside" ONLY for interiors and "At" for exteriors (always "At" for Exterior/Surface/Courtyard/Field/Street/Plaza/Shore; cabin shots never "At Lunar Surface"); NEVER write "sun light", "firelight light", "lighting light", "<X> lights light", repeat a lighting phrase, write "cast sheet", invent cloaks/wraps over a declared tunic/dress, or slice Details locks mid-word.
 - ERA, FIXTURES & STATE LOCKS: Keep people in the scene's eraOfPeople (no later factions early; no earlier attire in later-time analysis); match restraint harnesses/seats from fixedElements; never invent unlisted gloves/watches/hats; never contradict marble/stone sheets or pristine/decayed state locks.
 - NO TEXT & NO ARGUMENT WORDING: Year/relative-time appears ONLY as the Year Stamp title card, EXCEPT at most ONE short named code (<=4 chars) may appear as digits in ONE Close-Up/Extreme Close-Up beat (other beats show warning lights/needles) and an explicit quoted phrase on a narrated sign/board/note (e.g. "You are late.") MAY appear verbatim in quotes on that sign. Remove ungrounded quoted speech, extra text/graphics, invisible lips behind a visor/mask, and argument words (proving, confirming, showing that, demonstrating, signifies, highlights, emphasizing).
 - ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and eliminate out-of-style editorial words.' : 'Use vocabulary faithful to ' + bible.worldStyle + '.'}
 - Vary object+angle (max 2 per story) and bring people/hands/objects in when a lone object repeats; keep prop locks appearance-only and era-accurate; keep cast traits exact; keep chronological order strict.
-- OPENING PLACE, INSTITUTIONS & COUNTS: Any beat stamped with a year/relative-time must be Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" with NO characters and NO event effects (do NOT write title card text yourself; system appends it). Depict "trial by jury" as seated ordinary citizens facing an official's bench; depict "<ruler> must obey the law" with the ruler standing lower / bowed head beneath a raised written charter; ${isDynamicMultiLocationArchetype(bible.archetype) ? 'keep distinct dynamic cutaway locations per the Beat State Ledger without forcing one single room across unrelated beats' : 'keep one location per scene unless narration moves'}; keep group counts identical across a scene.
+- OPENING PLACE, INSTITUTIONS & COUNTS: Any beat stamped with a year/relative-time must be Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" with NO characters and NO event effects (do NOT write title card text yourself; system appends it). Depict "trial by jury" as seated ordinary citizens facing an official's bench; depict "<ruler> must obey the law" with the ruler standing lower / bowed head beneath a raised written charter; ${isDynamicRepairStory ? 'keep distinct dynamic cutaway locations per the Beat State Ledger without forcing one single room across unrelated beats' : 'keep one location per scene unless narration moves'}; keep group counts identical across a scene.
 - OCCASIONS, SIDES, ABSTRACT STATES, TIME & SCALE: Include occasion props/motifs when narration names an occasion; keep opposing sides separated before meeting and replace any sound words ("singing", "carols", "listening", "spectral", "sound") with visible parted mouths/breath mist and turned raised faces; give "peace"/"unarmed"/"shared food"/"became friends" concrete visual signs (lowered weapons, empty hands, food in frame, shared bond); show visible light cues on time phrases; avoid repeating previous beat's verb+object or sitting/huddling pose; show 4+ figures for "men/soldiers/thousands"; keep apostrophes in place names.
 - Populate updated locationId, focusId, lighting, view, castIds, visibleIds, states, actorState, showsKeyAction, showsActors, showsQuantityProxy, and imagePrompt for this beat.
 
