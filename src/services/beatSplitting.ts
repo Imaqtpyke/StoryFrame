@@ -297,6 +297,9 @@ const TRAILING_ADJECTIVES = new Set([
   'abandoned',
   'old',
   'new',
+  'historical',
+  'nearest',
+  'secret',
   'dark',
   'bright',
   'heavy',
@@ -595,6 +598,10 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'holds',
   'held',
   'holding',
+  'drop',
+  'drops',
+  'dropped',
+  'dropping',
   'reveal',
   'reveals',
   'revealed',
@@ -888,6 +895,22 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'eye:line',
   'marketing:presentation',
   'credit:card',
+  'time:traveler',
+  'time:travelers',
+  'historical:reenactment',
+  'flight:path',
+  'flight:paths',
+  'chess:final',
+  'championship:chess',
+  'world:championship',
+  'percussion:division',
+  'get:up',
+  'step:down',
+  'sit:down',
+  'stand:up',
+  'blend:in',
+  'zoom:in',
+  'zooms:in',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -1319,6 +1342,16 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2200;
           } else if (TRAILING_TRANSITIVE_VERBS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
             chunkCost += 2000;
+          } else if (
+            lastClean === 'you' &&
+            /^(?:are|were|have|had|will|would|can|could|should|must|do|did|need|want|might|may|shall|started|began)$/.test(nextClean)
+          ) {
+            chunkCost += 2200;
+          } else if (
+            /^(?:starts?|started|begins?|began)$/.test(lastClean) &&
+            isParticipleIng(nextClean)
+          ) {
+            chunkCost += 2000;
           } else if (lastClean === 'sent' && !CONJUNCTIONS.has(nextClean)) {
             chunkCost += 650;
           }
@@ -1329,7 +1362,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           !endsWithClausePunct &&
           len <= 4 &&
           n - i >= 5 &&
-          /^(?:(?:if|when|once)\s+(?:you|they|we|he|she)\s+(?:find\s+yourself|happen(?:\s+to(?:\s+be)?)?|accidentally|are(?:\s+stranded|\s+being)?|were|get|become|will\s+become)|if\s+(?:a|an)\s+[a-z-]+|(?:they|you|we|he|she|it)\s+will\s+(?:become|be|start|begin|try)|use\s+the\s+time|do\s+not\s+(?:waste|try|forget|hesitate|let)|and\s+ask(?:\s+if|\s+them)|as\s+if\s+(?:it|they|you)|by\s+the\s+time|if\s+a\s+local|to\s+log\s+a\s+formal)$/i.test(
+          /^(?:(?:if|when|once)\s+(?:you|they|we|he|she)\s+(?:find\s+yourself|happen(?:\s+to(?:\s+be)?)?|realize(?:\s+you)?|discover|notice|accidentally|are(?:\s+stranded|\s+being)?|were|get|become|will\s+become)|if\s+(?:a|an)\s+[a-z-]+|(?:they|you|we|he|she|it)\s+will\s+(?:become|be|start|begin|try)|use\s+the\s+time|do\s+not\s+(?:waste|try|forget|hesitate|let)|and\s+ask(?:\s+if|\s+them)|as\s+if\s+(?:it|they|you)|by\s+the\s+time|if\s+a\s+local|to\s+log\s+a\s+formal)$/i.test(
             sliceText
           )
         ) {

@@ -10957,6 +10957,229 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SECTION 26: ROUND 8 SIX-STORYBOARD AUDIT REGRESSIONS (P1-P4)
+  // ============================================================================
+  const r8Suite = '26. Round 8 Audit Regressions';
+
+  // 26.1 Palette accent swatch guard (no stadium_turf turf / uniforms uniform), spotlight suffix, bare color lighting
+  const r8BandBible: StoryBible = {
+    era: 'Contemporary',
+    styleFamily: 'photoreal',
+    worldStyle: 'High-contrast sports photorealism',
+    styleTag: 'Photorealistic motion blur, vibrant field textures',
+    colorPalette: 'Scarlet, gold, vibrant green, clean white',
+    paletteAccents: [
+      { element: 'stadium_turf', colors: 'vibrant green' },
+      { element: 'uniforms', colors: 'scarlet and gold' },
+    ],
+    lighting: 'Intense overhead sunlight casting sharp high-contrast shadows',
+    cast: [
+      {
+        id: 'spec',
+        name: 'Confused Spectator',
+        role: 'Accidental Marcher',
+        visualLock: 'Protagonist wears a casual navy blue zip-up hoodie, dark denim jeans, startled expression',
+        shortLock: 'Navy blue zip-up hoodie, dark denim jeans, startled expression',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'gardener',
+        name: 'Gardener',
+        role: 'Protagonist',
+        visualLock: 'The gardener wears a simple linen apron over a button-down shirt',
+        shortLock: 'stitched Gardener wears linen apron, button-down shirt',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'field',
+        name: 'Stadium Field',
+        locationType: 'exterior',
+        visualLock: 'Expansive green grass turf with white yard lines',
+        fixedElements: ['grass turf', 'yard lines'],
+      },
+    ],
+    props: [],
+    motifs: [],
+    events: [],
+    whereabouts: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const r8BandBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'field',
+      castIds: ['spec'],
+      visibleIds: ['spec'],
+      lighting: 'warm yellow sunlight',
+      imagePrompt:
+        'At Stadium Field under warm yellow sunlight, Right-foreground, facing forward, Confused Spectator marches with a confident posture across the vibrant green turf while sharp shadows fall across the scarlet and gold uniform of a musician beside the white yard lines.',
+    },
+    { beatIndex: 1, textSpan: 'Match the rhythm.', estimatedSeconds: 2 },
+    r8BandBible,
+    { sceneIndex: 1, format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const r8SpotSuffix = formatLightSuffix('dramatic overhead spotlight focused on the center table');
+  const r8BareColorSuffix = formatLightSuffix('soft moonlight blue and glowing neon green');
+  const r8StitchedGhibli = rebuildCastLockWithTraits(
+    'stitched Gardener wears linen apron, button-down shirt',
+    'The gardener wears a simple linen apron over a button-down shirt',
+    14,
+    'Ghibli inspired magical realism with lush painterly textures'
+  );
+  const r8StitchedFelt = rebuildCastLockWithTraits(
+    'stitched Gardener wears linen apron',
+    'stitched felt gardener wears linen apron',
+    14,
+    'Stop-motion hand-stitched felt puppet diorama'
+  );
+  const r8HueOxymoron = neutralizeForbiddenSceneHues(
+    'Vibrant hot pink holographic billboards glow with hot pink and purple light.',
+    { sceneIndex: 1, palette: 'cold blue, purple', lightHue: 'cold blue moonlight', forbiddenHues: ['hot pink', 'blue'] }
+  );
+  assert(
+    !/stadium_turf|uniforms\s+uniform/i.test(r8BandBeat.imagePrompt) &&
+      /across\s+the\s+vibrant\s+green\s+turf/i.test(r8BandBeat.imagePrompt) &&
+      /across\s+the\s+scarlet\s+and\s+gold\s+uniform/i.test(r8BandBeat.imagePrompt) &&
+      /foreground\s+right/i.test(r8BandBeat.imagePrompt) &&
+      !/startled\s+expression/i.test(r8BandBeat.imagePrompt) &&
+      r8SpotSuffix === 'dramatic overhead spotlight focused on the center table' &&
+      r8BareColorSuffix === 'soft moonlight blue and glowing neon green light' &&
+      !/\bstitched\b/i.test(r8StitchedGhibli) &&
+      /\bstitched\b/i.test(r8StitchedFelt) &&
+      !/Vibrant\s+muted|muted\s+and\s+purple/i.test(r8HueOxymoron) &&
+      /\bpurple\s+light\b/i.test(r8HueOxymoron),
+    r8Suite,
+    '26.1 Stops stadium_turf/uniforms duplication, fixes spotlight and bare-color lighting suffixes, gates stitched by worldStyle, strips startled on confident beat, and avoids hue oxymorons',
+    `spot="${r8SpotSuffix}", color="${r8BareColorSuffix}", ghibli="${r8StitchedGhibli}", hue="${r8HueOxymoron}"`
+  );
+
+  // 26.2 Sound words (no trench plural on bare soldiers, humming loudly, hum/audible/noise/crunches) & mental states
+  const r8ReenactShout = sanitizeSoundWordsForImagePrompt(
+    'Reenactor stands on the dirt field, shouting into his smartphone while soldiers pause nearby and mock battle noise fills the air as dirt crunches under boot heels.'
+  );
+  const r8PlantHum = sanitizeSoundWordsForImagePrompt(
+    'The bioluminescent plant leaves tremble while humming loudly with an intense audible hum.'
+  );
+  const r8Mental = sanitizeMentalStatesToVisibleCues(
+    'The reenactor scans the field, eyes widening in realization, while charcoal suit fabric catches sharp geometric highlights.'
+  );
+  const r8Finger = sanitizePoseNeutralLock('Plain button-down shirt, rhythmic finger tapping, wristwatch', 12);
+  const r8Granite = deduplicateLockClauses('Weathered granite stone body with moss patches, granite texture');
+  const r8CutoffIntense = isSentenceBrokenOrCutoff('The rich walnut grain of the table gleams under the intense.');
+  const r8CutoffVibrant = isSentenceBrokenOrCutoff('Honey swirls in amber and silver, painterly textures, vibrant.');
+  assert(
+    !/open\s+mouths\s+and\s+raised\s+arms\s+in\s+cold\s+air/i.test(r8ReenactShout) &&
+      !/\b(?:noise|crunches)\b/i.test(r8ReenactShout) &&
+      !/vibrating\s+faintly\s+loudly/i.test(r8PlantHum) &&
+      /vibrating\s+strongly/i.test(r8PlantHum) &&
+      detectSoundWordsInImagePrompt(r8PlantHum).length === 0 &&
+      !/eyes\s+widening\s+in\s+lowered\s+brow/i.test(r8Mental) &&
+      /sharp\s+geometric\s+highlights/i.test(r8Mental) &&
+      !/rhythmic\s+finger/i.test(r8Finger) &&
+      !/granite\s+texture/i.test(r8Granite) &&
+      r8CutoffIntense &&
+      r8CutoffVibrant,
+    r8Suite,
+    '26.2 Fixes trench-carol overfire, humming loudly/audible hum/noise/crunches, in-realization grammar, geometric highlights, rhythmic finger stub, granite texture dedup, and intense/vibrant cutoffs',
+    `shout="${r8ReenactShout}", hum="${r8PlantHum}", mental="${r8Mental}", finger="${r8Finger}", granite="${r8Granite}"`
+  );
+
+  // 26.3 Validators: cast lock color in palette, tilts pose, ECU horizon gaze tolerance, low-angle gaze fixed downward, CU heels together, and overcast guard
+  const r8PaletteIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'If anyone asks, keep marching across the field.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'If anyone asks,',
+            estimatedSeconds: 1.5,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            cameraMovement: 'Static Crisp Frame',
+            locationId: 'field',
+            castIds: ['spec'],
+            visibleIds: ['spec'],
+            imagePrompt:
+              'Medium Shot, eye-level, At Stadium Field under warm yellow sunlight, midground left, facing forward, Confused Spectator carefully tilts the brass case while marching in a navy blue hoodie across the lush green grass turf under bright overhead sunlight casting sharp crisp shadows on the white yard lines. Details: Confused Spectator: Navy blue zip-up hoodie, dark denim jeans. Photorealistic motion blur, vibrant field textures. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'keep marching across the field.',
+            estimatedSeconds: 1.5,
+            shotType: 'Close-Up',
+            cameraAngle: 'low-angle',
+            cameraMovement: 'Static Crisp Frame',
+            locationId: 'field',
+            castIds: ['spec'],
+            visibleIds: ['spec'],
+            imagePrompt:
+              'Close-Up, low-angle, At Stadium Field under warm yellow sunlight, foreground center, gaze fixed downward, Confused Spectator stands with heels together, back straight on the bright green turf under sharp overhead sunlight. Details: Confused Spectator: Navy blue zip-up hoodie. Photorealistic motion blur, vibrant field textures. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    r8BandBible,
+    'image'
+  );
+  const r8EcuHorizonBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'field',
+      castIds: ['spec'],
+      visibleIds: ['spec'],
+      lighting: 'overcast',
+      imagePrompt:
+        'At Stadium Field under warm yellow sunlight, foreground center, eyes fixed on the distant horizon, The protagonist shows tight brow concentration while stadium colors blur into motion in the distant background under harsh natural daylight.',
+    },
+    { beatIndex: 1, textSpan: 'Scan the crowd.', estimatedSeconds: 2 },
+    r8BandBible,
+    { sceneIndex: 2, format: 'short', generationMode: 'image', isI2V: false, sceneNarration: 'Keep walking toward the exit.' }
+  );
+  assert(
+    !r8PaletteIssues.some((i) => i.code === 'palette_out_of_bounds' && i.beatIndex === 1) &&
+      !r8PaletteIssues.some((i) => i.code === 'body_too_short' && /body\/hand pose/i.test(i.message)) &&
+      r8PaletteIssues.some((i) => i.code === 'invalid_label_or_style' && i.beatIndex === 2) &&
+      !/Close-Up label conflicts/i.test(r8EcuHorizonBeat.flaggedIssue || '') &&
+      !/under\s+overcast\s+light/i.test(r8EcuHorizonBeat.imagePrompt),
+    r8Suite,
+    '26.3 Allows cast-lock colors in palette and tilts pose, flags low-angle gaze fixed downward / CU heels together, ignores ECU horizon gaze/blurred motion, and blocks overcast on sunlit exterior',
+    `issues=${JSON.stringify(r8PaletteIssues.map((i) => `${i.beatIndex}:${i.code}:${i.message}`))}, ecu="${r8EcuHorizonBeat.flaggedIssue || ''}", prompt="${r8EcuHorizonBeat.imagePrompt.slice(0, 110)}"`
+  );
+
+  // 26.4 Beat splitting: time traveler, historical reenactment, flight paths, chess final, get up, you+are, starts+taking, lead-in realize/discover
+  const r8S1 = 'Narrate your tactical movements as if you are a time traveler during a historical reenactment battle.';
+  const r8S2 = 'If you realize you accidentally sat at the world championship chess final, do not get up or apologize.';
+  const r8S3 = 'Track the flight paths of flying vehicles when the auctioneer starts taking bids near the nearest exit.';
+  const r8C1 = splitSentenceIntoPhraseBeats(r8S1);
+  const r8C2 = splitSentenceIntoPhraseBeats(r8S2);
+  const r8C3 = splitSentenceIntoPhraseBeats(r8S3);
+  assert(
+    hasNoSplitCompound(r8C1, 'time', 'traveler') &&
+      hasNoSplitCompound(r8C1, 'historical', 'reenactment') &&
+      hasNoSplitCompound(r8C2, 'chess', 'final') &&
+      hasNoSplitCompound(r8C2, 'get', 'up') &&
+      hasNoSplitCompound(r8C3, 'flight', 'paths') &&
+      hasNoSplitCompound(r8C3, 'starts', 'taking') &&
+      hasNoSplitCompound(r8C3, 'nearest', 'exit') &&
+      r8C1.slice(0, -1).every((c) => !/\byou\s*$/i.test(c.trim())) &&
+      r8C2[0].trim().toLowerCase() !== 'if you realize',
+    r8Suite,
+    '26.4 Keeps time traveler, historical reenactment, chess final, get up, flight paths, starts taking, nearest exit, and you+are intact while attaching "If you realize"',
+    `c1=${JSON.stringify(r8C1)}, c2=${JSON.stringify(r8C2)}, c3=${JSON.stringify(r8C3)}`
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');
