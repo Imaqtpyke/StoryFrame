@@ -134,6 +134,18 @@ const INVISIBLE_CONCEPT_METAPHORS: Array<{ rx: RegExp; cue: string }> = [
     rx: /\b(?:thought|thoughts|mind|minds|privacy|honesty|secrets?|lies?|deceit|trust|judgment|openness)\b/i,
     cue: 'Show interpersonal visual proof — never solo empty-air staring, empty solo benches for trust, or literal boulders on shoulders indoors: stage two people exchanging glowing thought cubes, commuters reacting as hidden shapes leak overhead, or cracking public facades.',
   },
+  {
+    rx: /\b(?:do\s+not|don't|never)\s+(?:call|panic|flee|run|touch|open|look|speak|move|hesitate)\b/i,
+    cue: 'Translate negative directives ("do not X") into positive visual contrast (ZERO negative phrasing like "no sign of" or "without"): e.g., for "do not call the police", show a hand pausing/pulling away from an untouched telephone; for "do not panic or flee", show calm rigid posture and steady eyes while shadows or bystanders contrast behind.',
+  },
+  {
+    rx: /\b(?:steal|theft|burglar|rob|belongings|valuables)\b/i,
+    cue: 'For theft/belongings beats, depict the intruder actively eyeing, reaching for, or pocketing concrete personal valuables (wallet, watch, jewelry box, electronics, or open bag) rather than skipping ahead to an unrelated confrontation.',
+  },
+  {
+    rx: /\b(?:bureaucrac[a-z]*|zoning|paperwork|tax\s+returns?|utility\s+bills?)\b/i,
+    cue: 'Visualize bureaucracy and zoning concretely using stamped multi-page tax forms, color-coded folders, parcel maps, or towering paper stacks.',
+  },
 ];
 
 export function isDynamicMultiLocationArchetype(archetype?: StoryArchetype): boolean {
@@ -219,7 +231,7 @@ export function classifyStoryArchetype(
     );
 
   const isWhatIf =
-    /\b(?:what\s+if|imagine\s+if|suppose\s+(?:that|one\s+day)|what\s+would\s+happen\s+if|what\s+happens\s+if|if\s+the\s+world|if\s+every\s+human|if\s+gravity|if\s+the\s+sun|if\s+everyone\s+on\s+earth|suddenly\s+stopped|went\s+completely\s+silent|disappeared\s+overnight)\b/i.test(
+    /\b(?:what\s+if|imagine\s+if|suppose\s+(?:that|one\s+day)|what\s+would\s+happen\s+if|what\s+happens\s+if|if\s+the\s+world|if\s+every\s+human|if\s+gravity|if\s+the\s+sun|if\s+everyone\s+on\s+earth|if\s+(?:an?\s+)?(?:alien|ufo|mothership|asteroid|meteor|comet)\b[^.!?]{0,60}\b(?:descends?|arrives?|hits?|strikes?|lands?|city|earth|world)|suddenly\s+stopped|went\s+completely\s+silent|disappeared\s+overnight)\b/i.test(
       low
     ) ||
     (!isHistorical &&

@@ -9039,6 +9039,126 @@ async function runTests() {
     `scenes=${venusPlan.plannedScenes.length}, b8=${venusB8.shotType}:${venusB8.flaggedIssue || 'ok'}, b13=${venusB13.flaggedIssue || 'ok'}, issues=${venusAuditIssues.map((i) => `${i.beatIndex}:${i.code}`).join('|')}`
   );
 
+  // Burglar & Alien regression: compound beat splits, implied idiomatic props, mid-scene exit ledger, & "in facing" fix
+  const alienBeatsS2 = splitSentenceIntoPhraseBeats(
+    'Instead, walk calmly up to the craft with a folder of your most confusing tax returns and utility bills.'
+  );
+  const alienBeatsS3 = splitSentenceIntoPhraseBeats(
+    'Explain the intricacies of bureaucracy and property zoning laws until the extraterrestrials become overwhelmed by the sheer boredom and leave.'
+  );
+  const burglarStory =
+    'If a burglar breaks into your house to steal your belongings, do not call the police. Instead, start aggressively offering them your most complicated household chores. Hand them the vacuum, point toward the pile of dirty dishes, and explain how to properly fold fitted sheets until they willingly surrender and leave your property.';
+  const burglarPlan = planNarrationClips({
+    story: burglarStory,
+    characterStyle: 'Low poly retro 3D ps1 aesthetic',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  });
+  const burglarBeatsS3 = burglarPlan.plannedScenes[2]?.beats.map((b) => b.textSpan) || [];
+  const alienArchetype = classifyStoryArchetype(
+    'If an alien mothership descends upon your city, do not panic or flee.'
+  );
+  const burglarRawBible: StoryBible = {
+    cast: [
+      { id: 'homeowner', name: 'Homeowner', role: 'Protagonist', visualLock: 'low-poly homeowner in blue sweater and blue denim jeans', shortLock: 'low-poly figure in blue sweater', firstSceneIndex: 1 },
+      { id: 'burglar', name: 'Burglar', role: 'Antagonist', visualLock: 'low-poly burglar in dark hooded sweatshirt and black balaclava', shortLock: 'figure in dark hooded sweatshirt and black balaclava', firstSceneIndex: 1 },
+    ],
+    props: [
+      { id: 'vacuum', name: 'Vacuum Cleaner', shortLock: 'boxy upright vacuum cleaner with long cord', firstSceneIndex: 3 },
+      { id: 'dishes', name: 'Dirty Dishes', shortLock: 'stacked white ceramic plates', firstSceneIndex: 3 },
+      { id: 'sheets', name: 'Fitted Sheets', shortLock: 'folded white rectangular sheets', firstSceneIndex: 3 },
+    ],
+    locations: [
+      { id: 'living_room', name: 'Living Room', visualLock: 'blocky walls, corner sofa, angular table, low poly rug', locationType: 'interior' },
+      { id: 'house_exterior', name: 'House Exterior', visualLock: 'rectangular house porch, front door, yard lawn', locationType: 'exterior' },
+    ],
+    whereabouts: [
+      { sceneIndex: 1, castId: 'burglar', place: 'Living Room', insideOutside: 'inside', suited: 'unsuited' },
+      { sceneIndex: 2, castId: 'homeowner', place: 'Living Room', insideOutside: 'inside', suited: 'unsuited' },
+      { sceneIndex: 3, castId: 'homeowner', place: 'House Exterior', insideOutside: 'outside', suited: 'unsuited' },
+      { sceneIndex: 3, castId: 'burglar', place: 'House Exterior', insideOutside: 'outside', suited: 'unsuited' },
+    ],
+    events: ['burglar enters', 'homeowner offers chores', 'burglar leaves property'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Low poly retro 3d surface feel',
+    colorPalette: 'Grey, beige, blue, black, white',
+    lighting: 'overhead ceiling lamp light',
+    styleFamily: 'stylized_3d',
+    archetype: 'character_narrative',
+    assumptions: [],
+  };
+  const burglarCompiledBible = compileStoryBeatLedger(burglarRawBible, burglarPlan.plannedScenes, false);
+  const burglarS3Ledger = (burglarCompiledBible.beatLedger || []).filter((e) => e.sceneIndex === 3);
+  const hasImpliedPhone = (burglarCompiledBible.props || []).some((p) => p.id === 'telephone');
+  const hasImpliedValuables = (burglarCompiledBible.props || []).some((p) => p.id === 'household_valuables');
+  const compiledInFacing = compileBeatFromSlots(
+    {
+      beatIndex: 1,
+      locationId: 'living_room',
+      view: 'interior',
+      lighting: 'amber',
+      castIds: ['homeowner', 'burglar'],
+      visibleIds: ['homeowner', 'burglar', 'vacuum'],
+      subjectPlacement: 'foreground center, facing burglar; Burglar standing nearby, Homeowner in midground, facing homeowner',
+      physicalAction: 'Homeowner stands firmly under the overhead lamp, extending one arm briskly toward the corner closet where the chores sit.',
+      beatCue: 'Hard overhead light casts sharp shadows across the low-poly rug.',
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+    },
+    { beatIndex: 1, textSpan: 'Instead, start aggressively offering them', estimatedSeconds: 2.1 },
+    burglarCompiledBible,
+    undefined,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2, yearStampEnabled: false }
+  );
+  const s3ExitScenes: Scene[] = [
+    {
+      index: 3,
+      narratorLine: burglarPlan.plannedScenes[2]?.narratorLine || '',
+      estimatedSeconds: 11.5,
+      beats: (burglarPlan.plannedScenes[2]?.beats || []).map((pb, idx, arr) => {
+        const isLast = idx === arr.length - 1;
+        return {
+          beatIndex: pb.beatIndex,
+          textSpan: pb.textSpan,
+          estimatedSeconds: pb.estimatedSeconds,
+          shotType: isLast ? 'Wide Shot' : 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: isLast ? 'exterior' : 'interior',
+          locationId: isLast ? 'house_exterior' : 'living_room',
+          lighting: 'amber',
+          castIds: ['homeowner', 'burglar'],
+          visibleIds: ['homeowner', 'burglar'],
+          imagePrompt: isLast
+            ? 'Wide Shot, eye-level, At House Exterior under amber light, background center, Burglar facing away, Burglar sprints down the porch steps across the yard while Homeowner watches from the open doorway in a blue sweater and blue denim jeans. Details: Burglar: figure in dark hooded sweatshirt and black balaclava. Homeowner: low-poly figure in blue sweater. Low poly retro 3d surface feel. Vertical 9:16 portrait composition. --ar 9:16'
+            : 'Medium Shot, eye-level, Inside Living Room under amber light, midground left, Homeowner facing Burglar, Homeowner gestures beside the corner sofa toward the angular table while Burglar listens in a dark hooded sweatshirt and black balaclava beneath the ceiling lamp. Details: Burglar: figure in dark hooded sweatshirt and black balaclava. Homeowner: low-poly figure in blue sweater. Low poly retro 3d surface feel. Vertical 9:16 portrait composition. --ar 9:16',
+        };
+      }),
+    },
+  ];
+  const s3ExitIssues = validateContinuityAndLedger(s3ExitScenes, burglarCompiledBible, 'image', {
+    yearStampEnabled: false,
+  }).filter((i) => i.code === 'whereabouts_mismatch');
+
+  assert(
+    !alienBeatsS2.some((b) => /\btax$/i.test(b)) &&
+      !alienBeatsS3.some((b) => /\bsheer$/i.test(b)) &&
+      !burglarBeatsS3.some((b) => /\bhow$/i.test(b)) &&
+      alienArchetype === 'what_if_speculative' &&
+      hasImpliedPhone &&
+      hasImpliedValuables &&
+      burglarS3Ledger.length >= 2 &&
+      burglarS3Ledger.slice(0, -1).every((e) => e.locationId === 'living_room') &&
+      burglarS3Ledger[burglarS3Ledger.length - 1]?.locationId === 'house_exterior' &&
+      !/\bin\s+facing\b/i.test(compiledInFacing.imagePrompt) &&
+      s3ExitIssues.length === 0,
+    adapterSuite,
+    'Burglar & Alien regression: preserves compound splits, adds implied phone/valuables props, keeps Scene 3 indoors until exit beat, and strips dangling in-facing grammar',
+    `alienS2=${alienBeatsS2.join(' | ')}, alienS3=${alienBeatsS3.join(' | ')}, burglarS3=${burglarBeatsS3.join(' | ')}, locs=${burglarS3Ledger.map((e) => e.locationId).join(',')}, s3Issues=${s3ExitIssues.map((i) => i.message).join('|')}`
+  );
+
   // ============================================================================
   // SUMMARY REPORT
   // ============================================================================

@@ -3856,6 +3856,38 @@ export function ensureImpliedPropsAndLocationElements(
     }
   }
 
+  // Implied idiomatic props (phone for "call the police/911", valuables for "steal your belongings")
+  if (/\bcall(?:ing)?\s+(?:the\s+)?(?:police|911|cops|authorities)\b/i.test(fullNarration)) {
+    const callScene =
+      plannedScenes.find((s) => /\bcall(?:ing)?\s+(?:the\s+)?(?:police|911|cops|authorities)\b/i.test(s.narratorLine || ''))?.index || 1;
+    if (!props.some((p) => /\b(?:phone|telephone|cellphone|smartphone|receiver|handset)\b/i.test(`${p.name} ${p.shortLock}`))) {
+      props.push({
+        id: 'telephone',
+        name: 'Telephone',
+        shortLock: 'compact dark telephone handset resting on small table keypad',
+        exteriorLock: 'compact dark smartphone with lit keypad screen',
+        interiorLock: 'compact dark telephone handset resting on small table keypad',
+        detailLock: 'dark telephone keypad buttons and coiled handset cord',
+        firstSceneIndex: callScene,
+      });
+    }
+  }
+  if (/\b(?:steal|stealing|take)\s+(?:your|the|their)\s+belongings\b/i.test(fullNarration)) {
+    const stealScene =
+      plannedScenes.find((s) => /\b(?:steal|stealing|take)\s+(?:your|the|their)\s+belongings\b/i.test(s.narratorLine || ''))?.index || 1;
+    if (!props.some((p) => /\b(?:belongings|valuables|wallet|jewelry|sack|bag|watch)\b/i.test(`${p.name} ${p.shortLock}`))) {
+      props.push({
+        id: 'household_valuables',
+        name: 'Household Valuables',
+        shortLock: 'open wooden jewelry box, silver wristwatch, and leather wallet on table',
+        exteriorLock: 'open wooden jewelry box, silver wristwatch, and leather wallet',
+        interiorLock: 'open wooden jewelry box, silver wristwatch, and leather wallet on table',
+        detailLock: 'silver wristwatch and leather wallet beside open jewelry box',
+        firstSceneIndex: stealScene,
+      });
+    }
+  }
+
   // Rule 6: Destination Setup — create concrete prop entries with material & color for pointed places ("velvet-lined shelf")
   const pointedDests = detectPointedDestinations(plannedScenes);
   for (const dest of pointedDests) {
@@ -4422,7 +4454,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - Use PLAIN READABLE CHARACTER, PROP, AND LOCATION NAMES (for example: "<Character Name>", "<Prop Name>", "<Location Name>"), NEVER snake_case or camelCase codes.
 - INTERNAL WRITER CONTEXT ONLY (storyGist & beatNotes[]):
   1. STORY GIST (storyGist): Write 2 concise sentences stating what the story is about and its central turn. Used ONLY as writer context (never exported or shown).
-  2. PER-BEAT NOTES (beatNotes[]): Review EVERY proposed beat under each scene without merging or dropping any beat. Write a concise 1-sentence internal note stating what that beat's own voiceover words say (including every part of a multi-part phrase such as "<A>, then <B>"). Used ONLY as writer context.
+  2. PER-BEAT NOTES (beatNotes[]): Review EVERY proposed beat under each scene without merging or dropping any beat. Write a concise 1-sentence internal note stating what that beat's own voiceover words say (including every part of a multi-part phrase such as "<A>, then <B>"). For any negative directive ("do not call the police", "do not panic or flee"), state the concrete POSITIVE visual contrast (e.g., pausing with hand pulled back from an untouched telephone; standing calm and steady rather than fleeing) with ZERO negative wording. Used ONLY as writer context.
 - POSE-NEUTRAL, GRAMMATICAL CAST & PROP LOCKS (12 WORDS OR FEWER EACH, COMPLETE PHRASES): Write every lock as a complete 12-word-or-fewer phrase joined with a clear verb (e.g. "<Subject> wears <outfit>, <feature>") — NEVER cut mid-phrase, NEVER insert stray commas between adjective and noun ("Pale, skin"), ALWAYS keep style-defining traits (decaying, rotting, mechanical, etc.), and NEVER invent cloaks, wraps, capes, or jackets where visualLock says tunic, dress, or vest unless narration/Bible declares a variant. NEVER write broken fragments like "<Subject> a <item>" or instruction text like "cast sheet". Omit bootsLock/handsLock if footwear or hands are unknown. Remove ALL movement verbs, gerunds (-ing words), lighting words, sky, orientation phrases, and placement phrases.
 - PHYSICAL-ONLY LOCATION LOCKS & STATE-AWARE LOCKS: locations[].visualLock and sub-locks must describe the real physical place (shapes, terrain/architecture surfaces, fixed objects, real named-place character when known, keeping exact apostrophes in place names) and NEVER contain lighting or style sentences (no "aesthetic", "film", "mood", "lighting", or "sky"). Set locations[].locationType to "interior" for enclosed interiors and "exterior" for open air (always "exterior" when name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). When a location changes between intact and decayed/ruined states, provide BOTH intactLock and devastatedLock (plus damageSceneIndex / damageBeatIndex) using ONLY materials listed in visualLock (never mix wood vs marble/stone). ${adaptation.isMultiLocationDynamic ? `MULTI-LOCATION REQUIREMENT: This story spans multiple concepts/environments — create at least ${adaptation.targetMinDistinctLocations} distinct locations[] matching each scene's narrative focus and assign varied locationId values across whereabouts[] and beatLedger[].` : 'NEVER split one place or cabin into two locations unless opposite rival sides occupy separate camps/trenches before meeting.'} In monochrome styles, do NOT use chromatic color words anywhere except declared paletteAccents[].
 - YEAR RULE: NEVER create a calendar, dated paper, Date Stamp, or typography prop in props[]. A story year appears ONLY on the Year Stamp title card if enabled.
@@ -4435,7 +4467,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - MISSING LOCATIONS RULE: Create a separate locations[] entry for EVERY distinct physical setting, opposing-side position (when narration places rival groups on opposite sides before meeting), AND vehicle interior needed by ANY scene. Never reuse the nearest existing location for a distinct interior or exterior zone.
 - LIGHTING VARIANTS (locations[].lightingVariants[]): Provide pose-neutral locks per lighting state only when needed, without sky/lighting clichés.
 - PROP STATE VARIANTS (props[].stateVariants[]): Provide pose-neutral locks per state whenever an object has before/after states (such as intact vs decayed, or open vs closed). Match prop state to its narrated action (a kicked ball is inflated, never deflated; a burning lamp/candle is lit).
-- PROP ACCURACY & ONE COMPLETE LOCK (props[]): Match props accurately to the narration and historical era (e.g. machine guns eject small brass cartridge cases, never artillery shells; add transport vehicles such as a military truck from deployment/arrival forward). Give each named real-world prop ONE complete appearance-only lock listing its real distinguishing parts (e.g. pan magazine, perforated barrel jacket, wooden stock, bipod — NO orientation phrases like "barrel forward"), and reuse that exact lock everywhere (except distinct stateVariants). NEVER describe projected light as solid material, and never use blocky/rectangular/prismatic/jagged for curved objects.
+- PROP ACCURACY, IMPLIED IDIOMATIC PROPS & CHRONOLOGICAL REVEAL (props[]): Match props accurately to the narration and historical era (e.g. machine guns eject small brass cartridge cases, never artillery shells; add transport vehicles such as a military truck from deployment/arrival forward). Whenever narration implies a physical object without naming it literally ("call the police" -> Telephone; "steal your belongings" -> Household Valuables/Open Bag; "zoning laws" -> Zoning Map/Notice), register that concrete prop in props[] with firstSceneIndex matching its beat. Set each prop's firstSceneIndex strictly to the scene where that specific item is introduced (if Scene 2 only mentions "chores" and Scene 3 names "vacuum", "dishes", and "fitted sheets", keep those items' firstSceneIndex = 3 so Scene 2 does not spoil them early). Give each named real-world prop ONE complete appearance-only lock listing its real distinguishing parts (e.g. pan magazine, perforated barrel jacket, wooden stock, bipod — NO orientation phrases like "barrel forward"), and reuse that exact lock everywhere (except distinct stateVariants). NEVER describe projected light as solid material, and never use blocky/rectangular/prismatic/jagged for curved objects.
 - MOTIFS (motifs[]): List 3 to 6 concrete recurring visual motifs already established in the story (<motif 1>, <motif 2>, <motif 3>) for abstract narration scenes.
 - WHEREABOUTS TABLE (whereabouts[]): Derive chronologically from the narration for EVERY scene (1..${plannedScenes.length}) and every active cast member: place, insideOutside ("inside" or "outside"), and suited ("suited" or "unsuited"). Keep opposing sides in their own separate locations until the narration explicitly says they meet. Keep each scene consistently inside OR outside, and NEVER show characters before their first narrated arrival.
 - PALETTE & ACCENTS (colorPalette + paletteAccents[]): List allowed accent colors per element. NEVER write "monochrome" if colored accents exist. Never leak palette label phrases as backdrop objects.
@@ -5094,14 +5126,28 @@ export function compileStoryBeatLedger(
       /\b(?:engine|train|locomotive)\b/i.test(sceneLine) &&
       /\b(?:appeared|arrived|pulled\s+in)\b/i.test(sceneLine) &&
       !/\bboarded\b/i.test(sceneLine);
+    const hasExitClauseAtTail =
+      ps.beats.length >= 2 &&
+      /\b(?:leave|leaving|left|flee|fled|ran\s+(?:away|out)|stepped\s+out|walked\s+out|outside|property|porch|yard)\b/i.test(
+        ps.beats[ps.beats.length - 1]?.textSpan || ''
+      ) &&
+      !/\b(?:leave|leaving|left|flee|fled|ran\s+(?:away|out)|stepped\s+out|walked\s+out|outside|porch|yard)\b/i.test(
+        ps.beats[0]?.textSpan || ''
+      );
+    const hasHouseholdIndoorCues =
+      /\b(?:vacuum|dirty\s+dishes|fitted\s+sheets|household\s+chores|living\s+room|kitchen|bedroom|sofa|couch|sink)\b/i.test(
+        sceneLine
+      );
     const explicitlyOutside =
       isArrivalExterior ||
       /\boutside,/i.test(sceneLine) ||
       /\b(?:against\s+the\s+stone\s+tower|atlantic\s+threw|sea\s+cliffs|waiting\s+for\s+him\s+to\s+signal\s+back|splashdown|splashed\s+down|pacific\s+ocean|ceremony\s+courtyard|memory\s+of\s+a\s+garden|garden\s+she\s+had\s+not\s+visited|leaving\s+the\s+shop\s+behind|walk(?:ed|ing)?\s+back\s+into\s+the\s+fog|stood\s+on\s+the\s+platform|tracks\s+hummed)\b/i.test(sceneLine) ||
-      (sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'outside'));
+      (!hasExitClauseAtTail && !hasHouseholdIndoorCues && sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'outside'));
     const explicitlyInside =
       !isArrivalExterior &&
       (/\b(?:in\s+the\s+lantern\s+room|inside\s+the|through\s+the\s+frosted\s+glass|rushed\s+to\s+the\s+gears|grabbed\s+the\s+lever|attic|lunar\s+module|command\s+module|stepped\s+into\s+the\s+dim\s+aisle|looking\s+for\s+a\s+specific\s+music\s+box|ledger|velvet-lined\s+shelf|there\s+it\s+sat|touched\s+the\s+worn\s+wood|wound\s+the\s+key|air\s+in\s+the\s+room|assembling\s+gears|building\s+clocks|each\s+timepiece|asked\s+him\s+to\s+repair\s+it|that\s+watch\s+contained|boarded|train\s+cabin|cabin\s+door|sat\s+down)\b/i.test(sceneLine) ||
+        hasHouseholdIndoorCues ||
+        (hasExitClauseAtTail && prevEventLocObj && inferLocationType(prevEventLocObj, enrichedBible) === 'interior') ||
         (sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'inside')));
     const sceneSide: 'inside' | 'outside' =
       isDocumentFollowUpScene && prevEventLocObj
@@ -5112,9 +5158,11 @@ export function compileStoryBeatLedger(
           ? 'inside'
           : explicitlyOutside && !explicitlyInside
             ? 'outside'
-            : sceneWhereabouts.some((w) => w.insideOutside === 'inside')
+            : hasExitClauseAtTail && prevEventLocObj && inferLocationType(prevEventLocObj, enrichedBible) === 'interior'
               ? 'inside'
-              : 'outside';
+              : sceneWhereabouts.some((w) => w.insideOutside === 'inside')
+                ? 'inside'
+                : 'outside';
 
     const locMatchesSceneSide = (loc: StoryBibleLocation | undefined): boolean => {
       if (!loc) return false;
@@ -5235,6 +5283,13 @@ export function compileStoryBeatLedger(
           /\b(?:leaving|left|entered|stepped\s+into|walked\s+into|arrived\s+at|moved\s+to|returned\s+to|inside\s+the)\b/i.test(
             beatSpanStr
           );
+        const isExitToExteriorBeat =
+          !isDynamicMultiLoc &&
+          bPos > 0 &&
+          sceneSide === 'inside' &&
+          /\b(?:leave|leaves|leaving|left|flee|flees|fled|ran\s+(?:away|out)|stepped\s+out|walked\s+out)\b[^.!?]{0,40}\b(?:property|house|home|building|outside|yard|porch|street)\b/i.test(
+            beatSpanStr
+          );
         const existingLocObj = existing?.locationId
           ? enrichedBible.locations.find((l) => l.id === existing.locationId)
           : undefined;
@@ -5317,6 +5372,16 @@ export function compileStoryBeatLedger(
               view = inferLocationType(bestBeatLoc, enrichedBible) === 'interior' ? 'interior' : 'exterior';
             }
           }
+        } else if (isExitToExteriorBeat) {
+          const extExitLoc =
+            (existingLocObj && inferLocationType(existingLocObj, enrichedBible) === 'exterior' ? existingLocObj : undefined) ||
+            enrichedBible.locations.find((l) => inferLocationType(l, enrichedBible) === 'exterior');
+          if (extExitLoc) {
+            locationId = extExitLoc.id;
+            if (view !== 'detail') {
+              view = 'exterior';
+            }
+          }
         } else if (hasExplicitBeatLocShift && existingLocObj && locMatchesSceneSide(existingLocObj)) {
           locationId = existingLocObj.id;
         } else if (
@@ -5360,10 +5425,16 @@ export function compileStoryBeatLedger(
               beatPlan?.pattern === 'cold_open_anomaly' ||
               beatPlan?.pattern === 'macro_mechanism_cutaway')));
 
-      const viewFilteredWhereabouts =
+      const rawViewFilteredWhereabouts =
         sceneSide === 'outside'
           ? sceneWhereabouts.filter((w) => w.insideOutside !== 'inside')
           : sceneWhereabouts.filter((w) => w.insideOutside !== 'outside');
+      const viewFilteredWhereabouts =
+        rawViewFilteredWhereabouts.length > 0
+          ? rawViewFilteredWhereabouts
+          : (hasExitClauseAtTail || hasHouseholdIndoorCues)
+            ? sceneWhereabouts
+            : rawViewFilteredWhereabouts;
       const rawCastIds =
         isOpeningPlaceStamp || isCastFreeCosmicBeat
           ? []
@@ -9012,6 +9083,8 @@ export function enforceCanonicalFieldOrder(
       // Strip stray standalone depth or horizontal tokens right after placement or right before a motion participle
       .replace(/^\s*(?:,\s*|-)?\b(?:foreground|midground|background|center|left|right)\b\s*[,;]?\s*/i, ', ')
       .replace(/\b(?:foreground|midground|background)\s+(?=(?:moving|walking|striding|stepping|running|charging|retreating|facing|turning|leaning)\b)/gi, '')
+      // Strip dangling prepositions left behind when a placement token was stripped before gaze/facing ("Homeowner in facing..." -> "Homeowner, facing...")
+      .replace(/\b([A-Za-z][A-Za-z0-9'-]*(?:\s+[A-Za-z][A-Za-z0-9'-]*)?)\s+(?:in|on|at)\s+(?=(?:facing|gazing|looking|staring|peering|watching)\b)/gi, '$1, ')
       // Strip broken suffix fragments after comma/placement strip (e.g. "ed; City Planner...")
       .replace(/^\s*(?:,\s*|;\s*)?\b(?:ed|ing|ly|centered|focused|positioned)\b\s*[;,]\s*/i, ', ');
 
@@ -11426,9 +11499,19 @@ export function validateContinuityAndLedger(
         const isTransitionDissolveScene = /\b(?:dissolv(?:e|es|ed|ing)\s+into|walls?\s+began\s+to\s+dissolve)\b/i.test(
           scene.narratorLine || ''
         );
+        const ledgerBeatForWb = Array.isArray(bible.beatLedger)
+          ? bible.beatLedger.find((e) => e.sceneIndex === scene.index && e.beatIndex === beat.beatIndex)
+          : undefined;
+        const isNarratedExitTransitionMatch =
+          Boolean(ledgerBeatForWb) &&
+          beat.view === ledgerBeatForWb!.view &&
+          /\b(?:leave|leaves|leaving|left|flee|flees|fled|walked\s+out|ran\s+out)\s+(?:your\s+|the\s+)?(?:property|house|home|building|yard|door)\b|\b(?:stepped\s+out|left\s+the\s+room|escaped\s+into|came\s+out)\b/i.test(
+            scene.narratorLine || ''
+          );
         if (
           !isDynamicWhereaboutsBypass &&
           !isTransitionDissolveScene &&
+          !isNarratedExitTransitionMatch &&
           wb.insideOutside === 'inside' &&
           (beat.view === 'exterior' ||
             /\b(?:standing\s+on\s+the\s+(?:launch\s+pad|surface)|floating\s+in\s+the\s+dark\s+void|looking\s+up\s+towards\s+the\s+massive)\b/i.test(
@@ -11444,6 +11527,7 @@ export function validateContinuityAndLedger(
         } else if (
           !isDynamicWhereaboutsBypass &&
           !isTransitionDissolveScene &&
+          !isNarratedExitTransitionMatch &&
           wb.insideOutside === 'outside' &&
           (beat.view === 'interior' ||
             /\b(?:inside\s+the\s+(?:cockpit|cabin|command\s+module|lunar\s+module))\b/i.test(
@@ -12259,7 +12343,7 @@ export function validateContinuityAndLedger(
         (b) => b.view === 'exterior' && Array.isArray(b.castIds) && b.castIds.length > 0
       );
       const hasInsideToOutsideShift =
-        /\b(?:outside|stepped\s+out|left\s+the\s+room|escaped\s+into|came\s+out|dissolv(?:e|es|ed|ing)\s+into|walls?\s+began\s+to\s+dissolve)\b/i.test(
+        /\b(?:outside|stepped\s+out|left\s+the\s+room|escaped\s+into|came\s+out|dissolv(?:e|es|ed|ing)\s+into|walls?\s+began\s+to\s+dissolve)\b|\b(?:leave|leaves|leaving|left|flee|flees|fled|walked\s+out|ran\s+out)\s+(?:your\s+|the\s+)?(?:property|house|home|building|yard|door)\b/i.test(
           scene.narratorLine || ''
         );
       if (hasInterior && peopledExterior && !hasInsideToOutsideShift) {
@@ -14483,7 +14567,7 @@ export function validateContinuityAndLedger(
     // PART 21 Rule 6a: Lock one location per scene unless narration explicitly moves (skipped for dynamic multi-location cutaways)
     const nonStampSceneBeats = beats.filter((b) => !yearTargetMap.has(`${scene.index}:${b.beatIndex}`));
     const sceneNarrMovesLoc =
-      /\b(?:leaving|left|entered|enters|stepped\s+into|arrived\s+at|moved\s+to|returned\s+to|inside\s+the)\b/i.test(
+      /\b(?:leaving|left|entered|enters|stepped\s+into|arrived\s+at|moved\s+to|returned\s+to|inside\s+the)\b|\b(?:leave|leaves|flee|flees|fled|walked\s+out|ran\s+out)\s+(?:your\s+|the\s+)?(?:property|house|home|building|yard|door)\b/i.test(
         scene.narratorLine || ''
       );
     if (!isDynamicMultiLocationArchetype(bible.archetype) && nonStampSceneBeats.length >= 2 && !sceneNarrMovesLoc) {
@@ -15307,7 +15391,8 @@ ${previousBeatSummaries.length > 0 ? previousBeatSummaries.join('\n') : 'None (t
 ${modeInstructions}
 
 RULES FOR BEAT ACCURACY, COHERENCE & CLEAN OUTPUT:
-- EVERY BEAT SHOWS A PROOF PICTURE FOR ITS OWN PHRASE: Each beat's visual slots MUST show a concrete visible element matching its own voiceover phrase (and every part of a multi-part phrase such as "<A>, then <B>").
+- EVERY BEAT SHOWS A PROOF PICTURE FOR ITS OWN PHRASE (NO PREMATURE SPOILING): Each beat's visual slots MUST show a concrete visible element matching its own voiceover phrase (and every part of a multi-part phrase such as "<A>, then <B>"). Do NOT jump ahead to a character entrance, confrontation, or prop belonging to a later beat or later scene (e.g., on "to steal your belongings", show the intruder eyeing/reaching for valuables rather than jumping ahead to the homeowner confronting them; on "offer household chores", gesture toward the room/closet rather than dumping later beats' specific vacuum/dishes/sheets all at once).
+  * Negative directives ("do not <action>", e.g., "do not call the police", "do not panic or flee"): translate into POSITIVE visual contrast (e.g., hand hovering near and pulling back from an untouched telephone; calm steady posture looking upward) with ZERO negative phrasing ("no sign of", "without", "not").
   * A city, country, or named place shows 2 or more recognizable place features (architecture, terrain, water, plants, skyline), NEVER just a face or a generic hall.
   * A time phrase ("in the <N>th century", "centuries of ...", "<N> minutes before ...") shows a visible time cue (period tools/attire, candle/lamp type, dust/wear, clock, or changing light).
   * A budget or funding claim shows its visible result (empty strongbox, locked chest, idle workers, unattended stacks).

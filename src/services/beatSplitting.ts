@@ -252,6 +252,7 @@ const STRANDED_FUNCTION_WORDS = new Set([
   'whom',
   'whose',
   'which',
+  'how',
 ]);
 
 const WEAK_TRAILING_MODIFIERS = new Set([
@@ -458,6 +459,7 @@ const TRAILING_ADJECTIVES = new Set([
   'antique',
   'bizarre',
   'flightless',
+  'sheer',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -809,6 +811,13 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'fuel:gauge',
   'title:card',
   'warning:lights',
+  'tax:returns',
+  'utility:bills',
+  'fitted:sheets',
+  'dirty:dishes',
+  'household:chores',
+  'property:zoning',
+  'alien:mothership',
 ]);
 
 function isCompoundNounSplit(lastClean: string, nextClean: string): boolean {
