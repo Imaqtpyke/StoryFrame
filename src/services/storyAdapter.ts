@@ -279,10 +279,15 @@ export function classifyStoryArchetype(
         low
       ));
 
-  const isScienceAnatomy =
-    /\b(?:inside\s+(?:your|the)\s+(?:body|brain|heart|stomach|lungs?)|eardrum|vocal\s+cords?|esophagus|arter(?:y|ies)|bloodstream|neurons?|nervous\s+system|cells?|bacteria|microbe|acidic|ph\s+level|moisture\s+content|digest(?:ion|ive)|ribcage|skulls?|brains?|spine|oxygen\s+levels?|g-force|atmospheric\s+pressure|thermal\s+expansion|kinetic\s+energy|electron\s+configuration|atoms?|molecules?|particles?|chemical(?:ly)?\s+inert|cryptobiosis|bioluminescen[a-z]*|waggle\s+dance|sensory\s+hairs?|how\s+(?:it|your\s+body|this)\s+works|inside\s+your\s+body|happens\s+to\s+your\s+(?:body|brain|eyes|heart|lungs)|photosynthe[a-z]+)\b/i.test(
+  const isPoeticFantasyNarrative =
+    /\b(?:clockmaker|tailor|librarian|ghosts?|wizard|witch|dragon|fairy|kingdom|enchanted|magical|timepieces?|creatures?\s+of\s+the\s+deep|once\s+upon|lonely\s+asteroid|velvet\s+void|perpetual\s+night|time\s+is\s+liquid)\b/i.test(
       low
     );
+  const isScienceAnatomy =
+    /\b(?:inside\s+(?:your|the)\s+(?:body|brain|heart|stomach|lungs?)|eardrum|vocal\s+cords?|esophagus|arter(?:y|ies)|bloodstream|neurons?|nervous\s+system|cells?|bacteria|microbe|acidic|ph\s+level|moisture\s+content|digest(?:ion|ive)|ribcage|skulls?|brains?|spine|oxygen\s+levels?|g-force|atmospheric\s+pressure|thermal\s+expansion|kinetic\s+energy|electron\s+configuration|atoms?|molecules?|particles?|chemical(?:ly)?\s+inert|cryptobiosis|waggle\s+dance|sensory\s+hairs?|how\s+(?:it|your\s+body|this)\s+works|inside\s+your\s+body|happens\s+to\s+your\s+(?:body|brain|eyes|heart|lungs)|photosynthe[a-z]+)\b/i.test(
+      low
+    ) ||
+    (!isPoeticFantasyNarrative && /\bbioluminescen[a-z]*\b/i.test(low));
 
   const isListicle =
     /\b(?:top\s+\d+|\d+\s+(?:things|facts|reasons|ways|secrets|mistakes)|number\s+(?:one|two|three|1|2|3)|here\s+are\s+\d+|facts?\s+you\s+didn'?t\s+know|nobody\s+tells\s+you|most\s+people\s+don'?t\s+(?:know|realize)|99%\s+of\s+people|how\s+long\s+would\s+you\s+survive)\b/i.test(

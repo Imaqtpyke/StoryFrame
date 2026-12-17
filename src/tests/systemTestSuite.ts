@@ -11180,6 +11180,467 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SECTION 27: ROUND 9 NINE-STORYBOARD AUDIT REGRESSIONS (P1-P4)
+  // ============================================================================
+  const r9Suite = '27. Round 9 Audit Regressions';
+
+  // 27.1 Lock integrity, sound-word gating, lighting suffix, pressurized open-entrance guard, duplicate label prefix
+  const r9RobotIs = rebuildCastLockWithTraits(
+    'Polished copper chassis, glowing optic sensor, articulated arms',
+    'The Robot is a sleek polished copper automaton with glowing optic sensors',
+    14,
+    'Minimalist metallic realism, crisp digital lighting'
+  );
+  const r9RobotLabor = rebuildCastLockWithTraits(
+    'Weathered steel chassis, weathered apron, optic sensor',
+    'Built for mechanical labor, weathered steel chassis and sturdy optic sensor',
+    14,
+    'Photorealistic sci-fi documentary'
+  );
+  const r9Clockwork = rebuildCastLockWithTraits(
+    'Elderly man in brass-buttoned waistcoat, round magnifying spectacles',
+    'Elderly clockmaker tending clockwork mechanisms within brass-buttoned waistcoat and spectacles',
+    14,
+    'Painterly gothic fantasy'
+  );
+  const r9PoseScreens = sanitizePoseNeutralLock(
+    'is, Matte steel collar with screens displaying childhood bedroom imagery, fiber emitting soft white light, metallic housing frame, eyes',
+    24
+  );
+  const r9LightBio = formatLightSuffix('warm bioluminescence');
+  const r9LightFrom = formatLightSuffix('bioluminescent cyan from coral gears');
+  const r9ClockSound = sanitizeSoundWordsForImagePrompt(
+    'The clock mechanism seals with a visible click and rhythmic ticking needles.',
+    false
+  );
+  const r9SpectralKeep = sanitizeSoundWordsForImagePrompt(
+    'Soft spectral ingredients and pale violet spectral wisps.',
+    true
+  );
+  const r9SpaceExt: StoryBibleLocation = {
+    id: 'station_ext',
+    name: 'Space Station Exterior',
+    locationType: 'exterior',
+    visualLock: 'Drifting derelict orbital station suspended in deep space void',
+    fixedElements: ['hull plating', 'solar arrays'],
+  };
+  const r9SpaceInt: StoryBibleLocation = {
+    id: 'station_ctrl',
+    name: 'Space Station Control Room',
+    locationType: 'interior',
+    visualLock: 'Dim pressurized flight deck with dark metal consoles and dead CRT monitors',
+    fixedElements: ['metal consoles', 'monitors'],
+  };
+  const r9SpaceBible: StoryBible = {
+    era: 'Far Future',
+    styleFamily: 'photoreal',
+    worldStyle: 'Minimalist metallic realism',
+    styleTag: 'Minimalist metallic textures, clean digital lighting, photoreal sharpness',
+    colorPalette: 'Cold steel grey, deep navy void, pale amber',
+    lighting: 'Harsh overhead emergency lamp light',
+    cast: [
+      {
+        id: 'elias',
+        name: 'Elias',
+        role: 'Pilot',
+        visualLock: 'Elias wears a scuffed white pressurized flight suit with amber visor helmet',
+        shortLock: 'scuffed white pressurized flight suit, amber visor helmet',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'robot',
+        name: 'The Robot',
+        role: 'Caretaker',
+        visualLock: 'The Robot is a polished copper chassis automaton with a glowing blue optic sensor',
+        shortLock: 'The Robot, Polished copper chassis, glowing blue optic sensor',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [r9SpaceExt, r9SpaceInt],
+    props: [
+      {
+        id: 'timepiece',
+        name: 'Brass Timepiece',
+        shortLock: 'ornate brass pocket timepiece with rhythmic ticking needles',
+        detailLock: 'ornate brass pocket timepiece with rhythmic ticking needles',
+      },
+    ],
+    motifs: [],
+    events: [],
+    whereabouts: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const r9SpaceInsideBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'station_ctrl',
+      castIds: ['elias', 'robot'],
+      visibleIds: ['elias', 'robot'],
+      propIds: ['timepiece'],
+      lighting: 'cold steel ambient light',
+      imagePrompt:
+        'Inside Space Station Control Room under cold steel ambient light, midground left, facing forward, Elias inspects a cracked console beside The Robot while holding the Brass Timepiece near the glowing amber readout.',
+    },
+    { beatIndex: 1, textSpan: 'Inside, every panel was dark.', estimatedSeconds: 2.5 },
+    r9SpaceBible,
+    { sceneIndex: 2, format: 'short', generationMode: 'image', isI2V: false, prevLocation: r9SpaceExt }
+  );
+  assert(
+    !/^is,\s*/i.test(r9RobotIs) &&
+      !/mechanical\s+labor/i.test(r9RobotLabor) &&
+      !/clockwork\s+mechanisms\s+within/i.test(r9Clockwork) &&
+      !/^is,\s*/i.test(r9PoseScreens) &&
+      /screens\s+with\s+childhood/i.test(r9PoseScreens) &&
+      /fiber\s+with\s+soft\s+white/i.test(r9PoseScreens) &&
+      !/metallic\s+with\s+frame/i.test(r9PoseScreens) &&
+      !/,\s*eyes\s*$/i.test(r9PoseScreens) &&
+      r9LightBio === 'warm bioluminescence' &&
+      r9LightFrom === 'bioluminescent cyan light from coral gears' &&
+      !/steel\s+comb/i.test(r9ClockSound) &&
+      !/needle\s+needles/i.test(r9ClockSound) &&
+      /steadily\s+pulsing\s+needles/i.test(r9ClockSound) &&
+      /into\s+a\s+tight\s+locked\s+position/i.test(r9ClockSound) &&
+      /\bspectral\b/i.test(r9SpectralKeep) &&
+      !/pale\s+violet\s+pale/i.test(r9SpectralKeep) &&
+      !/open\s+entrance/i.test(r9SpaceInsideBeat.imagePrompt) &&
+      !/\bticking\b/i.test(r9SpaceInsideBeat.imagePrompt) &&
+      !/The\s+Robot:\s*The\s+Robot/i.test(r9SpaceInsideBeat.imagePrompt),
+    r9Suite,
+    '27.1 Guards cast trait extraction, pose-neutral connectors, bioluminescence lighting, sound-word gating, pressurized open-entrance suppression, and duplicate label prefix',
+    `robotIs="${r9RobotIs}", labor="${r9RobotLabor}", clock="${r9Clockwork}", pose="${r9PoseScreens}", lightBio="${r9LightBio}", lightFrom="${r9LightFrom}", clkSnd="${r9ClockSound}", spec="${r9SpectralKeep}", inside="${r9SpaceInsideBeat.imagePrompt.slice(0, 260)}"`
+  );
+
+  // 27.2 Absent/off-screen cast guards, inline framing/style/placement/negative cleanup, cutoff detectors
+  const r9TailorBible: StoryBible = {
+    era: 'Victorian',
+    styleFamily: 'photoreal',
+    worldStyle: 'Minimalist metallic realism',
+    styleTag: 'Minimalist metallic textures, clean digital lighting, photoreal sharpness',
+    colorPalette: 'Charcoal black, dim candlelight gold, silver',
+    lighting: 'Directional warm candlelight',
+    cast: [
+      {
+        id: 'tailor',
+        name: 'The Tailor',
+        role: 'Protagonist',
+        visualLock: 'The Tailor wears a dark wool waistcoat, linen shirt, and draped measuring tape',
+        shortLock: 'Dark wool waistcoat, linen shirt, draped measuring tape',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'client',
+        name: 'The Shadowless Client',
+        role: 'Visitor',
+        visualLock: 'The Shadowless Client wears a tall black overcoat and pale porcelain brooch',
+        shortLock: 'Tall black overcoat, pale porcelain brooch',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'shop',
+        name: 'Tailor Shop',
+        locationType: 'interior',
+        visualLock: 'Narrow wooden tailoring parlor with worn floorboards and cutting table',
+        fixedElements: ['wooden floorboards', 'cutting table'],
+      },
+    ],
+    props: [],
+    motifs: [],
+    events: [],
+    whereabouts: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const r9GoneClientBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'shop',
+      castIds: ['tailor', 'client'],
+      visibleIds: ['tailor'],
+      lighting: 'directional warm candlelight',
+      imagePrompt:
+        'Inside Tailor Shop under directional warm candlelight, midground center, facing forward, The Tailor stands beside the empty wooden doorway where The Shadowless Client is gone, holding folded wool cloth.',
+    },
+    { beatIndex: 1, textSpan: 'The client is gone.', estimatedSeconds: 2 },
+    r9TailorBible,
+    { sceneIndex: 3, format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const r9HeaderNoTailorBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'shop',
+      castIds: ['client'],
+      visibleIds: ['client'],
+      lighting: 'directional warm candlelight',
+      imagePrompt:
+        'Inside Tailor Shop under directional warm candlelight, midground right, facing forward, The Shadowless Client steps across the bare wooden floorboards toward the tall doorway while a brass lantern glows near the counter.',
+    },
+    { beatIndex: 2, textSpan: 'The visitor slipped out alone.', estimatedSeconds: 2 },
+    r9TailorBible,
+    { sceneIndex: 4, format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const r9ExteriorSpaceBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'station_ext',
+      castIds: ['elias'],
+      visibleIds: ['elias'],
+      lighting: 'cold starlight',
+      imagePrompt:
+        'At Space Station Exterior under cold starlight, midground center, The colossal rusted orbital hull drifts silently in the void of space, dwarfing the pilot vessel approaching along the broken solar array.',
+    },
+    { beatIndex: 1, textSpan: 'The derelict hull dwarfed his ship.', estimatedSeconds: 2.5 },
+    r9SpaceBible,
+    { sceneIndex: 1, format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const r9CleanupBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'shop',
+      castIds: ['tailor', 'client'],
+      visibleIds: ['tailor', 'client'],
+      lighting: 'directional warm candlelight',
+      imagePrompt:
+        'Inside Tailor Shop under directional warm candlelight, foreground left, The Tailor stands under the hanging lamp, The Tailor, gaze locked, Mirror, tailor and client standing nearby, The Shadowless Client leaving unbroken lit floorboards directly beneath their boots and waits with empty hands.',
+    },
+    { beatIndex: 1, textSpan: 'No shadow fell beneath the boots.', estimatedSeconds: 2.5 },
+    r9TailorBible,
+    { sceneIndex: 2, format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const r9CutoffQuietBad = isSentenceBrokenOrCutoff('eyes widened in quiet.');
+  const r9CutoffQuietOk = isSentenceBrokenOrCutoff('The room is quiet.');
+  const r9CutoffWhileLight = isSentenceBrokenOrCutoff('Fingers move while the harsh chiaroscuro lighting.');
+  const r9GoneDetails = r9GoneClientBeat.imagePrompt.split('Details:')[1] || '';
+  const r9NoTailorDetails = r9HeaderNoTailorBeat.imagePrompt.split('Details:')[1] || '';
+  const r9ExtDetails = r9ExteriorSpaceBeat.imagePrompt.split('Details:')[1] || '';
+  assert(
+    !/Shadowless\s+Client:/i.test(r9GoneDetails) &&
+      !/The\s+Tailor:/i.test(r9NoTailorDetails) &&
+      !/Elias:/i.test(r9ExtDetails) &&
+      !/A\s+Close-Up\s+captures/i.test(r9CleanupBeat.imagePrompt) &&
+      !/heavy\s+grain\s+texture\s+overlay/i.test(r9CleanupBeat.imagePrompt) &&
+      !/frame\s+composed\s+with\s+tight\s+focus/i.test(r9CleanupBeat.imagePrompt) &&
+      !/occupies\s+the\s+under/i.test(r9CleanupBeat.imagePrompt) &&
+      !/foreground\s+lower-left/i.test(r9CleanupBeat.imagePrompt) &&
+      !/in\s+gaze\s+locked/i.test(r9CleanupBeat.imagePrompt) &&
+      !/Mirror\s+standing\s+nearby/i.test(r9CleanupBeat.imagePrompt) &&
+      !/tailor\s+in\s+client\s+standing\s+nearby/i.test(r9CleanupBeat.imagePrompt) &&
+      !/;\s*The\s+Tailor\./i.test(r9CleanupBeat.imagePrompt) &&
+      !/casts\s+no\s+shadow/i.test(r9CleanupBeat.imagePrompt) &&
+      !/with\s+nothing\b/i.test(r9CleanupBeat.imagePrompt) &&
+      !/while\s+the\s+harsh\s+chiaroscuro\s+lighting\./i.test(r9CleanupBeat.imagePrompt) &&
+      r9CutoffQuietBad &&
+      !r9CutoffQuietOk &&
+      r9CutoffWhileLight,
+    r9Suite,
+    '27.2 Excludes absent/header-only/cockpit-exterior cast locks, strips prose framing/duplicate style/placement bugs, rewrites negative absence phrases, and catches quiet/while-lighting cutoffs',
+    `gone="${r9GoneDetails.slice(0, 80)}", noTailor="${r9NoTailorDetails.slice(0, 80)}", ext="${r9ExtDetails.slice(0, 80)}", clean="${r9CleanupBeat.imagePrompt}", cutoffs=[${r9CutoffQuietBad},${r9CutoffQuietOk},${r9CutoffWhileLight}]`
+  );
+
+  // 27.3 Continuity auditor false positives, ECU placement & low-angle flip, poetic fantasy adapter routing
+  const r9AuditBible: StoryBible = {
+    era: 'Timeless Fantasy',
+    styleFamily: 'painterly',
+    worldStyle: 'Ethereal ghostly ink and watercolor fantasy',
+    styleTag: 'Ethereal watercolor washes, fine ink linework',
+    colorPalette: 'Deep indigo, pale spectral violet, antique silver',
+    lighting: 'Soft pale spectral violet glow',
+    cast: [
+      {
+        id: 'scholar',
+        name: 'The Scholar',
+        role: 'Protagonist',
+        visualLock: 'The Scholar wears an indigo wool robe and holds reading spectacles',
+        shortLock: 'Indigo wool robe, reading spectacles',
+        eyesLock: 'Wide dark hazel eyes framed by thin brass spectacles',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'void_chamber',
+        name: 'Void Chamber',
+        locationType: 'interior',
+        visualLock: 'Circular candlelit stone library vault with floating dust motes',
+        fixedElements: ['stone pedestal', 'arched stone shelves'],
+      },
+    ],
+    props: [
+      {
+        id: 'mirror',
+        name: 'Ornate Silver Mirror',
+        shortLock: 'antique oval silver hand mirror with etched vine filigree handle',
+        detailLock: 'antique oval silver hand mirror with etched vine filigree handle',
+      },
+      {
+        id: 'brush',
+        name: 'Paint Brush',
+        shortLock: 'slender wooden paint brush with pale bristle tip',
+        detailLock: 'slender wooden paint brush with pale bristle tip',
+      },
+      {
+        id: 'tome',
+        name: 'Ancient Tome',
+        shortLock: 'heavy leather-bound ancient tome with brass clasps',
+        detailLock: 'heavy leather-bound ancient tome with brass clasps',
+      },
+    ],
+    motifs: [],
+    events: [],
+    whereabouts: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const r9AuditIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'In the quiet vault, a hand mirror gleams before she learns to paint.',
+        estimatedSeconds: 5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'In the quiet vault,',
+            estimatedSeconds: 1.5,
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            cameraMovement: 'Static Crisp Frame',
+            locationId: 'void_chamber',
+            castIds: ['scholar'],
+            visibleIds: ['scholar'],
+            propIds: ['mirror', 'tome'],
+            imagePrompt:
+              'Wide Establishing, eye-level, Inside Void Chamber under soft pale spectral violet glow, midground center, facing forward, The Scholar stands beside the carved stone pedestal clutching the Ancient Tome under towering arched shelves while holding the Ornate Silver Mirror and pale spectral dust drifts upward. Details: The Scholar: Indigo wool robe, reading spectacles; Ancient Tome: heavy leather-bound ancient tome with brass clasps. Ethereal watercolor washes, fine ink linework. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'a hand mirror gleams',
+            estimatedSeconds: 1.5,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'eye-level',
+            cameraMovement: 'Static Crisp Frame',
+            locationId: 'void_chamber',
+            castIds: ['scholar'],
+            visibleIds: ['scholar'],
+            propIds: ['mirror', 'tome'],
+            imagePrompt:
+              'Extreme Close-Up, eye-level, Inside Void Chamber under soft pale spectral violet glow, foreground center, gaze fixed on glass, Wide dark hazel eyes reflect across the antique silver hand mirror while clutching the Ancient Tome closely against the indigo wool sleeve. Details: The Scholar: Wide dark hazel eyes framed by thin brass spectacles; Ornate Silver Mirror: antique oval silver hand mirror with etched vine filigree handle. Ethereal watercolor washes, fine ink linework. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'before she learns to paint.',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            cameraMovement: 'Static Crisp Frame',
+            locationId: 'void_chamber',
+            castIds: ['scholar'],
+            visibleIds: ['scholar'],
+            propIds: ['brush'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Void Chamber under soft pale spectral violet glow, midground right, facing forward, The Scholar dips the slender Paint Brush into pale silver ink beside the stone pedestal beneath arched shelves while spectral mist swirls gently. Details: The Scholar: Indigo wool robe, reading spectacles; Paint Brush: slender wooden paint brush with pale bristle tip. Ethereal watercolor washes, fine ink linework. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    r9AuditBible,
+    'image'
+  );
+  const r9Varied = enforcePlacementVariety([
+    {
+      index: 1,
+      narratorLine: 'Look down closely at the etched seal.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Look down closely',
+          estimatedSeconds: 1.5,
+          shotType: 'Extreme Close-Up',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'Static Crisp Frame',
+          imagePrompt:
+            'Extreme Close-Up, eye-level, Inside Void Chamber under soft light, background center, etched silver seal rests on dark velvet.',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'at the etched seal.',
+          estimatedSeconds: 1.5,
+          shotType: 'Close-Up',
+          cameraAngle: 'low-angle',
+          cameraMovement: 'Static Crisp Frame',
+          flaggedIssue: 'Low-angle camera conflicts with downward floor-looking framing.',
+          imagePrompt:
+            'Close-Up, low-angle, Inside Void Chamber under soft light, foreground center, gazing downward, The Scholar inspects the cracked slate floor.',
+        },
+      ],
+    },
+  ]);
+  const r9DeepSeaArchetype = classifyStoryArchetype(
+    'Beneath the crushing waves of an endless ocean, a clockmaker repairs timepieces for creatures of the deep. Using bioluminescent coral as gears, he winds the internal rhythm of the sea.'
+  );
+  const r9DupActionIssues = r9AuditIssues.filter((i) => i.code === 'duplicate_beat_action');
+  assert(
+    !r9AuditIssues.some((i) => i.code === 'unapproved_invented_prop' && /pedestal/i.test(i.message)) &&
+      !r9AuditIssues.some((i) => i.code === 'wrong_entity_detail_lock' && /mirror/i.test(i.message)) &&
+      !r9AuditIssues.some((i) => i.code === 'missing_prop_setup' && /brush/i.test(i.message)) &&
+      !r9AuditIssues.some((i) => /spectral/i.test(i.message)) &&
+      r9DupActionIssues.every((i) => !/clutch\s+ancient/i.test(i.message)) &&
+      !/\bbackground\s+center\b/i.test(r9Varied[0].beats[0].imagePrompt || '') &&
+      r9Varied[0].beats[1].cameraAngle === 'high-angle' &&
+      /^Close-Up,\s*high-angle/i.test(r9Varied[0].beats[1].imagePrompt || '') &&
+      r9DeepSeaArchetype === 'character_narrative',
+    r9Suite,
+    '27.3 Suppresses pedestal/hand-mirror/Scene-1-debut/spectral auditor false positives, skips adjectives in duplicate action labels, rerolls ECU background placement, flips low-angle downward CU to high-angle, and routes poetic fantasy away from science',
+    `issues=${JSON.stringify(r9AuditIssues.map((i) => `${i.beatIndex}:${i.code}:${i.message}`))}, ecu="${r9Varied[0].beats[0].imagePrompt}", cuAngle="${r9Varied[0].beats[1].cameraAngle}", arch="${r9DeepSeaArchetype}"`
+  );
+
+  // 27.4 Beat splitting: Round 9 compounds, trailing you/it/shows/use, and 6-word imperative intact
+  const r9S1 = 'Watch the live feed while preparing gourmet meals beneath a crystal lens showing the sunlit surface.';
+  const r9S2 = 'The clock winds the internal rhythm of fragile beauty until its own birth makes planets spin by.';
+  const r9S3 = 'Every book you open shows the edge of memory, and when you turn around it looked like the sound of rain.';
+  const r9S4 = 'Do not use salt or heat.';
+  const r9C1 = splitSentenceIntoPhraseBeats(r9S1);
+  const r9C2 = splitSentenceIntoPhraseBeats(r9S2);
+  const r9C3 = splitSentenceIntoPhraseBeats(r9S3);
+  const r9C4 = splitSentenceIntoPhraseBeats(r9S4);
+  assert(
+    hasNoSplitCompound(r9C1, 'live', 'feed') &&
+      hasNoSplitCompound(r9C1, 'gourmet', 'meals') &&
+      hasNoSplitCompound(r9C1, 'crystal', 'lens') &&
+      hasNoSplitCompound(r9C1, 'sunlit', 'surface') &&
+      hasNoSplitCompound(r9C2, 'internal', 'rhythm') &&
+      hasNoSplitCompound(r9C2, 'fragile', 'beauty') &&
+      hasNoSplitCompound(r9C2, 'own', 'birth') &&
+      hasNoSplitCompound(r9C2, 'spin', 'by') &&
+      hasNoSplitCompound(r9C3, 'turn', 'around') &&
+      hasNoSplitCompound(r9C3, 'sound', 'of') &&
+      hasNoSplitCompound(r9C3, 'edge', 'of') &&
+      hasNoSplitCompound(r9C3, 'you', 'open') &&
+      hasNoSplitCompound(r9C3, 'it', 'looked') &&
+      hasNoSplitCompound(r9C3, 'shows', 'the') &&
+      r9C4.length === 1,
+    r9Suite,
+    '27.4 Keeps Round 9 compound pairs and you/it/shows boundaries intact and preserves "Do not use salt or heat." as one beat',
+    `c1=${JSON.stringify(r9C1)}, c2=${JSON.stringify(r9C2)}, c3=${JSON.stringify(r9C3)}, c4=${JSON.stringify(r9C4)}`
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

@@ -477,6 +477,13 @@ const TRAILING_ADJECTIVES = new Set([
   'sheer',
   'hungry',
   'fake',
+  'gourmet',
+  'internal',
+  'sunlit',
+  'fragile',
+  'own',
+  'live',
+  'crystal',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -805,6 +812,13 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'stops',
   'stopped',
   'stopping',
+  'use',
+  'uses',
+  'used',
+  'show',
+  'shows',
+  'showed',
+  'showing',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
@@ -911,6 +925,22 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'blend:in',
   'zoom:in',
   'zooms:in',
+  'live:feed',
+  'live:feeds',
+  'gourmet:meal',
+  'gourmet:meals',
+  'crystal:lens',
+  'internal:rhythm',
+  'sunlit:surface',
+  'fragile:beauty',
+  'own:birth',
+  'spin:by',
+  'spins:by',
+  'turn:around',
+  'turns:around',
+  'turned:around',
+  'sound:of',
+  'edge:of',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -1344,7 +1374,12 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2000;
           } else if (
             lastClean === 'you' &&
-            /^(?:are|were|have|had|will|would|can|could|should|must|do|did|need|want|might|may|shall|started|began)$/.test(nextClean)
+            /^(?:are|were|have|had|will|would|can|could|should|must|do|did|need|want|might|may|shall|started|began|open|opens|opened|turn|read|see|find|hold|notice|realize|stitch|use|look)$/.test(nextClean)
+          ) {
+            chunkCost += 2200;
+          } else if (
+            lastClean === 'it' &&
+            /^(?:is|was|has|had|will|would|can|could|looked|looks|seems|seemed|feels|felt|means|meant|works|worked|shows|showed|remembers|mimics|takes|took|turns|turned)$/.test(nextClean)
           ) {
             chunkCost += 2200;
           } else if (
