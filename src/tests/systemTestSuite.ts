@@ -9159,6 +9159,181 @@ async function runTests() {
     `alienS2=${alienBeatsS2.join(' | ')}, alienS3=${alienBeatsS3.join(' | ')}, burglarS3=${burglarBeatsS3.join(' | ')}, locs=${burglarS3Ledger.map((e) => e.locationId).join(',')}, s3Issues=${s3ExitIssues.map((i) => i.message).join('|')}`
   );
 
+  // Wolves, Bees & Meteor regression: beat splits, lighting/For-entity dedup, narrated sign quote preservation, distant payoff scale, & late prop stripping
+  const wolvesSplits = splitSentenceIntoPhraseBeats(
+    'If you find yourself being chased by a pack of hungry wolves, do not try to stop it.'
+  );
+  const soapSplits = splitSentenceIntoPhraseBeats(
+    'Spend hours explaining the intricate plot holes, character betrayals and fake deaths.'
+  );
+  const meteorTestBible: StoryBible = {
+    cast: [
+      {
+        id: 'the_observer',
+        name: 'The Observer',
+        role: 'Protagonist',
+        visualLock: 'low-poly observer wearing a khaki vest and boots',
+        shortLock: 'low-poly observer in khaki vest',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'the_agent',
+        name: 'The Agent',
+        role: 'Visitor',
+        visualLock: 'low-poly agent in black suit holding a black clipboard',
+        shortLock: 'black suit, sunglasses, black clipboard',
+        exteriorLock: 'black suit, sunglasses, black clipboard',
+        signature: ['dark sunglasses', 'black clipboard'],
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'giant_meteor',
+        name: 'Giant Meteor',
+        shortLock: 'massive jagged cratered grey space rock',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'welcome_mat',
+        name: 'Oversized Welcome Mat',
+        shortLock: 'massive thick coarse-woven doormat',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'late_sign',
+        name: 'Wooden Sign',
+        shortLock: 'rectangular dark slate placard with white stencil',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'black_clipboard',
+        name: 'Black Clipboard',
+        shortLock: 'rectangular black clipboard with white paper form',
+        firstSceneIndex: 2,
+      },
+    ],
+    locations: [
+      {
+        id: 'open_desert_field',
+        name: 'Open Desert Field',
+        visualLock: 'arid cracked sand flats, distant scrub bushes, flat mesa horizon',
+        locationType: 'exterior',
+      },
+    ],
+    events: ['meteor descends', 'observer holds sign', 'meteor retreats'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Low poly retro 3d surface feel',
+    colorPalette: 'Sand beige, grey, black, white',
+    lighting: 'hard directional white light',
+    styleFamily: 'stylized_3d',
+    archetype: 'what_if_speculative',
+    payoffImage: 'The massive meteor slowly retreats back into deep space while The Observer watches from the desert field.',
+    assumptions: [],
+  };
+  const meteorEnriched = ensureImpliedPropsAndLocationElements(meteorTestBible, [
+    {
+      index: 1,
+      narratorLine: 'If a giant meteor is hurtling toward Earth, grab an oversized welcome mat.',
+      estimatedSeconds: 5,
+      beats: [{ beatIndex: 1, textSpan: 'If a giant meteor is hurtling toward Earth,', estimatedSeconds: 3 }],
+    },
+    {
+      index: 2,
+      narratorLine: 'Instead, stand carrying a sign that says "You are late." and pull out a clipboard.',
+      estimatedSeconds: 6,
+      beats: [{ beatIndex: 1, textSpan: 'carrying a sign that says "You are late."', estimatedSeconds: 3 }],
+    },
+  ]);
+  const agentAfterEnrich = meteorEnriched.cast.find((c) => c.id === 'the_agent');
+  const dupLightCanonical = enforceCanonicalFieldOrder(
+    'At Open Desert Field under hard directional white light, directional white light from above, casting sharp, dark, angular shadows. Background center, from above, casting sharp, dark, angular shadows. For meteor, for The Observer, gazing upward at the sky, The Observer stands motionless with tilted helmet.',
+    meteorEnriched.locations[0],
+    'exterior',
+    'hard directional white light',
+    meteorEnriched
+  );
+  const meteorSignBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'open_desert_field',
+      lighting: 'hard directional white light',
+      castIds: ['the_observer'],
+      visibleIds: ['the_observer', 'late_sign'],
+      imagePrompt:
+        'At Open Desert Field under hard directional white light, midground left, facing front, The Observer holds a wooden placard displaying the text "You are late." in bold white stenciled letters across the chest.',
+    },
+    { beatIndex: 1, textSpan: 'carrying a sign that says "You are late."', estimatedSeconds: 3 },
+    meteorEnriched,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 2,
+      sceneNarration: 'Stand carrying a sign that says "You are late."',
+      fullNarration: 'Stand carrying a sign that says "You are late."',
+      yearStampEnabled: false,
+    }
+  );
+  const meteorPayoffBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 4,
+      shotType: 'Wide Establishing',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'open_desert_field',
+      lighting: 'hard directional white light',
+      castIds: ['the_observer'],
+      visibleIds: ['the_observer', 'giant_meteor'],
+      imagePrompt:
+        'At Open Desert Field under hard directional white light, foreground center, gazing upward, The Observer watches while a tiny grey meteor dot retreats into the high sky above the quiet desert horizon.',
+    },
+    { beatIndex: 4, textSpan: 'and fly back into space.', estimatedSeconds: 2.5 },
+    meteorEnriched,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 3,
+      isFinalStoryBeat: true,
+      yearStampEnabled: false,
+    }
+  );
+  const meteorSignIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 2,
+        narratorLine: 'Stand carrying a sign that says "You are late."',
+        estimatedSeconds: 3,
+        beats: [meteorSignBeat],
+      },
+    ],
+    meteorEnriched,
+    'image',
+    { yearStampEnabled: false }
+  ).filter((i) => i.code === 'text_or_argument_leak');
+
+  assert(
+    !wolvesSplits.some((b) => /\bhungry$/i.test(b) || /\btry$/i.test(b) || /\bstop$/i.test(b)) &&
+      !soapSplits.some((b) => /\bfake$/i.test(b)) &&
+      !agentAfterEnrich?.shortLock?.toLowerCase().includes('clipboard') &&
+      !agentAfterEnrich?.visualLock.toLowerCase().includes('clipboard') &&
+      !(agentAfterEnrich?.signature || []).some((s) => /clipboard/i.test(s)) &&
+      !/from\s+above,\s+casting\s+sharp/i.test(dupLightCanonical) &&
+      !/For\s+meteor,\s+for\s+The\s+Observer/i.test(dupLightCanonical) &&
+      meteorSignBeat.imagePrompt.includes('"You are late."') &&
+      meteorSignIssues.length === 0 &&
+      !(meteorPayoffBeat.flaggedIssue || '').includes('payoffImage'),
+    adapterSuite,
+    'Wolves, Bees & Meteor regression: avoids dangling hungry/fake/try splits, strips late Scene >= 2 clipboard from Scene 1 cast lock, deduplicates lighting/For-entity leaks, preserves narrated sign quotes, and allows distant retreating meteor scale',
+    `wolves=${wolvesSplits.join(' | ')}, soap=${soapSplits.join(' | ')}, agentLock=${agentAfterEnrich?.shortLock}, canon=${dupLightCanonical}, sign=${meteorSignBeat.imagePrompt}, payoff=${meteorPayoffBeat.flaggedIssue || 'ok'}`
+  );
+
+
   // ============================================================================
   // SUMMARY REPORT
   // ============================================================================

@@ -2113,16 +2113,51 @@ function hasArgumentWording(text: string): boolean {
   return ARGUMENT_WORDING_RE.test(maskLightingHighlightsNoun(text));
 }
 
+export function extractNarratedSignQuotes(text: string): string[] {
+  const quotes = new Set<string>();
+  const src = String(text || '');
+  const rx =
+    /\b(?:sign|board|banner|placard|poster|note|letter|card|door\s*sign|notice)\b[^.?!]{0,45}?\b(?:that\s+)?(?:says?|reads?|reading|marked|labeled|written(?:\s+on\s+it)?)\s*["“]([^"”]{1,50})["”]/gi;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(src)) !== null) {
+    const q = (m[1] || '').trim();
+    if (q) quotes.add(q);
+  }
+  return Array.from(quotes);
+}
+
 export function stripArgumentAndTextLeaks(
   text: string,
   options?: {
     expectedYearStamp?: string;
     allowCalendarOrNewspaper?: boolean;
     hasVisorOrMask?: boolean;
+    allowedSignQuotes?: string[];
   }
 ): string {
   let out = String(text || '').trim();
   if (!out) return out;
+
+  const allowedSignSet = new Set(
+    (options?.allowedSignQuotes || [])
+      .map((q) => q.toLowerCase().replace(/[.!?]+$/, '').trim())
+      .filter(Boolean)
+  );
+  const signQuoteTokens: string[] = [];
+  if (allowedSignSet.size > 0) {
+    out = out.replace(/["“]([^"”]{1,55})["”]/g, (full, inner) => {
+      const norm = String(inner || '')
+        .toLowerCase()
+        .replace(/[.!?]+$/, '')
+        .trim();
+      if (allowedSignSet.has(norm)) {
+        const tok = `__SIGN_QUOTE_${signQuoteTokens.length}__`;
+        signQuoteTokens.push(full);
+        return tok;
+      }
+      return full;
+    });
+  }
 
   // Strip any model-written title card sentences so the deterministic stamp card added in code is the only one
   out = out
@@ -2137,7 +2172,9 @@ export function stripArgumentAndTextLeaks(
 
   // Rule 10: Strip text-in-image directives, superimposed graphics, and quoted speech lines
   out = out
-    .replace(/,?\s*\b(?:displaying|showing|bearing)\s+the\s+text\s*:?\s*[^.,;]*("[^"]*")?[^.,;]*/gi, '')
+    .replace(/,?\s*\b(?:displaying|showing|bearing)\s+the\s+text\s*:?\s*[^.,;]*("[^"]*")?[^.,;]*/gi, (m) =>
+      /__SIGN_QUOTE_\d+__/.test(m) ? m : ''
+    )
     .replace(/,?\s*\bsuperimposed\s+graphic(?:\s+reading)?\s*[^.,;]*/gi, '')
     .replace(/,?\s*\breflects?\s+(?:the\s+)?[^.,;]*\btext\b[^.,;]*/gi, '')
     .replace(/,?\s*\b(?:which\s+)?reads\s*:?\s*["“][^"”]+["”]/gi, '')
@@ -2149,6 +2186,10 @@ export function stripArgumentAndTextLeaks(
         : /,?\s*\b(?:date\s+stamp(?:\s+typography[^.,;]*)?|typography\s+characters\s+on\s+paper\s+card[^.,;]*|a\s+(?:wall\s+)?calendar(?:\s+page)?(?:\s+(?:showing|displaying|reading|marked)\s+\d{4})?|dated\s+paper\s+(?:reading|showing)\s+\d{4})\b[^.,;]*/gi,
       ''
     );
+
+  for (let si = 0; si < signQuoteTokens.length; si++) {
+    out = out.replace(`__SIGN_QUOTE_${si}__`, signQuoteTokens[si]);
+  }
 
   // Rule 10: Strip impossible visible lips / mouth movement behind a tinted visor or mask
   if (options?.hasVisorOrMask) {
@@ -4099,16 +4140,64 @@ export function ensureImpliedPropsAndLocationElements(
     const monoCleaned = stripUndeclaredColorsInMonochrome(grammarFixed, bible);
     return monoCleaned || undefined;
   };
+  const LATE_HANDHELD_PROP_HEAD_RE =
+    /\b(clipboard|folder|dossier|briefcase|satchel|vacuum|dishes|sheets|broom|umbrella|lantern|flashlight|torch|sign|signpost|placard|megaphone|telephone|cellphone|smartphone|wrench|hammer|shovel|doormat|mat|trophy|medal|letter|envelope|scroll|parchment)\b/gi;
+  const latePropsWithHeads = props
+    .filter((p) => (p.firstSceneIndex ?? 1) > 1)
+    .map((p) => {
+      const heads = Array.from(
+        new Set(
+          (`${p.name} ${p.shortLock || ''}`.match(LATE_HANDHELD_PROP_HEAD_RE) || []).map((h) =>
+            h.toLowerCase()
+          )
+        )
+      );
+      return { firstSceneIndex: p.firstSceneIndex || 2, heads };
+    })
+    .filter((item) => item.heads.length > 0);
+
+  const stripLateHandheldProps = (val: string | undefined, memberFirstScene: number): string | undefined => {
+    if (!val || latePropsWithHeads.length === 0) return val;
+    const activeLateHeads = latePropsWithHeads
+      .filter((lp) => memberFirstScene < lp.firstSceneIndex)
+      .flatMap((lp) => lp.heads);
+    if (activeLateHeads.length === 0) return val;
+    const headAlt = Array.from(new Set(activeLateHeads)).map(escapeRegExp).join('|');
+    const inlineHoldRx = new RegExp(
+      `(?:,?\\s*(?:holding|carrying|clutching|bearing|with)\\s+(?:an?|the)\\s+(?:[a-z0-9-]+\\s+){0,3}(?:${headAlt})\\b)`,
+      'gi'
+    );
+    const cleaned = val
+      .replace(inlineHoldRx, '')
+      .split(',')
+      .map((seg) => seg.trim())
+      .filter((seg) => {
+        if (!seg) return false;
+        const clauseRx = new RegExp(`^(?:(?:an?|the)\\s+)?(?:[a-z0-9-]+\\s+){0,3}(?:${headAlt})$`, 'i');
+        return !clauseRx.test(seg);
+      })
+      .join(', ')
+      .replace(/,\s*,+/g, ',')
+      .replace(/^[\s,;]+|[\s,;]+$/g, '')
+      .trim();
+    return cleaned || undefined;
+  };
+
   const cast = (bible.cast || []).map((member) => {
     if (isAnimalOrBirdEntity(member)) return member;
-    const cleanedVisual = rebuildCastLockWithTraits(cleanCastStr(member.visualLock) || member.visualLock, member.visualLock, 15);
-    const cleanedShort = rebuildCastLockWithTraits(cleanCastStr(member.shortLock) || cleanedVisual, member.visualLock, 12);
-    const cleanedExterior = member.exteriorLock
+    const memberFirstScene = member.firstSceneIndex ?? 1;
+    const cleanedVisualRaw = rebuildCastLockWithTraits(cleanCastStr(member.visualLock) || member.visualLock, member.visualLock, 15);
+    const cleanedVisual = stripLateHandheldProps(cleanedVisualRaw, memberFirstScene) || cleanedVisualRaw;
+    const cleanedShortRaw = rebuildCastLockWithTraits(cleanCastStr(member.shortLock) || cleanedVisual, member.visualLock, 12);
+    const cleanedShort = stripLateHandheldProps(cleanedShortRaw, memberFirstScene) || cleanedVisual;
+    const cleanedExteriorRaw = member.exteriorLock
       ? rebuildCastLockWithTraits(cleanCastStr(member.exteriorLock), member.visualLock, 12)
       : undefined;
-    const cleanedInterior = member.interiorLock
+    const cleanedExterior = stripLateHandheldProps(cleanedExteriorRaw, memberFirstScene);
+    const cleanedInteriorRaw = member.interiorLock
       ? rebuildCastLockWithTraits(cleanCastStr(member.interiorLock), member.visualLock, 12)
       : undefined;
+    const cleanedInterior = stripLateHandheldProps(cleanedInteriorRaw, memberFirstScene);
     const cleanedDetail = member.detailLock
       ? rebuildCastLockWithTraits(cleanCastStr(member.detailLock), member.visualLock, 12)
       : undefined;
@@ -4172,14 +4261,17 @@ export function ensureImpliedPropsAndLocationElements(
       ? member.signature
           .filter((s) => !/\bkey\s+in\s+hand\b|\bcast\s+sheet\b/i.test(s))
           .map((s) =>
-            stripUnlistedWearableAccessories(
-              stripUndeclaredColorsInMonochrome(scrubBannedStyleVocabulary(s, bibleForScrub), bible),
-              allowCastGloves,
-              allowCastWatch,
-              allowCastHat
+            stripLateHandheldProps(
+              stripUnlistedWearableAccessories(
+                stripUndeclaredColorsInMonochrome(scrubBannedStyleVocabulary(s, bibleForScrub), bible),
+                allowCastGloves,
+                allowCastWatch,
+                allowCastHat
+              ),
+              memberFirstScene
             )
           )
-          .filter(Boolean)
+          .filter((s): s is string => Boolean(s))
       : undefined;
 
     return {
@@ -4455,7 +4547,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - INTERNAL WRITER CONTEXT ONLY (storyGist & beatNotes[]):
   1. STORY GIST (storyGist): Write 2 concise sentences stating what the story is about and its central turn. Used ONLY as writer context (never exported or shown).
   2. PER-BEAT NOTES (beatNotes[]): Review EVERY proposed beat under each scene without merging or dropping any beat. Write a concise 1-sentence internal note stating what that beat's own voiceover words say (including every part of a multi-part phrase such as "<A>, then <B>"). For any negative directive ("do not call the police", "do not panic or flee"), state the concrete POSITIVE visual contrast (e.g., pausing with hand pulled back from an untouched telephone; standing calm and steady rather than fleeing) with ZERO negative wording. Used ONLY as writer context.
-- POSE-NEUTRAL, GRAMMATICAL CAST & PROP LOCKS (12 WORDS OR FEWER EACH, COMPLETE PHRASES): Write every lock as a complete 12-word-or-fewer phrase joined with a clear verb (e.g. "<Subject> wears <outfit>, <feature>") — NEVER cut mid-phrase, NEVER insert stray commas between adjective and noun ("Pale, skin"), ALWAYS keep style-defining traits (decaying, rotting, mechanical, etc.), and NEVER invent cloaks, wraps, capes, or jackets where visualLock says tunic, dress, or vest unless narration/Bible declares a variant. NEVER write broken fragments like "<Subject> a <item>" or instruction text like "cast sheet". Omit bootsLock/handsLock if footwear or hands are unknown. Remove ALL movement verbs, gerunds (-ing words), lighting words, sky, orientation phrases, and placement phrases.
+- POSE-NEUTRAL, GRAMMATICAL CAST & PROP LOCKS (12 WORDS OR FEWER EACH, COMPLETE PHRASES): Write every lock as a complete 12-word-or-fewer phrase joined with a clear verb (e.g. "<Subject> wears <outfit>, <feature>") — NEVER cut mid-phrase, NEVER insert stray commas between adjective and noun ("Pale, skin"), ALWAYS keep style-defining traits (decaying, rotting, mechanical, etc.), NEVER put temporary Scene >= 2 held props (e.g. clipboard, folder, umbrella, broom) into a Scene 1 cast member's permanent visualLock/shortLock, and NEVER invent cloaks, wraps, capes, or jackets where visualLock says tunic, dress, or vest unless narration/Bible declares a variant. NEVER write broken fragments like "<Subject> a <item>" or instruction text like "cast sheet". Omit bootsLock/handsLock if footwear or hands are unknown. Remove ALL movement verbs, gerunds (-ing words), lighting words, sky, orientation phrases, and placement phrases.
 - PHYSICAL-ONLY LOCATION LOCKS & STATE-AWARE LOCKS: locations[].visualLock and sub-locks must describe the real physical place (shapes, terrain/architecture surfaces, fixed objects, real named-place character when known, keeping exact apostrophes in place names) and NEVER contain lighting or style sentences (no "aesthetic", "film", "mood", "lighting", or "sky"). Set locations[].locationType to "interior" for enclosed interiors and "exterior" for open air (always "exterior" when name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). When a location changes between intact and decayed/ruined states, provide BOTH intactLock and devastatedLock (plus damageSceneIndex / damageBeatIndex) using ONLY materials listed in visualLock (never mix wood vs marble/stone). ${adaptation.isMultiLocationDynamic ? `MULTI-LOCATION REQUIREMENT: This story spans multiple concepts/environments — create at least ${adaptation.targetMinDistinctLocations} distinct locations[] matching each scene's narrative focus and assign varied locationId values across whereabouts[] and beatLedger[].` : 'NEVER split one place or cabin into two locations unless opposite rival sides occupy separate camps/trenches before meeting.'} In monochrome styles, do NOT use chromatic color words anywhere except declared paletteAccents[].
 - YEAR RULE: NEVER create a calendar, dated paper, Date Stamp, or typography prop in props[]. A story year appears ONLY on the Year Stamp title card if enabled.
 - COUNTED GROUPS & OCCASION CUES: Whenever narration names a counted group ("three <role>"), create ONE separate cast entry per member with its own lock and a distinct visual accent; for "soldiers", "men", "thousands", or general crowds, add plural group cast entries preserving style traits (e.g. "Decaying British Soldiers"). When narration names a holiday, occasion, season, or ceremony, add period-natural visual cues (candles, lanterns, evergreen sprigs, ribbons) to props[] and motifs[] without inventing historical facts.
@@ -7386,12 +7478,22 @@ function hasNarrationOverlap5Plus(promptText: string, narrationSpan: string): bo
 
 function checkPayoffScaleIssue(promptText: string, payoffImage?: string): string | null {
   if (!payoffImage || !payoffImage.trim()) return null;
+  const actionOnly = (promptText || '').split(/\bDetails:\s*/i)[0] || '';
+  const withoutPerspectiveRetreat = actionOnly
+    .replace(
+      /\b(?:tiny|small|distant)\b[^.,;]{0,40}\b(?:dot|speck|point|silhouette)\b[^.,;]{0,45}\b(?:retreat(?:s|ing|ed)?|reced(?:es?|ing|ed)|shrink(?:s|ing)?|vanish(?:es|ing)?|fade[sd]?|drifts?\s+away|high\s+(?:in\s+the\s+)?sky|into\s+(?:space|orbit|distance|clouds)|toward\s+(?:the\s+)?horizon)\b/gi,
+      ''
+    )
+    .replace(
+      /\b(?:high\s+(?:in\s+the\s+)?sky|in\s+the\s+distance|across\s+the\s+horizon)\b[^.,;]{0,30}\b(?:tiny|small)\s+(?:dot|speck|point)\b/gi,
+      ''
+    );
   const smallRe = /\b(?:fragment|shard|pebble|tiny|small|palm[-\s]?sized|fist[-\s]?sized|locket|watch|coin|seed|ember)\b/i;
   const massiveRe = /\b(?:massive|colossal|gigantic|enormous|mountainous|towering|planet[-\s]?sized)\b/i;
 
   if (
-    (smallRe.test(payoffImage) && massiveRe.test(promptText)) ||
-    (massiveRe.test(payoffImage) && smallRe.test(promptText))
+    (smallRe.test(payoffImage) && massiveRe.test(withoutPerspectiveRetreat)) ||
+    (massiveRe.test(payoffImage) && smallRe.test(withoutPerspectiveRetreat))
   ) {
     return 'Final beat scale contradicts Story Bible payoffImage';
   }
@@ -8959,13 +9061,25 @@ export function enforceCanonicalFieldOrder(
       .replace(/(?:,\s*|\s+)(?:under|beneath)\s+(?:dim|cool|warm|soft|harsh|flat|neutral|stark|ambient)\s+(?:[a-z-]+\s+){0,2}(?:lighting|lights?|illumination|glow)(?=\s*(?:[,.]|$))/gi, '')
       .replace(/(?:^|,\s*)(?:under\s+)?(?:diffuse|soft|warm|cool|cold|harsh|pale|overcast|clear|golden|amber|bright|dim|natural)[,\s]+(?:lighting|lights?|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow)(?=\s*(?:,|$))/gi, ', ')
       .replace(
+        /(?:^|[,.]\s*)(?:(?:hard|harsh|bright|stark|directional|overhead|ambient|diffuse|white|natural)\s+){1,4}(?:light|lighting|illumination)(?:\s+from\s+(?:above|overhead))?(?:\s*,?\s*casting\s+(?:[a-z-]+\s*,?\s*){1,5}\bshadows?)?(?=\s*[,.]|$)/gi,
+        ', '
+      )
+      .replace(
+        /(?:^|[,.]\s*)from\s+(?:above|overhead)(?:\s*,?\s*casting\s+(?:[a-z-]+\s*,?\s*){1,5}\bshadows?)?(?=\s*[,.]|$)/gi,
+        ', '
+      )
+      .replace(
+        /\bFor\s+(?:the\s+)?[A-Za-z][A-Za-z0-9'-]{1,20}(?:\s+[A-Za-z0-9'-]{1,20})?\s*,\s*for\s+(?:the\s+)?[A-Za-z][A-Za-z0-9'-]{1,20}(?:\s+[A-Za-z0-9'-]{1,20})?\s*[,.]?\s*/gi,
+        ', '
+      )
+      .replace(
         new RegExp(
           `^(?:(?:under\\s+)?(?:${NON_PLACE_WORD_PAT}(?:\\s*,\\s*|\\s+)){1,5}${LIGHT_HEAD_NOUN_PAT}\\s*(?=,|$))+`,
           'gi'
         ),
         ''
       )
-      .replace(/^[,\s]+/, '')
+      .replace(/^[.,;\s]+/, '')
       .replace(/,\s*,+/g, ',')
       .replace(/\s{2,}/g, ' ')
       .trim();
@@ -9121,6 +9235,12 @@ export function enforceCanonicalFieldOrder(
       .map((s) => s.trim())
       .filter((s) => {
         if (!s) return false;
+        if (/\b(?:lighting|illumination|directional\s+[^,]*light|from\s+(?:above|overhead)|casting\s+[^,]*shadows?)\b/i.test(s)) {
+          return false;
+        }
+        if (/^for\s+/i.test(s)) {
+          return false;
+        }
         const isShortLabel = s.split(/\s+/).length <= 5 && !hasFiniteOrActionVerb(s);
         if (isShortLabel && bodyTail && new RegExp(`\\b${escapeRegExp(s)}\\b`, 'i').test(bodyTail)) {
           return false;
@@ -9695,23 +9815,33 @@ export function validateAndSanitizeBeat(
         /\b(?:tinted\s+visor|gold\s+visor|reflective\s+visor|space\s+helmet|breathing\s+mask|gas\s+mask)\b/i.test(
           `${body} ${(bible.cast || []).map((c) => `${c.visualLock} ${c.faceLock || ''}`).join(' ')}`
         );
+      const allowedSignQuotes = extractNarratedSignQuotes(
+        `${options.fullNarration || ''} ${options.sceneNarration || ''} ${plannedBeat.textSpan || ''}`
+      );
       const beforeArgStrip = body;
       const afterArgStrip = stripArgumentAndTextLeaks(body, {
         expectedYearStamp: options.expectedYearStamp,
         allowCalendarOrNewspaper,
         hasVisorOrMask,
+        allowedSignQuotes,
       });
       if (
         !isOpeningPlaceStampBeat &&
         (afterArgStrip.split(/\s+/).filter(Boolean).length < 15 || !hasFiniteOrActionVerb(afterArgStrip)) &&
         (beforeArgStrip.split(/\s+/).filter(Boolean).length >= 15 || hasFiniteOrActionVerb(beforeArgStrip))
       ) {
+        const allowedNormSet = new Set(
+          allowedSignQuotes.map((q) => q.toLowerCase().replace(/[.!?]+$/, '').trim()).filter(Boolean)
+        );
         body = beforeArgStrip
           .replace(ARGUMENT_WORDING_RE, (m, offset, fullStr) => {
             const ctx = fullStr.slice(Math.max(0, offset - 55), offset + m.length);
             return maskLightingHighlightsNoun(ctx) === ctx ? 'showing' : m;
           })
-          .replace(/["“][^"”]{3,}["”]/g, '')
+          .replace(/["“]([^"”]{3,})["”]/g, (full, inner) => {
+            const norm = String(inner || '').toLowerCase().replace(/[.!?]+$/, '').trim();
+            return allowedNormSet.has(norm) ? full : '';
+          })
           .replace(/\s{2,}/g, ' ')
           .trim();
       } else {
@@ -10218,7 +10348,7 @@ export function validateAndSanitizeBeat(
         issues.push('Narration phrase copied verbatim (5+ consecutive words)');
       }
       if (options.isFinalStoryBeat) {
-        const payoffIssue = checkPayoffScaleIssue(imagePrompt, bible.payoffImage);
+        const payoffIssue = checkPayoffScaleIssue(actionClean, bible.payoffImage);
         if (payoffIssue) {
           issues.push(payoffIssue);
         }
@@ -14294,7 +14424,20 @@ export function validateContinuityAndLedger(
         });
       }
 
-      const actWithoutYearCard = actOnly.replace(TITLE_CARD_SENTENCE_RE, '');
+      const allowedSignQuotesInStory = extractNarratedSignQuotes(fullStoryTextLow);
+      let actWithoutYearCard = actOnly.replace(TITLE_CARD_SENTENCE_RE, '');
+      for (const aq of allowedSignQuotesInStory) {
+        const bareAq = aq.replace(/[.!?]+$/, '').trim();
+        if (bareAq) {
+          actWithoutYearCard = actWithoutYearCard.replace(
+            new RegExp(
+              `\\b(?:displaying|showing|bearing)\\s+the\\s+text\\s*:?\\s*["“]?${escapeRegExp(bareAq)}[.!?]?["”]?`,
+              'gi'
+            ),
+            ''
+          );
+        }
+      }
       if (
         /\b(?:displaying|showing|bearing)\s+the\s+text\b|\bsuperimposed\s+graphic\b/i.test(actWithoutYearCard) ||
         (!allowCalendarOrNewspaperStory && /\b(?:date\s+stamp|wall\s+calendar|calendar\s+page|dated\s+paper)\b/i.test(actWithoutYearCard))
@@ -15391,7 +15534,7 @@ ${previousBeatSummaries.length > 0 ? previousBeatSummaries.join('\n') : 'None (t
 ${modeInstructions}
 
 RULES FOR BEAT ACCURACY, COHERENCE & CLEAN OUTPUT:
-- EVERY BEAT SHOWS A PROOF PICTURE FOR ITS OWN PHRASE (NO PREMATURE SPOILING): Each beat's visual slots MUST show a concrete visible element matching its own voiceover phrase (and every part of a multi-part phrase such as "<A>, then <B>"). Do NOT jump ahead to a character entrance, confrontation, or prop belonging to a later beat or later scene (e.g., on "to steal your belongings", show the intruder eyeing/reaching for valuables rather than jumping ahead to the homeowner confronting them; on "offer household chores", gesture toward the room/closet rather than dumping later beats' specific vacuum/dishes/sheets all at once).
+- EVERY BEAT SHOWS A PROOF PICTURE FOR ITS OWN PHRASE (NO PREMATURE SPOILING): Each beat's visual slots MUST show a concrete visible element matching its own voiceover phrase (and every part of a multi-part phrase such as "<A>, then <B>"). Do NOT jump ahead to a character entrance, confrontation, or prop belonging to a later beat or later scene (e.g., on "to steal your belongings", show the intruder eyeing/reaching for valuables rather than jumping ahead to the homeowner confronting them; on "offer household chores", gesture toward the room/closet rather than dumping later beats' specific vacuum/dishes/sheets all at once). On pursuit/chase beats ("being chased by..."), show active running/lunging pursuit motion (NEVER freeze into a standing/halting pose before a later "stop immediately" beat). On simile phrases ("as if it were a <noun/setting>"), have the character physically enact the comparison in the current location (e.g. sweeping arms wide in a grand realtor showcase gesture framing the hollow log) rather than cutting to an unrelated close-up.
   * Negative directives ("do not <action>", e.g., "do not call the police", "do not panic or flee"): translate into POSITIVE visual contrast (e.g., hand hovering near and pulling back from an untouched telephone; calm steady posture looking upward) with ZERO negative phrasing ("no sign of", "without", "not").
   * A city, country, or named place shows 2 or more recognizable place features (architecture, terrain, water, plants, skyline), NEVER just a face or a generic hall.
   * A time phrase ("in the <N>th century", "centuries of ...", "<N> minutes before ...") shows a visible time cue (period tools/attire, candle/lamp type, dust/wear, clock, or changing light).
@@ -15402,13 +15545,13 @@ RULES FOR BEAT ACCURACY, COHERENCE & CLEAN OUTPUT:
 - REAL-WORLD POSTURES, FIXTURES & STATE LOCKS: Derive body poses strictly from location fixedElements (if only restraint harnesses are listed and no seats, keep crew standing strapped in — never seated). Match before/after states cleanly (no intact/pristine claims contradicted by damaged traits; no wood arches if the location sheet says marble/stone). NEVER add gloves, watches, or hats absent from the cast sheet.
 - VERBS SHOW THE ACT, NOT ONLY THE RESULT: When a beat introduces an arrival/landing split across beats ("What if a fly lands" -> "in your soup?"), show the mid-air landing approach (wings angled, legs/gear descending just above the target before contact/ripples) on the first beat and full surface touchdown + impact on the follow-up beat (never reverse back onto a dry rim afterward); on a single completed "<landed>" beat show touchdown contact & dust plume; "<returned>" shows the return trip (e.g. descending/splashing down), NOT the place left behind; "<stepped>" shows foot & surface together with figure or ladder.
 - TIME SPANS & GROUPS: For time spans ("for <N> days", "<N> years", "until <event>"), show a visible difference between the first and last beat of that scene (light, distance, dust, object position) without repeating the same composition. For a group or "the world", show several members across more than one place; "in awe" shows faces and postures, never silhouettes only.
-- CODES & TEXT: The year stamp is the only text allowed in an image, EXCEPT one short named code or number (<=4 chars) from the narration may appear as digits in at most ONE large Close-Up/Extreme Close-Up beat; every other beat shows its physical effect (warning lights, needles, reflections). NEVER draw calendars, dated paper, Date Stamp, quoted speech, or invisible lips behind a visor/mask; NEVER write argument/commentary words. Also populate timeFrame and eraOfPeople on every output scene.
-- Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue, min 25 for detail crops) using complete grammatical sentences (NEVER end in a cut-off fragment or restate the previous clause). Never use placeholders ("N/A", "cast sheet"), never repeat a sentence, never write "Interior of ...", and never copy 5+ words straight from narration.
+- CODES & TEXT: The year stamp is the only text allowed in an image, EXCEPT (a) one short named code or number (<=4 chars) from the narration may appear as digits in at most ONE large Close-Up/Extreme Close-Up beat, and (b) an explicit quoted phrase on a narrated sign/board/note (e.g., a sign that says "You are late.") MAY appear verbatim in quotes on that sign. Every other beat shows physical effects (warning lights, needles, reflections). NEVER draw calendars, dated paper, Date Stamp, ungrounded quoted speech, or invisible lips behind a visor/mask; NEVER write argument/commentary words. Also populate timeFrame and eraOfPeople on every output scene.
+- Write concrete, vivid creative slots (35 to 50 total words combined across subjectPlacement + physicalAction + beatCue, min 25 for detail crops) using complete grammatical sentences (NEVER end in a cut-off fragment or restate the previous clause). Never use placeholders ("N/A", "cast sheet"), never repeat a sentence, never write "Interior of ...", and NEVER copy 5+ consecutive words verbatim from narration (paraphrase multi-word narrated objects and actions, e.g. "giant woven doormat" instead of "oversized welcome mat").
 - LOCATION & WORDING: Use "Inside <Location>" ONLY for enclosed interiors and "At <Location>" for exterior places (ALWAYS "At" when the name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). Cabin/cockpit interior shots must use an interior location (never "At Lunar Surface").
 - LIGHTING & PALETTE: Keep one time-of-day lighting state matching "${bible.lighting}" unless narration shifts time/setting (never overcast on interior beats). NEVER repeat lighting phrases ("<light>, <light>") or write "sun light", "lighting light", or "<X> lights light".
 - STYLE VOCABULARY: ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use authentic cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and NEVER use realistic or editorial prose.' : 'Use vocabulary authentic to ' + bible.worldStyle + ' and avoid out-of-style photoreal/editorial jargon.'}
 - OBJECTS, CAST TRAITS & CHRONOLOGY: Keep every <object> faithful to its Story Bible era, material, and appearance lock; keep cast <feature> colors exact (never add mechanical limbs to a cast member who only has a mechanical face/mask); never invent stone ruins inside a timber settlement; never show outcomes, next-clause offers/props, or departing vehicles before their own clause is spoken, and never revert a calmed or seated character back into attacking in a later scene.
-- VISUAL VARIETY (NO REPEATED VISUAL): Show the same object or screen from the same angle in AT MOST 2 beats across the story (switch to hand pressing a key, alarm lamp, visor reflection, side of unit, or human reaction). Never show one inanimate subject alone in more than half the beats — bring people, hands, or other objects in. Vary shotType, cameraAngle, primary action verb, and frame placement ("midground center" <= 20%, never repeat a neighbor's placement). Within every multi-beat scene, advance the physical action stage-by-stage chronologically instead of repeating the same standing/gazing pose; on Wide Establishing beats keep wide spatial scale (no lone foreground figure blocking an empty vista unless narration centers on a solitary arrival); and match large collective nouns ("massive coalition", "army") with numerous visible figures or wide ranks rather than tiny numbers ("Three warriors").
+- VISUAL VARIETY (NO REPEATED VISUAL): Show the same object or screen from the same angle in AT MOST 2 beats across the story (switch to hand pressing a key, alarm lamp, visor reflection, side of unit, or human reaction). Never show one inanimate subject alone in more than half the beats — bring people, hands, or other objects in. Vary shotType, cameraAngle, primary action verb, and frame placement ("midground center" <= 20%, never repeat a neighbor's placement). NEVER pair cameraAngle = "low-angle" with "looking downward" or "facing downward" (always use forward/upward gaze for low-angle, or high-angle/eye-level when looking down). Within every multi-beat scene, advance the physical action stage-by-stage chronologically instead of repeating the same standing/gazing pose; on Wide Establishing beats keep wide spatial scale (no lone foreground figure blocking an empty vista unless narration centers on a solitary arrival); and match large collective nouns ("massive coalition", "army") with numerous visible figures or wide ranks rather than tiny numbers ("Three warriors").
 - If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock) without adding distant background gaze tails.
 - FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end. Never write "The camera observes/watches/follows...", "facing the camera", or stray "static" tokens inside slots, and avoid blank "gazing at empty air", solo empty-bench trust shots, or literal heavy stone boulders on shoulders indoors.
 - HERO OBJECTS, REVEALS & PAYOFFS: Stage pre-boarding arrivals outdoors before boarding; depict any declared heroObject with all Bible features; depict declared fixedElements in their locations.
@@ -15876,10 +16019,10 @@ ${bible.motifs?.length ? `- Motifs (for abstract narration): ${bible.motifs.join
 ${Array.isArray(bible.claimStateTransitions) && bible.claimStateTransitions.length > 0 ? `- State Transitions:\n${bible.claimStateTransitions.map((t) => `  S${t.sceneIndex}B${t.beatIndex} ${t.kind}: ${t.itemA}${t.itemB ? ` <-> ${t.itemB}` : ''}${t.locationHint ? ` (${t.locationHint})` : ''}`).join('\n')}` : ''}
 
 REPAIR RULES:
-- Action sentence(s) ONLY inside imagePrompt, 35 to 50 words (min 25 for detail crops) stating who or what acts with a concrete finite verb and object, frame position, gaze/facing direction, hand/body pose, light direction, and concrete proof-picture visual action matching the beat's own phrase (places: 2+ recognizable features; time phrases: visible period/time cue; budget claims: concrete visible result; "world's greatest": varied crowd, never 3 identical figures; decline/unsolved/absence: show cracks/open pages/empty spot, never intact/closed; place contrasts: keep one visible link to the previous location).
-- Eliminate any trailing cut-off fragment, dangling "and," / "in," clause, restated clause (>70% overlap), or <4-word tail; fix field order to "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Use "Inside" ONLY for interiors and "At" for exteriors (always "At" for Exterior/Surface/Courtyard/Field/Street/Plaza/Shore; cabin shots never "At Lunar Surface"); NEVER write "sun light", "firelight light", "lighting light", "<X> lights light", repeat a lighting phrase, write "cast sheet", invent cloaks/wraps over a declared tunic/dress, or slice Details locks mid-word.
+- Action sentence(s) ONLY inside imagePrompt, 35 to 50 words (min 25 for detail crops) stating who or what acts with a concrete finite verb and object, frame position, gaze/facing direction, hand/body pose, light direction, and concrete proof-picture visual action matching the beat's own phrase (places: 2+ recognizable features; time phrases: visible period/time cue; budget claims: concrete visible result; "world's greatest": varied crowd, never 3 identical figures; decline/unsolved/absence: show cracks/open pages/empty spot, never intact/closed; place contrasts: keep one visible link to the previous location; pursuit/chase: active running/lunging before any stop beat; similes: physically enact the comparison in the current setting).
+- Eliminate any trailing cut-off fragment, dangling "and," / "in," clause, restated clause (>70% overlap), or <4-word tail; fix field order to "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." NEVER pair cameraAngle = "low-angle" with "looking downward" or "facing downward", and NEVER copy 5+ consecutive words verbatim from narration. Use "Inside" ONLY for interiors and "At" for exteriors (always "At" for Exterior/Surface/Courtyard/Field/Street/Plaza/Shore; cabin shots never "At Lunar Surface"); NEVER write "sun light", "firelight light", "lighting light", "<X> lights light", repeat a lighting phrase, write "cast sheet", invent cloaks/wraps over a declared tunic/dress, or slice Details locks mid-word.
 - ERA, FIXTURES & STATE LOCKS: Keep people in the scene's eraOfPeople (no later factions early; no earlier attire in later-time analysis); match restraint harnesses/seats from fixedElements; never invent unlisted gloves/watches/hats; never contradict marble/stone sheets or pristine/decayed state locks.
-- NO TEXT & NO ARGUMENT WORDING: Year/relative-time appears ONLY as the Year Stamp title card, and at most ONE short named code (<=4 chars) may appear as digits in ONE Close-Up/Extreme Close-Up beat (other beats show warning lights/needles). Remove quoted speech, extra text/graphics, invisible lips behind a visor/mask, and argument words (proving, confirming, showing that, demonstrating, signifies, highlights, emphasizing).
+- NO TEXT & NO ARGUMENT WORDING: Year/relative-time appears ONLY as the Year Stamp title card, EXCEPT at most ONE short named code (<=4 chars) may appear as digits in ONE Close-Up/Extreme Close-Up beat (other beats show warning lights/needles) and an explicit quoted phrase on a narrated sign/board/note (e.g. "You are late.") MAY appear verbatim in quotes on that sign. Remove ungrounded quoted speech, extra text/graphics, invisible lips behind a visor/mask, and argument words (proving, confirming, showing that, demonstrating, signifies, highlights, emphasizing).
 - ${isCartoonOrAnimatedStyle(bible.worldStyle) ? 'Use cartoon vocabulary (squash and stretch, big expressive eyes, exaggerated poses, motion lines, bouncy stance) and eliminate out-of-style editorial words.' : 'Use vocabulary faithful to ' + bible.worldStyle + '.'}
 - Vary object+angle (max 2 per story) and bring people/hands/objects in when a lone object repeats; keep prop locks appearance-only and era-accurate; keep cast traits exact; keep chronological order strict.
 - OPENING PLACE, INSTITUTIONS & COUNTS: Any beat stamped with a year/relative-time must be Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" with NO characters and NO event effects (do NOT write title card text yourself; system appends it). Depict "trial by jury" as seated ordinary citizens facing an official's bench; depict "<ruler> must obey the law" with the ruler standing lower / bowed head beneath a raised written charter; ${isDynamicMultiLocationArchetype(bible.archetype) ? 'keep distinct dynamic cutaway locations per the Beat State Ledger without forcing one single room across unrelated beats' : 'keep one location per scene unless narration moves'}; keep group counts identical across a scene.

@@ -460,6 +460,8 @@ const TRAILING_ADJECTIVES = new Set([
   'bizarre',
   'flightless',
   'sheer',
+  'hungry',
+  'fake',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -776,6 +778,14 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'features',
   'featured',
   'feature',
+  'try',
+  'tries',
+  'tried',
+  'trying',
+  'stop',
+  'stops',
+  'stopped',
+  'stopping',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
