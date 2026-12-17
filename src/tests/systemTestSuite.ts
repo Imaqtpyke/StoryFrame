@@ -44,6 +44,7 @@ import {
   injectPropVisualLocks,
   isConcreteAlternateLife,
   isLightWordAllowedInPalette,
+  isMonochromeWorldStyle,
   isPropHoldingStateChange,
   isSentenceBrokenOrCutoff,
   mergeDuplicateLocations,
@@ -68,6 +69,7 @@ import {
   stripNonAllowedLightWords,
   stripPlaceholderDetailsFromPrompt,
   stripTrailingCutoffFragment,
+  stripUndeclaredColorsInMonochrome,
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
 } from '../services/directPipeline';
@@ -6126,7 +6128,10 @@ async function runTests() {
                         visibleIds: [],
                         showsKeyAction: true,
                         showsActors: true,
-                        imagePrompt: `Close-Up, high-angle, Inside Train Cabin under pale blue light, midground right, gazing through the frosted window frame, Elias steadies his gloved hands by the window sill as spinning clock hands and day and night flicker rapidly past the glass lit from upper right.`,
+                        imagePrompt:
+                          bIdx === 4
+                            ? `Close-Up, high-angle, Inside Train Cabin under pale blue light, foreground left, staring past the lacquered timber sill, Elias tightens one steady gloved grip beside the rattling latch while spinning clock hands and day and night flicker rapidly beyond arched carriage panes lit softly from upper left.`
+                            : `Close-Up, high-angle, Inside Train Cabin under pale blue light, midground right, gazing through the frosted window frame, Elias steadies his gloved hands by the window sill as spinning clock hands and day and night flicker rapidly past the glass lit from upper right.`,
                       },
                     ],
                   },
@@ -6185,8 +6190,32 @@ async function runTests() {
             }
           } else {
             const isExteriorLoc = sIdx <= 4;
-            const repVerbs = ['shifts', 'leans', 'stands', 'braces', 'raises', 'holds'];
-            const rv = repVerbs[(sIdx + bIdx) % repVerbs.length];
+            const extRepairPool = [
+              'Elias shifts slowly across the weathered concrete platform edge while adjusting his worn brown leather satchel buckle beside riveted cast-iron pillars beneath cool lunar light falling from upper left.',
+              'Elias leans forward near the pale tiled curb inspecting crisp frost creeping along empty wooden railway sleepers past vacant slatted benches bathed in steady silver light from above.',
+              'Elias steps quietly beneath the arched overhead canopy tightening his folded charcoal scarf while scanning distant misty platform lamps along deserted rails illuminated sharply from upper right.',
+              'Elias pauses beside the frozen bronze station clock bracket resting one steady gloved palm on cool painted ironwork overlooking quiet tracks bathed in pale light descending from above.',
+              'Elias turns his braced shoulders toward the shuttered ticket kiosk checking the tarnished brass clasp on his trench coat cuff calmly under soft lunar beams angled from upper left.',
+              'Elias crouches slightly by the damp stone gutter drain examining tiny pale pebbles vibrating softly along the glistening parallel steel rail under crisp directional light from above.',
+              'Elias straightens his tall posture near the far timber signpost watching thin drifting vapor curl past dormant overhead signal cables lit cleanly from the upper right sky.',
+              'Elias steadies both leather heels on cracked flagstone masonry while checking the darkened departure board mounted across the damp brick wall lit softly from above.',
+              'Elias tilts his head beside an empty wooden luggage trolley tracing faint dust across the rusted steel handle bar overlooking quiet gravel ballast lit from upper left.',
+              'Elias plants one boot near the painted white safety line watching his own crisp silhouette stretch across damp slate paving stones illuminated evenly from upper right.',
+              'Elias rests both clasped fingers over his buttoned wool lapel gazing past tall iron lamp posts toward the dark curving tunnel mouth lit steadily from above.',
+              'Elias pivots calmly beside a weathered cast-iron drinking fountain observing sparse winter haze swirling around dormant metal switch levers lit gently from upper left.',
+            ];
+            const intRepairPool = [
+              'Elias leans near the carved wooden mirror molding watching an older dark-haired woman set ceramic bowls beside warm oak shelves as soft cabin glow falls from upper left.',
+              'Elias braces one steady shoulder against tufted plush seating observing a smiling daughter arrange folded linen napkins across timber tables under gentle overhead light from above.',
+              'Elias lowers his gloved fingers beside a polished brass handrail noticing flickering hearth embers behind glazed kitchen cupboards in reflection lit smoothly from upper right.',
+              'Elias tilts his chin toward frosted carriage glass watching a steaming copper kettle pour warm tea across earthenware mugs while soft illumination streams from above.',
+              'Elias rests calmly beside an etched mahogany partition observing two family members stack fresh bread cloths near bright kitchen windows lit cleanly from upper left.',
+              'Elias grips the narrow overhead luggage rack bracket studying a quiet reflection of potted green herbs resting along painted sills lit softly from upper right.',
+              'Elias balances beside the narrow carpeted aisle eyeing a glowing tabletop lantern reflected inside the antique silvered wall frame lit steadily from above.',
+              'Elias steadies his coat cuff along the slatted oak armrest watching gentle steam drift past hanging brass skillets in the mirror lit gently from upper left.',
+            ];
+            const poolIdx = midnightRepairCalls;
+            const repLight = sIdx === 4 ? 'pale blue' : isExteriorLoc ? 'cool moonlight' : sIdx === 6 ? 'ethereal violet' : 'pale blue';
             payloadObj = {
               scenes: [
                 {
@@ -6205,8 +6234,8 @@ async function runTests() {
                       showsKeyAction: true,
                       showsActors: true,
                       imagePrompt: isExteriorLoc
-                        ? `Wide Shot, eye-level, At Station Platform under ${sIdx === 4 ? 'pale blue' : 'cool moonlight'} light, midground right, facing toward the iron railway tracks, Elias ${rv} slowly across the weathered stone edge while resting gloved hands steadily on his satchel beside heavy metal pillars lit down from above.`
-                        : `Medium Shot, low-angle, Inside Train Cabin under ${sIdx === 6 ? 'ethereal violet' : 'pale blue'} light, midground right, facing the rear wall mirror, Elias ${rv} gripping the carved wooden mirror molding softly while watching an older dark-haired woman and daughter set ceramic bowls beside oak tables lit from upper left.`,
+                        ? `Wide Shot, eye-level, At Station Platform under ${repLight} light, midground right, facing toward the iron railway tracks, ${extRepairPool[poolIdx % extRepairPool.length]}`
+                        : `Medium Shot, low-angle, Inside Train Cabin under ${repLight} light, midground right, facing the rear wall mirror, ${intRepairPool[poolIdx % intRepairPool.length]}`,
                     },
                   ],
                 },
@@ -6235,7 +6264,12 @@ async function runTests() {
                 const angle = angles[(ps.index + idx) % angles.length];
 
                 if (ps.index === 1) {
-                  const s1Verbs = ['stretches', 'hangs', 'points'];
+                  const s1Bodies = [
+                    'the empty weathered concrete station stretches quietly past black iron support pillars, vacant wooden benches, and frozen clock hands pointed straight to midnight beneath cool silver moonlight streaming from above.',
+                    'an ornate brass station canopy hangs motionless above glistening twin steel rails while drifting pale mist gathers around silent luggage carts and darkened timber ticket shutters.',
+                    'Close-up on tarnished Roman numerals where a pair of frozen clock hands points sharply upward toward twelve while crisp lunar shadows slant across riveted painted cast iron.',
+                    'vacant slatted oak benches line the long deserted platform edge overlooking frosted gravel ballast and a shuttered brick waiting room bathed in quiet silver beams.',
+                  ];
                   return {
                     beatIndex: b.beatIndex,
                     shotType: idx === 0 ? 'Wide Establishing' : idx === 1 ? 'Medium Shot' : 'Close-Up',
@@ -6249,7 +6283,7 @@ async function runTests() {
                     showsKeyAction: true,
                     showsActors: false,
                     // Deliberate "cool moonlight light" + "Close-up on" to prove sanitizer cleans Bugs 7b & 7e
-                    imagePrompt: `At Station Platform under cool moonlight light, ${placement}, looking down the deserted rails, ${idx === 2 ? 'Close-up on ' : ''}the empty weathered concrete station ${s1Verbs[idx % s1Verbs.length]} quietly past black iron support pillars, vacant wooden benches, and frozen clock hands pointed straight to midnight beneath cool silver moonlight streaming from above. ${styleT} ${tail9}`,
+                    imagePrompt: `At Station Platform under cool moonlight light, ${placement}, looking down the deserted rails, ${s1Bodies[idx % s1Bodies.length]} ${styleT} ${tail9}`,
                   };
                 }
                 if (ps.index === 2) {
@@ -6508,7 +6542,12 @@ async function runTests() {
                       imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, focused on the brass keyhole, Elias inserts the polished silver key steadily with his right hand into the newly emerged circular brass lock plate on the cabin door lit softly from above.`,
                     };
                   }
-                  const midVerbs = ['unclasps', 'retrieves', 'steps'];
+                  const midBodies = [
+                    'Elias unclasps the brass buckle on his leather satchel flap and eases the polished silver key upward into clear sight near the narrow wooden doorway.',
+                    'Elias draws the narrow silver key clear of the stitched leather pocket turning its delicate bow between steady gloved fingers beside the quiet cabin bulkhead.',
+                    'Elias steps closer to the rear timber partition cradling the gleaming silver key horizontally across his open palm beneath crisp pale overhead cabin illumination.',
+                    'Elias pauses half a pace from the paneled oak exit raising the polished silver key gently toward chest height while balancing against the calm carriage motion.',
+                  ];
                   return {
                     beatIndex: b.beatIndex,
                     shotType: 'Medium Shot',
@@ -6522,7 +6561,7 @@ async function runTests() {
                     states: ['in_hand'],
                     showsKeyAction: true,
                     showsActors: true,
-                    imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, facing toward the rear wooden door, Elias ${midVerbs[idx % midVerbs.length]} the polished silver key cleanly from his satchel pocket with calm fingers under directional pale blue light from the left.`,
+                    imagePrompt: `Inside Train Cabin under pale blue light, ${placement}, facing toward the rear wooden door, ${midBodies[idx % midBodies.length]}`,
                   };
                 }
                 return {
@@ -10363,6 +10402,558 @@ async function runTests() {
     nineAuditSuite,
     '24.7 Keeps compound nouns and quantity units intact, avoids wrapping short comma clauses awkwardly, and preserves lossless joins',
     `legend=${JSON.stringify(splitLegend)}, mirror=${JSON.stringify(splitMirror)}, dawn=${JSON.stringify(splitDawn)}, joins=${auditSplitsJoinClean}`
+  );
+
+  // ============================================================================
+  // 25. SIX-STORYBOARD AUDIT REGRESSIONS
+  // ============================================================================
+  const sixAuditSuite = '25. Six-Storyboard Audit Regressions';
+
+  // 25.1 Destructive sound & mental-state sanitizers
+  const alleyMelody = sanitizeSoundWordsForImagePrompt('The individual whistles an off-tune melody with no music in the neon alley.');
+  const boxMelody = sanitizeSoundWordsForImagePrompt('Inside the antique clock shop, the music box melody stops with no music.');
+  const listenPlural = sanitizeSoundWordsForImagePrompt('They listen intently to the heavy door.');
+  const listenSingular = sanitizeSoundWordsForImagePrompt('He listens intently to the wall.');
+  const silentDepths = sanitizeSoundWordsForImagePrompt('The submersible hangs inside silent depths below.');
+  const walletDropSound = sanitizeSoundWordsForImagePrompt('He watches the sound of the wallet dropping onto concrete.');
+  const humTickWhisper = sanitizeSoundWordsForImagePrompt('A humming vibration and rhythmic ticking echo as two agents whisper.');
+  const signalGuard = sanitizeMentalStatesToVisibleCues('The patron is signaling the museum guard with one hand.');
+  const goldFrameHi = sanitizeMentalStatesToVisibleCues('Warm oil lamplight catches gold frame highlights along the wall.');
+  assert(
+    !/brass\s+(?:comb|cylinder)/i.test(alleyMelody) &&
+      /brass\s+(?:comb|cylinder)/i.test(boxMelody) &&
+      /\bthey\s+tilt\s+heads\s+toward\s+the\s+heavy\s+door\b/i.test(listenPlural) &&
+      /\bhe\s+tilts\s+head\s+toward\s+the\s+wall\b/i.test(listenSingular) &&
+      /\bstill\s+depths\b/i.test(silentDepths) &&
+      !/still\s+and\s+motionless\s+depths/i.test(silentDepths) &&
+      /\bwatches\s+the\s+wallet\s+dropping\b/i.test(walletDropSound) &&
+      /subtle\s+vibration/i.test(humTickWhisper) &&
+      /pulsing/i.test(humTickWhisper) &&
+      /parted\s+lips/i.test(humTickWhisper) &&
+      detectSoundWordsInImagePrompt(humTickWhisper).length === 0 &&
+      /\bgesturing\b/i.test(signalGuard) &&
+      !/casting\s+glint\s+across/i.test(signalGuard) &&
+      /\bgold\s+frame\s+highlights\b/i.test(goldFrameHi) &&
+      detectMentalStateWords(goldFrameHi).length === 0,
+    sixAuditSuite,
+    '25.1 Scopes brass-comb-teeth melody rules to shop/clock, fixes listen agreement, silent depths, sound-of-dropping, hum/tick/whisper, signaling, and gold frame highlights',
+    `alley="${alleyMelody}", listenPl="${listenPlural}", depths="${silentDepths}", drop="${walletDropSound}", sig="${signalGuard}", gold="${goldFrameHi}"`
+  );
+
+  // 25.2 Lighting suffix & canonical field order tail stripping + placement-dangling fix
+  const glareFmt = formatLightSuffix('intense magenta neon glare from above');
+  const truncCastFmt = formatLightSuffix('harsh directional light, casting sharp');
+  const overlapLightFmt = formatLightSuffix(
+    'harsh, cold directional light from deep space starfield, cold directional light from deep space'
+  );
+  const sixSpaceBible: StoryBible = {
+    worldStyle: 'Retro VHS sci-fi photography',
+    styleFamily: classifyVisualStyleFamily('Retro VHS sci-fi photography'),
+    styleTag: 'Retro VHS sci-fi film grain.',
+    colorPalette: 'Deep indigo void and stark white suit',
+    lighting: 'harsh, cold directional light from deep space starfield',
+    cast: [
+      {
+        id: 'astronaut',
+        name: 'The Astronaut',
+        visualLock: 'Bulky white space suit with glass helmet visor',
+        shortLock: 'Bulky white space suit, glass helmet visor',
+        role: 'protagonist',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'deep_space',
+        name: 'Deep Space',
+        locationType: 'exterior',
+        visualLock: 'Infinite black cosmic void studded with distant sharp pinprick stars',
+        fixedElements: ['starfield'],
+      },
+      {
+        id: 'boardroom',
+        name: 'Boardroom',
+        locationType: 'interior',
+        visualLock: 'Sleek modern glass conference room with long polished mahogany table',
+        fixedElements: ['mahogany table', 'glass windows'],
+      },
+    ],
+    props: [],
+    whereabouts: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const canonBoardroom = enforceCanonicalFieldOrder(
+    'Inside Boardroom under harsh, cold window lighting, directional window light from the side, casting sharp, midground center, facing forward, from the side, The agent stands rigid in the lips pursed tight in a whistle.',
+    sixSpaceBible.locations[1],
+    'interior',
+    'harsh, cold window lighting',
+    sixSpaceBible
+  );
+  assert(
+    !/glare\s+from\s+above\s+light/i.test(glareFmt) &&
+      /glare\s+from\s+above/i.test(glareFmt) &&
+      !/casting\s+sharp/i.test(truncCastFmt) &&
+      (overlapLightFmt.match(/directional\s+light/gi) || []).length === 1 &&
+      !/,\s*from\s+the\s+side\s*,/i.test(canonBoardroom) &&
+      !/casting\s+sharp/i.test(canonBoardroom) &&
+      !/stands\s+rigid\s+in\s+the\s+lips/i.test(canonBoardroom) &&
+      /stands\s+rigid,\s+lips\s+pursed/i.test(canonBoardroom),
+    sixAuditSuite,
+    '25.2 Prevents glare-light suffix, strips truncated casting-sharp and overlapping light tails, and fixes stands-rigid-in-the-lips splice',
+    `glare="${glareFmt}", trunc="${truncCastFmt}", overlap="${overlapLightFmt}", canon="${canonBoardroom}"`
+  );
+
+  // 25.3 Monochrome charcoal detection, color stripping, and lock/fixedElements hygiene
+  const charcoalBible = {
+    worldStyle: 'Expressive charcoal sketch illustration',
+    colorPalette: 'Black, white, and varying shades of gray',
+    styleTag: 'High-contrast charcoal sketch on toothy paper.',
+    paletteAccents: [],
+  };
+  const watercolorCharcoal = {
+    worldStyle: 'Charcoal and gold watercolor wash',
+    colorPalette: 'Warm sepia, brown, and golden tones',
+    styleTag: 'Warm watercolor wash.',
+  };
+  const walletMono = stripUndeclaredColorsInMonochrome('Holds a brown leather wallet with a brown leather strap.', charcoalBible);
+  const locNoContrast = stripLightingFromLocationLock('Narrow metal corridor with riveted steel walls, high-contrast', 15);
+  const lockNoGaze = sanitizePoseNeutralLock('Tall woman wearing dark wool trench coat, gaze', 15);
+  const dedupSuit = deduplicateLockClauses('Bulky white space suit, pressure suit, dark gloves, tan trench coat, long worn trench coat');
+  const enrichedFixedBible = ensureImpliedPropsAndLocationElements(
+    {
+      ...sixSpaceBible,
+      locations: [
+        {
+          id: 'sub',
+          name: 'Submersible Interior',
+          locationType: 'interior',
+          visualLock: 'Cramped riveted steel hull with a central console panel and thick viewport glass',
+          fixedElements: ['central console panel', 'console', 'viewport glass'],
+        },
+      ],
+    },
+    [{ index: 1, narratorLine: 'You sit inside the cramped submersible staring at the viewport.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'You sit inside the cramped submersible staring at the viewport.', estimatedSeconds: 3 }] }]
+  );
+  const subFixed = enrichedFixedBible.locations.find((l) => l.id === 'sub')?.fixedElements || [];
+  assert(
+    isMonochromeWorldStyle(charcoalBible) &&
+      !isMonochromeWorldStyle(watercolorCharcoal) &&
+      !/\bbrown\b/i.test(walletMono) &&
+      /leather\s+wallet/i.test(walletMono) &&
+      /with\s+a\s+leather\s+strap/i.test(walletMono) &&
+      !/high[-\s]?contrast/i.test(locNoContrast) &&
+      !/\bgaze\b/i.test(lockNoGaze) &&
+      !/,\s*pressure\s+suit/i.test(dedupSuit) &&
+      (dedupSuit.match(/trench\s+coat/gi) || []).length === 1 &&
+      subFixed.includes('central console panel') &&
+      !subFixed.includes('console'),
+    sixAuditSuite,
+    '25.3 Detects monochrome charcoal styles safely, preserves preposition+noun after color strip, drops high-contrast/bare gaze, deduplicates suit/coat and substring fixedElements',
+    `wallet="${walletMono}", loc="${locNoContrast}", gaze="${lockNoGaze}", suit="${dedupSuit}", fixed=${JSON.stringify(subFixed)}`
+  );
+
+  // 25.4 Malformed lock allowlists & deduplicated issue logging
+  const validLockNouns =
+    !hasMalformedLockFragment('Dark tailored charcoal suit, white dress shirt, earpieces') &&
+    !hasMalformedLockFragment('Small tiled kitchen with metal sink, worn wooden counter') &&
+    !hasMalformedLockFragment('Small tiled kitchen with metal sink, counter') &&
+    !hasMalformedLockFragment('Tailored navy blazer, silver watch, cufflinks, badge') &&
+    hasMalformedLockFragment('Tall figure wearing dark coat, gaze') &&
+    hasMalformedLockFragment('Short cropped hair, expression');
+  const dupLockIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'The agent stands inside the quiet boardroom.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The agent stands inside the quiet boardroom.',
+            estimatedSeconds: 3,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'boardroom',
+            castIds: ['astronaut'],
+            visibleIds: ['astronaut'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Boardroom under harsh, cold window lighting, midground left, facing forward, The Astronaut stands beside the long polished mahogany table gripping a brass chair rail while crisp daylight slants across clear glass windows. Details: The Astronaut: Bulky white space suit, gaze. Boardroom: Sleek modern glass conference room with long polished mahogany table. Retro VHS sci-fi film grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    sixSpaceBible,
+    'image'
+  );
+  const malformedCount = dupLockIssues.filter((i) => i.code === 'broken_lock_or_sentence').length;
+  assert(
+    validLockNouns && malformedCount === 1,
+    sixAuditSuite,
+    '25.4 Allows earpieces/counter/watch/cufflinks/badge in locks, rejects bare trailing gaze/expression, and logs broken_lock_or_sentence only once per beat',
+    `validNouns=${validLockNouns}, malformedCount=${malformedCount}`
+  );
+
+  // 25.5 Auditor false positives: whereabouts, persistent state synonyms/timing, no "bears", and prop-token reveal
+  const frostBible: StoryBible = {
+    ...sixSpaceBible,
+    locations: [
+      ...sixSpaceBible.locations,
+      {
+        id: 'kitchen',
+        name: 'Home Kitchen',
+        locationType: 'interior',
+        visualLock: 'Dim cramped apartment kitchen with tiled walls and metal sink',
+      },
+      {
+        id: 'street',
+        name: 'City Street',
+        locationType: 'exterior',
+        visualLock: 'Rain-slicked empty city sidewalk lined with brick storefronts',
+      },
+    ],
+    props: [
+      {
+        id: 'helmet_glass',
+        name: 'Helmet Glass',
+        shortLock: 'Curved clear glass helmet visor with metal locking rim',
+        firstSceneIndex: 1,
+      },
+    ],
+    whereabouts: [
+      { sceneIndex: 1, castId: 'astronaut', place: 'Deep Space', insideOutside: 'outside', suited: 'suited' },
+      { sceneIndex: 2, castId: 'astronaut', place: 'Home Kitchen', insideOutside: 'inside', suited: 'unsuited' },
+      { sceneIndex: 3, castId: 'astronaut', place: 'Home Kitchen', insideOutside: 'inside', suited: 'unsuited' },
+    ],
+    stateTimeline: [
+      {
+        castId: 'astronaut',
+        fromSceneIndex: 1,
+        condition: 'visor frosted over',
+        visibleMarkers: ['white ice crystals on visor'],
+      },
+    ],
+  };
+  const compiledPreFrost = compileBeatFromSlots(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'deep_space',
+      castIds: ['astronaut'],
+      visibleIds: ['astronaut'],
+      lighting: 'harsh, cold directional light from deep space starfield',
+      subjectPlacement: 'midground left, facing forward',
+      physicalAction: 'The Astronaut drifts calmly beside the dark station hull holding a braided tether line.',
+      beatCue: 'Distant stars glint across the clear curved glass helmet.',
+    },
+    { beatIndex: 1, textSpan: 'As the temperature plunges around you,', estimatedSeconds: 3 },
+    frostBible,
+    undefined,
+    {
+      sceneIndex: 1,
+      sceneNarration: 'As the temperature plunges around you, your visor frosts over completely.',
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+    }
+  );
+  const compiledPostFrost = compileBeatFromSlots(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      locationId: 'deep_space',
+      castIds: ['astronaut'],
+      visibleIds: ['astronaut', 'helmet_glass'],
+      focusId: 'helmet_glass',
+      lighting: 'harsh, cold directional light from deep space starfield',
+      subjectPlacement: 'foreground center, facing left',
+      physicalAction: 'The Astronaut drifts slowly while gripping the gloved strap across the chest pack.',
+      beatCue: 'Cold starlight rakes sharply across the curved shoulder joint.',
+    },
+    { beatIndex: 2, textSpan: 'your visor frosts over completely.', estimatedSeconds: 3 },
+    frostBible,
+    undefined,
+    {
+      sceneIndex: 1,
+      sceneNarration: 'As the temperature plunges around you, your visor frosts over completely.',
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+    }
+  );
+  const fpIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'As the temperature plunges around you, your visor frosts over completely.',
+        estimatedSeconds: 6,
+        beats: [
+          compiledPreFrost,
+          {
+            ...compiledPostFrost,
+            imagePrompt:
+              'Close-Up, high-angle, At Deep Space under harsh, cold directional light from deep space starfield, foreground center, facing left, The Astronaut drifts slowly with the glass helmet completely covered in dense white ice crystals as crisp starlight catches the frozen rim. Details: The Astronaut: Bulky white space suit, glass helmet visor. Helmet Glass: Curved clear glass helmet visor with metal locking rim. Retro VHS sci-fi film grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'Throw the wallet away and do not return to your home.',
+        estimatedSeconds: 5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Throw the wallet away',
+            estimatedSeconds: 2.5,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'kitchen',
+            castIds: ['astronaut'],
+            visibleIds: ['astronaut'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Home Kitchen under dim overhead bulb, midground left, facing right, The Astronaut drops a worn leather wallet into a metal trash bin beside tiled walls with dense white ice crystals on the visor. Details: The Astronaut: Bulky white space suit, glass helmet visor. Home Kitchen: Dim cramped apartment kitchen with tiled walls and metal sink. Retro VHS sci-fi film grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'and do not return to your home.',
+            estimatedSeconds: 2.5,
+            shotType: 'Wide Shot',
+            cameraAngle: 'high-angle',
+            view: 'exterior',
+            locationId: 'street',
+            castIds: ['astronaut'],
+            visibleIds: ['astronaut'],
+            imagePrompt:
+              'Wide Shot, high-angle, At City Street under cold moonlight, background center, facing away, The Astronaut strides rapidly down the rain-slicked sidewalk away from the closed apartment door with dense white ice crystals on the visor. Details: The Astronaut: Bulky white space suit, glass helmet visor. City Street: Rain-slicked empty city sidewalk lined with brick storefronts. Retro VHS sci-fi film grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 3,
+        narratorLine: 'Stay seated quietly at the table.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Stay seated quietly at the table.',
+            estimatedSeconds: 3,
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'street',
+            castIds: ['astronaut'],
+            visibleIds: ['astronaut'],
+            imagePrompt:
+              'Wide Shot, eye-level, At City Street under cold moonlight, midground right, facing forward, The Astronaut stands motionless along the empty brick sidewalk beneath darkened apartment shutters with dense white ice crystals on the visor. Details: The Astronaut: Bulky white space suit, glass helmet visor. City Street: Rain-slicked empty city sidewalk lined with brick storefronts. Retro VHS sci-fi film grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    frostBible,
+    'image'
+  );
+  const s1StateErr = fpIssues.some((i) => i.sceneIndex === 1 && i.code === 'missing_persistent_state');
+  const s1PropSetupErr = fpIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'missing_prop_setup');
+  const s2WhereaboutsErr = fpIssues.some((i) => i.sceneIndex === 2 && i.code === 'whereabouts_mismatch');
+  const s3Whereabouts = fpIssues.find((i) => i.sceneIndex === 3 && i.code === 'whereabouts_mismatch');
+  assert(
+    !/white\s+ice\s+crystals/i.test(compiledPreFrost.imagePrompt) &&
+      !/\bbears\b/i.test(compiledPostFrost.imagePrompt) &&
+      /white\s+ice\s+crystals/i.test(compiledPostFrost.imagePrompt) &&
+      !s1StateErr &&
+      !s1PropSetupErr &&
+      !s2WhereaboutsErr &&
+      Boolean(s3Whereabouts && /\boutdoors\b/i.test(s3Whereabouts.message) && !/\bcraft\b/i.test(s3Whereabouts.message)),
+    sixAuditSuite,
+    '25.5 Defers same-scene frost injection, drops awkward "bears", matches visor/helmet state synonyms, matches reversed prop tokens, honors "do not return to your home", and reports outdoors instead of craft',
+    `s1State=${s1StateErr}, s1Prop=${s1PropSetupErr}, s2Wb=${s2WhereaboutsErr}, s3Wb="${s3Whereabouts?.message || ''}"`
+  );
+
+  // 25.6 Framing contradictions, style-leak scrubbing, negative phrasing, extractVerbObjectPair adjectives, and cross-beat duplicate body check
+  const noirBible: StoryBible = {
+    ...sixSpaceBible,
+    worldStyle: 'Photorealistic neon noir with deep shadows',
+    styleFamily: classifyVisualStyleFamily('Photorealistic neon noir'),
+    styleTag: 'Photorealistic neon noir with deep shadows.',
+    cast: [
+      {
+        id: 'ind',
+        name: 'The Individual',
+        visualLock: 'Short cropped hair, dark trench coat, neutral facial expression',
+        shortLock: 'Short cropped hair, dark trench coat, neutral facial expression',
+        role: 'protagonist',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'alley',
+        name: 'Neon Alleyway',
+        locationType: 'exterior',
+        visualLock: 'Narrow urban alleyway with slick asphalt and damp brick walls',
+      },
+    ],
+  };
+  const cleanedBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'alley',
+      castIds: ['ind'],
+      visibleIds: ['ind'],
+      lighting: 'cyan neon glow',
+      imagePrompt:
+        'At Neon Alleyway under cyan neon glow, foreground right, facing forward, The Individual stands without panic with pursed lips as the detached shadow ripple widens across wet asphalt, rich oil painting textures, visceral, messy charcoal lines, cool desaturated color palette, Cyan light flickers across brick, eye-level, centered, gazing left.',
+    },
+    { beatIndex: 1, textSpan: 'Stand calm and purse your lips.', estimatedSeconds: 3 },
+    noirBible,
+    { sceneIndex: 1, format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const crossDupIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'Stand still and hold the photograph.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Stand still and hold the photograph.',
+            estimatedSeconds: 3,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'low-angle',
+            view: 'exterior',
+            locationId: 'alley',
+            castIds: ['ind'],
+            visibleIds: ['ind'],
+            imagePrompt:
+              'Extreme Close-Up, low-angle, At Neon Alleyway under cyan neon glow, foreground left, gazing slightly downward, The Individual wears wet leather boots while pursed lips quiver and hands hold the cursed glossy photograph as the detached shadow silhouette ripples against the slick asphalt finally dissolving into the boot soles. Details: The Individual: Short cropped hair, dark trench coat. Neon Alleyway: Narrow urban alleyway with slick asphalt and damp brick walls. Photorealistic neon noir with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'Look closer at the photograph.',
+            estimatedSeconds: 3,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            view: 'exterior',
+            locationId: 'alley',
+            castIds: ['ind'],
+            visibleIds: ['ind'],
+            imagePrompt:
+              'Close-Up, high-angle, At Neon Alleyway under cyan neon glow, midground right, facing forward, Fingers hold the cursed glossy photograph near a damp brick corner while faint rain droplets bead across the smooth paper border. Details: The Individual: Short cropped hair, dark trench coat. Neon Alleyway: Narrow urban alleyway with slick asphalt and damp brick walls. Photorealistic neon noir with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'The shadow merges back into your feet.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The shadow merges back into your feet.',
+            estimatedSeconds: 3,
+            shotType: 'Close-Up',
+            cameraAngle: 'over-the-shoulder',
+            view: 'exterior',
+            locationId: 'alley',
+            castIds: ['ind'],
+            visibleIds: ['ind'],
+            imagePrompt:
+              'Close-Up, over-the-shoulder, At Neon Alleyway under cyan neon glow, foreground right, facing forward, The Individual stands motionless as the detached shadow silhouette ripples against the slick asphalt finally dissolving into the boot soles beneath wet neon reflections. Details: The Individual: Short cropped hair, dark trench coat. Neon Alleyway: Narrow urban alleyway with slick asphalt and damp brick walls. Photorealistic neon noir with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    noirBible,
+    'image'
+  );
+  const ecuBootsLipsBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'alley',
+      castIds: ['ind'],
+      visibleIds: ['ind'],
+      lighting: 'cyan neon glow',
+      imagePrompt:
+        'At Neon Alleyway under cyan neon glow, foreground left, facing forward, The Individual wears wet leather boots while quivering lips purse tightly against the damp night air.',
+    },
+    { beatIndex: 1, textSpan: 'Hold steady.', estimatedSeconds: 2 },
+    noirBible,
+    { sceneIndex: 1, format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const lowSlightlyDownBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Medium Shot',
+      cameraAngle: 'low-angle',
+      view: 'exterior',
+      locationId: 'alley',
+      castIds: ['ind'],
+      visibleIds: ['ind'],
+      lighting: 'cyan neon glow',
+      imagePrompt:
+        'At Neon Alleyway under cyan neon glow, midground center, gazing slightly downward, The Individual stands beside a damp brick wall gripping the dark trench coat collar.',
+    },
+    { beatIndex: 2, textSpan: 'Watch the floor.', estimatedSeconds: 2 },
+    noirBible,
+    { sceneIndex: 1, format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const voDup = crossDupIssues.find((i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'duplicate_action_run');
+  const crossDup = crossDupIssues.find((i) => i.sceneIndex === 2 && i.beatIndex === 1 && i.code === 'duplicate_action_run');
+  assert(
+    !/without\s+panic/i.test(cleanedBeat.imagePrompt) &&
+      /with\s+calm\s+composure/i.test(cleanedBeat.imagePrompt) &&
+      /shadow\s+ripples/i.test(cleanedBeat.imagePrompt) &&
+      !/rich\s+oil\s+painting\s+textures|messy\s+charcoal\s+lines|cool\s+desaturated\s+color\s+palette/i.test(cleanedBeat.imagePrompt) &&
+      !/eye-level,\s*centered,\s*gazing\s+left/i.test(cleanedBeat.imagePrompt) &&
+      !/neutral\s+facial\s+expression/i.test(cleanedBeat.imagePrompt) &&
+      /Extreme Close-Up label conflicts/i.test(ecuBootsLipsBeat.flaggedIssue || '') &&
+      /Low-angle camera conflicts/i.test(lowSlightlyDownBeat.flaggedIssue || '') &&
+      Boolean(voDup && /hold\s+photograph/i.test(voDup.message) && !/hold\s+cursed/i.test(voDup.message)) &&
+      Boolean(crossDup && /Scene\s+1\s+Beat\s+1/i.test(crossDup.message)),
+    sixAuditSuite,
+    '25.6 Scrubs style leaks/negative phrasing/conflicting expression/shadow ripple, flags boots+lips ECU and gazing slightly downward low-angle, skips adjectives in hold-photograph dup, and catches cross-beat verbatim copy',
+    `ecu="${ecuBootsLipsBeat.flaggedIssue || ''}", low="${lowSlightlyDownBeat.flaggedIssue || ''}", vo="${voDup?.message || ''}", cross="${crossDup?.message || ''}"`
+  );
+
+  // 25.7 Beat splitting: instead of, compound nouns, stranded because/they, and empty lead-in attachment
+  const sInstead = 'Remain seated inside the cabin instead of opening the door seal.';
+  const sBecause = 'Keep your eyes on the helmet glass because the memory parasite watches your leather wallet.';
+  const sLeadIn = 'If you find yourself floating alone in deep space, stay calm and inspect your space suit.';
+  const cInstead = splitSentenceIntoPhraseBeats(sInstead);
+  const cBecause = splitSentenceIntoPhraseBeats(sBecause);
+  const cLeadIn = splitSentenceIntoPhraseBeats(sLeadIn);
+  const noTrailingBad = (chunks: string[], re: RegExp) =>
+    chunks.slice(0, -1).every((c) => !re.test(c.trim()));
+  let sixSplitsJoinClean = true;
+  try {
+    assertSceneBeatsJoinToNarration(sInstead, cInstead.map((textSpan, i) => ({ beatIndex: i + 1, textSpan })));
+    assertSceneBeatsJoinToNarration(sBecause, cBecause.map((textSpan, i) => ({ beatIndex: i + 1, textSpan })));
+    assertSceneBeatsJoinToNarration(sLeadIn, cLeadIn.map((textSpan, i) => ({ beatIndex: i + 1, textSpan })));
+  } catch {
+    sixSplitsJoinClean = false;
+  }
+  assert(
+    hasNoSplitCompound(cInstead, 'instead', 'of') &&
+      hasNoSplitCompound(cInstead, 'door', 'seal') &&
+      hasNoSplitCompound(cBecause, 'helmet', 'glass') &&
+      hasNoSplitCompound(cBecause, 'memory', 'parasite') &&
+      hasNoSplitCompound(cBecause, 'leather', 'wallet') &&
+      noTrailingBad(cBecause, /\b(?:because|although|unless|they|we)\s*$/i) &&
+      cLeadIn[0].trim().toLowerCase() !== 'if you find yourself' &&
+      sixSplitsJoinClean,
+    sixAuditSuite,
+    '25.7 Keeps instead-of and compound nouns intact, avoids trailing because/they, attaches empty "If you find yourself" lead-in, and preserves lossless joins',
+    `instead=${JSON.stringify(cInstead)}, because=${JSON.stringify(cBecause)}, leadIn=${JSON.stringify(cLeadIn)}, joins=${sixSplitsJoinClean}`
   );
 
   // ============================================================================

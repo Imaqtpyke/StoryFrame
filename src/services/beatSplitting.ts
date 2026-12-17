@@ -253,6 +253,18 @@ const STRANDED_FUNCTION_WORDS = new Set([
   'whose',
   'which',
   'how',
+  'because',
+  'although',
+  'though',
+  'unless',
+  'whereas',
+  'whether',
+  'if',
+  'they',
+  'we',
+  'he',
+  'she',
+  'i',
 ]);
 
 const WEAK_TRAILING_MODIFIERS = new Set([
@@ -850,6 +862,32 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'living:room',
   'apartment:door',
   'five:minutes',
+  'door:seal',
+  'helmet:glass',
+  'security:guards',
+  'board:meeting',
+  'cryptic:code',
+  'deep:sea',
+  'space:station',
+  'space:suit',
+  'field:director',
+  'exhibit:hall',
+  'floor:polish',
+  'metal:sink',
+  'memory:parasite',
+  'rental:company',
+  'leather:wallet',
+  'high:stakes',
+  'velvet:pillow',
+  'royal:decrees',
+  'vacation:package',
+  'airlock:door',
+  'hostile:takeovers',
+  'quarterly:projections',
+  'eye:contact',
+  'eye:line',
+  'marketing:presentation',
+  'credit:card',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -868,6 +906,11 @@ function isMultiWordPrepositionSplit(prevClean: string, lastClean: string, nextC
   if (!lastClean || !nextClean) return false;
   if (lastClean === 'due' && nextClean === 'to') return true;
   if (lastClean === 'because' && nextClean === 'of') return true;
+  if (lastClean === 'instead' && nextClean === 'of') return true;
+  if (lastClean === 'out' && nextClean === 'of') return true;
+  if (lastClean === 'ahead' && nextClean === 'of') return true;
+  if (lastClean === 'outside' && nextClean === 'of') return true;
+  if (lastClean === 'inside' && nextClean === 'of') return true;
   if (lastClean === 'in' && nextClean === 'order') return true;
   if (prevClean === 'in' && lastClean === 'order' && nextClean === 'to') return true;
   return false;
@@ -1224,7 +1267,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       if (j < n) {
         const isPhrasalParticleOk =
           PHRASAL_CONJUNCTION_OK_PARTICLES.has(lastClean) &&
-          (CONJUNCTIONS.has(nextClean) || endsWithClausePunct);
+          (CONJUNCTIONS.has(nextClean) || (CUT_PREPOSITIONS.has(nextClean) && nextClean !== 'of') || endsWithClausePunct);
 
         const isCoordinateAdjBeforeAdj =
           endsWithClausePunct &&
@@ -1247,7 +1290,14 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           chunkCost += 2200;
         } else if (nextClean === 'of') {
           const hasInnerOf = len >= 6 && sliceTokens.slice(1).some((tok) => cleanWordToken(tok) === 'of');
-          if (n - i > 8 && len >= 4 && n - j >= 4 && n - j <= 8 && !isCompoundNounSplit(lastClean, 'of')) {
+          if (
+            n - i > 8 &&
+            len >= 4 &&
+            n - j >= 4 &&
+            n - j <= 8 &&
+            !isCompoundNounSplit(lastClean, 'of') &&
+            !isAdverbLike(lastClean)
+          ) {
             chunkCost -= 35;
           } else if (hasInnerOf && n - j >= 3) {
             chunkCost += 60;
@@ -1269,6 +1319,8 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2200;
           } else if (TRAILING_TRANSITIVE_VERBS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
             chunkCost += 2000;
+          } else if (lastClean === 'sent' && !CONJUNCTIONS.has(nextClean)) {
+            chunkCost += 650;
           }
         }
 
@@ -1277,11 +1329,11 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           !endsWithClausePunct &&
           len <= 4 &&
           n - i >= 5 &&
-          /^(?:(?:if|when|once)\s+(?:you|they|we|he|she)\s+(?:find\s+yourself|happen(?:\s+to(?:\s+be)?)?|are|were|get|become|will\s+become)|if\s+(?:a|an)\s+[a-z-]+|(?:they|you|we|he|she|it)\s+will\s+(?:become|be|start|begin|try)|use\s+the\s+time|do\s+not\s+(?:waste|try|forget|hesitate|let)|and\s+ask(?:\s+if|\s+them)|as\s+if\s+(?:it|they|you)|by\s+the\s+time|if\s+a\s+local|to\s+log\s+a\s+formal)$/i.test(
+          /^(?:(?:if|when|once)\s+(?:you|they|we|he|she)\s+(?:find\s+yourself|happen(?:\s+to(?:\s+be)?)?|accidentally|are(?:\s+stranded|\s+being)?|were|get|become|will\s+become)|if\s+(?:a|an)\s+[a-z-]+|(?:they|you|we|he|she|it)\s+will\s+(?:become|be|start|begin|try)|use\s+the\s+time|do\s+not\s+(?:waste|try|forget|hesitate|let)|and\s+ask(?:\s+if|\s+them)|as\s+if\s+(?:it|they|you)|by\s+the\s+time|if\s+a\s+local|to\s+log\s+a\s+formal)$/i.test(
             sliceText
           )
         ) {
-          chunkCost += 420;
+          chunkCost += 900;
         }
         // Soft penalty for wrapping a comma right inside a short non-comma-ending beat ("the sun rises, | the radio")
         if (
@@ -1302,6 +1354,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
         const isBeforeMultiWordPrep =
           (nextClean === 'due' && nextPlusOneClean === 'to') ||
           (nextClean === 'because' && nextPlusOneClean === 'of') ||
+          (nextClean === 'instead' && nextPlusOneClean === 'of') ||
           (nextClean === 'in' && nextPlusOneClean === 'order' && nextPlusTwoClean === 'to');
 
         // 1. After comma, semicolon, or colon (never after adjective, adverb, or participle, or before "of")
