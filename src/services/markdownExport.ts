@@ -1,5 +1,6 @@
 import { Beat, Scene, StoryFormat, StoryGenerationResult } from '../types';
 import { evaluateVideoClipVoiceoverPace } from './timelineExport';
+import { isConfinedSingleSettingStory } from './storyAdapter';
 
 export function resolveBeatClipSeconds(
   beat: Beat,
@@ -111,8 +112,15 @@ export function generateProductionMarkdown(
     `- **Mode:** ${isVideo ? (isI2V ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Video') : 'Text to Image'}`
   );
   if (result.resolvedArchetype) {
+    const isConfinedWhatIf =
+      result.resolvedArchetype === 'what_if_speculative' &&
+      fullStory.length > 0 &&
+      isConfinedSingleSettingStory(fullStory) &&
+      (result.storyBible?.locations?.length ?? 0) <= 3;
     const archetypeLabels: Record<string, string> = {
-      what_if_speculative: 'What-If / Speculative (Multi-Location)',
+      what_if_speculative: isConfinedWhatIf
+        ? 'What-If / Speculative (Continuity-Locked)'
+        : 'What-If / Speculative (Multi-Location)',
       science_anatomy_explainer: 'Science & Mechanism (Zack D. Style)',
       listicle_fact_shorts: 'Faceless Facts & Listicle',
       historical_documentary: 'Historical Documentary',

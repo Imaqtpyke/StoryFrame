@@ -828,11 +828,40 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'household:chores',
   'property:zoning',
   'alien:mothership',
+  'urban:legend',
+  'split:second',
+  'black:hole',
+  'time:travel',
+  'event:horizon',
+  'ski:pass',
+  'lease:renewal',
+  'clock:tower',
+  'butterfly:effect',
+  'one:star',
+  'star:review',
+  'safety:standards',
+  'stone:slabs',
+  'souvenir:stand',
+  'business:card',
+  'warning:signs',
+  'broadcast:address',
+  'plot:twists',
+  'open:house',
+  'living:room',
+  'apartment:door',
+  'five:minutes',
 ]);
+
+const QUANTITY_NUMBER_WORD_RE =
+  /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand|million|billion|half|quarter|single|double|several|few)$/;
+const QUANTITY_UNIT_WORD_RE =
+  /^(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|decades?|centuries|miles?|feet|foot|inches?|meters?|kilometers?|pounds?|tons?|dollars?|cents?|percent|degrees?|stars?|stories|floors?|am|pm)$/;
 
 function isCompoundNounSplit(lastClean: string, nextClean: string): boolean {
   if (!lastClean || !nextClean) return false;
-  return COMPOUND_NOUN_PAIRS.has(`${lastClean}:${nextClean}`);
+  if (COMPOUND_NOUN_PAIRS.has(`${lastClean}:${nextClean}`)) return true;
+  if (QUANTITY_NUMBER_WORD_RE.test(lastClean) && QUANTITY_UNIT_WORD_RE.test(nextClean)) return true;
+  return false;
 }
 
 function isMultiWordPrepositionSplit(prevClean: string, lastClean: string, nextClean: string): boolean {
@@ -1248,11 +1277,20 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           !endsWithClausePunct &&
           len <= 4 &&
           n - i >= 5 &&
-          /^(?:(?:if|when|once)\s+(?:you|they|we|he|she)\s+(?:find\s+yourself|happen(?:\s+to(?:\s+be)?)?|are|were|get|become|will\s+become)|if\s+(?:a|an)\s+[a-z-]+|(?:they|you|we|he|she|it)\s+will\s+(?:become|be|start|begin|try)|use\s+the\s+time|do\s+not\s+(?:waste|try|forget|hesitate|let)|and\s+ask\s+them|to\s+log\s+a\s+formal)$/i.test(
+          /^(?:(?:if|when|once)\s+(?:you|they|we|he|she)\s+(?:find\s+yourself|happen(?:\s+to(?:\s+be)?)?|are|were|get|become|will\s+become)|if\s+(?:a|an)\s+[a-z-]+|(?:they|you|we|he|she|it)\s+will\s+(?:become|be|start|begin|try)|use\s+the\s+time|do\s+not\s+(?:waste|try|forget|hesitate|let)|and\s+ask(?:\s+if|\s+them)|as\s+if\s+(?:it|they|you)|by\s+the\s+time|if\s+a\s+local|to\s+log\s+a\s+formal)$/i.test(
             sliceText
           )
         ) {
           chunkCost += 420;
+        }
+        // Soft penalty for wrapping a comma right inside a short non-comma-ending beat ("the sun rises, | the radio")
+        if (
+          !endsWithClausePunct &&
+          len <= 6 &&
+          sliceTokens.slice(0, -1).some((tok) => /[,;:]$/.test(tok)) &&
+          n - j >= 2
+        ) {
+          chunkCost += 180;
         }
       }
 

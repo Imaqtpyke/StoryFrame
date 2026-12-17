@@ -1895,8 +1895,11 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
     .replace(/(?:^|,\s*)(?:geometry|posture)\b(?=\s*(?:[,.;]|$))/gi, '')
     .replace(/(?:^|,\s*)mandibles\b(?=\s*(?:[,.;]|$))/gi, (m) => m.replace(/mandibles/i, 'sharp mandibles'))
     .replace(/,\s*(?:and|or)\s*,/gi, ', ')
+    .replace(/\b(carry|carries|wear|wears|have|has)\s+([^,.;]{2,40})\s+and\s+with\b/gi, '$1 $2 and')
+    .replace(/\band\s+with\b/gi, 'with')
     .replace(/\bwith\s+and\b/gi, 'with')
     .replace(/\bwith\s+with\b/gi, 'with')
+    .replace(/\b([a-z]{3,}),\s+\1\b/gi, '$1')
     .replace(/,\s*,+/g, ',')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
     .replace(/^(?:and|or|with|of)\s+/i, '')
@@ -2031,6 +2034,7 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
       ''
     )
     .replace(/\b(?:dark\s+gray\s+sky|dark\s+grey\s+sky|overcast\s+sky|warm\s+beam\s+light|flat\s+lighting|flat\s+gr[ae]y\s+light|muted\s+shadows?|ghost[-\s]?white\s+light|diffuse\s+light|yellowed\s+light(?:\s+spills[^,.]*)?|warm\s+amber\s+hue(?:\s+on\s+[^,.]+)?|bioluminescent\s+glow|bright\s+golden\s+horizon\s+light|casting\s+long,?\s*distorted\s+shadows[^,.]*)\b/gi, '')
+    .replace(/(?:,?\s*\band\s+|\s+with\s+)?(?:(?:sharp|angular|shifting|moving|dappled|geometric|streaking|warped|bent|distorted|curved|faint|bright|soft|harsh)\s+){0,2}\blight\s+patterns?\b/gi, '')
     .replace(
       /,?\s*\b(?:brightly|dimly|softly|harshly|warmly|coolly|evenly|partially)?\s*(?:illuminated|lit)\s+(?:along|from|by|with|across|overhead|through)\s+(?:the\s+)?(?:ceiling|roof|overhead|sky|lights?|fixtures?|panels?|windows?|strip|tubes?)\b[^,.]*/gi,
       ''
@@ -2053,6 +2057,7 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
     .replace(/\bwindow\s+out\b(?=[,.;]|$)/gi, 'window')
     .replace(/,\s*(?=[,.;!?]|$)/g, '')
     .replace(/(?:,\s*|\s+(?:and|or)\s+)(?:flat|grid-like|square|blocky|pixelated|cubic|geometric|uniform|simple)(?:\s*,\s*(?:flat|grid-like|square|blocky|pixelated|cubic|geometric|uniform|simple))*\s*(?=[,.;!?]|$)/gi, '')
+    .replace(/\s+(?:and|or)\s+(?:intense|neutral|synchronized|bright|dim|dark|soft|harsh|vivid|stark)\s*(?=[,.;!?]|$)/gi, '')
     .replace(/\b(?:under|in|beneath|by|with|and|or|on|at|of|for|from|to)(?:\s+(?:a|an|the))?\s*(?=[,.;!?]|$)/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
@@ -2511,7 +2516,10 @@ export function stripTrailingCutoffFragment(text: string): string {
       rebuiltSegs.push(trimmedTail);
     }
   }
-  out = rebuiltSegs.join(', ');
+  out = rebuiltSegs
+    .join(', ')
+    .replace(/,\s*\bcontrasting(?=\s*(?:[.,;]|$))(?!\s+(?:with|against)\b)/gi, '')
+    .replace(/\s+\b(?:and|or)\s+(?:a|an)\s+(?:neutral|calm|intense|steady|blank)(?=\s*(?:[.,;]|$))/gi, '');
 
   // Trim dangling trailing passive participles on nouns when truncated without target phrase (e.g. "boundary line etched.")
   out = out.replace(
@@ -3037,14 +3045,15 @@ export function isNarratedHeroObjectWarranted(
 }
 
 const HAND_LOCK_PROP_LEAK_RE =
-  /\b(?:tea\s*cup|cup|mug|saucer|teapot|kettle|furniture|chair|table|desk|sofa|couch|clipboard|tablet|screen|spreadsheet|briefcase|chart|board|graph|broom|key|acorn|nuts?|book|paper|pen|pencil|lever|switch|door|knob|handle|tool|wrench|edges?)\b/i;
+  /\b(?:tea\s*cup|cup|mug|saucer|teapot|kettle|furniture|chair|table|desk|sofa|couch|clipboard|tablet|screen|spreadsheet|briefcase|chart|board|graph|broom|key|acorn|nuts?|book|paper|pen|pencil|lever|switch|door|knob|handle|tool|wrench|edges?|smartphone|phone|camera|flashlight|torch|lighter)\b/i;
 
 export function sanitizeHandsLockForCastMember(
   rawHandsLock: string,
   memberContext: string
 ): string {
   const cleaned = deduplicateLockClauses(sanitizePoseNeutralLock(rawHandsLock || '', 15))
-    .replace(/\b(?:human\s+hands?|hands?|palms?)\s+with\s+(?:a\s+|an\s+|the\s+)?[^,;]+/gi, '')
+    .replace(/\b(human\s+hands?|hands?|palms?)\s+with\s+(?:a\s+|an\s+|the\s+)?[^,;]+/gi, '$1')
+    .replace(/\bgloved(?=\s*(?:[,;]|$))/gi, 'gloved hands')
     .replace(/,\s*,+/g, ',')
     .replace(/^[,\s]+|[,\s]+$/g, '')
     .trim();
@@ -3055,6 +3064,7 @@ export function sanitizeHandsLockForCastMember(
     .filter((c) => Boolean(c) && !HAND_LOCK_PROP_LEAK_RE.test(c));
   if (keptClauses.length === 0) return '';
   const joined = deduplicateLockClauses(cleanCompleteLock(keptClauses.join(', '), 12));
+  if (!joined || hasMalformedLockFragment(joined)) return '';
   const stopWords = new Set(['with', 'from', 'into', 'that', 'this', 'tiny', 'small', 'dark', 'light', 'crisp', 'worn', 'muddy', 'open', 'human']);
   const ctxLow = (memberContext || '').toLowerCase();
   const lockTokens = joined
@@ -3214,11 +3224,28 @@ export function scrubBannedStyleVocabulary(text: string, bible?: StoryBible): st
         : 'clean surface detail';
   for (const b of bannedList) {
     const rx = new RegExp(`\\b${escapeRegExp(b)}\\b`, 'gi');
-    if (rx.test(out)) {
-      out = out.replace(rx, neutralFallback);
-    }
+    if (!rx.test(out)) continue;
+    const isSingleWord = !/\s/.test(b);
+    out = out.replace(rx, (matched: string, offset: number, full: string) => {
+      if (isSingleWord) {
+        const after = full.slice(offset + matched.length);
+        const nextWordMatch = after.match(/^\s+([a-z][a-z-]*)\b/);
+        if (
+          nextWordMatch &&
+          !/^(?:and|or|but|in|on|at|of|to|for|with|from|by|as|into|onto|over|under|through|that|which|who|is|are|was|were|be|been|has|have|had)$/i.test(
+            nextWordMatch[1]
+          )
+        ) {
+          return '';
+        }
+      }
+      return neutralFallback;
+    });
   }
   return out
+    .replace(/([a-z-]+),\s{2,}([a-z])/gi, '$1 $2')
+    .replace(/\b(a|A)n\s{2,}([bcdfgjklmnpqrstvwxyz])/g, '$1 $2')
+    .replace(/\b(a|A)\s{2,}([aeiou])/g, '$1n $2')
     .replace(/,\s*,+/g, ',')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -4150,24 +4177,52 @@ export function ensureImpliedPropsAndLocationElements(
     });
   }
 
+  const SUBPART_ACCENT_HEAD_RE =
+    /\b(?:screen|display|interface|collar|trim|stripes?|buttons?|strap|dial|lens|visor|light|glow|blade|eyes?|hair|lid|cap|handle|edges?|frame|surface|ink|needle|hands?|rim|knob|keys?|led|panel|border|lining)\s*$/i;
+  const colorFamilyOf = (col: string): string => {
+    const c = col.toLowerCase();
+    if (/^(?:gray|grey|charcoal|slate|ash)$/.test(c)) return 'gray';
+    if (/^(?:black|ebony|obsidian|jet)$/.test(c)) return 'black';
+    if (/^(?:blue|cobalt|navy|azure|cyan|teal|indigo)$/.test(c)) return 'blue';
+    if (/^(?:red|crimson|scarlet|maroon|ruby|burgundy)$/.test(c)) return 'red';
+    if (/^(?:gold|golden|amber|brass|yellow|ochre)$/.test(c)) return 'gold';
+    if (/^(?:green|emerald|olive|jade|sage|forest)$/.test(c)) return 'green';
+    if (/^(?:brown|tan|beige|walnut|mahogany|chestnut)$/.test(c)) return 'brown';
+    if (/^(?:white|ivory|cream|silver)$/.test(c)) return 'white';
+    if (/^(?:purple|violet|lavender|magenta)$/.test(c)) return 'purple';
+    return c;
+  };
   for (const accent of paletteAccents) {
     const elementCore = (accent.element || '').replace(/^(?:the|a|an)\s+/i, '').trim().toLowerCase();
     const colorMatches =
       (accent.colors || '').match(
-        /\b(?:red|crimson|scarlet|blue|cobalt|navy|green|emerald|olive|yellow|amber|gold|orange|purple|violet|silver|grey|gray|white|black|brown|tan)\b/gi
+        /\b(?:red|crimson|scarlet|blue|cobalt|navy|green|emerald|olive|yellow|amber|gold|golden|orange|purple|violet|silver|grey|gray|charcoal|white|black|brown|tan)\b/gi
       ) || [];
     const firstColor = colorMatches[0];
     if (!elementCore || elementCore.length < 3 || !firstColor) continue;
     const primaryColor = firstColor.toLowerCase();
+    const accentFamilies = new Set(colorMatches.map(colorFamilyOf));
     const prependColorCleanly = (lockText: string): string => {
       const trimmed = (lockText || '').trim();
       if (!trimmed) return trimmed;
+      const isShadableColor = /^(?:gray|grey|blue|red|green|brown|gold|amber|purple|orange|yellow)$/i.test(primaryColor);
       const artMatch = trimmed.match(/^(an?)\s+(.*)$/i);
       if (artMatch) {
+        const inner = artMatch[2];
+        const innerTone = isShadableColor ? inner.match(/^(dark|light|deep|pale|bright|muted|dull)\s+(.*)$/i) : null;
+        if (innerTone) {
+          const rest = /^[A-Z][a-z]/.test(innerTone[2]) ? innerTone[2][0].toLowerCase() + innerTone[2].slice(1) : innerTone[2];
+          return `${artMatch[1]} ${innerTone[1].toLowerCase()} ${primaryColor} ${rest}`;
+        }
         const startsVowel = /^[aeiou]/i.test(primaryColor);
         const art = artMatch[1][0] === artMatch[1][0].toUpperCase() ? (startsVowel ? 'An' : 'A') : startsVowel ? 'an' : 'a';
-        const rest = /^[A-Z][a-z]/.test(artMatch[2]) ? artMatch[2][0].toLowerCase() + artMatch[2].slice(1) : artMatch[2];
+        const rest = /^[A-Z][a-z]/.test(inner) ? inner[0].toLowerCase() + inner.slice(1) : inner;
         return `${art} ${primaryColor} ${rest}`;
+      }
+      const toneMatch = isShadableColor ? trimmed.match(/^(dark|light|deep|pale|bright|muted|dull)\s+(.*)$/i) : null;
+      if (toneMatch) {
+        const rest = /^[A-Z][a-z]/.test(toneMatch[2]) ? toneMatch[2][0].toLowerCase() + toneMatch[2].slice(1) : toneMatch[2];
+        return `${toneMatch[1]} ${primaryColor} ${rest}`;
       }
       const capColor = primaryColor[0].toUpperCase() + primaryColor.slice(1);
       const rest = /^[A-Z][a-z]/.test(trimmed) ? trimmed[0].toLowerCase() + trimmed.slice(1) : trimmed;
@@ -4177,8 +4232,16 @@ export function ensureImpliedPropsAndLocationElements(
       if (p.outOfPlace) continue;
       const pNameLow = p.name.toLowerCase();
       if (!(pNameLow.includes(elementCore) || elementCore.includes(pNameLow))) continue;
+      if (elementCore !== pNameLow && SUBPART_ACCENT_HEAD_RE.test(elementCore) && !SUBPART_ACCENT_HEAD_RE.test(pNameLow)) {
+        continue;
+      }
       const combinedPropLock = `${p.shortLock || ''} ${p.exteriorLock || ''} ${p.detailLock || ''}`;
-      if (!colorMatches.some((col) => new RegExp(`\\b${escapeRegExp(col)}\\b`, 'i').test(combinedPropLock))) {
+      const existingColors =
+        combinedPropLock.match(
+          /\b(?:red|crimson|scarlet|maroon|ruby|burgundy|blue|cobalt|navy|azure|cyan|teal|indigo|green|emerald|olive|jade|sage|forest|yellow|amber|gold|golden|brass|ochre|orange|purple|violet|lavender|magenta|silver|grey|gray|charcoal|slate|ash|white|ivory|cream|black|ebony|obsidian|jet|brown|tan|beige|walnut|mahogany|chestnut)\b/gi
+        ) || [];
+      const hasMatchingFamily = existingColors.some((col) => accentFamilies.has(colorFamilyOf(col)));
+      if (!hasMatchingFamily && !colorMatches.some((col) => new RegExp(`\\b${escapeRegExp(col)}\\b`, 'i').test(combinedPropLock))) {
         const nextShort = prependColorCleanly(p.shortLock || '');
         p.shortLock = sanitizePoseNeutralLock(nextShort, 15) || nextShort;
         if (p.exteriorLock) {
@@ -4628,7 +4691,7 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
   1. STORY GIST (storyGist): Write 2 concise sentences stating what the story is about and its central turn. Used ONLY as writer context (never exported or shown).
   2. PER-BEAT NOTES (beatNotes[]): Review EVERY proposed beat under each scene without merging or dropping any beat. Write a concise 1-sentence internal note stating what that beat's own voiceover words say (including every part of a multi-part phrase such as "<A>, then <B>"). For any negative directive ("do not call the police", "do not panic or flee"), state the concrete POSITIVE visual contrast (e.g., pausing with hand pulled back from an untouched telephone; standing calm and steady rather than fleeing) with ZERO negative wording. Used ONLY as writer context.
 - POSE-NEUTRAL, GRAMMATICAL CAST & PROP LOCKS (12 WORDS OR FEWER EACH, COMPLETE PHRASES): Write every lock as a complete 12-word-or-fewer phrase joined with a clear verb (e.g. "<Subject> wears <outfit>, <feature>") — NEVER cut mid-phrase, NEVER insert stray commas between adjective and noun ("Pale, skin"), ALWAYS keep style-defining traits (decaying, rotting, mechanical, etc.), ALWAYS honor exact garments and literal premise qualifiers mentioned anywhere in narration (e.g. if narration mentions "your suit", dress the character in a suit rather than a windbreaker; if narration says "in real life", stage an in-person face-to-face encounter rather than a solo person at a computer), NEVER put temporary Scene >= 2 held props (e.g. clipboard, folder, umbrella, broom) into a Scene 1 cast member's permanent visualLock/shortLock, and NEVER invent cloaks, wraps, capes, or jackets where visualLock says tunic, dress, or vest unless narration/Bible declares a variant. NEVER write broken fragments like "<Subject> a <item>" or instruction text like "cast sheet". Omit bootsLock/handsLock if footwear or hands are unknown. Remove ALL movement verbs, gerunds (-ing words), lighting words, sky, orientation phrases, and placement phrases.
-- PHYSICAL-ONLY LOCATION LOCKS & STATE-AWARE LOCKS: locations[].visualLock and sub-locks must describe the real physical place (shapes, terrain/architecture surfaces, fixed objects, real named-place character when known, keeping exact apostrophes in place names) and NEVER contain lighting or style sentences (no "aesthetic", "film", "mood", "lighting", or "sky"). NEVER create abstract UI overlays/screens/HUDs/menus (e.g. "Mobile Interface Overlay") as locations[] entries, and NEVER invent un-narrated artificial fixtures (such as pre-hung lanterns inside a wild animal) or unrelated filler locations (piers, parks, offices) absent from narration. Set locations[].locationType to "interior" for enclosed interiors and "exterior" for open air (always "exterior" when name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). When a location changes between intact and decayed/ruined states, provide BOTH intactLock and devastatedLock (plus damageSceneIndex / damageBeatIndex) using ONLY materials listed in visualLock (never mix wood vs marble/stone). ${adaptation.isMultiLocationDynamic ? `MULTI-LOCATION REQUIREMENT: This story spans multiple concepts/environments — create at least ${adaptation.targetMinDistinctLocations} distinct locations[] matching each scene's narrative focus and assign varied locationId values across whereabouts[] and beatLedger[].` : 'SINGLE-SCENARIO CONTINUITY: Keep ALL locations[] grounded strictly in the immediate story setting (for vehicle/cabin stories, include BOTH the exterior route such as Mountain Road AND the enclosed vehicle cabin such as Car Interior; NEVER invent unrelated parks, piers, offices, or filler locations absent from narration, and NEVER split a single room unless opposite rival sides occupy separate camps/trenches before meeting).'} In monochrome styles, do NOT use chromatic color words anywhere except declared paletteAccents[].
+- PHYSICAL-ONLY LOCATION LOCKS & STATE-AWARE LOCKS: locations[].visualLock and sub-locks must describe the real physical place (shapes, terrain/architecture surfaces, fixed objects, real named-place character when known, keeping exact apostrophes in place names) and NEVER contain lighting or style sentences (no "aesthetic", "film", "mood", "lighting", or "sky"). NEVER create abstract UI overlays/screens/HUDs/menus (e.g. "Mobile Interface Overlay") as locations[] entries, NEVER turn review recipients, organizations, or targets of complaints (such as "local physics department" or "tomb architect") into locations[] unless narration explicitly says the protagonist physically visits them, and NEVER invent un-narrated artificial fixtures (such as pre-hung lanterns inside a wild animal) or unrelated filler locations (piers, parks, offices) absent from narration. Set locations[].locationType to "interior" for enclosed interiors and "exterior" for open air (always "exterior" when name contains Exterior, Surface, Courtyard, Field, Street, Plaza, or Shore). When a location changes between intact and decayed/ruined states, provide BOTH intactLock and devastatedLock (plus damageSceneIndex / damageBeatIndex) using ONLY materials listed in visualLock (never mix wood vs marble/stone). ${adaptation.isMultiLocationDynamic ? `MULTI-LOCATION REQUIREMENT: This story spans multiple concepts/environments — create at least ${adaptation.targetMinDistinctLocations} distinct locations[] matching each scene's narrative focus and assign varied locationId values across whereabouts[] and beatLedger[].` : 'SINGLE-SCENARIO CONTINUITY: Keep ALL locations[] grounded strictly in the immediate story setting (for vehicle/cabin stories, include BOTH the exterior route such as Mountain Road AND the enclosed vehicle cabin such as Car Interior; NEVER invent unrelated parks, piers, offices, or filler locations absent from narration, and NEVER split a single room unless opposite rival sides occupy separate camps/trenches before meeting).'} In monochrome styles, do NOT use chromatic color words anywhere except declared paletteAccents[].
 - YEAR RULE: NEVER create a calendar, dated paper, Date Stamp, or typography prop in props[]. A story year appears ONLY on the Year Stamp title card if enabled.
 - COUNTED GROUPS & OCCASION CUES: Whenever narration names a counted group ("three <role>"), create ONE separate cast entry per member with its own lock and a distinct visual accent; for "soldiers", "men", "thousands", or general crowds, add plural group cast entries preserving style traits (e.g. "Decaying British Soldiers"). When narration names a holiday, occasion, season, or ceremony, add period-natural visual cues (candles, lanterns, evergreen sprigs, ribbons) to props[] and motifs[] without inventing historical facts.
 - FIXED ELEMENTS & REAL-WORLD POSTURES (locations[].fixedElements[]): List EVERY fixed room, structural, or natural element beats may use here (e.g. restraint harnesses, control console, columns, shelves). Writers may NOT introduce unlisted fixtures or contradict them (e.g., if restraint harnesses exist without seats, crew stand or are strapped in — NEVER seated).
@@ -4639,13 +4702,13 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - MISSING LOCATIONS RULE: Create a separate locations[] entry for EVERY distinct physical setting, opposing-side position (when narration places rival groups on opposite sides before meeting), AND vehicle interior needed by ANY scene. Never reuse the nearest existing location for a distinct interior or exterior zone.
 - LIGHTING VARIANTS (locations[].lightingVariants[]): Provide pose-neutral locks per lighting state only when needed, without sky/lighting clichés.
 - PROP STATE VARIANTS (props[].stateVariants[]): Provide pose-neutral locks per state whenever an object has before/after states (such as intact vs decayed, or open vs closed). Match prop state to its narrated action (a kicked ball is inflated, never deflated; a burning lamp/candle is lit).
-- PROP ACCURACY, IMPLIED IDIOMATIC PROPS & CHRONOLOGICAL REVEAL (props[]): Match props accurately to the narration and historical era (e.g. machine guns eject small brass cartridge cases, never artillery shells; add transport vehicles such as a military truck from deployment/arrival forward). Whenever narration implies a physical object without naming it literally ("call the police" -> Telephone; "steal your belongings" -> Household Valuables/Open Bag; "zoning laws" -> Zoning Map/Notice), register that concrete prop in props[] with firstSceneIndex matching its beat. Set each prop's firstSceneIndex strictly to the scene where that specific item is introduced (if Scene 2 only mentions "chores" and Scene 3 names "vacuum", "dishes", and "fitted sheets", keep those items' firstSceneIndex = 3 so Scene 2 does not spoil them early). Give each named real-world prop ONE complete appearance-only lock listing its real distinguishing parts (e.g. pan magazine, perforated barrel jacket, wooden stock, bipod — NO orientation phrases like "barrel forward"), and reuse that exact lock everywhere (except distinct stateVariants). NEVER describe projected light as solid material, and never use blocky/rectangular/prismatic/jagged for curved objects.
+- PROP ACCURACY, IMPLIED IDIOMATIC PROPS & CHRONOLOGICAL REVEAL (props[]): Match props accurately to the narration and historical era (e.g. machine guns eject small brass cartridge cases, never artillery shells; add transport vehicles such as a military truck from deployment/arrival forward). Whenever narration implies a physical object without naming it literally ("call the police" -> Telephone; "steal your belongings" -> Household Valuables/Open Bag; "zoning laws" -> Zoning Map/Notice), register that concrete prop in props[] with firstSceneIndex matching its beat. NEVER literalize idioms, figures of speech, or metaphors into physical props (e.g. "butterfly effect" must NOT spawn a real butterfly). Set each prop's firstSceneIndex strictly to the scene where that specific item is introduced (if Scene 2 only mentions "chores" and Scene 3 names "vacuum", "dishes", and "fitted sheets", keep those items' firstSceneIndex = 3 so Scene 2 does not spoil them early). Give each named real-world prop ONE complete appearance-only lock listing its real distinguishing parts (e.g. pan magazine, perforated barrel jacket, wooden stock, bipod — NO orientation phrases like "barrel forward"), and reuse that exact lock everywhere (except distinct stateVariants). NEVER describe projected light as solid material, and never use blocky/rectangular/prismatic/jagged for curved objects.
 - MOTIFS (motifs[]): List 3 to 6 concrete recurring visual motifs already established in the story (<motif 1>, <motif 2>, <motif 3>) for abstract narration scenes.
 - WHEREABOUTS TABLE (whereabouts[]): Derive chronologically from the narration for EVERY scene (1..${plannedScenes.length}) and every active cast member: place, insideOutside ("inside" or "outside"), and suited ("suited" or "unsuited"). Keep opposing sides in their own separate locations until the narration explicitly says they meet. Keep each scene consistently inside OR outside, and NEVER show characters before their first narrated arrival.
 - PALETTE & ACCENTS (colorPalette + paletteAccents[]): List allowed accent colors per element. NEVER write "monochrome" if colored accents exist. Never leak palette label phrases as backdrop objects.
 - SPATIAL MAP (spatialMap): One concise paragraph fixing where each major object sits relative to the others and where the primary light source is.
 - EFFECT LADDER & SCENE CEILINGS: Define a 5-level intensity ladder (1..5) and assign sceneEffectLevels[].maxLevel matching each scene's narration wording.
-- COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues. Keep ONE time of day and lighting state per scene and across continuous scenes unless narration explicitly shifts time or setting.
+- COLOR SCRIPT (colorScript[]): Specify per-scene palette, allowed lightHue, and forbiddenHues. Keep ONE consistent primary lighting baseline and time of day per scene and across continuous scenes in the same room unless narration explicitly shifts time or setting. Keep zero-gravity or cosmic void characters drifting or floating (never standing).
 - HERO OBJECTS (heroObjects[]): ONLY when narration explicitly states an object has unusual physical materials or light effects, register it in heroObjects[] with its sceneIndex and exact narrated requiredFeatures[]. NEVER invent translucent materials, glowing gears, or vanishing shadows absent from narration.
 - MULTI-DECADE / MULTI-ERA CAST & INDOOR/OUTDOOR PROPS: When a story spans decades or shifts to modern-day aftermath, add separate era-accurate cast entries and seasonal clothing rather than keeping earlier outfits; keep indoor signs distinct from outdoor signposts.
 - THE LIFE NOT LIVED (alternateLife): When narration mentions an alternate life, write a concrete 20 to 30 word scene with identifiable people, room, and objects built from story clues (NEVER a generic city scene).
@@ -6880,7 +6943,7 @@ function pickBodyPartDetailLock(
   if (isHandsLeverObjectCrop(actionText)) {
     if (member.handsLock) {
       const sanitizedHands = deduplicateLockClauses(sanitizePoseNeutralLock(member.handsLock, 12));
-      if (sanitizedHands) return sanitizedHands;
+      if (sanitizedHands && !hasMalformedLockFragment(sanitizedHands)) return sanitizedHands;
     }
     const organOrFaceBanRe =
       /\b(?:heart|chambers?|internal\s+organs?|organs?|chest|ribcage|muscle\s+tissue|eyeballs?|milky\s+white|veins?|iris|hair|bob|eyes?|face|cheeks?|chin|jaw|nose|mouth|lips|ears?|earlobes?|forehead|brow|eyebrows?|freckles|glasses|spectacles|lenses|ponytail|braids?|beard|mustache|cap|caps|hat|hats|beret|fedora|hood|trousers|pants|leggings|human\s+legs?|legs?|boots?|shoes|helmet|visor|posture)\b/i;
@@ -7048,6 +7111,26 @@ function inferPropStateKey(
       return st.split(':')[1]?.trim();
     }
   }
+  const hasHiddenVariant =
+    Array.isArray(prop.stateVariants) &&
+    prop.stateVariants.some((sv) => /\b(?:hidden|covered|draped|concealed|smothered)\b/i.test(sv.state));
+  if (hasHiddenVariant) {
+    const hasCoveredCue =
+      /\b(?:completely\s+hidden|hidden\s+(?:under|beneath)|covered\s+(?:by|under|with)|covering\s+(?:the\s+)?|draped\s+over|smother(?:s|ed|ing)|concealed\s+(?:beneath|under)|buried\s+under|wrapped\s+in\s+(?:a\s+|the\s+)?(?:blanket|cloth|towel|sheet))\b/i.test(
+        actionText
+      );
+    const hasUncoveredCue =
+      /\b(?:uncover(?:s|ed|ing)?|lift(?:s|ed|ing)?\s+(?:off|the\s+(?:cloth|blanket|towel|sheet))|remov(?:e|es|ed|ing)\s+the\s+(?:cloth|blanket|towel|sheet)|pull(?:s|ed|ing)?\s+(?:off|back)|peel(?:s|ed|ing)?\s+back|exposed|revealed\s+beneath)\b/i.test(
+        actionText
+      );
+    if (
+      (statesLower.some((st) => st === 'hidden' || st === 'covered' || st.endsWith(':hidden') || st.endsWith(':covered')) ||
+        (hasCoveredCue && !hasUncoveredCue)) &&
+      new RegExp(`\\b(?:${escapeRegExp(prop.name)}|${escapeRegExp(propKey)})\\b`, 'i').test(actionText)
+    ) {
+      return 'hidden';
+    }
+  }
   if (/\b(?:note|letter|message|paper)\b/i.test(prop.name)) {
     if (/\b(?:capsule|pigeon'?s?\s+leg|bird'?s?\s+leg|tuck|roll(?:s|ed)?\s+the\s+small)\b/i.test(actionText)) {
       return 'in_capsule';
@@ -7101,7 +7184,10 @@ function selectPropLockForView(
   if (Array.isArray(prop.stateVariants) && prop.stateVariants.length > 0) {
     const matched = inferredState
       ? prop.stateVariants.find(
-          (sv) => sv.state.toLowerCase() === inferredState || sv.state.toLowerCase().endsWith(`:${inferredState}`)
+          (sv) =>
+            sv.state.toLowerCase() === inferredState ||
+            sv.state.toLowerCase().endsWith(`:${inferredState}`) ||
+            (inferredState === 'hidden' && /\b(?:hidden|covered|draped|concealed|smothered)\b/i.test(sv.state))
         )
       : isIntactBeat
         ? prop.stateVariants.find((sv) => /\b(?:intact|pristine|new|whole)\b/i.test(sv.state))
@@ -7514,10 +7600,16 @@ function stripProseFramingOpeners(text: string): string {
   let out = text.trim();
   const proseOpenerRe =
     /^(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:(?:low|high|dutch)[-\s]?angle\s+|eye[-\s]?level\s+|overhead\s+)?(?:wide\s+cinematic|wide\s+establishing|wide\s+landscape|wide|atmospheric\s+cinematic\s+realism|extreme\s+wide|establishing|long|medium\s+close[-\s]?up|medium|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:cinematic\s+|atmospheric\s+|establishing\s+)?(?:shot|view|frame|angle|perspective|landscape\s+shot)\s*(?:[.,]\s*)?(?:of\s+|on\s+|focusing\s+on\s+|showing\s+)?/i;
+  const bareShotOpenerRe =
+    /^(?:an?\s+)?(?:extreme\s+close[-\s]?up|tight\s+close[-\s]?up|medium\s+close[-\s]?up|close[-\s]?up|medium\s+shot|wide\s+shot|wide\s+establishing)(?:\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder))?\s*(?:,\s*|\s+(?=(?:the|a|an|his|her|their|its|two|both)\b))/i;
   for (let pass = 0; pass < 2; pass++) {
-    out = out.replace(proseOpenerRe, '').trim();
+    out = out.replace(proseOpenerRe, '').replace(bareShotOpenerRe, '').trim();
   }
   out = out.replace(INLINE_CONFLICTING_FRAMING_RE, ' ');
+  out = out.replace(
+    /,\s*(?:an?\s+)?(?:extreme\s+close[-\s]?up|tight\s+close[-\s]?up|medium\s+close[-\s]?up|close[-\s]?up|medium\s+shot|wide\s+shot|wide\s+establishing)(?:\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder))?\s*(?:,\s*|\s+(?=(?:the|a|an|his|her|their|its|of|on)\b))/gi,
+    ', '
+  );
   out = out.replace(/,?\s*\bas\s+the\s+camera\s+(?:observes|watches|follows|views|captures|frames|pans\s+across|tracks|shows|reveals|displays|depicts)\b[^.,;]*/gi, '');
   out = out.replace(/(?:^|,\s*)the\s+(?:camera|shot|frame|lens|image|close[-\s]?up|view)\s+(?:observes|watches|follows|views|captures|frames|pans\s+across|tracks|shows|reveals|displays|depicts|focuses\s+on)\s+(?:as\s+)?/gi, ', ');
   out = out.replace(/(?:^|,\s*)the\s+(?:shows|reveals|captures|displays|depicts|focuses\s+on|frames)\s+/gi, ', ');
@@ -7534,7 +7626,7 @@ function detectFramingContradiction(shotType: string, rawText: string, cameraAng
   );
   if (
     /\bclose[-\s]?up\b/i.test(shotType) &&
-    /\b(?:wide\s+landscape|horizon|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart|stands?\s+firmly|standing\s+firmly|gazing\s+toward\s+the\s+distant|distant,\s+[a-z-]+\s+(?:pier|ruins|horizon|skyline))\b/i.test(
+    /(?:\b(?:wide\s+landscape|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart|stands?\s+firmly|standing\s+firmly|feet\s+planted\s+(?:deep|firmly)|while\s+(?:tourists|neighbors|people|bystanders|crowds?)\s+gather|background\s+center[^.]{0,30}\bstands\b|gazing\s+toward\s+the\s+distant|distant,\s+[a-z-]+\s+(?:pier|ruins|horizon|skyline))|(?<!\bevent\s+)\bhorizon)\b/i.test(
       textWithoutBlurredBg
     )
   ) {
@@ -7761,6 +7853,19 @@ function stripDuplicateStyleTagsFromBody(
     ' '
   );
   out = out.replace(WRITER_STYLE_PHRASES_RE, ' ');
+  out = out.replace(
+    /,?\s*\b(?:in\s+(?:a\s+)?)?(?:1970s\s+polaroid\s+instant\s+film\s+(?:aesthetic|style|look)|vintage\s+instant\s+film\s+(?:aesthetic|style|look)|(?:cel[-\s]?shaded\s+)?1990s\s+(?:retro\s+)?anime\s+(?:style|aesthetic)|(?:graphite|charcoal)\s+sketch\s+(?:style|aesthetic)(?:\s+with\s+heavy\s+grain)?|monochrome\s+noir\s+(?:aesthetic|style)|high[-\s]?contrast\s+digital\s+art\s+(?:style|aesthetic)|static\s+focus,\s*grainy\s+film\s+texture)\b[.,]*/gi,
+    ' '
+  );
+  if (bible.styleFamily === 'stop_motion') {
+    out = out
+      .replace(/\bclay,\s*([A-Z][a-z]+)/g, (_m, w: string) => `Clay ${w.toLowerCase()}`)
+      .replace(/\bclay\s+The\b/g, 'the clay');
+  } else {
+    out = out
+      .replace(/\bclay,\s*(?=[A-Z])/g, '')
+      .replace(/\bclay\s+(?=The\b)/g, '');
+  }
   // Remove legacy ", set in <Location>" stubs and orphaned trailing articles like ", The." or ". The."
   out = out.replace(/,\s*set\s+in\s+[^.,;]+(?=[.,;]|$)/gi, '');
   out = out.replace(/(?:,\s*|\.\s*)(?:The|A|An)\s*[.]?\s*$/i, '');
@@ -8068,6 +8173,19 @@ export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict 
     .replace(/[.,;:\s]+$/, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+  const lightParts = collapsed.split(/\s*,\s*/).map((p) => p.trim()).filter(Boolean);
+  if (lightParts.length >= 3) {
+    const distinctLights: string[] = [];
+    const seenLights = new Set<string>();
+    for (const part of lightParts) {
+      const key = part.toLowerCase();
+      if (seenLights.has(key)) continue;
+      seenLights.add(key);
+      distinctLights.push(part);
+      if (distinctLights.length >= 2) break;
+    }
+    collapsed = distinctLights.join(', ');
+  }
   if (!collapsed) return '';
   if (collapsed.toLowerCase() === 'overcast' && isOvercastBodyConflict) {
     return 'overcast daylight';
@@ -8302,7 +8420,7 @@ export function detectSoundWordsInImagePrompt(promptText: string): string[] {
     .replace(/\bmusic\s+box\b/gi, 'wooden box')
     .replace(/\b(?:thin\s+)?(?:gold|silver|brass|iron|wedding|finger|white\s+foam|black\s+paint|foam|paint|smoke)\s+rings?\b/gi, 'circular band');
   const hits: string[] = [];
-  if (/\b(?:clicks?|clicking(?:\s+sound)?)\b/i.test(masked)) hits.push('click');
+  if (/\b(?:clicks?|clicked|clicking(?:\s+sound)?)\b/i.test(masked)) hits.push('click');
   if (/\becho(?:es|ed|ing)?\b/i.test(masked)) hits.push('echo');
   if (/\b(?:melody|melodies|off[-\s]?tune|out\s+of\s+tune|no\s+music)\b/i.test(masked)) hits.push('melody');
   if (/\b(?:silence|silent(?:ly)?)\b/i.test(masked)) hits.push('silence');
@@ -8341,8 +8459,15 @@ export function sanitizeSoundWordsForImagePrompt(text: string): string {
       'tiny brass teeth catching visibly against the stationary steel comb'
     )
     .replace(
-      /\b(?:slow,?\s+discordant\s+)?clicks?(?:ing(?:\s+sound)?)?\b/gi,
-      isMusicBoxOrClockContext ? 'brass teeth pausing against the steel comb' : 'snapping visibly'
+      /\b(?:slow,?\s+discordant\s+)?(clicks|clicked|clicking(?:\s+sound)?|click)\b/gi,
+      (_m, tok: string) => {
+        if (isMusicBoxOrClockContext) return 'brass teeth pausing against the steel comb';
+        const low = tok.toLowerCase();
+        if (low.startsWith('clicking')) return 'snapping visibly';
+        if (low === 'clicked') return 'snapped visibly';
+        if (low === 'clicks') return 'snaps visibly';
+        return 'snap visibly';
+      }
     )
     // Handle infinitives ("to echo", "to groan", "to creak", "to rumble", "to roar") before inflected forms so we never produce "begins to ripples"
     .replace(/\bto\s+echo(?:es|ed|ing)?\b/gi, 'to ripple subtly across suspended dust')
@@ -8413,17 +8538,30 @@ export function sanitizeSoundWordsForImagePrompt(text: string): string {
     .replace(/\bspectral\b/gi, 'pale')
     .replace(/\b(?:in|into|with)\s+(?:a\s+|the\s+)?(?:grim|stony|stoic|tense|icy|cold|heavy|unnatural|deep|utter|complete)\s+silence\b/gi, 'in tense stillness')
     .replace(/\b(?:grim|stony|stoic|tense|icy|cold|heavy|unnatural|deep|utter|complete)\s+silence\b/gi, 'tense stillness')
-    .replace(/\bin\s+(?:the\s+)?silence\b/gi, 'with dust hanging still in stagnant air')
-    .replace(/\bthe\s+silence\s+of\s+the\s+shop\b/gi, 'the dust hanging still inside the shop')
-    .replace(/\bsilence\b/gi, 'dust hanging still')
+    .replace(
+      /\bin\s+(?:the\s+)?silence\b/gi,
+      isMusicBoxOrClockContext ? 'with dust hanging still in stagnant air' : 'in complete stillness'
+    )
+    .replace(
+      /\bthe\s+silence\s+of\s+the\s+shop\b/gi,
+      isMusicBoxOrClockContext ? 'the dust hanging still inside the shop' : 'the stillness inside the shop'
+    )
+    .replace(/\bthe\s+silence\s+of\b/gi, isMusicBoxOrClockContext ? 'the dust hanging still in' : 'the stillness of')
+    .replace(/\bsilence\b/gi, isMusicBoxOrClockContext ? 'dust hanging still' : 'stillness')
     .replace(/\bsilent\s+(eyes|gaze|stare)\b/gi, 'unblinking $1')
     .replace(/\bsilent\s+(lips|mouths?)\b/gi, 'closed $1')
     .replace(/\bsilent\s+(nod|gesture|signal)\b/gi, 'wordless $1')
     .replace(/\bsilently\b/gi, 'wordlessly')
+    .replace(/\bstill\s+and\s+silent\s+and\b/gi, 'still,')
     .replace(/\bstill\s+and\s+silent\b/gi, 'still and motionless')
     .replace(/\bsilent\s+and\s+still\b/gi, 'still and motionless')
+    .replace(
+      /\bsilent(?=\s*,|\s+(?:frequency|potential|dial|radio|air|room|square|figure|street|alley|hallway|atmosphere|world|night|dawn|plaza|city|void|trench-coated|dusty|chamber|corridor|crowd|house|kitchen|bedroom|library|museum|forest|snow|landscape|road|watch|clock|screen)\b)/gi,
+      'still'
+    )
     .replace(/(?<!\bstill\s+and\s+)\bsilent\b/gi, 'still and motionless')
-    .replace(/\bstill\s+and\s+still\s+and\s+motionless\b/gi, 'still and motionless')
+    .replace(/\bstill\s+and\s+motionless\s+and\b/gi, 'still,')
+    .replace(/\bstill\s+and\s+still(?:\s+and\s+motionless)?\b/gi, 'still and motionless')
     .replace(/\bmotionless\s+and\s+still\s+and\s+motionless\b/gi, 'still and motionless')
     .replace(/,\s*,+/g, ',')
     .replace(/\s{2,}/g, ' ')
@@ -8537,8 +8675,15 @@ function dropRestatedFinalClauseIfLongEnough(pureActionBody: string, minWords: n
 const MENTAL_STATE_WORDS_RE =
   /\b(?:realizes?|realized|realizing|realization|contemplates?|contemplated|contemplating|contemplation|accepts?|accepted|accepting|acceptance|understood|understands?|understanding|profound|hypnotic|signaling|signifies|signify|signifying|triumphantly|triumphant|arrogance|predatory\s+focus|avian\s+arrogance|emphasizing|highlights|permanence|transience|melancholy|melancholic)\b/gi;
 
+const TRANSACTIONAL_ACCEPT_AFTER_RE =
+  /^\s+(?:(?:the|a|an|his|her|their|your|my|this|that|these|those|some|any)\s+)?(?:coins?|cash|money|cards?|pen|pens|payments?|offers?|keys?|maps?|tickets?|gifts?|drinks?|food|cups?|bowls?|notes?|letters?|packages?|refunds?|forms?|documents?|pass(?:es)?|books?|phones?|tablets?|change|bills?|receipts?|envelopes?|flowers?|parcels?|invitations?|from|it\s+from)\b/i;
+
 export function detectMentalStateWords(promptBodyText: string): string[] {
-  const masked = maskLightingHighlightsNoun(promptBodyText || '');
+  const masked = maskLightingHighlightsNoun(promptBodyText || '').replace(
+    /\baccept(?:s|ed|ing)?\b/gi,
+    (match, offset: number, full: string) =>
+      TRANSACTIONAL_ACCEPT_AFTER_RE.test(full.slice(offset + match.length)) ? 'takes' : match
+  );
   const matches = masked.match(MENTAL_STATE_WORDS_RE) || [];
   MENTAL_STATE_WORDS_RE.lastIndex = 0;
   return Array.from(new Set(matches.map((m) => m.toLowerCase())));
@@ -8548,7 +8693,7 @@ export function detectMentalStateWords(promptBodyText: string): string[] {
  * Part 14 Rule 7 & Part 16 Rule 8: Deterministically rewrite mental-state / narrator-commentary words in prompt body
  * into observable posture, gesture, or facial details (never runs on styleTag).
  */
-export function sanitizeMentalStatesToVisibleCues(text: string): string {
+export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = false): string {
   let out = text || '';
   if (detectMentalStateWords(out).length === 0) return out;
 
@@ -8556,8 +8701,8 @@ export function sanitizeMentalStatesToVisibleCues(text: string): string {
     .replace(/\bpredatory\s+focus\b/gi, 'wide expressive eyes fixed forward')
     .replace(/\bavian\s+arrogance\b/gi, 'exaggerated chest-out posture')
     .replace(/\barrogance\b/gi, 'exaggerated swagger')
-    .replace(/\btriumphantly\b/gi, 'in a bouncy chest-out stance')
-    .replace(/\btriumphant\b/gi, 'bouncy chest-out')
+    .replace(/\btriumphantly\b/gi, isCartoon ? 'in a bouncy chest-out stance' : 'with shoulders squared and chin raised')
+    .replace(/\btriumphant\b/gi, isCartoon ? 'bouncy chest-out' : 'bold, chest-out')
     .replace(/\bsignifies\b/gi, 'shows')
     .replace(/\bsignify\b/gi, 'show')
     .replace(/\bsignifying\b/gi, 'showing')
@@ -8573,6 +8718,8 @@ export function sanitizeMentalStatesToVisibleCues(text: string): string {
     .replace(/\bmourning|grief-stricken\b/gi, 'eyes fixed downward')
     .replace(/\bas\s+he\s+realizes\s+(?:the\s+)?(?:dangerous\s+)?nature\s+of\s+[^.,;]*/gi, 'brow lowered and fingers gripping the wooden bench edge')
     .replace(/\bas\s+the\s+realization\s+settles\b/gi, 'as shoulders drop and brow lowers')
+    .replace(/\b(?:sudden|panicked|quiet|slow|abrupt|sharp),?\s*(?:and\s+)?(?:panicked\s+)?realization\s+of\b/gi, 'widened eyes and stiffened shoulders facing')
+    .replace(/\brealization\s+of\b/gi, 'fixed gaze on')
     .replace(/\brealization\b/gi, 'lowered brow and fixed gaze')
     .replace(/\b(?:realizes?|realized|realizing)\b/gi, 'eyes fixed ahead with brow lowered')
     .replace(/\bwhile\s+he\s+contemplates\s+(?:the\s+)?(?:concept\s+of\s+time|lost\s+time)\b/gi, 'shoulders dropping slightly as gaze lowers')
@@ -8582,7 +8729,20 @@ export function sanitizeMentalStatesToVisibleCues(text: string): string {
     .replace(/\baccepting\s+(?:that[^.,;]*)\b/gi, 'shoulders dropped and hands lowered')
     .replace(/\b(?:the\s+)?acceptance\s+in\s+his\s+eyes\b/gi, 'relaxed eyelids and lowered jaw')
     .replace(/\bacceptance\b/gi, 'relaxed shoulders and steady exhale')
-    .replace(/\b(?:accepts?|accepted|accepting)\b/gi, 'lowers shoulders and exhales evenly')
+    .replace(/\b(?:accepts?|accepted|accepting)\b/gi, (match: string, offset: number, full: string) => {
+      const after = full.slice(offset + match.length);
+      if (TRANSACTIONAL_ACCEPT_AFTER_RE.test(after)) {
+        return match;
+      }
+      if (
+        /^\s*(?:$|[,.;]|\b(?:that|fate|defeat|reality|loss|(?:his|her|their|your|my)\s+fate|the\s+(?:truth|outcome|reality|fate|loss|end|inevitable|verdict|news)|it(?=\s*[.,;]|$))\b)/i.test(
+          after
+        )
+      ) {
+        return 'lowers shoulders and exhales evenly';
+      }
+      return match;
+    })
     .replace(/\bunderstood|understands?|understanding\b/gi, 'steadies gaze')
     .replace(/\bprofound,?\s*/gi, 'deep-set ')
     .replace(/\bhypnotic,?\s*/gi, 'steady, ')
@@ -9273,13 +9433,19 @@ export function enforceCanonicalFieldOrder(
     .replace(/^\s*center\s*,\s*/gi, 'midground center, ')
     .replace(/^(foreground|midground|background)\s*,\s*(?=[a-z])/gi, '$1 center, ')
     .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
+    .replace(/\b(foreground|midground|background)\s+slightly\s+(left|center|right)\b/gi, '$1 $2')
     .replace(/\b(foreground|midground|background)\s+(left|center|right)(?:\s*,\s*(?:left|center|right))+\b/gi, '$1 $2')
     .replace(/\b(foreground|midground|background)\s+(left|center|right)(?:\s+(?:left|center|right)|-(?:left|center|right))+\b/gi, '$1 $2')
     .replace(/\b(foreground|midground|background)\s*,\s*(left|center|right)(?:-of-center)?\b/gi, '$1 $2')
     .replace(
+      /\b(foreground|midground|background)\s+(left|center|right),?\s*(?:and\s+(?:left|center|right)|(?:left|center|right)\s+side\s+of\s+(?:the\s+)?frame|centered\s+in\s+(?:the\s+)?frame)\b/gi,
+      '$1 $2'
+    )
+    .replace(
       /\b(foreground|midground|background)\s+(left|center|right)\s*,\s*(?:foreground|midground|background)(?:\s*,\s*|\s+)(?:left|center|right)(?:-of-center)?\b/gi,
       '$1 $2'
     )
+    .replace(/\bfacing\s+center,\s*facing\s+forward\b/gi, 'facing forward')
     .replace(/\(\s*\)\s*,?\s*/g, '')
     .replace(/\b(?:horizon\s+center|center\s+background)\b/gi, 'background center')
     .replace(/\bcenter\s+foreground\b/gi, 'foreground center')
@@ -9315,7 +9481,8 @@ export function enforceCanonicalFieldOrder(
     const placementSlot = (pMatchAfterDup?.[0] || matchedFullPlacement)
       .replace(/\b(left|center|right)(?:-\1)+\b/gi, '$1')
       .replace(/(?:-(?:left|center|right))+$/i, '')
-      .trim();
+      .trim()
+      .toLowerCase();
 
     let tailPart = work.slice(activePlacementIdx + activePlacementLen);
     const conjPlacementRx = new RegExp(
@@ -9353,11 +9520,19 @@ export function enforceCanonicalFieldOrder(
     };
     tailPart = tailPart
       .replace(conjPlacementRx, '')
-      .replace(detThenPlacementRx, '$1 ')
+      .replace(detThenPlacementRx, (match: string, det: string, ...rest: any[]) => {
+        const offset = rest[rest.length - 2] as number;
+        const fullStr = rest[rest.length - 1] as string;
+        const after = fullStr.slice(offset + match.length);
+        if (/^(?:surrounded|framed|flanked|bordered|covered|wrapped|bathed|illuminated|encircled)\b/i.test(after)) {
+          return `${det} space, `;
+        }
+        return `${det} `;
+      })
       .replace(subjInPlacementRx, (_, lead: string) => {
         const cleanLead = lead.trim();
         if (
-          /\b(?:stands?|standing|sits?|sitting|kneels?|kneeling|crouch(?:es|ing)?|lies?|lying|rests?|resting|hangs?|hanging|hovers?|hovering|floats?|floating|gleams?|gleaming|glows?|glowing|displays?|projects?|rotates?|turns?|waits?|waiting|perch(?:es|ed|ing)?|sprawls?|settles?)\s*$/i.test(
+          /\b(?:stands?|standing|sits?|sitting|kneels?|kneeling|crouch(?:es|ing)?|lies?|lying|rests?|resting|hangs?|hanging|hovers?|hovering|floats?|floating|gleams?|gleaming|glows?|glowing|displays?|projects?|rotates?|turns?|waits?|waiting|perch(?:es|ed|ing)?|sprawls?|settles?|firmly|still|gazing|looking|staring|peering|watching|leaning|calmly|quietly|rigidly)\s*$/i.test(
             cleanLead
           ) ||
           /\b(?:interface|device|screen|monitor|display|timer|dial|gauge|console|panel|watch|jar|pot|orb|sphere|planet|sun|marker|instrument|machine)\b/i.test(
@@ -9914,7 +10089,7 @@ export function validateAndSanitizeBeat(
       );
       body = sanitizeSoundWordsForImagePrompt(body);
       body = sanitizeEraAnachronisms(body, bible.era);
-      body = sanitizeMentalStatesToVisibleCues(body);
+      body = sanitizeMentalStatesToVisibleCues(body, isCartoonOrAnimatedStyle(bible.worldStyle));
       body = scrubBannedStyleVocabulary(body, bible);
 
       const hasOutOfPlaceActive = resolvedPropIds.some((pid) => {
@@ -10456,6 +10631,18 @@ export function validateAndSanitizeBeat(
         nextLock = neutralizeForbiddenSceneHues(nextLock, beatSceneColor);
         nextLock = stripUndeclaredColorsInMonochrome(nextLock, bible);
         const isCastEntry = sortedCastMembers.some((m) => m.name.toLowerCase() === entry.label.toLowerCase());
+        if (
+          isCastEntry &&
+          /\b(?:smiles?|smiling|smirks?|smirking|grins?|grinning|panicked|wide\s+eyes|frowns?|frowning|scowls?|scowling|laughing|laughs?)\b/i.test(
+            actionClean
+          )
+        ) {
+          nextLock = nextLock
+            .replace(/(?:,\s*|\s+with\s+(?:a\s+)?|\b)(?:neutral|steady|blank|calm)\s+expression\b/gi, '')
+            .replace(/,\s*,+/g, ',')
+            .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
+            .trim();
+        }
         nextLock = deduplicateLockClauses(
           fixBrokenArticleLockGrammar(nextLock)
             .replace(/(?:^|,\s*)(?:geometry|posture)\b(?=\s*(?:[,.;]|$))/gi, '')
@@ -10484,6 +10671,18 @@ export function validateAndSanitizeBeat(
       actionClean = actionClean
         .replace(/\bchunk\s+earthenware\b/gi, 'chunky earthenware')
         .replace(/\b([a-z]{3,})\s+\1\b/gi, '$1')
+        .replace(/\b([a-z]{3,}),\s+\1\b/gi, '$1')
+        .replace(/\b(The\s+[A-Z][a-z]+|[A-Z][a-z]+)\s+stands,\s+\1\s+stands\b/g, '$1 stands')
+        .replace(/\bThe\s+([A-Z][a-z]+),\s+the\s+\1\b/gi, 'The $1')
+        .replace(/(?<!\bThe\s+)\b([A-Z][a-z]+),\s+the\s+\1\b/gi, (_m, w: string) => `The ${w.toLowerCase()}`)
+        .replace(/\b([A-Z][a-z]+)\s+faces,\s+\1\s+/g, '$1 ')
+        .replace(/\bstands-(?:hallway|hall)\b/gi, 'stands in the hallway')
+        .replace(/\bstands-stairwell\b/gi, 'stands in the stairwell')
+        .replace(/\baiming\s+(The\s+[A-Z][a-z]+)\b/g, 'aiming at $1')
+        .replace(/\boffering\s+(The\s+[A-Z][a-z]+)\s+reflection\b/g, 'offering it to $1 reflection')
+        .replace(/\bappears\s+doorway\b/gi, 'appears in the doorway')
+        .replace(/\bdominates\s+the\s+surrounded\b/gi, 'dominates the space, surrounded')
+        .replace(/,\s*contrasting(?=\s*[.!?])/gi, '')
         .replace(
           /\.?\s*\b(?:gaze|eyes?)\s+fixed\s+on\s+object\b\.?/gi,
           focusPropName ? `, gaze fixed on the ${focusPropName.toLowerCase()}.` : ''
@@ -11659,6 +11858,8 @@ export function validateContinuityAndLedger(
       /\bthe\s+(?:shows|reveals|captures|displays|depicts)\b/i.test(body) ||
       /\bstill\s+and\s+still\b/i.test(body) ||
       /(?<!\b(?:high|low|sharp|strong|stark|soft|dramatic|visual|tonal|in|by)\s+)\bcontrast(?:s|ing|ed)?,\s+(?:[a-z])/i.test(body) ||
+      /\b(?:and|or)\s+(?:a|an)\s+(?:neutral|calm|intense|steady|blank)\s*[.,]/i.test(prompt) ||
+      /,\s*contrasting\s*[.!?]/i.test(prompt) ||
       /,\s*\./.test(prompt) ||
       /\.\s*,/.test(prompt);
     if (openParens !== closeParens || hasBrokenPossessive || hasTruncatedLock) {
@@ -12582,11 +12783,22 @@ export function validateContinuityAndLedger(
         const isAntiquityTimeSpanCue =
           qtyCues.every((q) => /\b(?:hundred|thousand|million)\s+years?\b/i.test(q)) &&
           /\b(?:years?\s+old|ancient|tombs?|archaeolog|centuries|fossil)\b/i.test(scene.narratorLine || '');
+        const isShortTimeSpanCue = qtyCues.every((q) =>
+          /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|sixty)\s+(?:seconds?|minutes?|hours?)\b/i.test(q)
+        );
         const hasQuantityProxy = scene.beats.some((b) => {
           const act = (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
           if (
             isAntiquityTimeSpanCue &&
             /\b(?:ancient|tomb|earthenware|clay\s+pot|sealed\s+rim|sand|dust|ruins|hieroglyph|weathered|patina|relic|artifact)\b/i.test(
+              act
+            )
+          ) {
+            return true;
+          }
+          if (
+            isShortTimeSpanCue &&
+            /\b(?:clock|watch|timer|stopwatch|digital\s+numbers?|dial|countdown|hands?\s+of\s+the\s+clock|display\s+reading)\b/i.test(
               act
             )
           ) {
@@ -12998,7 +13210,11 @@ export function validateContinuityAndLedger(
         const label = entryStr.slice(0, colonIdx).trim();
         const lock = entryStr.slice(colonIdx + 1).trim();
         const matchedLoc = bible.locations.find((l) => l.name.toLowerCase() === label.toLowerCase());
-        if (matchedLoc && LOC_LIGHTING_BAN_RE.test(lock)) {
+        const isCosmicVoidLoc = /\b(?:void|singularity|event\s+horizon|cosmos|nebula|space)\b/i.test(label);
+        const lockForLightingCheck = isCosmicVoidLoc
+          ? lock.replace(/\blight\s+(?:patterns?|streaks?)\b/gi, 'energy bands')
+          : lock;
+        if (matchedLoc && LOC_LIGHTING_BAN_RE.test(lockForLightingCheck)) {
           LOC_LIGHTING_BAN_RE.lastIndex = 0;
           issues.push({
             sceneIndex: scene.index,
@@ -15156,19 +15372,27 @@ export function validateContinuityAndLedger(
     }
     return verbLemma;
   };
+  const IGNITABLE_OBJ_RE =
+    /^(?:match(?:es)?|candles?|lamps?|lanterns?|torches?|fire|flame|cigarettes?|cigars?|pipes?|fuses?|stoves?|burners?|incense|beacons?|flares?|wicks?|hearth|bonfire|campfire)$/;
   const extractVerbObjectPair = (actionRaw: string): string => {
     const clean = (actionRaw || '')
       .replace(/^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i, '')
       .replace(/^(?:At|Inside)\s+[^,]+(?:,\s*)?/i, '')
       .replace(PLACEMENT_PHRASE_RE, '')
       .toLowerCase();
-    const m = clean.match(
-      /\b(hold(?:s|ing)?|kick(?:s|ing)?|lift(?:s|ing)?|pass(?:es|ing)?|shar(?:e|es|ing)|rais(?:e|es|ing)|carri(?:es|ed)|carry(?:ing)?|light(?:s|ing)?|grip(?:s|ping)?|clutch(?:es|ing)?|open(?:s|ing)?)\s+(?:(?:the|a|an|his|her|their)\s+)?(?:(?:grey|gray|black|white|red|yellow|blue|green|gold|golden|silver|brown|plastic|wooden|metal|metallic|small|tiny|large|big|shiny|jagged|blocky|low-poly|rectangular|round|flat|old|worn|heavy|folded|clean)\s+){0,2}([a-z-]{3,})\b/i
-    );
-    if (!m) return '';
-    return `${m[1].replace(/(?:ing|es|s)$/, '')}:${m[2].replace(/s$/, '')}`;
+    const rx =
+      /\b(hold(?:s|ing)?|kick(?:s|ing)?|lift(?:s|ing)?|pass(?:es|ing)?|shar(?:e|es|ing)|rais(?:e|es|ing)|carri(?:es|ed)|carry(?:ing)?|light(?:s|ing)?|grip(?:s|ping)?|clutch(?:es|ing)?|open(?:s|ing)?)\s+(?:(?:the|a|an|his|her|their)\s+)?(?:(?:grey|gray|black|white|red|yellow|blue|green|gold|golden|silver|brown|plastic|wooden|metal|metallic|small|tiny|large|big|shiny|jagged|blocky|low-poly|rectangular|round|flat|old|worn|heavy|folded|clean)\s+){0,2}([a-z-]{3,})\b/gi;
+    for (const m of clean.matchAll(rx)) {
+      const verb = m[1].replace(/(?:ing|es|s)$/, '');
+      if (verb === 'light' && !IGNITABLE_OBJ_RE.test(m[2])) {
+        continue;
+      }
+      return `${verb}:${m[2].replace(/s$/, '')}`;
+    }
+    return '';
   };
 
+  const coveredPropIds = new Set<string>();
   for (let idx = 0; idx < flat.length; idx++) {
     const { scene, beat } = flat[idx];
     const promptText = beat.imagePrompt || '';
@@ -15312,6 +15536,50 @@ export function validateContinuityAndLedger(
         code: 'state_variant_mismatch',
         message: 'A ball being kicked must be inflated and scuffed, never deflated or flat',
       });
+    }
+    for (const prop of bible.props || []) {
+      const propKey = prop.name.toLowerCase().split(/\s+/).pop() || prop.id.toLowerCase();
+      if (propKey.length < 3) continue;
+      const propNameEsc = escapeRegExp(prop.name);
+      const propKeyEsc = escapeRegExp(propKey);
+      const propRe = new RegExp(`\\b(?:${propNameEsc}|${propKeyEsc})\\b`, 'i');
+      if (!propRe.test(`${actLow} ${detOnly.toLowerCase()}`)) continue;
+      const coversThisProp = new RegExp(
+        `\\b(?:drap(?:e[sd]?|ing)|cover(?:s|ed|ing)?|smother(?:s|ed|ing)?|hid(?:e[sd]?|den|ing)|conceal(?:s|ed|ing)?)\\s+(?:over\\s+|the\\s+|with\\s+|by\\s+){0,2}(?:a\\s+|an\\s+|the\\s+)?(?:[a-z-]+\\s+){0,2}(?:${propNameEsc}|${propKeyEsc})\\b|\\b(?:${propNameEsc}|${propKeyEsc})\\b[^.;]{0,30}\\b(?:completely\\s+hidden|hidden\\s+(?:under|beneath)|covered\\s+(?:by|under|with)|draped\\s+(?:in|with)|concealed\\s+(?:beneath|under))\\b`,
+        'i'
+      ).test(actOnly);
+      const uncoversThisProp = new RegExp(
+        `\\b(?:uncover(?:s|ed|ing)?|pull(?:s|ed|ing)?\\s+(?:off|back)|lift(?:s|ed|ing)?\\s+(?:off|the\\s+(?:cloth|blanket|towel|sheet))|remov(?:e[sd]?|ing)\\s+the\\s+(?:cloth|blanket|towel|sheet)|peel(?:s|ed|ing)?\\s+back)\\b[^.;]{0,40}\\b(?:${propNameEsc}|${propKeyEsc})\\b|\\b(?:${propNameEsc}|${propKeyEsc})\\b[^.;]{0,25}\\b(?:uncovered|exposed)\\b`,
+        'i'
+      ).test(actOnly);
+      if (uncoversThisProp) {
+        coveredPropIds.delete(prop.id);
+      } else if (coveredPropIds.has(prop.id)) {
+        const glintsCoveredPart = new RegExp(
+          `\\b(?:glint(?:s|ing)?|gleam(?:s|ing)?|shimmer(?:s|ing)?|reflect(?:s|ing)?)\\s+(?:off|on|across)\\s+(?:the\\s+)?(?:[a-z-]+\\s+){0,2}(?:${propNameEsc}|${propKeyEsc})\\b`,
+          'i'
+        ).test(actOnly);
+        const hiddenVariant = (prop.stateVariants || []).find((sv) =>
+          /\b(?:hidden|covered|draped|concealed|smothered)\b/i.test(sv.state)
+        );
+        const propDetMatch = detOnly.match(new RegExp(`\\b${propNameEsc}:\\s*([^.]+)`, 'i'));
+        const usesUncoveredLock =
+          Boolean(hiddenVariant && propDetMatch && propDetMatch[1]) &&
+          !/\b(?:hidden|covered|draped|concealed|beneath|under\s+(?:a|the)?\s*(?:blanket|cloth|towel|sheet))\b/i.test(
+            propDetMatch![1]
+          );
+        if (glintsCoveredPart || usesUncoveredLock) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            code: 'state_variant_mismatch',
+            message: `Covered prop "${prop.name}" must keep its covered state until uncovered (no glinting off covered parts or reverting Details lock)`,
+          });
+        }
+      }
+      if (coversThisProp) {
+        coveredPropIds.add(prop.id);
+      }
     }
     if (idx > 0) {
       const prevActOnly = (flat[idx - 1].beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
@@ -15801,7 +16069,7 @@ RULES FOR BEAT ACCURACY, COHERENCE & CLEAN OUTPUT:
 - OBJECTS, CAST TRAITS & CHRONOLOGY: Keep every <object> faithful to its Story Bible era, material, and appearance lock; keep cast <feature> colors exact (never add mechanical limbs to a cast member who only has a mechanical face/mask); never invent stone ruins inside a timber settlement; never show outcomes, next-clause offers/props, or departing vehicles before their own clause is spoken, and never revert a calmed or seated character back into attacking in a later scene.
 - VISUAL VARIETY (NO REPEATED VISUAL): Show the same object or screen from the same angle in AT MOST 2 beats across the story (switch to hand pressing a key, alarm lamp, visor reflection, side of unit, or human reaction). Never show one inanimate subject alone in more than half the beats — bring people, hands, or other objects in. Vary shotType, cameraAngle, primary action verb, and frame placement ("midground center" <= 20%, never repeat a neighbor's placement). NEVER pair cameraAngle = "low-angle" with "looking downward" or "facing downward" or "gazing downward" (always use forward/upward gaze for low-angle, or high-angle/eye-level when looking down). Within every multi-beat scene, advance the physical action stage-by-stage chronologically instead of repeating the same standing/gazing pose; on Wide Establishing beats keep wide spatial scale (no lone foreground figure blocking an empty vista unless narration centers on a solitary arrival); and match large collective nouns ("massive coalition", "army") with numerous visible figures or wide ranks rather than tiny numbers ("Three warriors").
 - If view is "detail" (face/eyes, hands, or boots crop), set focusId cleanly and match the crop body part (faceLock, handsLock, or bootsLock) without adding distant background gaze tails.
-- FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end. Keep one consistent primary lighting baseline per location across scenes unless narration shifts time or light source. Preserve continuous physical state (if a character is falling, keep them mid-air rather than standing on a ledge; keep submerged depth consistent; never restore a prop after it collapsed/transformed; never combine "facing forward" with an "empty suit back" in one still frame). Never write "The camera observes/watches/follows/shows...", "as the camera follows...", "facing the camera", or stray "static" tokens inside slots, and avoid blank "gazing at empty air", solo empty-bench trust shots, or literal heavy stone boulders on shoulders indoors.
+- FIELD ORDER & CLEAN STYLE: Always write "<Shot>, <angle>, <At|Inside> <Location> under <lighting>, <placement>, <gaze>, <body>. Details: ... <style>." Keep the style tag ONCE at the end. Keep one consistent primary lighting baseline per location across scenes unless narration shifts time or light source. Preserve continuous physical state (if a character is falling, keep them mid-air rather than standing on a ledge; in zero-gravity or cosmic void scenes, keep characters drifting or floating rather than standing; keep submerged depth consistent; never restore a prop after it collapsed/transformed; once a prop is covered or hidden, keep its covered/hidden Details lock and never describe light glinting off its covered parts until uncovered; never combine "facing forward" with an "empty suit back" in one still frame). Never write "Close-Up" or "Extreme Close-Up" inside the prompt body, never pair Close-Up with full-body "feet planted" or wide gathering crowds, never write "The camera observes/watches/follows/shows...", "as the camera follows...", "facing the camera", or stray "static" tokens inside slots, and avoid blank "gazing at empty air", solo empty-bench trust shots, or literal heavy stone boulders on shoulders indoors.
 - HERO OBJECTS, REVEALS & PAYOFFS: Stage pre-boarding arrivals outdoors before boarding; depict any declared heroObject with all Bible features; depict declared fixedElements in their locations.
 ${!isVideo && req.yearStamp !== false && resolvedBatchYearTargets.length > 0 ? `- OPENING PLACE STAMP SHOTS: Every beat marked [OPENING PLACE STAMP SHOT] MUST be a Wide Establishing exterior of "${bible.openingPlace?.name || 'main place'}" (${bible.openingPlace?.visualLock || 'period features'}) with NO characters (castIds = []) and NO event actions; the system appends the title card automatically (never write title card text yourself).` : !isVideo && req.yearStamp === false ? '- YEAR STAMP OFF: Do NOT add any year title card overlay to any beat.' : ''}
 - INSTITUTIONS, LAWS, PLACE CONTRAST & CLEAN SLOTS: Show "trial by jury" as a row of seated ordinary citizens facing an official's wooden bench; show "<ruler> must obey the law" with the ruler standing lower with bowed head beneath a raised written charter held overhead by officials; keep every scene locked to one location unless narration says characters moved; keep numeric group counts consistent across all beats of a scene. On contrast beats ("Outside,", "Inside,", "Meanwhile at ..."), keep one visible link to the previous location in frame. Write complete slots stating who/what, a concrete finite verb, and an object (never placement-only or ending in "and," / "in,"), never invent cloaks/wraps over a declared tunic/dress, and never append "light" after "firelight", "daylight", "sunlight", or "moonlight".
@@ -17021,6 +17289,15 @@ const ENVIRONMENTAL_PLURAL_LOCK_NOUNS = new Set([
   'pillars', 'columns', 'arches', 'rafters', 'trunks', 'trees', 'waves',
   'rocks', 'cliffs', 'vines', 'roots', 'flames', 'sparks', 'embers',
   'towers', 'ruins', 'motes', 'pods', 'seating', 'floors', 'walls',
+  'curtains', 'blinds', 'drapes', 'rugs', 'carpets', 'shelves', 'bookshelves',
+  'books', 'chairs', 'tables', 'desks', 'lamps', 'pipes', 'wires', 'cables',
+  'stairs', 'steps', 'railings', 'tiles', 'bricks', 'drawers', 'mirrors',
+  'frames', 'papers', 'boxes', 'crates', 'bottles', 'jars', 'cabinets',
+  'counters', 'countertops', 'appliances', 'windows', 'doors', 'outlets',
+  'switches', 'dials', 'gauges', 'benches', 'stools', 'cushions', 'pillows',
+  'blankets', 'plants', 'leaves', 'branches', 'stones', 'pebbles', 'shadows',
+  'hieroglyphics', 'glyphs', 'friezes', 'panels', 'grates', 'ledges', 'drifts',
+  'snowdrifts',
 ]);
 
 const SINGLE_WORD_WEARABLE_ALLOWLIST = new Set([

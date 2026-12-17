@@ -232,7 +232,7 @@ export function isConfinedSingleSettingStory(text: string): boolean {
     return true;
   }
   const startsAsPersonalIfScenario =
-    /^(?:if\s+you(?:\s+(?:find\s+yourself|happen\s+to|are|get|trip|fall|sink|float|ever))?|if\s+(?:a|an)\s+(?:[a-z-]+\s+){1,3}(?:breaks?|begins?|starts?|charges?|swarms?|crashes?|stalks?|attacks?|chases?|swallows?|lands?|enters?|approaches?|appears?|stops?|gets?|tries?|wants?))\b/i.test(
+    /^(?:if\s+you(?:\s+(?:find\s+yourself|happen\s+to|are|get|trip|fall|sink|float|ever))?|if\s+your\s+(?:[a-z-]+\s+){1,2}[a-z-]+|if\s+(?:a|an)\s+(?:[a-z-]+\s+){1,3}(?:breaks?|begins?|starts?|charges?|swarms?|crashes?|stalks?|attacks?|chases?|swallows?|lands?|enters?|approaches?|appears?|stops?|gets?|tries?|wants?))\b/i.test(
       low
     );
   const hasSecondPersonDirective =
@@ -264,7 +264,7 @@ export function classifyStoryArchetype(
     );
 
   const isSecondPersonScenarioIf =
-    /^(?:if\s+you(?:\s+(?:find\s+yourself|happen\s+to|are|get|trip|fall|sink|float|ever))?|if\s+(?:a|an)\s+(?:[a-z-]+\s+){1,3}(?:breaks?|begins?|starts?|charges?|swarms?|descends?|crashes?|stalks?|attacks?|chases?|swallows?|lands?|enters?|approaches?|appears?|is\s+hurtling|stops?|gets?|tries?|wants?))\b/i.test(
+    /^(?:if\s+you(?:\s+(?:find\s+yourself|happen\s+to|are|get|trip|fall|sink|float|ever))?|if\s+your\s+(?:[a-z-]+\s+){1,2}[a-z-]+|if\s+(?:a|an)\s+(?:[a-z-]+\s+){1,3}(?:breaks?|begins?|starts?|charges?|swarms?|descends?|crashes?|stalks?|attacks?|chases?|swallows?|lands?|enters?|approaches?|appears?|is\s+hurtling|stops?|gets?|tries?|wants?))\b/i.test(
       low
     );
 

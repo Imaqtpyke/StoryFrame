@@ -58,6 +58,7 @@ import {
   repairBrokenPeriodPunctuation,
   resolveStyleTagForLocation,
   sanitizeEraAnachronisms,
+  sanitizeHandsLockForCastMember,
   sanitizeMentalStatesToVisibleCues,
   sanitizePlaceholderLockValue,
   sanitizePoseNeutralLock,
@@ -9982,6 +9983,386 @@ async function runTests() {
     alignmentSuite,
     '22.6 Merges visually empty setup lead-ins ("If you find yourself", "They will become") when mergeable and preserves lossless join',
     `sky=${JSON.stringify(splitSky)}, they=${JSON.stringify(splitThey)}, joins=${splitJoinsClean}`
+  );
+
+  // ============================================================================
+  // 24. NINE-STORYBOARD AUDIT REGRESSIONS
+  // ============================================================================
+  const nineAuditSuite = '24. Nine-Storyboard Audit Regressions';
+
+  // 24.1 Style classification, "If your <noun>" routing, and confined export label
+  const wesStyle = classifyVisualStyleFamily(
+    'Wes Anderson-esque pastel symmetrical live-action film still with diorama-like miniature aesthetic'
+  );
+  const realClayStyle = classifyVisualStyleFamily('Handcrafted stop-motion claymation with textured felt puppets');
+  const mirrorStory = 'If your reflection moves a split second slower than you, do not look away. Keep staring into the bathroom glass.';
+  const mirrorConfined = isConfinedSingleSettingStory(mirrorStory);
+  const mirrorArchetype = classifyStoryArchetype(mirrorStory);
+  const mirrorAssembled = assembleStoryResult({
+    req: {
+      story: mirrorStory,
+      characterStyle: 'Wes Anderson-esque symmetrical live-action film still',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      storyMode: 'auto',
+      yearStamp: false,
+    },
+    bible: {
+      ...carMissingBibleDraft,
+      locations: [
+        {
+          id: 'bathroom',
+          name: 'Pastel Bathroom',
+          visualLock: 'mint tiled bathroom wall with brass framed mirror and porcelain sink',
+          locationType: 'interior',
+        },
+      ],
+    },
+    scenes: [
+      {
+        index: 1,
+        narratorLine: mirrorStory,
+        estimatedSeconds: 5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: mirrorStory,
+            estimatedSeconds: 5,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'bathroom',
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Pastel Bathroom under soft even light, midground center, facing forward, Protagonist stares steadily into the brass framed mirror. Pastel film still. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+  });
+  const mirrorMarkdown = generateProductionMarkdown(mirrorAssembled, 'short', 'TikTok');
+  assert(
+    wesStyle !== 'stop_motion' &&
+      realClayStyle === 'stop_motion' &&
+      mirrorConfined &&
+      mirrorArchetype === 'what_if_speculative' &&
+      mirrorMarkdown.includes('What-If / Speculative (Continuity-Locked)'),
+    nineAuditSuite,
+    '24.1 Keeps Wes Anderson diorama aesthetic out of stop_motion, routes "If your reflection" as confined what_if_speculative, and exports Continuity-Locked label',
+    `wes=${wesStyle}, clay=${realClayStyle}, confined=${mirrorConfined}, arch=${mirrorArchetype}, hasLabel=${mirrorMarkdown.includes('Continuity-Locked')}`
+  );
+
+  // 24.2 Mental-state sanitizer: transactional accept, cartoon-gated triumphant, realization-of grammar
+  const acceptCoins = sanitizeMentalStatesToVisibleCues('The vendor reaches out to accept coins from a customer.');
+  const acceptFate = sanitizeMentalStatesToVisibleCues('The traveler pauses, accepting defeat before the closed gate.');
+  const triumphLive = sanitizeMentalStatesToVisibleCues('She raises the book in a triumphant gesture.', false);
+  const triumphCartoon = sanitizeMentalStatesToVisibleCues('She raises the book in a triumphant gesture.', true);
+  const realizationGap = sanitizeMentalStatesToVisibleCues('He freezes in sudden, panicked realization of the gap.');
+  assert(
+    acceptCoins.includes('accept coins') &&
+      !acceptCoins.includes('lowers shoulders') &&
+      detectMentalStateWords(acceptCoins).length === 0 &&
+      acceptFate.includes('lowers shoulders') &&
+      !triumphLive.includes('bouncy chest-out') &&
+      triumphCartoon.includes('bouncy chest-out') &&
+      !/\brealization\b/i.test(realizationGap) &&
+      !/\bgaze\s+of\b/i.test(realizationGap),
+    nineAuditSuite,
+    '24.2 Preserves transactional accept, gates bouncy chest-out to cartoon style, and rewrites "realization of" cleanly',
+    `coins="${acceptCoins}", fate="${acceptFate}", live="${triumphLive}", toon="${triumphCartoon}", real="${realizationGap}"`
+  );
+
+  // 24.3 Sound-word sanitizer: click tense agreement, silence scoping, silent adjective before comma/noun
+  const needleClicks = sanitizeSoundWordsForImagePrompt('The brass needle clicks into the painted dial.');
+  const latchClicked = sanitizeSoundWordsForImagePrompt('The heavy iron latch clicked shut behind them.');
+  const squareSilence = sanitizeSoundWordsForImagePrompt('Footsteps cut through the silence of the empty square.');
+  const silentFigure = sanitizeSoundWordsForImagePrompt('The silent, trench-coated figure watches the silent room.');
+  const stillSilentAnd = sanitizeSoundWordsForImagePrompt('The attic remains still and silent and undisturbed.');
+  assert(
+    needleClicks.includes('snaps visibly') &&
+      !needleClicks.includes('snapping visibly') &&
+      latchClicked.includes('snapped visibly') &&
+      squareSilence.includes('stillness of the empty square') &&
+      !squareSilence.includes('dust hanging still') &&
+      !silentFigure.includes('still and motionless,') &&
+      !silentFigure.includes('silent') &&
+      !stillSilentAnd.includes('still and motionless and'),
+    nineAuditSuite,
+    '24.3 Keeps click tense agreement, scopes dust-hanging-still to shop/clock context, and avoids awkward silent-adjective replacements',
+    `clicks="${needleClicks}", clicked="${latchClicked}", silence="${squareSilence}", fig="${silentFigure}", stillAnd="${stillSilentAnd}"`
+  );
+
+  // 24.4 Banned-vocab scrub, hand lock hygiene, pose-neutral "and hold", lighting strip, and color accent guards
+  const customScrubBible: StoryBible = {
+    ...carMissingBibleDraft,
+    styleVocabulary: { allowed: ['clean linework'], banned: ['vibrant', 'luminous'] },
+  };
+  const scrubbedPhrase = scrubBannedStyleVocabulary(
+    'A younger, vibrant version stands nearby catching luminous amber light.',
+    customScrubBible
+  );
+  const handLockCleaned = sanitizeHandsLockForCastMember(
+    'A person, gloved hand with a smartphone, frost-covered fingers, screen illuminated',
+    'A skier in a winter parka with gloved hands and frost-covered fingers'
+  );
+  const touristsPose = sanitizePoseNeutralLock('The tourists carry large backpacks and hold digital cameras', 16);
+  const voidStripped = stripLightingFromLocationLock('Dark void with sharp angular light patterns');
+  const cutoffTrimmed = stripTrailingCutoffFragment('Weathered jacket, contrasting.');
+  const neutralCutoffTrimmed = stripTrailingCutoffFragment('Tall figure with calm eyes and a neutral.');
+  const colorGuardBible = ensureImpliedPropsAndLocationElements(
+    {
+      ...carMissingBibleDraft,
+      props: [
+        {
+          id: 'phone_prop',
+          name: 'Smartphone',
+          shortLock: 'Sleek metallic black smartphone',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'slab_prop',
+          name: 'Stone Slab',
+          shortLock: 'Dark heavy stone slab',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'coat_prop',
+          name: 'Wool Coat',
+          shortLock: 'Dark charcoal wool coat',
+          firstSceneIndex: 1,
+        },
+      ],
+      paletteAccents: [
+        { element: 'Smartphone screen', colors: 'blue' },
+        { element: 'Stone Slab', colors: 'gray' },
+        { element: 'Wool Coat', colors: 'gray' },
+      ],
+    },
+    [{ index: 1, narratorLine: 'Check the smartphone beside the stone slab and wool coat.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'Check the smartphone beside the stone slab and wool coat.', estimatedSeconds: 3 }] }]
+  );
+  const phoneShort = colorGuardBible.props?.find((p) => p.id === 'phone_prop')?.shortLock || '';
+  const slabShort = colorGuardBible.props?.find((p) => p.id === 'slab_prop')?.shortLock || '';
+  const coatShort = colorGuardBible.props?.find((p) => p.id === 'coat_prop')?.shortLock || '';
+  assert(
+    !scrubbedPhrase.includes('clean surface detail') &&
+      scrubbedPhrase.includes('younger version') &&
+      scrubbedPhrase.includes('catching amber light') &&
+      handLockCleaned !== 'A person, gloved' &&
+      handLockCleaned.includes('gloved hand') &&
+      !/smartphone|screen/i.test(handLockCleaned) &&
+      !/\band\s+with\b/i.test(touristsPose) &&
+      !/\blight\s+patterns?\b/i.test(voidStripped) &&
+      !/contrasting/i.test(cutoffTrimmed) &&
+      !/and\s+a\s+neutral/i.test(neutralCutoffTrimmed) &&
+      !/^blue\b/i.test(phoneShort) &&
+      !/^gray\s+dark\b/i.test(slabShort) &&
+      !/^gray\b/i.test(coatShort),
+    nineAuditSuite,
+    '24.4 Scrubs single-word banned adjectives without noun-phrase splice, preserves gloved hand lock, removes and-with/light-patterns/cutoffs, and guards sub-part and shade color prefixes',
+    `scrub="${scrubbedPhrase}", hand="${handLockCleaned}", pose="${touristsPose}", void="${voidStripped}", phone="${phoneShort}", slab="${slabShort}", coat="${coatShort}"`
+  );
+
+  // 24.5 Beat validation: shot-label leak, mid-body style tags, lowercase placement, grammar repairs, lighting cap, event horizon exemption, conflicting expression drop
+  const auditBible: StoryBible = {
+    ...carMissingBibleDraft,
+    styleFamily: classifyVisualStyleFamily('1970s Polaroid instant film, soft warm grain'),
+    worldStyle: '1970s Polaroid instant film, soft warm grain',
+    styleTag: '1970s Polaroid instant film, soft warm grain',
+    cast: [
+      {
+        id: 'protag',
+        name: 'Protagonist',
+        role: 'Protagonist',
+        visualLock: 'Woman in tweed coat, steady expression',
+        shortLock: 'Woman in tweed coat, steady expression',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'radio',
+        name: 'Vintage Radio',
+        shortLock: 'walnut casing with glowing amber dial',
+        firstSceneIndex: 1,
+        stateVariants: [{ state: 'hidden', lock: 'completely hidden beneath heavy plaid wool blanket' }],
+      },
+    ],
+    locations: [
+      {
+        id: 'hall',
+        name: 'Apartment Hallway',
+        visualLock: 'narrow wallpapered corridor with wooden doors and patterned runner',
+        locationType: 'interior',
+      },
+    ],
+  };
+  const cleanupBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'hall',
+      lighting: 'electric blue light from screen, harsh ambient blizzard glare, diffused blizzard glare',
+      castIds: ['protag'],
+      visibleIds: ['protag'],
+      imagePrompt:
+        'Extreme Close-Up the skier raises a phone, Midground center, Protagonist, The protagonist stands-hall with a friendly smile, aiming The Legend past the shadow that dominates the surrounded walls, in 1970s Polaroid instant film aesthetic, clay, Exact framing near the event horizon.',
+    },
+    { beatIndex: 1, textSpan: 'Offer a friendly smile.', estimatedSeconds: 3 },
+    auditBible,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: 'Offer a friendly smile.',
+      fullNarration: 'Offer a friendly smile.',
+      yearStampEnabled: false,
+    }
+  );
+  const cleanupBodyOnly = cleanupBeat.imagePrompt.split(/\bDetails:\s*/i)[0] || '';
+  const cleanupDetailsOnly = (cleanupBeat.imagePrompt.split(/\bDetails:\s*/i)[1] || '').split('1970s Polaroid')[0] || '';
+  const coveredRadioBeat = validateAndSanitizeBeat(
+    {
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'hall',
+      lighting: 'dim warm bedside lamplight',
+      castIds: ['protag'],
+      visibleIds: ['protag', 'radio'],
+      imagePrompt: 'Protagonist stands beside the nightstand where a heavy plaid wool blanket is draped over the radio.',
+    },
+    { beatIndex: 1, textSpan: 'Throw a blanket over the radio.', estimatedSeconds: 3 },
+    auditBible,
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: 'Throw a blanket over the radio.',
+      fullNarration: 'Throw a blanket over the radio.',
+      yearStampEnabled: false,
+    }
+  );
+  const tripleLightCapped = formatLightSuffix(
+    'electric blue light from screen, harsh ambient blizzard glare, diffused blizzard glare'
+  );
+  assert(
+    !/Extreme Close-Up the/i.test(cleanupBodyOnly) &&
+      !cleanupBodyOnly.includes('Midground center') &&
+      cleanupBodyOnly.includes('midground center') &&
+      !cleanupBodyOnly.includes('stands-hall') &&
+      !cleanupBodyOnly.includes('dominates the surrounded') &&
+      !cleanupBodyOnly.includes('aiming The Legend') &&
+      !cleanupBodyOnly.includes('Protagonist, The protagonist') &&
+      !/1970s Polaroid instant film aesthetic/i.test(cleanupBodyOnly) &&
+      !cleanupBodyOnly.includes('clay, Exact') &&
+      !/steady expression/i.test(cleanupDetailsOnly) &&
+      !/Close-Up label conflicts/i.test(cleanupBeat.flaggedIssue || '') &&
+      tripleLightCapped.split(',').length === 2 &&
+      /hidden beneath/i.test(coveredRadioBeat.imagePrompt),
+    nineAuditSuite,
+    '24.5 Strips body shot/style/clay leaks, lowercases placement, fixes grammar slips, caps chained light at 2, exempts event horizon, drops conflicting expression, and selects hidden prop variant',
+    `body="${cleanupBodyOnly.slice(0, 260)}", det="${cleanupDetailsOnly.slice(0, 120)}", flag="${cleanupBeat.flaggedIssue || ''}", light="${tripleLightCapped}", radio="${coveredRadioBeat.imagePrompt.slice(-180)}"`
+  );
+
+  // 24.6 Auditor: plural interior nouns, "light from/bulb" not duplicate_action_run, short time span clock proxy, covered-prop persistence
+  const curtainsValid = !hasMalformedLockFragment(
+    'Small bedroom with a wooden nightstand, floral patterned wallpaper, curtains'
+  );
+  const radioScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'Wait five minutes beside the clock, then drape a heavy blanket over the radio.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Wait five minutes beside the clock,',
+          estimatedSeconds: 3,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'interior',
+          locationId: 'hall',
+          lighting: 'dim warm bedside lamplight',
+          castIds: ['protag'],
+          visibleIds: ['protag', 'radio'],
+          imagePrompt:
+            'Medium Shot, eye-level, Inside Apartment Hallway under dim warm bedside lamplight, midground left, facing right, Soft light from the ceiling light bulb illuminates Protagonist watching the bedside clock dial while draping a heavy plaid wool blanket draped over the radio. Details: Protagonist: Woman in tweed coat. Vintage Radio: completely hidden beneath heavy plaid wool blanket. 1970s Polaroid instant film, soft warm grain. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'then drape a heavy blanket over the radio.',
+          estimatedSeconds: 3,
+          shotType: 'Close-Up',
+          cameraAngle: 'high-angle',
+          view: 'interior',
+          locationId: 'hall',
+          lighting: 'dim warm bedside lamplight',
+          castIds: ['protag'],
+          visibleIds: ['protag', 'radio'],
+          imagePrompt:
+            'Close-Up, high-angle, Inside Apartment Hallway under dim warm bedside lamplight, midground right, facing forward, Pale morning light from the window light bulb glints off the radio dial beside the folded blanket. Details: Vintage Radio: walnut casing with glowing amber dial. 1970s Polaroid instant film, soft warm grain. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const radioIssues = validateContinuityAndLedger(radioScenes, auditBible, 'image', { yearStampEnabled: false });
+  const noLightDupRun = !radioIssues.some(
+    (i) => i.code === 'duplicate_action_run' && /light\s+(?:from|bulb|the)/i.test(i.message)
+  );
+  const noMissingFiveMin = !radioIssues.some((i) => i.code === 'missing_quantity_proxy');
+  const flaggedCoveredGlint = radioIssues.some(
+    (i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'state_variant_mismatch'
+  );
+  assert(
+    curtainsValid && noLightDupRun && noMissingFiveMin && flaggedCoveredGlint,
+    nineAuditSuite,
+    '24.6 Accepts trailing curtains noun, ignores non-verb "light from/bulb" duplicate runs, accepts clock proxy for "five minutes", and flags covered-prop glint/lock regression',
+    `curtains=${curtainsValid}, noLightDup=${noLightDupRun}, noQty=${noMissingFiveMin}, coveredFlag=${flaggedCoveredGlint}`
+  );
+
+  // 24.7 Beat splitting compound nouns, <number> <unit>, and comma-wrapping penalty with lossless join
+  const splitLegend = splitSentenceIntoPhraseBeats('If a local urban legend approaches you in the fog, stay calm.');
+  const splitMirror = splitSentenceIntoPhraseBeats(
+    'If your reflection moves a split second slower for five minutes, do not cross the event horizon.'
+  );
+  const splitDawn = splitSentenceIntoPhraseBeats('When the sun rises, the radio quietly stops broadcasting.');
+  const hasNoSplitCompound = (chunks: string[], a: string, b: string) =>
+    !chunks.some(
+      (c, i) =>
+        i + 1 < chunks.length &&
+        new RegExp(`\\b${a}\\s*$`, 'i').test(c) &&
+        new RegExp(`^\\s*${b}\\b`, 'i').test(chunks[i + 1])
+    );
+  let auditSplitsJoinClean = true;
+  try {
+    assertSceneBeatsJoinToNarration(
+      'If a local urban legend approaches you in the fog, stay calm.',
+      splitLegend.map((textSpan, i) => ({ beatIndex: i + 1, textSpan }))
+    );
+    assertSceneBeatsJoinToNarration(
+      'If your reflection moves a split second slower for five minutes, do not cross the event horizon.',
+      splitMirror.map((textSpan, i) => ({ beatIndex: i + 1, textSpan }))
+    );
+    assertSceneBeatsJoinToNarration(
+      'When the sun rises, the radio quietly stops broadcasting.',
+      splitDawn.map((textSpan, i) => ({ beatIndex: i + 1, textSpan }))
+    );
+  } catch {
+    auditSplitsJoinClean = false;
+  }
+  assert(
+    hasNoSplitCompound(splitLegend, 'urban', 'legend') &&
+      hasNoSplitCompound(splitMirror, 'split', 'second') &&
+      hasNoSplitCompound(splitMirror, 'five', 'minutes') &&
+      hasNoSplitCompound(splitMirror, 'event', 'horizon') &&
+      !splitDawn.some((c) => /^the\s+sun\s+rises,\s*the\s+radio$/i.test(c.trim())) &&
+      auditSplitsJoinClean,
+    nineAuditSuite,
+    '24.7 Keeps compound nouns and quantity units intact, avoids wrapping short comma clauses awkwardly, and preserves lossless joins',
+    `legend=${JSON.stringify(splitLegend)}, mirror=${JSON.stringify(splitMirror)}, dawn=${JSON.stringify(splitDawn)}, joins=${auditSplitsJoinClean}`
   );
 
   // ============================================================================

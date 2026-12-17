@@ -74,7 +74,11 @@ export function classifyVisualStyleFamily(styleText = ''): VisualStyleFamily {
     return 'minimalist_flat';
   }
   if (
-    /\b(?:clay|claymation|stop[\s-]*motion|diorama|felt|puppet|miniature\s*set|papercraft|origami)\b/.test(low)
+    /\b(?:clay|claymation|stop[\s-]*motion|felt|puppet|papercraft|origami)\b/.test(low) ||
+    (/\b(?:diorama|miniature\s*set)\b/.test(low) &&
+      !/\b(?:wes\s+anderson|live[\s-]*action|photography|photoreal|35mm|film\s+still|diorama[\s-]*like|miniature\s+aesthetic|cinematic\s+live|anime|watercolor|illustration)\b/.test(
+        low
+      ))
   ) {
     return 'stop_motion';
   }
