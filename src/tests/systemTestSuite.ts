@@ -180,7 +180,7 @@ import {
 } from '../services/aiUsageStorage';
 import { buildWorkspaceBackup, restoreWorkspaceBackup } from '../services/workspaceStorage';
 import { stage0PrepareNarration } from '../services/stage0Prepare';
-import { GenerateStoryRequest, Scene, StoryBible, StoryGenerationResult } from '../types';
+import { GenerateStoryRequest, Scene, StoryBible, StoryBibleLocation, StoryGenerationResult } from '../types';
 
 interface TestResult {
   suite: string;
@@ -11280,7 +11280,6 @@ async function runTests() {
       locationId: 'station_ctrl',
       castIds: ['elias', 'robot'],
       visibleIds: ['elias', 'robot'],
-      propIds: ['timepiece'],
       lighting: 'cold steel ambient light',
       imagePrompt:
         'Inside Space Station Control Room under cold steel ambient light, midground left, facing forward, Elias inspects a cracked console beside The Robot while holding the Brass Timepiece near the glowing amber readout.',
@@ -11454,7 +11453,7 @@ async function runTests() {
   // 27.3 Continuity auditor false positives, ECU placement & low-angle flip, poetic fantasy adapter routing
   const r9AuditBible: StoryBible = {
     era: 'Timeless Fantasy',
-    styleFamily: 'painterly',
+    styleFamily: 'illustration_2d',
     worldStyle: 'Ethereal ghostly ink and watercolor fantasy',
     styleTag: 'Ethereal watercolor washes, fine ink linework',
     colorPalette: 'Deep indigo, pale spectral violet, antique silver',
@@ -11466,7 +11465,7 @@ async function runTests() {
         role: 'Protagonist',
         visualLock: 'The Scholar wears an indigo wool robe and holds reading spectacles',
         shortLock: 'Indigo wool robe, reading spectacles',
-        eyesLock: 'Wide dark hazel eyes framed by thin brass spectacles',
+        faceLock: 'Wide dark hazel eyes framed by thin brass spectacles',
         firstSceneIndex: 1,
       },
     ],
@@ -11523,7 +11522,6 @@ async function runTests() {
             locationId: 'void_chamber',
             castIds: ['scholar'],
             visibleIds: ['scholar'],
-            propIds: ['mirror', 'tome'],
             imagePrompt:
               'Wide Establishing, eye-level, Inside Void Chamber under soft pale spectral violet glow, midground center, facing forward, The Scholar stands beside the carved stone pedestal clutching the Ancient Tome under towering arched shelves while holding the Ornate Silver Mirror and pale spectral dust drifts upward. Details: The Scholar: Indigo wool robe, reading spectacles; Ancient Tome: heavy leather-bound ancient tome with brass clasps. Ethereal watercolor washes, fine ink linework. Vertical 9:16 portrait composition. --ar 9:16',
           },
@@ -11537,7 +11535,6 @@ async function runTests() {
             locationId: 'void_chamber',
             castIds: ['scholar'],
             visibleIds: ['scholar'],
-            propIds: ['mirror', 'tome'],
             imagePrompt:
               'Extreme Close-Up, eye-level, Inside Void Chamber under soft pale spectral violet glow, foreground center, gaze fixed on glass, Wide dark hazel eyes reflect across the antique silver hand mirror while clutching the Ancient Tome closely against the indigo wool sleeve. Details: The Scholar: Wide dark hazel eyes framed by thin brass spectacles; Ornate Silver Mirror: antique oval silver hand mirror with etched vine filigree handle. Ethereal watercolor washes, fine ink linework. Vertical 9:16 portrait composition. --ar 9:16',
           },
@@ -11551,7 +11548,6 @@ async function runTests() {
             locationId: 'void_chamber',
             castIds: ['scholar'],
             visibleIds: ['scholar'],
-            propIds: ['brush'],
             imagePrompt:
               'Medium Shot, eye-level, Inside Void Chamber under soft pale spectral violet glow, midground right, facing forward, The Scholar dips the slender Paint Brush into pale silver ink beside the stone pedestal beneath arched shelves while spectral mist swirls gently. Details: The Scholar: Indigo wool robe, reading spectacles; Paint Brush: slender wooden paint brush with pale bristle tip. Ethereal watercolor washes, fine ink linework. Vertical 9:16 portrait composition. --ar 9:16',
           },
@@ -11594,7 +11590,7 @@ async function runTests() {
   const r9DeepSeaArchetype = classifyStoryArchetype(
     'Beneath the crushing waves of an endless ocean, a clockmaker repairs timepieces for creatures of the deep. Using bioluminescent coral as gears, he winds the internal rhythm of the sea.'
   );
-  const r9DupActionIssues = r9AuditIssues.filter((i) => i.code === 'duplicate_beat_action');
+  const r9DupActionIssues = r9AuditIssues.filter((i) => i.code === 'duplicate_action_run');
   assert(
     !r9AuditIssues.some((i) => i.code === 'unapproved_invented_prop' && /pedestal/i.test(i.message)) &&
       !r9AuditIssues.some((i) => i.code === 'wrong_entity_detail_lock' && /mirror/i.test(i.message)) &&
