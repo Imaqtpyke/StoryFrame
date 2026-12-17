@@ -8611,6 +8611,230 @@ async function runTests() {
     woodIssues.length > 0 ? `issues=${woodIssues.map((i) => `${i.sceneIndex}.${i.beatIndex}:${i.code}`).join('|')}` : 'clean'
   );
 
+  // Honey Grocery-to-Ancient-Tomb Regression Checks:
+  // 1) 42-word single-sentence explainer splits into multiple chronological/thematic scenes without dropping words
+  // 2) Beat 2 stays anchored in Grocery Store Aisle instead of jumping to unused Cave/Ancient Tomb
+  // 3) Per-scene primary lighting does not overwrite Ancient Tomb lighting with store lighting across distinct locationIds
+  // 4) Lock grammar fixes ("wears", "with yellow cubic liquid", "The figure, blocky,", duplicate shirt) & body typo/placeholder cleanup
+  // 5) "three thousand years" compound quantity cue + antiquity proxy accepted in Ancient Tomb without false Beat 1 error
+  const honeyStory =
+    'The honey you buy at the grocery store never spoils because its low moisture content and acidic pH level create an environment where bacteria simply cannot survive, allowing archaeologists to discover edible honey in ancient Egyptian tombs that is over three thousand years old.';
+
+  const honeyPlan = planNarrationClips({
+    story: honeyStory,
+    characterStyle: 'Retro low-poly 32-bit',
+    generationMode: 'image',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+  });
+  const honeyJoined = honeyPlan.plannedScenes.map((s) => s.narratorLine).join(' ');
+  const honeyQty = extractQuantityCuesAndAgents(honeyStory);
+
+  const honeyBible: any = {
+    characterSheet: 'Modern Shopper: Blocky polygon model wearing blue jeans and simple grey shirt.',
+    locationSheet: 'Grocery Store Aisle: Bright shelving stacked with glass honey jars.',
+    cast: [
+      {
+        id: 'modern_shopper',
+        name: 'Modern Shopper',
+        role: 'Customer',
+        visualLock: 'Blocky polygon model wearing blue jeans and simple grey shirt, blocky vertex geometry, low-poly shirt',
+        handsLock: 'Blocky polygon hands',
+      },
+      {
+        id: 'ancient_archaeologist',
+        name: 'Ancient Archaeologist',
+        role: 'Explorer',
+        visualLock: 'The figure, blocky, low-polygon hands with dusty texture',
+        handsLock: 'Blocky low-polygon hands',
+      },
+    ],
+    props: [
+      {
+        id: 'honey_jar',
+        name: 'Honey Jar',
+        visualLock: 'Simple transparent cylindrical container holding yellow cubic liquid',
+      },
+      {
+        id: 'ancient_clay_pot',
+        name: 'Ancient Clay Pot',
+        visualLock: 'Chunky earthenware vessel with rough clay texture and sealed rim',
+      },
+    ],
+    locations: [
+      {
+        id: 'grocery_store_aisle',
+        name: 'Grocery Store Aisle',
+        locationType: 'interior',
+        visualLock: 'Brightly lit supermarket shelves stocked with amber glass jars and price tags',
+      },
+      {
+        id: 'microscopic_honey_interior',
+        name: 'Microscopic Honey Interior',
+        locationType: 'exterior',
+        visualLock: 'Dense golden cubic lattice bathed in warm glowing fluid walls',
+      },
+      {
+        id: 'ancient_tomb',
+        name: 'Ancient Tomb',
+        locationType: 'interior',
+        visualLock: 'Sandstone burial chamber, hieroglyph carvings, dusty stone floor',
+      },
+    ],
+    whereabouts: [],
+    motifs: ['golden honey jar', 'sealed earthenware clay pot'],
+    events: ['Grocery store purchase', 'Microscopic moisture barrier', 'Ancient tomb discovery'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'low-poly pixelated 3D graphics',
+    styleTag: 'low-poly pixelated 3D graphics',
+    colorPalette: 'Golden amber, neutral store fluorescent white, warm sandstone tan',
+    lighting: 'Uniform overhead store lighting',
+    era: 'Modern grocery store transitioning to ancient Egyptian tomb',
+    styleFamily: 'stylized_3d',
+    archetype: 'science_anatomy_explainer',
+    assumptions: [],
+  };
+
+  const honeyAdaptation = analyzeStoryAdaptation(honeyPlan.plannedScenes, { storyMode: 'auto' });
+  const honeyLedgerBible = compileStoryBeatLedger(
+    honeyBible,
+    honeyPlan.plannedScenes,
+    honeyAdaptation.allowsBeatLocationCutaways
+  );
+  const honeyS1B1Loc = honeyLedgerBible.beatLedger?.find((e) => e.sceneIndex === 1 && e.beatIndex === 1)?.locationId;
+  const honeyS1B2Loc = honeyLedgerBible.beatLedger?.find((e) => e.sceneIndex === 1 && e.beatIndex === 2)?.locationId;
+
+  const shopperCleanLock = deduplicateLockClauses(
+    fixBrokenArticleLockGrammar(
+      sanitizePoseNeutralLock(
+        'Blocky polygon model wearing blue jeans and simple grey shirt, blocky vertex geometry, low-poly shirt'
+      )
+    )
+  );
+  const jarCleanLock = fixBrokenArticleLockGrammar(
+    sanitizePoseNeutralLock('Simple transparent cylindrical container holding yellow cubic liquid')
+  );
+  const archCleanLock = fixBrokenArticleLockGrammar(
+    sanitizePoseNeutralLock('The figure, blocky, low-polygon hands with dusty texture')
+  );
+
+  const honeyTombSplitScene = enforcePerScenePrimaryLighting(
+    [
+      {
+        index: 1,
+        narratorLine: honeyStory,
+        estimatedSeconds: 18.8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The honey you buy',
+            estimatedSeconds: 1.7,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'grocery_store_aisle',
+            lighting: 'uniform overhead store lighting',
+            focusId: 'honey_jar',
+            castIds: ['modern_shopper'],
+            visibleIds: ['honey_jar'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Grocery Store Aisle under uniform overhead store lighting, foreground right, facing center shelf, Modern Shopper reaches toward a Honey Jar. Gaze fixed on object.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'in ancient Egyptian tombs',
+            estimatedSeconds: 2.2,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            view: 'interior',
+            locationId: 'ancient_tomb',
+            lighting: 'dim warm torchlight',
+            focusId: 'ancient_clay_pot',
+            castIds: ['ancient_archaeologist'],
+            visibleIds: ['ancient_clay_pot'],
+            imagePrompt:
+              'Close-Up, high-angle, Inside Ancient Tomb under dim warm torchlight, foreground center, facing downward, Ancient Archaeologist kneels beside a chunk earthenware Ancient Clay Pot sealed in dusty stone.',
+          },
+        ],
+      } as any,
+    ],
+    honeyBible
+  );
+
+  const honeyB1Sanitized = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      focusId: 'honey_jar',
+      locationId: 'grocery_store_aisle',
+      lighting: 'uniform overhead store lighting',
+      castIds: ['modern_shopper'],
+      visibleIds: ['honey_jar'],
+      imagePrompt:
+        'Inside Grocery Store Aisle under uniform overhead store lighting, foreground right, facing center shelf, Modern Shopper reaches into midground toward the central Honey Jar on shelf. Gaze fixed on object.',
+    },
+    { beatIndex: 1, textSpan: 'The honey you buy at the grocery store', estimatedSeconds: 3.1 },
+    honeyBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1, yearStampEnabled: false }
+  );
+
+  const honeyB2Sanitized = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Close-Up',
+      cameraAngle: 'high-angle',
+      view: 'interior',
+      focusId: 'ancient_clay_pot',
+      locationId: 'ancient_tomb',
+      lighting: 'dim warm torchlight',
+      castIds: ['ancient_archaeologist'],
+      visibleIds: ['ancient_clay_pot'],
+      imagePrompt:
+        'Inside Ancient Tomb under dim warm torchlight, foreground center, facing downward, Ancient Archaeologist kneels beside the sand-dusted stone floor, sweeping away dust from a chunk earthenware Ancient Clay Pot with a sealed rim.',
+    },
+    { beatIndex: 2, textSpan: 'allowing archaeologists to discover edible honey in ancient Egyptian tombs', estimatedSeconds: 4.5 },
+    honeyBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3, yearStampEnabled: false }
+  );
+
+  const honeyAntiquityIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: honeyStory,
+        estimatedSeconds: 18.8,
+        beats: [honeyB1Sanitized, honeyB2Sanitized],
+      },
+    ],
+    honeyBible,
+    'image'
+  ).filter((i) => i.code === 'missing_quantity_proxy' || i.code === 'broken_lock_or_sentence' || i.code === 'scene_lighting_flip');
+
+  assert(
+    honeyPlan.plannedScenes.length >= 3 &&
+      honeyJoined === honeyStory &&
+      honeyQty.quantityCues.some((q) => /three thousand years/i.test(q)) &&
+      honeyS1B1Loc === 'grocery_store_aisle' &&
+      honeyS1B2Loc === 'grocery_store_aisle' &&
+      /dim warm torchlight/i.test(honeyTombSplitScene[0].beats[1].imagePrompt) &&
+      /\bwears blue jeans\b/i.test(shopperCleanLock) &&
+      !/\blow-poly shirt\b/i.test(shopperCleanLock) &&
+      /\bwith yellow cubic liquid\b/i.test(jarCleanLock) &&
+      !/^the figure\b/i.test(archCleanLock) &&
+      !hasMalformedLockFragment(archCleanLock) &&
+      !/\bGaze fixed on object\b/i.test(honeyB1Sanitized.imagePrompt) &&
+      !/\bchunk earthenware\b/i.test(honeyB2Sanitized.imagePrompt) &&
+      /\bchunky earthenware\b/i.test(honeyB2Sanitized.imagePrompt) &&
+      honeyAntiquityIssues.length === 0,
+    adapterSuite,
+    'Honey regression: splits multi-clause single sentence into scenes, keeps Beat 2 at store, isolates tomb lighting, cleans locks/typos, and validates three thousand years antiquity proxy',
+    `scenes=${honeyPlan.plannedScenes.length}, qty=[${honeyQty.quantityCues.join('|')}], locs=${honeyS1B1Loc}->${honeyS1B2Loc}, issues=${honeyAntiquityIssues.map((i) => `${i.sceneIndex}.${i.beatIndex}:${i.code}`).join('|')}`
+  );
+
   // ============================================================================
   // SUMMARY REPORT
   // ============================================================================

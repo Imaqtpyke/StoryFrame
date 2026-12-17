@@ -93,6 +93,9 @@ const ENVIRONMENT_CUE_RULES: Array<{ rx: RegExp; theme: string }> = [
   { rx: /\b(?:hand|gesture|sign|finger|eyes?|eye\s+contact|communicate|communication|cafe|table|talk)\b/i, theme: 'Neighborhood Cafe Counter / Illuminated Corridor' },
   { rx: /\b(?:body|heart|lungs?|brain|blood|stomach|throat|vocal|ear|eardrum|nerve|skin|bone|muscle|cell|organ)\b/i, theme: 'Clean Anatomical Cross-Section / Macro Cutaway' },
   { rx: /\b(?:hospital|lab|laboratory|doctor|scientist|research|microscope|experiment|observatory|telemetry)\b/i, theme: 'Clinical Research Lab / Observatory Bay' },
+  { rx: /\b(?:grocery|supermarket|aisle|store|shelf|shelves|honey\s+jar|kitchen|pantry)\b/i, theme: 'Grocery Store Aisle / Retail Shelf' },
+  { rx: /\b(?:bacteria|microbe|microscopic|ph\s+level|acidic|moisture|spore|spoil(?:s|ing)?|germs?)\b/i, theme: 'Microscopic Cutaway / Chemical Surface' },
+  { rx: /\b(?:archaeolog(?:ist|ists|y)|tomb|tombs|cave|caves|egypt(?:ian)?|pharaoh|pyramid|hieroglyph|ruins|relic|excavat|earthenware|clay\s+pot)\b/i, theme: 'Ancient Stone Tomb / Archaeological Dig' },
   { rx: /\b(?:soul|reveal|revelation|understood|meaning|peace|calm|future|final|adapt|chaotic)\b/i, theme: 'Elevated Rooftop Overlook / Waterfront Promenade' },
 ];
 
@@ -224,7 +227,7 @@ export function classifyStoryArchetype(
       ));
 
   const isScienceAnatomy =
-    /\b(?:inside\s+(?:your|the)\s+(?:body|brain|heart|stomach|lungs?)|eardrum|vocal\s+cords?|esophagus|arter(?:y|ies)|bloodstream|neurons?|cells?|bacteria|digest(?:ion|ive)|ribcage|skull|spine|oxygen\s+levels?|g-force|atmospheric\s+pressure|how\s+(?:it|your\s+body|this)\s+works|inside\s+your\s+body|happens\s+to\s+your\s+(?:body|brain|eyes|heart|lungs))\b/i.test(
+    /\b(?:inside\s+(?:your|the)\s+(?:body|brain|heart|stomach|lungs?)|eardrum|vocal\s+cords?|esophagus|arter(?:y|ies)|bloodstream|neurons?|cells?|bacteria|microbe|acidic|ph\s+level|moisture\s+content|digest(?:ion|ive)|ribcage|skull|spine|oxygen\s+levels?|g-force|atmospheric\s+pressure|how\s+(?:it|your\s+body|this)\s+works|inside\s+your\s+body|happens\s+to\s+your\s+(?:body|brain|eyes|heart|lungs)|photosynthe[a-z]+)\b/i.test(
       low
     );
 
@@ -275,10 +278,16 @@ export function hybridResolveArchetype(
   return deterministicArchetype;
 }
 
-function inferSettingThemeForText(text: string, fallbackIdx: number): string {
+function inferMatchedEnvironmentTheme(text: string): string | undefined {
   for (const rule of ENVIRONMENT_CUE_RULES) {
     if (rule.rx.test(text)) return rule.theme;
   }
+  return undefined;
+}
+
+function inferSettingThemeForText(text: string, fallbackIdx: number): string {
+  const matched = inferMatchedEnvironmentTheme(text);
+  if (matched) return matched;
   const rotatingFallbacks = [
     'City Crosswalk / Public Square',
     'Subway Transit Platform',
@@ -337,11 +346,16 @@ export function analyzeStoryAdaptation(
 
     const beats: BeatAdaptationPlan[] = (sc.beats || []).map((b, bIdx) => {
       const span = b.textSpan || '';
-      const spanTheme = inferSettingThemeForText(span, sIdx + bIdx);
+      const matchedBeatTheme = inferMatchedEnvironmentTheme(span);
+      const spanTheme = matchedBeatTheme || suggestedSettingTheme;
       let pattern: ZackDVisualPattern = 'narrative_continuity';
       let scaleTier: ScaleTier = 'everyman_reaction';
       let preferCutawayLocation = false;
       const isFinalStoryBeat = isLastScene && bIdx === (sc.beats?.length || 1) - 1;
+      const hasExplicitMacroCue =
+        /\b(?:ear|eardrum|vocal|throat|heart|lung|brain|blood|atom|molecule|cell|bacteria|microbe|microscopic|ph\s+level|acidic|moisture|vibration|ripple|raindrop|strings?|needle|gears?|pupil|iris|nerve|skin|bone|micro|close|tiny|detail)\b/i.test(
+          span
+        );
 
       if (usesZackDPatterns) {
         if (isFirstScene && bIdx === 0) {
@@ -351,14 +365,16 @@ export function analyzeStoryAdaptation(
           pattern = loopEndingToHook ? 'loop_bridge_to_hook' : 'payoff_revelation_frame';
           scaleTier = 'loop_payoff';
         } else if (
-          /\b(?:ear|eardrum|vocal|throat|heart|lung|brain|blood|atom|molecule|cell|vibration|ripple|raindrop|strings?|needle|gears?|pupil|iris|nerve|skin|bone|micro|close|tiny|detail)\b/i.test(
-            span
-          ) ||
-          (archetype === 'science_anatomy_explainer' && bIdx % 2 === 1)
+          hasExplicitMacroCue ||
+          (archetype === 'science_anatomy_explainer' && bIdx > 0 && bIdx % 2 === 1 && !matchedBeatTheme)
         ) {
           pattern = 'macro_mechanism_cutaway';
           scaleTier = 'macro_xray_cutaway';
-          preferCutawayLocation = spanTheme !== suggestedSettingTheme;
+          preferCutawayLocation = Boolean(
+            matchedBeatTheme &&
+              matchedBeatTheme !== suggestedSettingTheme &&
+              (hasExplicitMacroCue || !isFirstScene || bIdx >= 2)
+          );
         } else if (
           /\b(?:world|earth|humanity|globe|city|cities|skyline|everyone|millions|everywhere|all\s+over)\b/i.test(
             span
@@ -369,7 +385,8 @@ export function analyzeStoryAdaptation(
         } else if (
           allowsBeatLocationCutaways &&
           bIdx > 0 &&
-          (hasContrastClause || (!isFirstScene && spanTheme !== suggestedSettingTheme))
+          ((hasContrastClause && (!isFirstScene || bIdx >= 2)) ||
+            Boolean(matchedBeatTheme && matchedBeatTheme !== suggestedSettingTheme && (!isFirstScene || bIdx >= 2)))
         ) {
           pattern = 'contrast_environment_cut';
           scaleTier = 'contrast_environment';
@@ -506,7 +523,9 @@ const SEMANTIC_ENV_GROUPS: Array<{ textRx: RegExp; locRx: RegExp }> = [
   { textRx: /\b(?:soul|revelation|understood|peace|quiet|hear|horizon|sky)\b/i, locRx: /\b(?:rooftop|overlook|bridge|promenade|waterfront|hill|observatory|horizon|terrace)\b/i },
   { textRx: /\b(?:research|lab|climate|monitor|screen|data|telemetry|scientist|hub)\b/i, locRx: /\b(?:lab|laboratory|research|hub|observatory|station|control|console|center|climate)\b/i },
   { textRx: /\b(?:diplomac[a-z]*|hierarch[a-z]*|government|civic|institution|treaty|court|law|order|society|public)\b/i, locRx: /\b(?:plaza|civic|square|street|building|steps|podium|courthouse|capitol|hall|district|monument|crosswalk)\b/i },
-  { textRx: /\b(?:heart|lung|brain|ear|eardrum|throat|vocal|organ|artery|cell|blood|bone|body)\b/i, locRx: /\b(?:anatomy|body|cutaway|macro|organ|ear|throat|heart|lab|medical)\b/i },
+  { textRx: /\b(?:heart|lung|brain|ear|eardrum|throat|vocal|organ|artery|cell|blood|bone|body|bacteria|microbe|moisture|acidic|ph)\b/i, locRx: /\b(?:anatomy|body|cutaway|macro|organ|ear|throat|heart|lab|medical|microscop|chemical|surface|honey)\b/i },
+  { textRx: /\b(?:grocery|supermarket|store|aisle|shelf|shelves|buy|shopper|honey\s+jar)\b/i, locRx: /\b(?:grocery|supermarket|store|aisle|shop|market|shelf|pantry|counter)\b/i },
+  { textRx: /\b(?:archaeolog|tomb|tombs|cave|egypt|egyptian|pharaoh|pyramid|hieroglyph|ruins|earthenware|clay\s+pot|thousand\s+years)\b/i, locRx: /\b(?:tomb|cave|crypt|ruin|archaeolog|temple|excavat|egypt|chamber|catacomb|cavern)\b/i },
 ];
 
 export function scoreLocationForText(loc: StoryBibleLocation, text: string): number {
@@ -568,9 +587,12 @@ export function selectSmartDynamicLocation(params: {
   const nonOrbitalPool = pool.filter((l) => !isOrbitalOrCosmicLocationName(l.name));
   const effectivePool = !textAllowsOrbital && nonOrbitalPool.length > 0 ? nonOrbitalPool : pool;
 
+  const maxRawScore = Math.max(0, ...effectivePool.map((loc) => scoreLocationForText(loc, text)));
+
   const scored = effectivePool.map((loc, idx) => {
     const isOrbitalLoc = isOrbitalOrCosmicLocationName(loc.name);
-    let score = scoreLocationForText(loc, text);
+    const rawScore = scoreLocationForText(loc, text);
+    let score = rawScore;
     if (isOrbitalLoc && !textAllowsOrbital) {
       score -= 20;
     }
@@ -596,15 +618,16 @@ export function selectSmartDynamicLocation(params: {
       }
     }
     if (preferFreshLocation) {
+      const strongTextMatchExists = maxRawScore >= 6;
       if (!allUsedLocationIds.has(loc.id) && (!isOrbitalLoc || textAllowsOrbital)) {
-        score += 8;
+        score += rawScore > 0 || !strongTextMatchExists ? 8 : 2;
       } else if (allUsedLocationIds.has(loc.id) && effectivePool.length > 2) {
-        score -= 3;
+        score -= rawScore >= 6 ? 1 : 3;
       }
       if (loc.id === lastLocId && effectivePool.length > 1) {
-        score -= 7;
+        score -= rawScore >= 6 ? 2 : 7;
       } else if (recentlyUsedLocationIds.slice(-2).includes(loc.id) && effectivePool.length > 2) {
-        score -= 4;
+        score -= rawScore >= 6 ? 1 : 4;
       }
     }
     return { loc, score, idx };
