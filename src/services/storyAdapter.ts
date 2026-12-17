@@ -227,7 +227,7 @@ export function classifyStoryArchetype(
       ));
 
   const isScienceAnatomy =
-    /\b(?:inside\s+(?:your|the)\s+(?:body|brain|heart|stomach|lungs?)|eardrum|vocal\s+cords?|esophagus|arter(?:y|ies)|bloodstream|neurons?|nervous\s+system|cells?|bacteria|microbe|acidic|ph\s+level|moisture\s+content|digest(?:ion|ive)|ribcage|skull|spine|oxygen\s+levels?|g-force|atmospheric\s+pressure|thermal\s+expansion|kinetic\s+energy|electron\s+configuration|atoms?|molecules?|particles?|chemical(?:ly)?\s+inert|cryptobiosis|bioluminescen[a-z]*|waggle\s+dance|sensory\s+hairs?|how\s+(?:it|your\s+body|this)\s+works|inside\s+your\s+body|happens\s+to\s+your\s+(?:body|brain|eyes|heart|lungs)|photosynthe[a-z]+)\b/i.test(
+    /\b(?:inside\s+(?:your|the)\s+(?:body|brain|heart|stomach|lungs?)|eardrum|vocal\s+cords?|esophagus|arter(?:y|ies)|bloodstream|neurons?|nervous\s+system|cells?|bacteria|microbe|acidic|ph\s+level|moisture\s+content|digest(?:ion|ive)|ribcage|skulls?|brains?|spine|oxygen\s+levels?|g-force|atmospheric\s+pressure|thermal\s+expansion|kinetic\s+energy|electron\s+configuration|atoms?|molecules?|particles?|chemical(?:ly)?\s+inert|cryptobiosis|bioluminescen[a-z]*|waggle\s+dance|sensory\s+hairs?|how\s+(?:it|your\s+body|this)\s+works|inside\s+your\s+body|happens\s+to\s+your\s+(?:body|brain|eyes|heart|lungs)|photosynthe[a-z]+)\b/i.test(
       low
     );
 

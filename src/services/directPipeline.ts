@@ -1782,6 +1782,8 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
   let out = normalizeUnicodeAndDashes(String(rawText))
     .replace(/[()]/g, '')
     .replace(/\b[^,;.]*\bcast\s+sheet\b[^,;.]*/gi, '')
+    .replace(/\b(?:plain|bare)\s+hands?\s+(?:with\s+no|without)\s+(?:jewelry|rings?|watches?|adornments?)\b/gi, 'plain bare hands')
+    .replace(/\b(?:with\s+no|without)\s+(?:jewelry|rings?|watches?|adornments?)\b/gi, 'bare')
     .trim();
   if (!out) return '';
 
@@ -10447,7 +10449,11 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
       };
       const cleanedFlagged = beat.flaggedIssue
         ? beat.flaggedIssue
+            .replace(/Same object and angle \([^)]+\) repeats \d+ times \(max \d+\);\s*show a different angle, hand action, indicator light, reflection, or reaction/gi, '')
+            .replace(/Hero composition \([^)]+\) appears \d+ times \(max \d+\);\s*vary subject, angle, or distance/gi, '')
+            .replace(/Repeats previous beat shotType and cameraAngle/gi, '')
             .split('; ')
+            .map((msg) => msg.trim())
             .filter(
               (msg) =>
                 Boolean(msg) &&
@@ -11380,7 +11386,7 @@ export function validateContinuityAndLedger(
       !hasAnimatedSubject ||
       isFaceProfileDetailBeat ||
       isOrganicSurfaceDetailBeat ||
-      /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|step|steps|stepping|walk|walks|walking|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|hang|hangs|hanging|dangle|dangles|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|unclasp|unclasping|clasps?|hunch(?:es|ed)?|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|curled|retract(?:s|ed|ing)?|detach(?:es|ed|ing)?|motionless|orbit(?:s|ed|ing)?|drift(?:s|ed|ing)?|float(?:s|ed|ing)?|graz(?:e|es|ed|ing)|shriveled|compressed|collaps(?:e|es|ed|ing)|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|heads?|beaks?|tails?)\b/i.test(
+      /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|step|steps|stepping|walk|walks|walking|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|hang|hangs|hanging|dangle|dangles|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|unclasp|unclasping|clasps?|hunch(?:es|ed)?|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|curled|retract(?:s|ed|ing)?|detach(?:es|ed|ing)?|motionless|orbit(?:s|ed|ing)?|drift(?:s|ed|ing)?|float(?:s|ed|ing)?|graz(?:e|es|ed|ing)|shriveled|compressed|collaps(?:e|es|ed|ing)|wraps?|wrapping|coils?|coiling|cushion(?:s|ing)?|absorb(?:s|ing)?|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|heads?|beaks?|tails?)\b/i.test(
         pureActionBody
       );
     const hasLightDir = /\b(?:sunlight|daylight|light|lighting|lantern|beam|glow(?:s|ed|ing)?|glare|flash(?:es|ing)?|rim[-\s]?lit|backlit|shadows?|overhead|upper\s+left|upper\s+right|from\s+above|from\s+the\s+left|from\s+the\s+right|bioluminescen(?:t|ce)|luminescen(?:t|ce)|illuminat(?:e|es|ed|ing)|radiat(?:e|es|ed|ing)|puls(?:e|es|ing))\b/i.test(
@@ -16240,9 +16246,12 @@ export async function executeDirectPipeline(
               (iss) => iss.sceneIndex === sc.index && iss.beatIndex === b.beatIndex
             );
             if (matches.length === 0) return b;
-            const existing = b.flaggedIssue ? b.flaggedIssue.split('; ').filter(Boolean) : [];
-            const merged = Array.from(new Set([...existing, ...matches.map((m) => m.message)]));
-            return { ...b, flaggedIssue: merged.join('; ') };
+            const baseFlag = (b.flaggedIssue || '').trim();
+            const additions = matches
+              .map((m) => m.message)
+              .filter((msg) => msg && !baseFlag.includes(msg));
+            const nextFlag = [baseFlag, ...additions].filter(Boolean).join('; ');
+            return { ...b, flaggedIssue: nextFlag };
           }),
         }));
       }
