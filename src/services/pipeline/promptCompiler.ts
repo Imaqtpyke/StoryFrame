@@ -1812,12 +1812,15 @@ export function stripProseFramingOpeners(text: string): string {
   const proseOpenerRe =
     /^(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:(?:low|high|dutch)[-\s]?angle\s+|eye[-\s]?level\s+|overhead\s+)?(?:wide\s+cinematic|wide\s+establishing|wide\s+landscape|wide|atmospheric\s+cinematic\s+realism|extreme\s+wide|establishing|long|medium\s+close[-\s]?up|medium|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:cinematic\s+|atmospheric\s+|establishing\s+)?(?:shot|view|frame|angle|perspective|landscape\s+shot)\s*(?:[.,]\s*)?(?:of\s+|on\s+|focusing\s+on\s+|showing\s+|captures\s+|capturing\s+)?/i;
   const metaHeaderSentenceRe =
-    /(?:^|[.]\s*)(?:A|An|The)\s+(?:Wide\s+Establishing|Wide\s+Shot|Medium\s+Shot|Close-Up|Extreme\s+Close-Up)\s+(?:shot|view|frame)\s+(?:at|from)\s+(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b[^.]*?\b(?:shows?|reveals?|captures?|depicts?|frames?)\s+(?:(?:a\s+)?focus\s+on\s+[^.]+\.?\s*)?/gi;
+    /(?:^|[.,]\s*)(?:(?:A|An|The)\s+(?:Wide\s+Establishing|Wide\s+Shot|Medium\s+Shot|Close-Up|Extreme\s+Close-Up)\s+(?:shot|view|frame)\s+(?:at|from)\s+(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b[^.]*?\b(?:shows?|reveals?|captures?|depicts?|frames?)\s+(?:(?:a\s+)?focus\s+on\s+[^.]+\.?\s*)?|(?:A\s+detailed\s+(?:close[-\s]?up|medium|wide)\s+shot|The\s+camera\s+frame)\s+(?:captures|centers\s+on|frames|shows)\s+)/gi;
+  const inlineSceneStyleSentenceRe =
+    /(?:^|[.]\s*)The\s+scene\s+features\s+(?:distinct\s+geometric\s+edges|low[-\s]?poly\s+3D\s+rendering|subtle\s+retro\s+grain|flat[-\s]?shaded)[^.]*(?:\.\s*|$)/gi;
   const bareShotOpenerRe =
     /^(?:an?\s+)?(?:extreme\s+close[-\s]?up|tight\s+close[-\s]?up|medium\s+close[-\s]?up|close[-\s]?up|medium\s+shot|wide\s+shot|wide\s+establishing)(?:\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder))?\s*(?:,\s*|\s+(?:showing|capturing|revealing|focusing\s+on)\s+|\s+(?=(?:the|a|an|his|her|their|its|two|both)\b))/i;
   for (let pass = 0; pass < 2; pass++) {
     out = out
-      .replace(metaHeaderSentenceRe, (m) => (m.startsWith('.') ? '. ' : ''))
+      .replace(inlineSceneStyleSentenceRe, (m) => (m.startsWith('.') ? '. ' : ''))
+      .replace(metaHeaderSentenceRe, (m) => (m.startsWith('.') ? '. ' : m.startsWith(',') ? ', ' : ''))
       .replace(proseOpenerRe, '')
       .replace(bareShotOpenerRe, '')
       .trim();
@@ -3949,6 +3952,11 @@ export function enforceCanonicalFieldOrder(
     .replace(/\bback-ground\b/gi, 'background')
     .replace(/(?:^|,\s*)(?::\s*[a-z0-9' -]+\s*;\s*)+:\s*[a-z0-9' -]+\s*\.?\s*/gi, '')
     .replace(/(?:^|,\s*):\s*[a-z0-9' -]+(?:\s*[.,;]\s*|\s*$)/gi, '')
+    .replace(/\b(?:foreground|midground|background)\s+and\s+(?:foreground|midground|background)\b/gi, 'midground center')
+    .replace(
+      /\b(foreground|midground|background)\s+(left|center|right)\s*,\s*(?:background\s+throughout\s+the\s+frame|movement\s+(?:upward|downward|left|right))\b/gi,
+      '$1 $2'
+    )
     .replace(/\b(foreground|midground|background)-(left|center|right)\b/gi, (_, d: string, s: string) => `${d.toLowerCase()} ${s.toLowerCase()}`)
     .replace(/\b(left|center|right)[-\s]+(foreground|midground|background)\b/gi, (_, s: string, d: string) => `${d.toLowerCase()} ${s.toLowerCase()}`)
     .replace(/^(foreground|midground|background)\s*,\s*side[-\s]?by[-\s]?side\b/gi, '$1 center, standing side-by-side')
@@ -5370,6 +5378,18 @@ export function validateAndSanitizeBeat(
             .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
             .trim();
         }
+        const beatLacksFootwear =
+          /\b(?:without\s+(?:proper\s+gear|winter\s+boots|heavy\s+boots|boots|shoes)|only\s+in\s+(?:thin\s+)?(?:wool\s+)?socks?|no\s+(?:boots|shoes)|barefoot|lack\s+of\s+(?:required\s+)?(?:heavy\s+leather\s+)?(?:winter\s+)?boots|clad\s+only\s+in[^.]{0,30}\bsocks?)\b/i.test(
+            `${actionClean} ${plannedBeat.textSpan || ''}`
+          );
+        if (isCastEntry && beatLacksFootwear) {
+          nextLock = nextLock
+            .replace(/[;,]?\s*\bFootwear:\s*[^.;]+/gi, '')
+            .replace(/,?\s*\b(?:heavy\s+leather\s+(?:winter\s+)?boots?|dark\s+leather\s+boots?(?:\s+with\s+laces)?|lace-up\s+boots?|leather\s+boots?)\b/gi, '')
+            .replace(/,\s*,+/g, ',')
+            .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
+            .trim();
+        }
         if (
           isCastEntry &&
           /\b(?:smiles?|smiling|smirks?|smirking|grins?|grinning|panicked|wide\s+eyes|wide-eyed|widens?|frowns?|frowning|scowls?|scowling|laughing|laughs?|pursed|whistl(?:e|es|ed|ing)|clenched|startled|regal|grimac(?:e|es|ed|ing)|shouting|yell(?:s|ed|ing)?|scream(?:s|ed|ing)?|open\s+mouth|mouth\s+(?:is\s+)?open|jaw\s+dropped|sealed\s+shut|pressed\s+(?:into\s+a\s+)?(?:flat|tight|straight)\s+line|compressed\s+lips|brow\s+lowered|terrified|determined|stern|focused|piercing|shiver(?:s|ed|ing)?|trembl(?:es?|ed|ing)|anxiety|panic|sweat(?:s|ed|ing)?|falter(?:s|ed|ing)?|distorts?|oscillating)\b/i.test(
@@ -5440,6 +5460,14 @@ export function validateAndSanitizeBeat(
           .find(Boolean) ||
         (resolvedFocusId ? bible.props?.find((p) => p.id === resolvedFocusId)?.name : undefined);
       actionClean = actionClean
+        .replace(/\b([Aa])\s+bare\s+hand\s+in\s+a\s+(thick\s+)?wool\s+mitten\b/gi, '$1 $2wool-mittened hand')
+        .replace(/\bbare\s+hands\s+in\s+(thick\s+)?wool\s+mittens\b/gi, '$1wool-mittened hands')
+        .replace(/\b([Bb])are-skinned\s+wool-socked\s+feet\b/g, (_, b: string) => `${b === 'B' ? 'T' : 't'}hin wool-socked feet`)
+        .replace(
+          /\b([Aa]n?)\s+(weathered|rusted|tarnished|cracked|broken|ancient|worn|aged),\s+(its|their)\b/gi,
+          (_, art: string, adj: string, pron: string) =>
+            `${art} ${adj} ${focusPropName ? focusPropName.toLowerCase() : 'metal casing'}, ${pron}`
+        )
         .replace(/\bchunk\s+earthenware\b/gi, 'chunky earthenware')
         .replace(/\bThe\s+(his|her|its|their)\b/g, (_, p: string) => p.charAt(0).toUpperCase() + p.slice(1))
         .replace(/\bMemory\s+The\s+orb\b/g, 'Memory Orb')
@@ -6097,11 +6125,10 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
         /\bclose-up\b/i.test(beat.shotType || '') && !/\bextreme\s+close-up\b/i.test(beat.shotType || '');
 
       if (
-        isStandardCloseUp &&
         looksDownward &&
-        (angleKey === 'low-angle' || (angleKey === 'high-angle' && hasFaceOrEyeReaction && !isExplicitOverhead))
+        (angleKey === 'low-angle' || (isStandardCloseUp && angleKey === 'high-angle' && hasFaceOrEyeReaction && !isExplicitOverhead))
       ) {
-        const fixedAngle = angleKey === 'low-angle' && !hasFaceOrEyeReaction ? 'high-angle' : 'eye-level';
+        const fixedAngle = angleKey === 'low-angle' && !(isStandardCloseUp && hasFaceOrEyeReaction) ? 'high-angle' : 'eye-level';
         const fixPrefix = (promptStr?: string): string | undefined =>
           promptStr
             ? promptStr.replace(
@@ -6145,10 +6172,13 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
       }
 
       const looksUpward = /\b(?:looking|gazing|facing|peering)\s+(?:straight\s+)?up(?:ward|wards)?\b/i.test(actOnly);
+      const isWideEstablishingBeat = /\bwide\s+establishing\b/i.test(beat.shotType || '');
       const angleCandidates = (looksUpward
         ? ['low-angle', 'dutch-angle', 'high-angle', 'eye-level', 'overhead']
         : looksDownward
-          ? ['high-angle', 'eye-level', 'dutch-angle', 'overhead']
+          ? (isWideEstablishingBeat && !isExplicitOverhead
+              ? ['high-angle', 'eye-level', 'dutch-angle']
+              : ['high-angle', 'eye-level', 'dutch-angle', 'overhead'])
           : ['high-angle', 'low-angle', 'eye-level', 'dutch-angle', 'overhead']
       ).filter((a) => a !== angleKey);
       const nextAngle =
@@ -6176,7 +6206,8 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
                 Boolean(msg) &&
                 !/^Same object and angle\b/i.test(msg) &&
                 !/^Hero composition\b/i.test(msg) &&
-                !/^Repeats previous beat shotType and cameraAngle$/i.test(msg)
+                !/^Repeats previous beat shotType and cameraAngle$/i.test(msg) &&
+                !(nextAngle !== 'low-angle' && /Low-angle camera conflicts with downward/i.test(msg))
             )
             .join('; ')
         : undefined;

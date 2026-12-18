@@ -14093,6 +14093,220 @@ async function runTests() {
   );
 
   // ============================================================================
+  // PART 35: VOYNICH & DYATLOV PASS HISTORICAL DOCUMENTARY AUDIT FIXES
+  // ============================================================================
+  const docSuite = '35. Voynich & Dyatlov Pass Fixes';
+
+  const docBible: StoryBible = {
+    cast: [
+      {
+        id: 'scribe',
+        name: 'Medieval Scribe',
+        role: 'Historical Author',
+        visualLock: '40-year-old man, tan skin, short dark tonsured hair, thin eyebrows, brown wool tunic',
+        shortLock: '40-year-old man, tan skin, short dark tonsured hair, thin eyebrows, brown wool tunic',
+        interiorLock: '40-year-old man, tan skin, short dark tonsured hair, thin eyebrows, brown wool tunic',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'hikers',
+        name: 'Hiker Group',
+        role: 'Expedition Members',
+        visualLock: 'Eight young adults, varied skin tones, grey blue and black winter parkas, wool scarves. Footwear: Heavy leather winter boots.',
+        shortLock: 'Eight young adults, varied skin tones, grey blue and black winter parkas, wool scarves. Footwear: Heavy leather winter boots.',
+        exteriorLock: 'Eight young adults, varied skin tones, grey blue and black winter parkas, wool scarves. Footwear: Heavy leather winter boots.',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'quill_inkpot',
+        name: 'Quill And Inkpot',
+        shortLock: 'White bird feather quill, small rounded ceramic inkpot',
+        interiorLock: 'White bird feather quill, small rounded ceramic inkpot',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'geiger',
+        name: 'Geiger Counter',
+        shortLock: 'Metal box, rectangular, grey, analog needle gauge',
+        exteriorLock: 'Metal box, rectangular, grey, analog needle gauge',
+        firstSceneIndex: 3,
+      },
+    ],
+    locations: [
+      {
+        id: 'scriptorium',
+        name: 'Medieval Scriptorium',
+        locationType: 'interior',
+        visualLock: 'Stone walls, slanted oak desk, iron candle holders, parchment storage shelves',
+        interiorLock: 'Stone walls, slanted oak desk, iron candle holders, parchment storage shelves',
+      },
+      {
+        id: 'ridge',
+        name: 'Jagged Granite Mountain Ridge',
+        locationType: 'exterior',
+        visualLock: 'Steep rocky slopes, deep snowdrifts, large granite boulders, sparse dark pine trees',
+        exteriorLock: 'Steep rocky slopes, deep snowdrifts, large granite boulders, sparse dark pine trees',
+      },
+    ],
+    worldStyle: 'Low poly, angular, retro PS1 aesthetic',
+    styleTag: 'Low poly 3D geometry with retro surface grain',
+    colorPalette: 'Sepia, brown, cold white, granite grey, neon green',
+    lighting: 'Natural cold white daylight',
+    styleFamily: 'stylized_3d',
+    whereabouts: [],
+    motifs: ['weathered parchment', 'abandoned tent'],
+    events: ['Scribe writes codex; hikers flee without gear; radiation measured'],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  const socksNoBootsBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 4,
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'ridge',
+      lighting: 'natural cold white daylight',
+      castIds: ['hikers'],
+      imagePrompt:
+        'Extreme Close-Up, eye-level, At Jagged Granite Mountain Ridge under natural cold white daylight, foreground left, facing downward at exposed ankles, Bare-skinned wool-socked feet clad only in thin grey wool socks press directly into frozen snowdrifts without boots, showing A bare hand in a thick wool mitten brushing icy snow.',
+    },
+    { beatIndex: 4, textSpan: 'into the freezing cold without proper gear.', estimatedSeconds: 3.0 },
+    docBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+
+  const geigerCleanedBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'ridge',
+      lighting: 'natural cold white daylight',
+      focusId: 'geiger',
+      visibleIds: ['geiger'],
+      imagePrompt:
+        'Close-Up, eye-level, At Jagged Granite Mountain Ridge under natural cold white daylight, foreground left, A detailed close-up shot captures A weathered, its analog needle vibrating against the neon green scale beside snowy granite rock. The scene features distinct geometric edges, low poly 3D rendering, and subtle retro grain.',
+    },
+    { beatIndex: 2, textSpan: 'while others showed signs of radiation exposure.', estimatedSeconds: 3.0 },
+    docBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3 }
+  );
+
+  const docAuditIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 2,
+        narratorLine: 'It wrote and fled into the freezing cold without proper gear.',
+        estimatedSeconds: 7.0,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'It is a handwritten codex carbon-dated',
+            estimatedSeconds: 2.0,
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            view: 'interior',
+            locationId: 'scriptorium',
+            lighting: 'warm candle yellow light',
+            castIds: ['scribe'],
+            visibleIds: ['scribe'],
+            imagePrompt:
+              'Medium Shot, high-angle, Inside Medieval Scriptorium under warm candle yellow light, foreground center, facing downward toward the slanted oak desk, Medieval Scribe sits on the wooden bench gripping a white feather quill above an open parchment page beside burning tallow candles along stone walls. Details: Medieval Scribe: 40-year-old man, tan skin, short dark tonsured hair, thin eyebrows, brown wool tunic. Medieval Scriptorium: Stone walls, slanted oak desk, iron candle holders, parchment storage shelves. Low poly 3D geometry with retro surface grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'to the 15th century,',
+            estimatedSeconds: 2.0,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            view: 'interior',
+            locationId: 'scriptorium',
+            lighting: 'warm candle yellow light',
+            castIds: ['scribe'],
+            visibleIds: ['scribe', 'quill_inkpot'],
+            imagePrompt:
+              'Close-Up, high-angle, Inside Medieval Scriptorium under warm candle yellow light, foreground left, facing downward at the oak desk, Medieval Scribe leans slightly over the slanted oak desk and dips the white bird feather quill smoothly into the small rounded ceramic inkpot filled with black ink beneath candlelight. Details: Medieval Scribe: 40-year-old man, tan skin, short dark tonsured hair, thin eyebrows, brown wool tunic. Quill And Inkpot: White bird feather quill, small rounded ceramic inkpot. Low poly 3D geometry with retro surface grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          socksNoBootsBeat,
+        ],
+      },
+      {
+        index: 3,
+        narratorLine: 'Some suffered unexplained internal injuries, while others showed signs of radiation exposure.',
+        estimatedSeconds: 5.1,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Some suffered unexplained internal injuries,',
+            estimatedSeconds: 2.1,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            view: 'exterior',
+            locationId: 'ridge',
+            lighting: 'natural cold white daylight',
+            castIds: ['hikers'],
+            visibleIds: ['hikers'],
+            imagePrompt:
+              'Close-Up, high-angle, At Jagged Granite Mountain Ridge under natural cold white daylight, foreground center, facing forward toward the snowdrift, A translucent neon green wireframe ribcage schematic illuminates the chest of a fallen hiker wearing a dark winter parka atop stark white snowdrifts beside granite boulders. Details: Hiker Group: Eight young adults, varied skin tones, grey blue and black winter parkas, wool scarves. Jagged Granite Mountain Ridge: Steep rocky slopes, deep snowdrifts, large granite boulders. Low poly 3D geometry with retro surface grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          geigerCleanedBeat,
+        ],
+      },
+    ],
+    docBible,
+    'image',
+    { yearStampEnabled: false }
+  );
+
+  const repairedMedWideAngles = enforcePlacementVariety(
+    [
+      {
+        index: 1,
+        narratorLine: 'She inspected the cover.',
+        estimatedSeconds: 2.0,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'She inspected the cover.',
+            estimatedSeconds: 2.0,
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            view: 'interior',
+            locationId: 'scriptorium',
+            flaggedIssue: 'Low-angle camera conflicts with downward floor-looking framing',
+            imagePrompt:
+              'Medium Shot, low-angle, Inside Medieval Scriptorium under warm candle yellow light, foreground center, facing downward toward the manuscript cover, Medieval Scribe leans over the slanted oak desk pressing one fingertip onto the leather book. Details: Medieval Scribe: 40-year-old man, tan skin. Low poly 3D geometry with retro surface grain. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ]
+  );
+
+  assert(
+    !/heavy\s+leather\s+winter\s+boots/i.test(socksNoBootsBeat.imagePrompt) &&
+      !/bare-skinned\s+wool-socked/i.test(socksNoBootsBeat.imagePrompt) &&
+      /thin\s+wool-socked\s+feet/i.test(socksNoBootsBeat.imagePrompt) &&
+      !/bare\s+hand\s+in\s+a\s+(?:thick\s+)?wool\s+mitten/i.test(socksNoBootsBeat.imagePrompt) &&
+      /wool-mittened\s+hand/i.test(socksNoBootsBeat.imagePrompt) &&
+      !/A\s+detailed\s+close-up\s+shot/i.test(geigerCleanedBeat.imagePrompt) &&
+      !/The\s+scene\s+features\s+distinct\s+geometric\s+edges/i.test(geigerCleanedBeat.imagePrompt) &&
+      /weathered\s+geiger\s+counter,\s+its\s+analog/i.test(geigerCleanedBeat.imagePrompt) &&
+      !docAuditIssues.some((i) => i.code === 'missing_sensory_carrier') &&
+      !docAuditIssues.some((i) => i.code === 'missing_prop_setup') &&
+      repairedMedWideAngles[0].beats[0].cameraAngle === 'high-angle' &&
+      !repairedMedWideAngles[0].beats[0].flaggedIssue,
+    docSuite,
+    '35.1-35.5 Suppresses Heavy leather winter boots on sock-only beats, repairs mitten/sock oxymorons and dangling weathered noun stubs, strips inline close-up/geometric leaks, clears false missing_sensory_carrier and missing_prop_setup, and flips Medium Shot low-angle downward beats to high-angle without stale flags',
+    `socks="${socksNoBootsBeat.imagePrompt}", geiger="${geigerCleanedBeat.imagePrompt}", issues=${JSON.stringify(docAuditIssues.map((x) => `${x.sceneIndex}.${x.beatIndex}:${x.code}`))}, angle="${repairedMedWideAngles[0].beats[0].cameraAngle}", flag="${repairedMedWideAngles[0].beats[0].flaggedIssue || ''}"`
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

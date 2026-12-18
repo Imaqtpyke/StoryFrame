@@ -336,11 +336,15 @@ export function validateContinuityAndLedger(
           const propSigTokens = propNameLow.split(/\s+/).filter((w) => w.length >= 4);
           const prevHasAllPropTokens =
             propSigTokens.length > 0 && propSigTokens.every((t) => new RegExp(`\\b${escapeRegExp(t)}\\b`, 'i').test(prevPromptLow));
+          const prevHasAnyCompoundComponent =
+            /\band\b/i.test(propNameLow) &&
+            propSigTokens.some((t) => new RegExp(`\\b${escapeRegExp(t)}\\b`, 'i').test(prevPromptLow));
           const prevHasProp =
             prevVis.has(propIdLow) ||
             prevVis.has(propNameLow) ||
             propNameRx.test(prev.beat.imagePrompt || '') ||
-            prevHasAllPropTokens;
+            prevHasAllPropTokens ||
+            prevHasAnyCompoundComponent;
 
           const introducedEarlierInStory = flat.slice(0, Math.max(0, i - 1)).some((earlier) => {
             const eVis = new Set((earlier.beat.visibleIds || []).map((v) => v.toLowerCase()));
@@ -387,6 +391,14 @@ export function validateContinuityAndLedger(
             beat.beatIndex <= 3 &&
             propWords.some((w) => currSpanLowForProp.includes(w) && !prevSpanLowForProp.includes(w)) &&
             !/\b(?:key|box|watch|coin|case)\b/i.test(propNameLow);
+          const isDiagnosticEvidenceProp =
+            /\b(?:geiger\s+counter|magnifying\s+glass|microscope|telescope|thermometer|barometer|seismograph|spectrograph|radiometer|dosimeter)\b/i.test(
+              propNameLow
+            ) &&
+            /\b(?:radiation|nuclear|isotope|decipher|codebreak|script|magnif|bacteria|virus|cell|star|planet|pressure|temp|seismic|tremor)\b/i.test(
+              currSpanLowForProp
+            ) &&
+            !/\b(?:radiation|nuclear|isotope|decipher|codebreak|script|magnif)\b/i.test(prevSpanLowForProp);
 
           if (
             !prevHasProp &&
@@ -396,6 +408,7 @@ export function validateContinuityAndLedger(
             !isLocationFixedElement &&
             !isPlacedOntoProp &&
             !isFirstSceneActionDebut &&
+            !isDiagnosticEvidenceProp &&
             prev.scene.index <= scene.index
           ) {
             issues.push({
@@ -2263,7 +2276,7 @@ export function validateContinuityAndLedger(
       );
     if (isSensoryBeat) {
       const hasCarrierObject =
-        /\b(?:rag|cloth|kerosene|lamp|lantern|brine|salt|water|spray|window|glass|pane|gears?|clockwork|lever|handle|crank|metal|iron|brass|stone|frost|condensation|breath|coat|sweater|rain|waves?|smoke|shells?|muzzle|howitzer|cannon|trench|duckboards|tent|soil|sandbags?|rivets?)\b/i.test(
+        /\b(?:rag|cloth|kerosene|lamp|lantern|brine|salt|water|spray|window|glass|pane|gears?|clockwork|lever|handle|crank|metal|iron|brass|stone|frost|condensation|breath|coat|sweater|rain|waves?|smoke|shells?|muzzle|howitzer|cannon|trench|duckboards|tent|soil|sandbags?|rivets?|snow|snowdrifts?|ice|icy|frozen|socks?|mittens?|gloves?|boots?|parkas?|scarf|scarves|jacket|wind|blizzard)\b/i.test(
           pureActionBody
         );
       if (!hasCarrierObject) {
