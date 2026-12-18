@@ -1811,10 +1811,16 @@ export function stripProseFramingOpeners(text: string): string {
   let out = text.trim();
   const proseOpenerRe =
     /^(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:(?:low|high|dutch)[-\s]?angle\s+|eye[-\s]?level\s+|overhead\s+)?(?:wide\s+cinematic|wide\s+establishing|wide\s+landscape|wide|atmospheric\s+cinematic\s+realism|extreme\s+wide|establishing|long|medium\s+close[-\s]?up|medium|tight\s+close[-\s]?up|extreme\s+close[-\s]?up|close[-\s]?up|close|over[-\s]?the[-\s]?shoulder)\s+(?:cinematic\s+|atmospheric\s+|establishing\s+)?(?:shot|view|frame|angle|perspective|landscape\s+shot)\s*(?:[.,]\s*)?(?:of\s+|on\s+|focusing\s+on\s+|showing\s+|captures\s+|capturing\s+)?/i;
+  const metaHeaderSentenceRe =
+    /(?:^|[.]\s*)(?:A|An|The)\s+(?:Wide\s+Establishing|Wide\s+Shot|Medium\s+Shot|Close-Up|Extreme\s+Close-Up)\s+(?:shot|view|frame)\s+(?:at|from)\s+(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b[^.]*?\b(?:shows?|reveals?|captures?|depicts?|frames?)\s+(?:(?:a\s+)?focus\s+on\s+[^.]+\.?\s*)?/gi;
   const bareShotOpenerRe =
     /^(?:an?\s+)?(?:extreme\s+close[-\s]?up|tight\s+close[-\s]?up|medium\s+close[-\s]?up|close[-\s]?up|medium\s+shot|wide\s+shot|wide\s+establishing)(?:\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder))?\s*(?:,\s*|\s+(?:showing|capturing|revealing|focusing\s+on)\s+|\s+(?=(?:the|a|an|his|her|their|its|two|both)\b))/i;
   for (let pass = 0; pass < 2; pass++) {
-    out = out.replace(proseOpenerRe, '').replace(bareShotOpenerRe, '').trim();
+    out = out
+      .replace(metaHeaderSentenceRe, (m) => (m.startsWith('.') ? '. ' : ''))
+      .replace(proseOpenerRe, '')
+      .replace(bareShotOpenerRe, '')
+      .trim();
   }
   out = out.replace(INLINE_CONFLICTING_FRAMING_RE, ' ');
   out = out.replace(
@@ -2446,7 +2452,7 @@ export function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, vi
 }
 
 const LIGHT_WORD_ENDING_RE =
-  /(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|spotlights?|spotlighting|floodlights?|backlights?|headlights?|flashlights?|streetlights?|searchlights?|earthshine|bioluminescence|lighting|lights?|illumination|glow|glare|pulses?|flicker|shimmer|beams?|rays?|hues?|glint|ambient|shadows?|highlights?|bulbs?|lamps?|fixtures?)$/i;
+  /\b(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|spotlights?|spotlighting|floodlights?|backlights?|headlights?|flashlights?|streetlights?|searchlights?|earthshine|bioluminescence|lighting|lights?|illumination|glow|glare|pulses?|flicker|shimmer|beams?|rays?|hues?|glint|shadows?|highlights?|bulbs?|lamps?|fixtures?)$/i;
 
 export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict = false): string {
   let collapsed = collapseDoubleColorModifiers(
@@ -2525,13 +2531,13 @@ export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict 
     return `${collapsed}light`;
   }
   const lastWord = (collapsed.split(/\s+/).pop() || '').replace(/[^a-z]/gi, '');
-  const endsWithBareColor = /^(?:blue|green|red|crimson|purple|violet|pink|cyan|teal|amber|gold|golden|orange|yellow|white|silver|magenta|scarlet|indigo)$/i.test(
+  const endsWithBareColor = /^(?:blue|green|red|crimson|purple|violet|pink|cyan|teal|amber|gold|golden|orange|yellow|white|silver|magenta|scarlet|indigo|ambient|twilight|dusk)$/i.test(
     lastWord
   );
   if (
     !endsWithBareColor &&
     (LIGHT_WORD_ENDING_RE.test(lastWord) ||
-      /\b(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|starlight|torchlight|lamplight|spotlights?|spotlighting|floodlights?|backlights?|headlights?|flashlights?|streetlights?|searchlights?|earthshine|bioluminescence|illumination|glow|glare|glint|ambient|hues?|pulses?|beams?|rays?|flicker|shimmer|shadows?|highlights?|lamps?)\b/i.test(
+      /\b(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|starlight|torchlight|lamplight|spotlights?|spotlighting|floodlights?|backlights?|headlights?|flashlights?|streetlights?|searchlights?|earthshine|bioluminescence|illumination|glow|glare|glint|hues?|pulses?|beams?|rays?|flicker|shimmer|shadows?|highlights?|lamps?)\b/i.test(
         collapsed
       ))
   ) {
@@ -3399,8 +3405,10 @@ export function compileBeatFromSlots(
       ),
       bible
     )
+      .replace(/(?:^|,\s*)(?::\s*[a-z0-9' -]+\s*;\s*)*:\s*[a-z0-9' -]+\s*\.?(?=\s*[,.]|$)/gi, '')
+      .replace(/^[:;\s]+/, '')
       .replace(/\s+\b(?:and|or|in|on|at|with|of|to|from|by)\s*$/i, '')
-      .replace(/[,;\s]+$/, '')
+      .replace(/[,;:\s]+$/, '')
       .trim();
     return cleaned;
   };
@@ -3939,6 +3947,8 @@ export function enforceCanonicalFieldOrder(
     .replace(/\bfore-ground\b/gi, 'foreground')
     .replace(/\bmid-ground\b/gi, 'midground')
     .replace(/\bback-ground\b/gi, 'background')
+    .replace(/(?:^|,\s*)(?::\s*[a-z0-9' -]+\s*;\s*)+:\s*[a-z0-9' -]+\s*\.?\s*/gi, '')
+    .replace(/(?:^|,\s*):\s*[a-z0-9' -]+(?:\s*[.,;]\s*|\s*$)/gi, '')
     .replace(/\b(foreground|midground|background)-(left|center|right)\b/gi, (_, d: string, s: string) => `${d.toLowerCase()} ${s.toLowerCase()}`)
     .replace(/\b(left|center|right)[-\s]+(foreground|midground|background)\b/gi, (_, s: string, d: string) => `${d.toLowerCase()} ${s.toLowerCase()}`)
     .replace(/^(foreground|midground|background)\s*,\s*side[-\s]?by[-\s]?side\b/gi, '$1 center, standing side-by-side')
@@ -5651,15 +5661,27 @@ export function validateAndSanitizeBeat(
     ...(visualJob ? { visualJob } : {}),
     ...(resolvedYearStamp ? { yearStamp: resolvedYearStamp } : {}),
     ...(resolvedFocusId ? { focusId: resolvedFocusId } : {}),
-    ...(resolvedLightingSynced
-      ? {
-          lighting:
-            neutralizeForbiddenSceneHues(
-              resolvedLightingSynced,
-              bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex)
-            ) || resolvedLightingSynced,
-        }
-      : {}),
+    ...(() => {
+      const headerUnderMatch =
+        options.generationMode === 'image' && imagePrompt
+          ? imagePrompt.match(
+              /\b(?:At|Inside|Outside)\s+[^,]+?\s+under\s+([a-z0-9-]+(?:\s+[a-z0-9-]+){0,6})\s*(?:,|$)/i
+            )
+          : null;
+      const baseResolved = resolvedLightingSynced
+        ? neutralizeForbiddenSceneHues(
+            resolvedLightingSynced,
+            bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex)
+          ) || resolvedLightingSynced
+        : '';
+      const stripLightWord = (s: string) =>
+        s.trim().toLowerCase().replace(/\s+(?:light|lighting|illumination)\s*$/i, '').trim();
+      const syncedHeaderLight =
+        headerUnderMatch?.[1] && (!baseResolved || stripLightWord(headerUnderMatch[1]) !== stripLightWord(baseResolved))
+          ? headerUnderMatch[1].trim().toLowerCase()
+          : baseResolved;
+      return syncedHeaderLight ? { lighting: syncedHeaderLight } : {};
+    })(),
     ...(ledgerBeamState ? { beamState: ledgerBeamState } : {}),
     ...(finalCastIds.length > 0 ? { castIds: finalCastIds } : {}),
     ...(resolvedLocationId ? { locationId: resolvedLocationId } : {}),
@@ -5768,7 +5790,7 @@ const SCENE_LIGHT_HEADER_LOC_RE =
 
 export function enforcePerScenePrimaryLighting(scenes: Scene[], bible: StoryBible): Scene[] {
   return scenes.map((scene) => {
-    if (!scene.beats || scene.beats.length < 2) return scene;
+    if (!scene.beats || scene.beats.length === 0) return scene;
     const narr = scene.narratorLine || '';
     const sceneLow = narr.toLowerCase();
     const distinctLocIds = new Set(scene.beats.map((b) => b.locationId).filter(Boolean));
@@ -5779,14 +5801,26 @@ export function enforcePerScenePrimaryLighting(scenes: Scene[], bible: StoryBibl
       /\b(?:ignit(?:e|es|ed|ing)|switch(?:ed)?\s+on|flare[sd]?|glow(?:s|ed|ing)?|flicker(?:s|ed|ing)?|dissolv(?:e|es|ed|ing)|brighten(?:s|ed)?|sunlight\s+broke|shelling\s+stopped|rescued|clearing|dawn(?:ed)?|dusk|sunset|artillery|opened\s+fire|gunfire|shrapnel|launched|liftoff)\b/i.test(
         sceneLow
       ) || Boolean(bible.colorScript?.find((c) => c.sceneIndex === scene.index && /\bflashes?\b/i.test(c.lightHue || '')));
-    if (hasLocSideSwitch || narrShiftsLight) return scene;
+    if (scene.beats.length >= 2 && (hasLocSideSwitch || narrShiftsLight)) return scene;
 
     const lightStates = scene.beats.map((b) => {
-      const underM = (b.imagePrompt || '').match(/\bunder\s+([a-z]+(?:\s+[a-z-]+){0,3}?)\s+light\b/i);
-      return (b.lighting || underM?.[1] || '').trim().toLowerCase();
+      const underM = (b.imagePrompt || '').match(SCENE_LIGHT_HEADER_LOC_RE);
+      const headerUnderM = underM?.[0]?.match(/\bunder\s+(.+)$/i);
+      const headerLight = (headerUnderM?.[1] || '').trim().toLowerCase();
+      return (b.lighting || headerLight || '').trim().toLowerCase();
     });
+    const headerLightMismatch = scene.beats.some((b) => {
+      const fullM = (b.imagePrompt || '').match(SCENE_LIGHT_HEADER_LOC_RE);
+      const headerLight = (fullM?.[0]?.match(/\bunder\s+(.+)$/i)?.[1] || '').trim().toLowerCase();
+      const beatLight = (b.lighting || '').trim().toLowerCase();
+      if (!headerLight || !beatLight) return false;
+      const normA = headerLight.replace(/\s+(?:light|lighting|illumination)\s*$/i, '').trim();
+      const normB = beatLight.replace(/\s+(?:light|lighting|illumination)\s*$/i, '').trim();
+      return normA !== normB;
+    });
+    if (scene.beats.length === 1 && !headerLightMismatch) return scene;
     const nonEmptyLights = lightStates.filter(Boolean);
-    if (new Set(nonEmptyLights).size <= 1) return scene;
+    if (new Set(nonEmptyLights).size <= 1 && !headerLightMismatch) return scene;
 
     const sceneHasInterior = scene.beats.some((b) => b.view === 'interior');
     const pool = sceneHasInterior ? nonEmptyLights.filter((l) => l !== 'overcast') : nonEmptyLights;

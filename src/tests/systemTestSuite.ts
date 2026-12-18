@@ -13,6 +13,8 @@ import {
   buildAlternateLifeFallback,
   buildNeutralFallbackPrompt,
   buildObjectStatusLedger,
+  buildSceneBatchPrompt,
+  cleanCompleteLock,
   compileBeatFromSlots,
   compileStoryBeatLedger,
   type ContinuityIssueRecord,
@@ -47,6 +49,7 @@ import {
   inferLocationType,
   injectCastVisualLocks,
   injectPropVisualLocks,
+  isCastLockMalformedOrIncomplete,
   isConcreteAlternateLife,
   isLightWordAllowedInPalette,
   isMonochromeWorldStyle,
@@ -76,6 +79,7 @@ import {
   stripLightingFromLocationLock,
   stripNonAllowedLightWords,
   stripPlaceholderDetailsFromPrompt,
+  stripProseFramingOpeners,
   stripTrailingCutoffFragment,
   stripUndeclaredColorsInMonochrome,
   TITLE_CARD_SENTENCE_RE,
@@ -13916,6 +13920,176 @@ async function runTests() {
     memSuite,
     '33.1-33.6 Routes first-person memory story to character_narrative, detects Bedroom interior, clears flooring mass noun, guards dangling He-with lock, locks Scene 1 Beat 1 Cashier specifics, and strips/flags bright_daylight and beat-specific light leaks',
     `arch=${memoryStoryArchetype}, bed=${bedroomLocType}, porch=${porchLocType}, porchValid=${porchLockValid}, cleanHe="${cleanHeLock}", s1b1="${s1b1Cashier.imagePrompt}", leakFixed="${leakFixedBeat.imagePrompt}", issues=${JSON.stringify(placeholderAuditIssues.map((x) => x.code))}`
+  );
+
+  // ============================================================================
+  // PART 34: PEDOMETER AUDIT FIXES (50-60 WORD GUIDANCE, DANGLING LOCKS, TWILIGHT SYNC, PLACEMENT & OPENER LEAKS)
+  // ============================================================================
+  const pedoSuite = '34. Pedometer Audit Fixes';
+
+  const cleanSeriousLock = cleanCompleteLock(
+    'Early 30s woman, honey-brown ponytail, burgundy hoodie, dark jeans, and a serious',
+    25
+  );
+  const cleanWideLock = cleanCompleteLock(
+    '50s townsperson, grey cap, tan windbreaker, and a wide',
+    25
+  );
+  const danglingLockFlagged = isCastLockMalformedOrIncomplete(
+    'Early 30s woman, honey-brown ponytail, burgundy hoodie, and a serious'
+  );
+
+  const strippedMetaOpener = stripProseFramingOpeners(
+    'A Close-Up shot at eye-level inside the kitchen under warm incandescent light shows a focus on an ankle. Elena Vance checks the glowing crimson numbers 4998 on the digital pedometer strapped above her ankle.'
+  );
+
+  const pedoBible: StoryBible = {
+    cast: [
+      {
+        id: 'elena',
+        name: 'Elena Vance',
+        role: 'Protagonist',
+        visualLock: 'Early 30s woman, dark brown hair in low ponytail, burgundy hooded sweatshirt, dark denim jeans, white sneakers',
+        shortLock: 'Early 30s woman, low dark brown ponytail, burgundy hoodie, dark jeans, white sneakers',
+        interiorLock: 'Early 30s woman, low dark brown ponytail, burgundy hoodie, dark jeans, white sneakers',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'pedometer',
+        name: 'Digital Ankle Pedometer',
+        shortLock: 'Matte-black plastic ankle strap with glowing crimson LED readout',
+        interiorLock: 'Matte-black plastic ankle strap with glowing crimson LED readout',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'town_street',
+        name: 'Town Street',
+        locationType: 'exterior',
+        visualLock: 'Tree-lined asphalt sidewalk, brick storefronts, painted crosswalk, parked sedans, streetlamp poles',
+        exteriorLock: 'Tree-lined asphalt sidewalk, brick storefronts, painted crosswalk, parked sedans, streetlamp poles',
+      },
+    ],
+    worldStyle: 'Realistic 3D animation',
+    styleTag: 'Realistic 3D animation',
+    colorPalette: 'Warm amber, slate grey, deep indigo, crimson LED',
+    lighting: 'Twilight exterior ambient light',
+    styleFamily: 'stylized_3d',
+    whereabouts: [],
+    motifs: ['glowing digital ankle pedometer'],
+    events: ['Elena reaches 4999 steps before stopping'],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  const placementSanitizedPrompt = enforceCanonicalFieldOrder(
+    'At Town Street under twilight exterior ambient light, : protagonist; : townsperson. Elena Vance freezes at the curb while a townsperson in a beige coat watches her ankle pedometer.',
+    pedoBible.locations[0],
+    'exterior',
+    'twilight exterior ambient light',
+    pedoBible
+  );
+
+  const twilightSingle = formatLightSuffix('twilight');
+  const twilightAmbient = formatLightSuffix('twilight exterior ambient');
+
+  const s10b1Twilight = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'town_street',
+      lighting: 'dim twilight',
+      castIds: ['elena'],
+      imagePrompt:
+        'Medium Shot, eye-level, At Town Street under twilight exterior ambient light, midground center, Elena Vance in her burgundy hoodie and dark denim jeans stops abruptly along the asphalt sidewalk outside the brick storefronts, glancing down at the crimson LED readout showing 4999 on the Digital Ankle Pedometer strapped above her white sneaker. Details: Town Street: Tree-lined asphalt sidewalk, brick storefronts, painted crosswalk, parked sedans, streetlamp poles. Elena Vance: Early 30s woman, dark brown hair in low ponytail, burgundy hooded sweatshirt, dark denim jeans, white sneakers. Realistic 3D animation. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 1, textSpan: 'She stopped at step 4999.', estimatedSeconds: 2.0 },
+    pedoBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 10 }
+  );
+
+  const syncedScenes = enforcePerScenePrimaryLighting(
+    [
+      {
+        index: 10,
+        narratorLine: 'She stopped at step 4999.',
+        estimatedSeconds: 2.0,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'She stopped at step 4999.',
+            estimatedSeconds: 2.0,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'town_street',
+            lighting: 'dim twilight',
+            castIds: ['elena'],
+            imagePrompt:
+              'Medium Shot, eye-level, At Town Street under twilight exterior ambient light, midground center, Elena Vance in her burgundy hoodie and dark denim jeans stops abruptly along the wet asphalt sidewalk beside painted crosswalk stripes and glowing brick storefronts, leaning slightly forward with widened eyes as her clenched hand points down at the glowing crimson numbers 4999 above her white sneaker. Details: Town Street: Tree-lined asphalt sidewalk, brick storefronts, painted crosswalk, parked sedans, streetlamp poles. Elena Vance: Early 30s woman, dark brown hair in low ponytail, burgundy hooded sweatshirt, dark denim jeans, white sneakers. Realistic 3D animation. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    pedoBible
+  );
+
+  const syncedAuditIssues = validateContinuityAndLedger(
+    syncedScenes,
+    pedoBible,
+    'image',
+    { yearStampEnabled: false }
+  );
+
+  const batchWordBudgetInfo = buildSceneBatchPrompt({
+    batchScenes: [
+      {
+        index: 10,
+        narratorLine: 'She stopped at step 4999.',
+        estimatedSeconds: 2.0,
+        beats: [{ beatIndex: 1, textSpan: 'She stopped at step 4999.', estimatedSeconds: 2.0 }],
+      },
+    ],
+    bible: pedoBible,
+    previousBeatSummaries: [],
+    req: {
+      story: 'She stopped at step 4999.',
+      characterStyle: 'Realistic 3D animation',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      yearStamp: false,
+    },
+    totalPlannedScenes: 10,
+  });
+
+  assert(
+    !/and\s+a\s+serious/i.test(cleanSeriousLock) &&
+      !/and\s+a\s+wide/i.test(cleanWideLock) &&
+      danglingLockFlagged &&
+      !/^A\s+Close-Up\s+shot/i.test(strippedMetaOpener) &&
+      strippedMetaOpener.startsWith('Elena Vance checks the glowing crimson numbers 4998') &&
+      !/:\s*protagonist\s*;/i.test(placementSanitizedPrompt) &&
+      !/:\s*townsperson\b/i.test(placementSanitizedPrompt) &&
+      twilightSingle === 'twilight light' &&
+      twilightAmbient === 'twilight exterior ambient light' &&
+      s10b1Twilight.lighting === 'dim twilight' &&
+      /under dim twilight light\b/i.test(s10b1Twilight.imagePrompt) &&
+      syncedScenes[0].beats[0].lighting === 'dim twilight' &&
+      /under dim twilight light\b/i.test(syncedScenes[0].beats[0].imagePrompt) &&
+      !syncedAuditIssues.some((i) => i.code === 'overcast_light_conflict') &&
+      batchWordBudgetInfo.modeInstructions.includes('26 to 38') &&
+      batchWordBudgetInfo.prompt.includes('50 to 60'),
+    pedoSuite,
+    '34.1-34.6 Strips dangling tail fragments, removes Close-Up meta openers and colon placement leaks, preserves light suffix on twilight ambient, syncs beat.lighting to header to clear overcast_light_conflict, and raises batch guidance to 50 to 60 words',
+    `cleanSerious="${cleanSeriousLock}", cleanWide="${cleanWideLock}", stripped="${strippedMetaOpener}", placement="${placementSanitizedPrompt}", twilightSingle="${twilightSingle}", twilightAmbient="${twilightAmbient}", s10Light="${s10b1Twilight.lighting}", syncedPrompt="${syncedScenes[0].beats[0].imagePrompt}", issues=${JSON.stringify(syncedAuditIssues.map((x) => x.code))}`
   );
 
   // ============================================================================

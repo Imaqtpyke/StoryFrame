@@ -1181,11 +1181,11 @@ export function assembleStoryResult(params: {
         .trim(),
       false
     );
-    const grammarLock = rebuildCastLockWithTraits(cleanedVisual || c.visualLock, c.visualLock, 25, activeBible.worldStyle || '');
+    const grammarLock = rebuildCastLockWithTraits(cleanedVisual || c.visualLock, c.visualLock, 38, activeBible.worldStyle || '');
     const monoSafeRaw = stripUndeclaredColorsInMonochrome(grammarLock, activeBible) || grammarLock;
     const monoSafeLock =
       Array.isArray(c.signature) && c.signature.length > 0
-        ? appendMissingTokensWithinCap(monoSafeRaw, c.signature, 25)
+        ? appendMissingTokensWithinCap(monoSafeRaw, c.signature, 38)
         : monoSafeRaw;
     const cleanBoots =
       c.bootsLock && !/\bcast\s+sheet\b/i.test(c.bootsLock)

@@ -999,23 +999,25 @@ export function cleanCompleteLock(rawText: string | undefined, maxWords = 12): s
     .trim();
   if (!cleaned) return '';
 
-  const words = cleaned.split(/\s+/).filter(Boolean);
-  if (words.length <= maxWords) {
-    return cleaned
-      .replace(/\b(?:with|in|on|at|under|by)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky)\s*$/i, '')
+  const stripDanglingTail = (val: string): string =>
+    val
+      .replace(
+        /\b(?:with|in|on|at|under|by|and|or)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky|serious|wide|calm|stern|nervous|intense|warm|cold|gentle|fierce|determined|pale|messy|short|tall|thin|thick|heavy|focused)\s*$/i,
+        ''
+      )
       .replace(/\b(?:and|or|with|in|on|at|to|from|of|by|a|an|the)\s*$/i, '')
       .replace(/[,;:.\s]+$/, '')
       .trim();
+
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) {
+    return stripDanglingTail(cleaned);
   }
 
   const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0]?.replace(/[.!?]+$/, '').trim() || '';
   const firstSentenceWords = firstSentence ? firstSentence.split(/\s+/).filter(Boolean) : [];
   if (firstSentenceWords.length >= 3 && firstSentenceWords.length <= maxWords) {
-    return firstSentence
-      .replace(/\b(?:with|in|on|at|under|by)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky)\s*$/i, '')
-      .replace(/\b(?:and|or|with|in|on|at|to|from|of|by|a|an|the)\s*$/i, '')
-      .replace(/[,;:.\s]+$/, '')
-      .trim();
+    return stripDanglingTail(firstSentence);
   }
 
   // Never cut inside a phrase: drop whole trailing clauses at commas (or semicolons) while keeping at least the first complete clause intact
@@ -1035,20 +1037,11 @@ export function cleanCompleteLock(rawText: string | undefined, maxWords = 12): s
         break;
       }
     }
-    return kept
-      .join(', ')
-      .replace(/\b(?:with|in|on|at|under|by)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky)\s*$/i, '')
-      .replace(/\b(?:and|or|with|in|on|at|to|from|of|by|a|an|the)\s*$/i, '')
-      .replace(/[,;:.\s]+$/, '')
-      .trim();
+    return stripDanglingTail(kept.join(', '));
   }
 
   // Single clause with no comma: keep intact so we never cut mid-phrase
-  return cleaned
-    .replace(/\b(?:with|in|on|at|under|by)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky)\s*$/i, '')
-    .replace(/\b(?:and|or|with|in|on|at|to|from|of|by|a|an|the)\s*$/i, '')
-    .replace(/[,;:.\s]+$/, '')
-    .trim();
+  return stripDanglingTail(cleaned);
 }
 
 const KNOWN_ACTION_OR_LINKING_VERB_RE =
@@ -1147,11 +1140,18 @@ export function fixBrokenArticleLockGrammar(rawText: string | undefined): string
 const STYLE_DEFINING_CAST_TRAIT_RE =
   /\b(decaying|rotting|decomposing|skeletal|corpse-like|mechanical|clockwork|robot|cybernetic|wooden|clay|stick-figure|translucent|stitched)\b/i;
 
-function isCastLockMalformedOrIncomplete(lockText: string | undefined): boolean {
+export function isCastLockMalformedOrIncomplete(lockText: string | undefined): boolean {
   const s = String(lockText || '').trim();
   if (!s) return true;
   if (/^[,\s.;:-]/.test(s)) return true;
   if (/\b(?:a|an|the|and|or|with|in|on|at|of|to|from|by)\s*[,.]*$/i.test(s)) return true;
+  if (
+    /\b(?:with|in|on|at|under|by|and|or)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky|serious|wide|calm|stern|nervous|intense|warm|cold|gentle|fierce|determined|pale|messy|short|tall|thin|thick|heavy|focused)\s*[,.]*$/i.test(
+      s
+    )
+  ) {
+    return true;
+  }
   if (
     /\b(?:pale|ashen|sunken|hollow|decaying|rotting|weathered|gaunt|tattered|heavy|dull|matted|dark|muddy)\s*,\s+(?:skin|eyes?|hands?|face|hair|coat|tunic|uniform|helmet|boots?|features?)\b/i.test(
       s
