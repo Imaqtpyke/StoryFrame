@@ -1343,7 +1343,18 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           chunkCost += 2200;
         } else if (nextClean === 'of') {
           const hasInnerOf = len >= 6 && sliceTokens.slice(1).some((tok) => cleanWordToken(tok) === 'of');
-          if (
+          const forbiddenPreOfEnd =
+            !endsWithClausePunct &&
+            (TRAILING_TRANSITIVE_VERBS.has(lastClean) ||
+              TRAILING_LINKING_OR_AUX_VERBS.has(lastClean) ||
+              isParticipleIng(lastClean) ||
+              isAdjectiveLike(lastClean) ||
+              STRANDED_FUNCTION_WORDS.has(lastClean) ||
+              WEAK_TRAILING_MODIFIERS.has(lastClean) ||
+              isAdverbLike(lastClean));
+          if (forbiddenPreOfEnd) {
+            chunkCost += 2500;
+          } else if (
             n - i > 8 &&
             len >= 4 &&
             n - j >= 4 &&
