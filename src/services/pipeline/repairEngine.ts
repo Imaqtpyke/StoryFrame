@@ -1,0 +1,302 @@
+import {
+  Beat,
+  GenerateStoryRequest,
+  Scene,
+  StoryBible,
+} from "../../types";
+import { executeGeminiSchemaCall } from "../geminiApi";
+import {
+  isConfinedSingleSettingStory,
+  isDynamicMultiLocationArchetype,
+} from "../storyAdapter";
+import { resolveYearStampTargets } from "./lockSanitizers";
+import {
+  compileBeatFromSlots,
+  enforcePerScenePrimaryLighting,
+  normalizeConsecutiveGroupCounts,
+} from "./promptCompiler";
+import {
+  ContinuityIssueRecord,
+  isErrorSeverityIssue,
+  validateContinuityAndLedger,
+} from "./continuityAuditor";
+import {
+  buildBeatRepairPrompt,
+  SCENE_BATCH_SCHEMA,
+} from "./schemasAndPrompts";
+
+export async function repairFlaggedStoryboardBeats(
+  scenes: Scene[],
+  issues: ContinuityIssueRecord[],
+  bible: StoryBible,
+  req: GenerateStoryRequest,
+  apiKey: string,
+  userSignal?: AbortSignal,
+  onStatusMessage?: (msg: string) => void,
+  repairOptions?: {
+    validationOptions?: Parameters<typeof validateContinuityAndLedger>[3];
+    scopeSceneIndices?: Set<number>;
+  }
+): Promise<Scene[]> {
+  const initialErrors = issues.filter(isErrorSeverityIssue);
+  if (initialErrors.length === 0) return scenes;
+  const isI2VStartFrameRepair = req.generationMode === 'video' && req.videoWorkflow === 'i2v';
+  if (req.generationMode === 'video' && !isI2VStartFrameRepair) return scenes;
+
+  const castSummary = bible.cast
+    .map(
+      (c) =>
+        `- [${c.id}] ${c.name} | ext: ${c.exteriorLock || c.shortLock || c.visualLock}${c.interiorLock ? ` | int: ${c.interiorLock}` : ''}${c.faceLock ? ` | face: ${c.faceLock}` : ''}${c.handsLock ? ` | hands: ${c.handsLock}` : ''}${c.bootsLock ? ` | boots: ${c.bootsLock}` : ''}${c.detailLock ? ` | detail: ${c.detailLock}` : ''}`
+    )
+    .join('\n');
+  const propsSummary = (bible.props || [])
+    .map(
+      (p) =>
+        `- [${p.id}] ${p.name}${p.outOfPlace ? ' [OUT-OF-PLACE: contrast material/era vs surrounding world]' : ''} | ext: ${p.exteriorLock || p.shortLock}${p.interiorLock ? ` | int: ${p.interiorLock}` : ''}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`
+    )
+    .join('\n');
+  const locationSummary = bible.locations
+    .map(
+      (l) =>
+        `- [${l.id}] ${l.name}: ${l.visualLock}${l.fixedElements?.length ? ` | fixedElements: [${l.fixedElements.join(', ')}]` : ''}`
+    )
+    .join('\n');
+
+  let workingScenes = [...scenes];
+  const format = req.format || 'short';
+  const totalScenes = workingScenes.length;
+  const fullStoryNarration = workingScenes.map((sc) => sc.narratorLine || '').join(' ');
+  const isDynamicRepairStory =
+    isDynamicMultiLocationArchetype(bible.archetype) && !isConfinedSingleSettingStory(fullStoryNarration);
+  const yearTargetsMapInRepair = new Map<string, string>(
+    (req.generationMode !== 'video' && req.yearStamp !== false
+      ? resolveYearStampTargets(
+          workingScenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })),
+          true
+        )
+      : []
+    ).map((t) => [`${t.sceneIndex}:${t.beatIndex}`, t.year])
+  );
+
+  const normalizeAfterEdit = (candidate: Scene[]): Scene[] =>
+    req.generationMode === 'video'
+      ? candidate
+      : normalizeConsecutiveGroupCounts(enforcePerScenePrimaryLighting(candidate, bible));
+
+  const evaluateErrorIssues = (candidate: Scene[]): ContinuityIssueRecord[] => {
+    const auditInput = isI2VStartFrameRepair
+      ? candidate.map((sc) => ({
+          ...sc,
+          beats: (sc.beats || []).map((b) => ({
+            ...b,
+            imagePrompt: b.startFramePrompt || b.imagePrompt,
+          })),
+        }))
+      : candidate;
+    const allFound = validateContinuityAndLedger(
+      auditInput,
+      bible,
+      'image',
+      repairOptions?.validationOptions
+    ).filter(isErrorSeverityIssue);
+    return repairOptions?.scopeSceneIndices
+      ? allFound.filter((iss) => repairOptions.scopeSceneIndices!.has(iss.sceneIndex))
+      : allFound;
+  };
+
+  const countBeatErrors = (errs: ContinuityIssueRecord[], sceneIndex: number, beatIndex: number): number =>
+    errs.filter((e) => e.sceneIndex === sceneIndex && e.beatIndex === beatIndex).length;
+
+  const MAX_REPAIR_PASSES = 2;
+  let currentErrors = evaluateErrorIssues(workingScenes);
+  if (currentErrors.length === 0) {
+    currentErrors = initialErrors;
+  }
+
+  for (let pass = 1; pass <= MAX_REPAIR_PASSES; pass++) {
+    if (userSignal?.aborted || currentErrors.length === 0) break;
+
+    const groupedByTarget = new Map<
+      string,
+      {
+        sceneIndex: number;
+        beatIndex: number;
+        codes: Set<ContinuityIssueRecord['code']>;
+        messages: string[];
+      }
+    >();
+    for (const iss of currentErrors) {
+      const key = `${iss.sceneIndex}:${iss.beatIndex}`;
+      const existing = groupedByTarget.get(key) || {
+        sceneIndex: iss.sceneIndex,
+        beatIndex: iss.beatIndex,
+        codes: new Set<ContinuityIssueRecord['code']>(),
+        messages: [],
+      };
+      existing.codes.add(iss.code);
+      if (!existing.messages.includes(iss.message)) {
+        existing.messages.push(iss.message);
+      }
+      groupedByTarget.set(key, existing);
+    }
+
+    // One focused repair call per failing beat, with strict per-beat error-score rollback
+    for (const target of groupedByTarget.values()) {
+      if (userSignal?.aborted) break;
+
+      const preBeatErrors = countBeatErrors(currentErrors, target.sceneIndex, target.beatIndex);
+      if (preBeatErrors === 0) continue;
+      const preTotalErrors = currentErrors.length;
+
+      const flatRefs: Array<{ scene: Scene; beat: Beat }> = [];
+      for (const sc of workingScenes) {
+        for (const b of sc.beats || []) {
+          flatRefs.push({ scene: sc, beat: b });
+        }
+      }
+
+      const pos = flatRefs.findIndex(
+        (r) => r.scene.index === target.sceneIndex && r.beat.beatIndex === target.beatIndex
+      );
+      if (pos < 0) continue;
+
+      const prevRef = pos > 0 ? flatRefs[pos - 1] : null;
+      const currRef = flatRefs[pos];
+      const nextRef = pos < flatRefs.length - 1 ? flatRefs[pos + 1] : null;
+      const repairPrompt = buildBeatRepairPrompt({
+        target,
+        currRef,
+        prevRef,
+        nextRef,
+        bible,
+        castSummary,
+        propsSummary,
+        locationSummary,
+        isI2VStartFrameRepair,
+        isDynamicRepairStory,
+      });
+      try {
+        const raw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
+          apiKey,
+          prompt: repairPrompt,
+          modelQuality: req.modelQuality || 'standard',
+          responseSchema: SCENE_BATCH_SCHEMA,
+          temperature: 0.25,
+          thinkingLevel: 'low',
+          errorContext: `Continuity ledger repair (S${target.sceneIndex}B${target.beatIndex})`,
+          userSignal,
+          onStatusMessage,
+          timeoutMs: 90000,
+        });
+
+        const repairedScenesList = Array.isArray(raw?.scenes) ? raw.scenes : [];
+        const repScene = repairedScenesList.find((rs: any) => Number(rs?.sceneIndex) === target.sceneIndex);
+        const repBeats = Array.isArray(repScene?.beats) ? repScene.beats : [];
+        const rb = repBeats.find((item: any) => Number(item?.beatIndex) === target.beatIndex);
+        const hasRepContent = Boolean(
+          rb &&
+            ((typeof rb.imagePrompt === 'string' && rb.imagePrompt.trim()) ||
+              (typeof rb.physicalAction === 'string' && rb.physicalAction.trim()) ||
+              (typeof rb.subjectPlacement === 'string' && rb.subjectPlacement.trim()))
+        );
+        if (!hasRepContent) continue;
+
+        const ledgerEntry = (bible.beatLedger || []).find(
+          (e) => e.sceneIndex === target.sceneIndex && e.beatIndex === target.beatIndex
+        );
+        const scIndex = workingScenes.findIndex((s) => s.index === target.sceneIndex);
+        if (scIndex === -1) continue;
+        const targetSc = workingScenes[scIndex];
+        const bIndex = targetSc.beats.findIndex((b) => b.beatIndex === target.beatIndex);
+        if (bIndex === -1) continue;
+        const expectedYearStampForTarget =
+          req.generationMode !== 'video' && req.yearStamp !== false
+            ? yearTargetsMapInRepair.get(`${targetSc.index}:${currRef.beat.beatIndex}`)
+            : undefined;
+        const prevLocForRepair = prevRef?.beat.locationId
+          ? bible.locations.find((l) => l.id === prevRef.beat.locationId)
+          : undefined;
+
+        const repairedStill = compileBeatFromSlots(
+          {
+            ...rb,
+            shotType: rb.shotType || currRef.beat.shotType,
+            cameraAngle: rb.cameraAngle || currRef.beat.cameraAngle,
+          },
+          {
+            beatIndex: currRef.beat.beatIndex,
+            textSpan: currRef.beat.textSpan,
+            estimatedSeconds: currRef.beat.estimatedSeconds,
+            visualJob: currRef.beat.visualJob,
+          },
+          bible,
+          ledgerEntry,
+          {
+            format,
+            generationMode: 'image',
+            isI2V: false,
+            sceneIndex: targetSc.index,
+            sceneNarration: targetSc.narratorLine,
+            fullNarration: fullStoryNarration,
+            yearStampEnabled: req.generationMode !== 'video' && req.yearStamp !== false,
+            expectedYearStamp: expectedYearStampForTarget,
+            isFinalStoryBeat: targetSc.index === totalScenes && bIndex === targetSc.beats.length - 1,
+            isAbstractNarration: targetSc.isAbstractNarration,
+            prevLocation: prevLocForRepair,
+            visualPattern: currRef.beat.visualPattern,
+          }
+        );
+
+        const updatedBeat: Beat = isI2VStartFrameRepair
+          ? {
+              ...currRef.beat,
+              locationId: repairedStill.locationId || currRef.beat.locationId,
+              focusId: repairedStill.focusId || currRef.beat.focusId,
+              lighting: repairedStill.lighting || currRef.beat.lighting,
+              view: repairedStill.view || currRef.beat.view,
+              castIds: repairedStill.castIds || currRef.beat.castIds,
+              visibleIds: repairedStill.visibleIds || currRef.beat.visibleIds,
+              states: repairedStill.states || currRef.beat.states,
+              actorState: repairedStill.actorState || currRef.beat.actorState,
+              startFramePrompt: repairedStill.imagePrompt,
+              flaggedIssue: repairedStill.flaggedIssue,
+              ...(repairedStill.visualPattern ? { visualPattern: repairedStill.visualPattern } : {}),
+            }
+          : repairedStill;
+
+        const nextBeats = targetSc.beats.map((orig, idx) => (idx === bIndex ? updatedBeat : orig));
+        const firstStartFrame = isI2VStartFrameRepair
+          ? nextBeats.find((b) => b.startFramePrompt)?.startFramePrompt
+          : targetSc.startFramePrompt;
+
+        const rawCandidateScenes = workingScenes.map((sc, idx) =>
+          idx === scIndex
+            ? {
+                ...sc,
+                ...(typeof repScene?.effectLevel === 'number' ? { effectLevel: repScene.effectLevel } : {}),
+                ...(firstStartFrame ? { startFramePrompt: firstStartFrame } : {}),
+                beats: nextBeats,
+              }
+            : sc
+        );
+        const candidateScenes = normalizeAfterEdit(rawCandidateScenes);
+        const candidateErrors = evaluateErrorIssues(candidateScenes);
+        const postBeatErrors = countBeatErrors(candidateErrors, target.sceneIndex, target.beatIndex);
+        const postTotalErrors = candidateErrors.length;
+
+        // Strict score check: keep repair only if this beat's errors drop without increasing total errors
+        if (postBeatErrors < preBeatErrors && postTotalErrors <= preTotalErrors) {
+          workingScenes = candidateScenes;
+          currentErrors = candidateErrors;
+        }
+      } catch {
+        // Keep original beat if individual repair call fails
+      }
+    }
+
+    currentErrors = evaluateErrorIssues(workingScenes);
+    if (currentErrors.length === 0) break;
+  }
+
+  return normalizeAfterEdit(workingScenes);
+}

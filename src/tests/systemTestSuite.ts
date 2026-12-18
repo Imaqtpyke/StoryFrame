@@ -7,6 +7,7 @@
 
 import {
   analyzeFinalClauseOverlap,
+  analyzeOppositeSidesNarrative,
   arePlannedScenesCompatible,
   assembleStoryResult,
   buildAlternateLifeFallback,
@@ -59,6 +60,8 @@ import {
   planNarrationClips,
   rebuildCastLockWithTraits,
   repairBrokenPeriodPunctuation,
+  repairFlaggedStoryboardBeats,
+  repairOrDropCutoffSentences,
   resolveStyleTagForLocation,
   sanitizeEraAnachronisms,
   sanitizeHandsLockForCastMember,
@@ -72,6 +75,7 @@ import {
   stripPlaceholderDetailsFromPrompt,
   stripTrailingCutoffFragment,
   stripUndeclaredColorsInMonochrome,
+  TITLE_CARD_SENTENCE_RE,
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
 } from '../services/directPipeline';
@@ -90,8 +94,10 @@ import {
   isAdjectiveLike,
   isAdverbLike,
   isParticipleIng,
+  mergeSubSecondNonClauseBeats,
   splitSentenceIntoPhraseBeats,
   splitTextIntoSentences,
+  verifySceneBeatsJoinToNarration,
 } from '../services/beatSplitting';
 import {
   classifyVisualStyleFamily,
@@ -12260,6 +12266,860 @@ async function runTests() {
     '30.1 Correctly classifies historical narrations starting with "The year 1347" and "In 1215" as historical_documentary',
     `blackDeath=${blackDeathArch}, magnaCarta=${magnaCartaArch}`
   );
+
+  // ============================================================================
+  // 31. PHASE 4 EDGE-CASE & REPAIR ROLLBACK REGRESSIONS
+  // ============================================================================
+  const phase4EdgeSuite = '31. Phase 4 Edge-Case & Repair Rollback Regressions';
+
+  // 31.1 Natural lighting descriptions (torchlight, starlight, lantern glow)
+  const torchLit = formatLightSuffix('flickering amber torchlight');
+  const starLit = formatLightSuffix('cool silver starlight');
+  const lanternLit = formatLightSuffix('warm amber lantern glow');
+  const torchDupFixed = formatLightSuffix('flickering amber torchlight light');
+  const starDupFixed = formatLightSuffix('cool silver starlight light');
+  const lightBible: StoryBible = {
+    storyGist: 'At Strasbourg Street under flickering torchlight, a dancer kneels beside stone walls.',
+    archetype: 'historical_documentary',
+    styleFamily: 'photoreal',
+    worldStyle: 'Gritty photorealism with deep shadows and worn textures',
+    styleTag: 'Gritty photorealism with deep shadows.',
+    colorPalette: 'Warm amber, dark slate, charcoal shadow',
+    lighting: 'Flickering amber torchlight',
+    events: ['Dancer kneels under torchlight'],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'dancer',
+        name: 'Woman Dancer',
+        role: 'Protagonist',
+        visualLock: 'Gaunt woman in coarse brown linen shift, matted dark hair',
+        shortLock: 'Gaunt woman in coarse brown linen shift',
+        exteriorLock: 'Gaunt woman in coarse brown linen shift',
+        signature: ['coarse brown linen shift', 'matted dark hair'],
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [],
+    locations: [
+      {
+        id: 'strasbourg_street',
+        name: 'Strasbourg Street',
+        locationType: 'exterior',
+        visualLock: 'Narrow cobblestone path, timber-framed houses, damp stone walls',
+        exteriorLock: 'Narrow cobblestone path, timber-framed houses',
+        fixedElements: ['cobblestone path', 'timber-framed houses'],
+      },
+    ],
+    motifs: ['iron wall brackets'],
+  };
+  const naturalLightScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'Flickering torchlight and cool starlight fell across the empty cobblestone street.',
+      estimatedSeconds: 7.5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Flickering torchlight fell across the street.',
+          estimatedSeconds: 2.5,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'strasbourg_street',
+          lighting: 'flickering amber torchlight',
+          castIds: ['dancer'],
+          focusId: 'dancer',
+          imagePrompt:
+            'Medium Shot, eye-level, At Strasbourg Street under flickering amber torchlight, foreground left, facing right toward the timber wall, Woman Dancer kneels onto wet cobblestones bracing both hands at her knees while flickering amber torchlight from wall torches illuminates her brow. Details: Woman Dancer: Gaunt woman in coarse brown linen shift. Gritty photorealism with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'and cool starlight washed the distant rooftops.',
+          estimatedSeconds: 2.5,
+          shotType: 'Wide Shot',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          locationId: 'strasbourg_street',
+          lighting: 'cool silver starlight',
+          castIds: ['dancer'],
+          focusId: 'dancer',
+          imagePrompt:
+            'Wide Shot, low-angle, At Strasbourg Street under cool silver starlight, midground right, facing forward toward the alley, Woman Dancer stands beside damp stone walls gripping her linen shawl while cool silver starlight and warm amber lantern glow trace the upper eaves. Details: Woman Dancer: Gaunt woman in coarse brown linen shift. Gritty photorealism with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'Shadows stretched along the stone.',
+          estimatedSeconds: 2.5,
+          shotType: 'Close-Up',
+          cameraAngle: 'high-angle',
+          view: 'exterior',
+          locationId: 'strasbourg_street',
+          lighting: 'flickering amber torchlight light',
+          castIds: ['dancer'],
+          focusId: 'dancer',
+          imagePrompt:
+            'Close-Up, high-angle, At Strasbourg Street under flickering amber torchlight light, foreground center, gazing downward toward wet cobbles, Woman Dancer steadies one palm on damp masonry as flickering amber torchlight light hits her coarse brown sleeve. Details: Woman Dancer: Gaunt woman in coarse brown linen shift. Gritty photorealism with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const natLightIssues = validateContinuityAndLedger(naturalLightScenes, lightBible, 'image', {
+    yearStampEnabled: false,
+  });
+  const b1LightErrors = natLightIssues.filter(
+    (i) => i.beatIndex === 1 && (i.code === 'body_too_short' || i.code === 'duplicate_light_word' || i.code === 'repeated_lighting_phrase')
+  );
+  const b2LightErrors = natLightIssues.filter(
+    (i) => i.beatIndex === 2 && (i.code === 'body_too_short' || i.code === 'duplicate_light_word' || i.code === 'repeated_lighting_phrase')
+  );
+  const b3DupLightCaught = natLightIssues.some(
+    (i) => i.beatIndex === 3 && (i.code === 'duplicate_light_word' || i.code === 'repeated_lighting_phrase')
+  );
+  assert(
+    torchLit === 'flickering amber torchlight' &&
+      starLit === 'cool silver starlight' &&
+      lanternLit === 'warm amber lantern glow' &&
+      torchDupFixed === 'flickering amber torchlight' &&
+      starDupFixed === 'cool silver starlight' &&
+      b1LightErrors.length === 0 &&
+      b2LightErrors.length === 0 &&
+      b3DupLightCaught,
+    phase4EdgeSuite,
+    '31.1 Preserves torchlight, starlight, and lantern glow as valid natural lighting while collapsing/flagging duplicate light-word suffixes',
+    `torch="${torchLit}", dupFixed="${torchDupFixed}", b1=${b1LightErrors.length}, b2=${b2LightErrors.length}, b3Caught=${b3DupLightCaught}`
+  );
+
+  // 31.2 Title-card exemptions
+  const titleCard1215 =
+    'An upper-third title card reads "1215" in clean archival sans serif, declared yellow, on a dark matte slate banner.';
+  const titleCard1518 =
+    'An upper-third title card reads "1518" in clean archival sans serif, flickering amber, on a dark matte slate banner.';
+  TITLE_CARD_SENTENCE_RE.lastIndex = 0;
+  const matches1215 = TITLE_CARD_SENTENCE_RE.test(titleCard1215);
+  TITLE_CARD_SENTENCE_RE.lastIndex = 0;
+  const matches1518 = TITLE_CARD_SENTENCE_RE.test(titleCard1518);
+  TITLE_CARD_SENTENCE_RE.lastIndex = 0;
+  const meadowBible: StoryBible = {
+    storyGist: 'In 1215, Runnymede Meadow stretches beneath overcast skies.',
+    archetype: 'historical_documentary',
+    styleFamily: 'stylized_3d',
+    worldStyle: 'Low polygon, flat shaded, faceted terrain feel',
+    styleTag: 'Low polygon, flat shaded.',
+    colorPalette: 'Muted green, dark slate, declared yellow',
+    lighting: 'Warm afternoon sunlight',
+    events: ['Empty meadow establishing frame'],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    openingPlace: { name: 'Runnymede Meadow', visualLock: 'Wide grassy meadow, low polygon terrain' },
+    cast: [],
+    props: [],
+    locations: [
+      {
+        id: 'runnymede_meadow',
+        name: 'Runnymede Meadow',
+        locationType: 'exterior',
+        visualLock: 'Wide grassy meadow, low polygon terrain, shallow riverbank',
+        exteriorLock: 'Wide grassy meadow, low polygon terrain',
+        fixedElements: ['grassy meadow', 'shallow riverbank'],
+      },
+    ],
+    motifs: ['parchment'],
+  };
+  const titleCardScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'In 1215, English barons forced King John to sign the Magna Carta at Runnymede meadow.',
+      estimatedSeconds: 4.5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'In 1215,',
+          estimatedSeconds: 1.5,
+          shotType: 'Wide Establishing',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'runnymede_meadow',
+          lighting: 'warm afternoon sunlight',
+          yearStamp: '1215',
+          castIds: [],
+          imagePrompt: `Wide Establishing, eye-level, At Runnymede Meadow under warm afternoon sunlight, background left, facing the open sweep of Runnymede Meadow, uninhabited exterior view displaying wide grassy meadow, low polygon terrain, bathed in warm sunlight beneath empty skies with zero figures present. ${titleCard1215} Details: Runnymede Meadow: Wide grassy meadow, low polygon terrain. Low polygon, flat shaded. Vertical 9:16 portrait composition. --ar 9:16`,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'English barons forced King John to sign the Magna Carta at Runnymede meadow.',
+          estimatedSeconds: 3.0,
+          shotType: 'Wide Shot',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          locationId: 'runnymede_meadow',
+          lighting: 'warm afternoon sunlight',
+          castIds: [],
+          imagePrompt:
+            'Wide Shot, low-angle, At Runnymede Meadow under warm afternoon sunlight, midground right, angled toward the riverbank, uninhabited damp grassy meadow and flat low polygon slope stretch beside wind-rippled reeds illuminated brightly from the upper left by afternoon sunlight. Details: Runnymede Meadow: Wide grassy meadow, low polygon terrain. Low polygon, flat shaded. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const titleCardIssues = validateContinuityAndLedger(titleCardScenes, meadowBible, 'image', {
+    yearStampEnabled: true,
+    expectedYearStamp: '1215',
+    expectedYearTarget: { sceneIndex: 1, beatIndex: 1 },
+  });
+  const cardFalsePositives = titleCardIssues.filter(
+    (i) =>
+      i.beatIndex === 1 &&
+      (i.code === 'text_or_argument_leak' ||
+        i.code === 'cutoff_fragment' ||
+        i.code === 'missing_year_stamp' ||
+        i.code === 'short_tail_sentence')
+  );
+  assert(
+    matches1215 && matches1518 && cardFalsePositives.length === 0,
+    phase4EdgeSuite,
+    '31.2 Exempts archival upper-third title card sentences from text leak, cutoff, missing stamp, and short-sentence false positives',
+    `m1215=${matches1215}, m1518=${matches1518}, falsePos=${JSON.stringify(cardFalsePositives.map((i) => i.code))}`
+  );
+
+  // 31.3 Mental-state sanitization at Step 2
+  const sanitizedLockStep2 = sanitizePoseNeutralLock(
+    sanitizeMentalStatesToVisibleCues('weary customer, grief-stricken eyes, melancholic realization, contemplation', false),
+    12
+  );
+  let step2MentalBibleChecked = false;
+  const origFetchStep2 = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const bodyStr = String(init?.body || '');
+      let payload: any = {};
+      if (bodyStr.includes('Produce the JSON Story Bible')) {
+        payload = {
+          storyGist: 'The customer enters the quiet workshop with a brass locket.',
+          archetype: 'single_character_drama',
+          styleFamily: 'photoreal',
+          worldStyle: 'Macro photography, sepia tones',
+          styleTag: 'Macro photography, sepia tones.',
+          colorPalette: 'Warm amber, dark wood, tarnished brass',
+          cast: [
+            {
+              id: 'customer',
+              name: 'The Customer',
+              role: 'Visitor',
+              visualLock: 'Wearer in dark wool cloak, grief-stricken face, quiet realization, worn scarf',
+              shortLock: 'Visitor in dark wool cloak with predatory focus',
+              exteriorLock: 'Visitor in dark wool cloak, quiet contemplation',
+              interiorLock: 'Visitor in dark wool cloak, profound acceptance',
+              signature: ['dark wool cloak', 'melancholy realization', 'tattered scarf'],
+              firstSceneIndex: 1,
+            },
+          ],
+          props: [],
+          locations: [
+            {
+              id: 'antique_workshop',
+              name: 'Antique Workshop',
+              locationType: 'interior',
+              visualLock: 'Stone walls, wooden workbenches, shelves of brass gears',
+              interiorLock: 'Stone walls, wooden workbenches, shelves of brass gears',
+              fixedElements: ['wooden workbenches', 'stone walls'],
+            },
+          ],
+          motifs: ['brass gears'],
+          whereabouts: [
+            {
+              sceneIndex: 1,
+              castId: 'customer',
+              castName: 'The Customer',
+              locationId: 'antique_workshop',
+              place: 'Antique Workshop',
+              insideOutside: 'inside',
+              suited: 'suited',
+            },
+          ],
+        };
+      } else {
+        payload = {
+          scenes: [
+            {
+              sceneIndex: 1,
+              effectLevel: 1,
+              beats: [
+                {
+                  beatIndex: 1,
+                  shotType: 'Medium Shot',
+                  cameraAngle: 'eye-level',
+                  view: 'interior',
+                  focusId: 'customer',
+                  lighting: 'warm amber lantern light',
+                  castIds: ['customer'],
+                  locationId: 'antique_workshop',
+                  visibleIds: [],
+                  showsKeyAction: true,
+                  showsActors: true,
+                  imagePrompt:
+                    'Inside Antique Workshop under warm amber lantern light, midground center, facing the workbench, The Customer stands beside dark wood shelves lowering a tarnished brass cuff while warm amber lantern light highlights rough wool sleeve creases.',
+                },
+              ],
+            },
+          ],
+        };
+      }
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const step2Result = await executeDirectPipeline(
+      {
+        story: 'The visitor stepped inside the silent antique workshop.',
+        characterStyle: 'Macro photography, sepia tones',
+        format: 'short',
+        platform: 'tiktok',
+        durationMode: 'automatic',
+        generationMode: 'image',
+        yearStamp: false,
+      },
+      'mock-step2-key'
+    );
+    const cust = step2Result.storyBible?.cast.find((c) => c.id === 'customer');
+    const lockText = `${cust?.visualLock || ''} ${cust?.shortLock || ''} ${cust?.exteriorLock || ''} ${cust?.interiorLock || ''} ${(cust?.signature || []).join(' ')}`;
+    step2MentalBibleChecked =
+      Boolean(cust) &&
+      !/\b(?:grief-stricken|realization|contemplation|acceptance|predatory\s+focus)\b/i.test(lockText) &&
+      /\bdark wool cloak\b/i.test(cust?.visualLock || '');
+  } finally {
+    globalThis.fetch = origFetchStep2;
+  }
+  assert(
+    !/\b(?:grief-stricken|realization|contemplation|melancholic)\b/i.test(sanitizedLockStep2) && step2MentalBibleChecked,
+    phase4EdgeSuite,
+    '31.3 Sanitizes mental-state descriptors into visible physical cues during Step 2 Story Bible construction',
+    `step2Lock="${sanitizedLockStep2}", e2eClean=${step2MentalBibleChecked}`
+  );
+
+  // 31.4 Malformed lock fragments (from wood-wide-web issues & bare/dangling tokens)
+  const malformedDangling = 'Gnarled wood-like body, pale, knotted wood limbs, slender';
+  const malformedConnector = 'skeletal anatomy, dark, face, skeletal limbs and';
+  const cleanDropped = dropMalformedLockFragments(malformedDangling);
+  const brokenAuditScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'The elder tree entity stands rooted in damp forest soil.',
+      estimatedSeconds: 3.5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'The elder tree entity stands rooted in damp forest soil.',
+          estimatedSeconds: 3.5,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'strasbourg_street',
+          lighting: 'dappled sunlight',
+          castIds: ['dancer'],
+          focusId: 'dancer',
+          imagePrompt:
+            'Medium Shot, eye-level, At Strasbourg Street under dappled sunlight, foreground left, facing forward, Woman Dancer stands beside weathered cobblestones gripping her coarse linen sleeve softly illuminated by warm dappled sunlight from above. Details: Woman Dancer: gnarled wood-like body, posture. Gritty photorealism with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const malformedIssues = validateContinuityAndLedger(brokenAuditScenes, lightBible, 'image', {
+    yearStampEnabled: false,
+  });
+  assert(
+    hasMalformedLockFragment(malformedDangling) &&
+      hasMalformedLockFragment(malformedConnector) &&
+      !/\bslender\b/i.test(cleanDropped) &&
+      !/,\s*pale\s*,/i.test(cleanDropped) &&
+      /Gnarled wood-like body/i.test(cleanDropped) &&
+      malformedIssues.some((i) => i.code === 'broken_lock_or_sentence'),
+    phase4EdgeSuite,
+    '31.4 Detects and drops malformed single-word/connector/bare lock fragments and flags broken_lock_or_sentence in audit',
+    `cleanDropped="${cleanDropped}", flagged=${malformedIssues.some((i) => i.code === 'broken_lock_or_sentence')}`
+  );
+
+  // 31.5 Spliced body text, cutoff tails, and sub-1.0s beats
+  const cutoffFixed = stripTrailingCutoffFragment('Both decaying hands shiver slightly under the cold, diffuse,');
+  const cutoffRestored = repairOrDropCutoffSentences(
+    'He reaches toward the.',
+    'He reaches toward the iron door latch.',
+    () => true
+  );
+  const sanitizedCutoffBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'strasbourg_street',
+      lighting: 'flickering amber torchlight',
+      castIds: ['dancer'],
+      focusId: 'dancer',
+      imagePrompt:
+        'Medium Shot, eye-level, At Strasbourg Street under flickering amber torchlight, foreground right, facing left, Woman Dancer steps carefully across damp cobbles wearing her coarse brown linen shift casting sharp.',
+    },
+    {
+      beatIndex: 1,
+      textSpan: 'Woman Dancer stepped across wet cobblestones.',
+      estimatedSeconds: 3.0,
+    },
+    lightBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1 }
+  );
+  const cutoffAuditScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'The dancer froze on the wet cobblestones.',
+      estimatedSeconds: 3.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'The dancer froze on the wet cobblestones.',
+          estimatedSeconds: 3.0,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'strasbourg_street',
+          lighting: 'flickering amber torchlight',
+          castIds: ['dancer'],
+          focusId: 'dancer',
+          imagePrompt:
+            'Medium Shot, eye-level, At Strasbourg Street under flickering amber torchlight, foreground left, facing forward, Woman Dancer braces against timber siding beside damp cobbles while flickering torchlight hits her linen shift under fading. Details: Woman Dancer: Gaunt woman in coarse brown linen shift. Gritty photorealism with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const cutoffAuditIssues = validateContinuityAndLedger(cutoffAuditScenes, lightBible, 'image', {
+    yearStampEnabled: false,
+  });
+  const mergedSubSecond = mergeSubSecondNonClauseBeats(['King John', 'faced a fierce rebellion across England.']);
+  const preservedDateSubSecond = mergeSubSecondNonClauseBeats(['In 1215,', 'English barons forced King John to sign the charter.']);
+  const splitCharters = splitSentenceIntoPhraseBeats('In 1215, English barons forced King John to sign.');
+  assert(
+    !/diffuse,\s*$/i.test(cutoffFixed) &&
+      cutoffRestored === 'He reaches toward the iron door latch.' &&
+      !/casting\s+sharp\.?$/i.test(sanitizedCutoffBeat.imagePrompt) &&
+      cutoffAuditIssues.some((i) => i.code === 'cutoff_fragment') &&
+      mergedSubSecond.length === 1 &&
+      preservedDateSubSecond.length === 2 &&
+      preservedDateSubSecond[0] === 'In 1215,' &&
+      verifySceneBeatsJoinToNarration('In 1215, English barons forced King John to sign.', splitCharters).valid,
+    phase4EdgeSuite,
+    '31.5 Cleans spliced/cutoff tails, flags cutoff_fragment in audit, merges sub-1.0s non-clauses, and keeps standalone date beats lossless',
+    `cutoffFixed="${cutoffFixed}", mergedLen=${mergedSubSecond.length}, dateKept=${preservedDateSubSecond[0]}`
+  );
+
+  // 31.6 Paired-location cross-cutting (opposing trenches & disjoint cutaway vs same-cast switch)
+  const pairedPlanned = [
+    {
+      index: 1,
+      narratorLine: "In winter, opposing trenches stretched across No Man's Land.",
+      estimatedSeconds: 3.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: "In winter, opposing trenches stretched across No Man's Land.",
+          estimatedSeconds: 3.0,
+        },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'Both sides huddled inside their own trenches watching frost settle.',
+      estimatedSeconds: 6.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Both sides huddled inside their own trenches',
+          estimatedSeconds: 3.0,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'watching frost settle.',
+          estimatedSeconds: 3.0,
+        },
+      ],
+    },
+    {
+      index: 3,
+      narratorLine: 'At dawn, soldiers stepped out onto the frozen crater field.',
+      estimatedSeconds: 3.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'At dawn, soldiers stepped out onto the frozen crater field.',
+          estimatedSeconds: 3.0,
+        },
+      ],
+    },
+  ];
+  const oppMeta = analyzeOppositeSidesNarrative(pairedPlanned);
+  const pairedBible: StoryBible = {
+    storyGist: "British and German soldiers face each other across No Man's Land before dawn.",
+    archetype: 'historical_documentary',
+    styleFamily: 'photoreal',
+    worldStyle: 'Gritty historical realism',
+    styleTag: 'Gritty historical realism.',
+    colorPalette: 'Cold gray overcast, mud brown, muted wool',
+    lighting: 'Overcast winter light',
+    events: ['Opposing trenches face off', 'Soldiers step onto frozen crater field'],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'british_soldier',
+        name: 'British Soldier',
+        role: 'Allied soldier',
+        visualLock: 'Soldier in muddy brown wool greatcoat, flat steel helmet',
+        shortLock: 'Soldier in muddy brown wool greatcoat',
+        exteriorLock: 'Soldier in muddy brown wool greatcoat, flat steel helmet',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'german_soldier',
+        name: 'German Soldier',
+        role: 'German soldier',
+        visualLock: 'Soldier in tattered grey wool tunic, spiked helmet',
+        shortLock: 'Soldier in tattered grey wool tunic',
+        exteriorLock: 'Soldier in tattered grey wool tunic, spiked helmet',
+        firstSceneIndex: 2,
+      },
+    ],
+    props: [],
+    locations: [
+      {
+        id: 'british_trench',
+        name: 'British Trench',
+        locationType: 'exterior',
+        visualLock: 'Timber-shored muddy trench, stacked sandbags, frost-rimed duckboards',
+        exteriorLock: 'Timber-shored muddy trench, stacked sandbags',
+        fixedElements: ['sandbags', 'duckboards'],
+      },
+      {
+        id: 'german_trench',
+        name: 'German Trench',
+        locationType: 'exterior',
+        visualLock: 'Log-reinforced chalk trench, wooden firing step, barbed wire parapet',
+        exteriorLock: 'Log-reinforced chalk trench, wooden firing step',
+        fixedElements: ['firing step', 'parapet'],
+      },
+      {
+        id: 'no_mans_land',
+        name: "No Man's Land",
+        locationType: 'exterior',
+        visualLock: 'Frozen shell craters, tangled barbed wire, frost-covered mud plain',
+        exteriorLock: 'Frozen shell craters, tangled barbed wire',
+        fixedElements: ['shell craters', 'barbed wire'],
+      },
+    ],
+    motifs: ['frost'],
+  };
+  const compiledPairedBible = compileStoryBeatLedger(pairedBible, pairedPlanned, false);
+  const scene2LedgerLocs = (compiledPairedBible.beatLedger || [])
+    .filter((e) => e.sceneIndex === 2)
+    .map((e) => e.locationId);
+  const pairedCrosscutScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: pairedPlanned[0].narratorLine,
+      estimatedSeconds: 3.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: pairedPlanned[0].narratorLine,
+          estimatedSeconds: 3.0,
+          shotType: 'Wide Establishing',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'no_mans_land',
+          lighting: 'overcast winter light',
+          castIds: [],
+          imagePrompt:
+            "Wide Establishing, eye-level, At No Man's Land under overcast winter light, background center, facing the cratered horizon, uninhabited frost-covered mud plain with frozen shell craters and rusted barbed wire under cold gray overcast light with zero figures present. Details: No Man's Land: Frozen shell craters, tangled barbed wire. Gritty historical realism. Vertical 9:16 portrait composition. --ar 9:16",
+        },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: pairedPlanned[1].narratorLine,
+      estimatedSeconds: 6.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Both sides huddled inside their own trenches',
+          estimatedSeconds: 3.0,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'british_trench',
+          lighting: 'overcast winter light',
+          castIds: ['british_soldier'],
+          focusId: 'british_soldier',
+          imagePrompt:
+            'Medium Shot, eye-level, At British Trench under overcast winter light, foreground left, facing forward toward the sandbag wall, British Soldier crouches beside timber shoring pressing both gloved hands near his wool collar under cold overcast winter light. Details: British Soldier: Soldier in muddy brown wool greatcoat. Gritty historical realism. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'watching frost settle.',
+          estimatedSeconds: 3.0,
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          locationId: 'german_trench',
+          lighting: 'overcast winter light',
+          castIds: ['german_soldier'],
+          focusId: 'german_soldier',
+          imagePrompt:
+            'Medium Shot, low-angle, At German Trench under overcast winter light, midground right, facing rightward across timber logs, German Soldier stands along the wooden firing step gripping his grey coat lapel beneath cold overcast winter light. Details: German Soldier: Soldier in tattered grey wool tunic. Gritty historical realism. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+    {
+      index: 3,
+      narratorLine: pairedPlanned[2].narratorLine,
+      estimatedSeconds: 3.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: pairedPlanned[2].narratorLine,
+          estimatedSeconds: 3.0,
+          shotType: 'Wide Shot',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'no_mans_land',
+          lighting: 'overcast winter light',
+          castIds: ['british_soldier', 'german_soldier'],
+          focusId: 'british_soldier',
+          imagePrompt:
+            "Wide Shot, eye-level, At No Man's Land under overcast winter light, midground center, facing one another, British Soldier and German Soldier stand motionless in frozen mud craters with lowered empty hands under cold overcast winter light. Details: British Soldier: Soldier in muddy brown wool greatcoat. German Soldier: Soldier in tattered grey wool tunic. Gritty historical realism. Vertical 9:16 portrait composition. --ar 9:16",
+        },
+      ],
+    },
+  ];
+  const disjointPairedIssues = validateContinuityAndLedger(pairedCrosscutScenes, pairedBible, 'image', {
+    yearStampEnabled: false,
+  });
+  const badSameCastSwitchScenes: Scene[] = pairedCrosscutScenes.map((sc) =>
+    sc.index !== 2
+      ? sc
+      : {
+          ...sc,
+          beats: sc.beats.map((b, idx) =>
+            idx === 1 ? { ...b, castIds: ['british_soldier'], focusId: 'british_soldier' } : b
+          ),
+        }
+  );
+  const sameCastSwitchIssues = validateContinuityAndLedger(badSameCastSwitchScenes, pairedBible, 'image', {
+    yearStampEnabled: false,
+  });
+  assert(
+    oppMeta.hasOppositeSides &&
+      oppMeta.firstMeetingSceneIndex === 3 &&
+      scene2LedgerLocs.includes('british_trench') &&
+      scene2LedgerLocs.includes('german_trench') &&
+      !disjointPairedIssues.some((i) => i.sceneIndex === 2 && i.code === 'whereabouts_mismatch') &&
+      sameCastSwitchIssues.some((i) => i.sceneIndex === 2 && i.code === 'whereabouts_mismatch'),
+    phase4EdgeSuite,
+    '31.6 Alternates paired opposing locations via cross-cutting without false mid-scene switch errors while catching same-cast unmotivated jumps',
+    `s2Locs=${JSON.stringify(scene2LedgerLocs)}, disjointWhereabouts=${disjointPairedIssues.filter((i) => i.code === 'whereabouts_mismatch').length}, sameCastCaught=${sameCastSwitchIssues.some((i) => i.code === 'whereabouts_mismatch')}`
+  );
+
+  // 31.7 Repair loop advisory warning gate, destructive-repair rollback, and bounded max-2-pass cap
+  const cleanRepairTestScene: Scene = {
+    index: 1,
+    narratorLine: 'Woman Dancer knelt in the torchlit street.',
+    estimatedSeconds: 3.0,
+    beats: [
+      {
+        beatIndex: 1,
+        textSpan: 'Woman Dancer knelt in the torchlit street.',
+        estimatedSeconds: 3.0,
+        shotType: 'Medium Shot',
+        cameraAngle: 'eye-level',
+        view: 'exterior',
+        locationId: 'strasbourg_street',
+        lighting: 'flickering amber torchlight',
+        castIds: ['dancer'],
+        focusId: 'dancer',
+        imagePrompt:
+          'Medium Shot, eye-level, At Strasbourg Street under flickering amber torchlight, foreground left, facing right toward the timber wall, Woman Dancer kneels onto wet cobblestones bracing both hands at her knees while flickering amber torchlight from wall torches illuminates her brow. Details: Woman Dancer: Gaunt woman in coarse brown linen shift. Gritty photorealism with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+      },
+    ],
+  };
+  const brokenShortScene: Scene = {
+    index: 1,
+    narratorLine: 'Woman Dancer knelt in the torchlit street.',
+    estimatedSeconds: 3.0,
+    beats: [
+      {
+        beatIndex: 1,
+        textSpan: 'Woman Dancer knelt in the torchlit street.',
+        estimatedSeconds: 3.0,
+        shotType: 'Medium Shot',
+        cameraAngle: 'eye-level',
+        view: 'exterior',
+        locationId: 'strasbourg_street',
+        lighting: 'flickering amber torchlight',
+        castIds: ['dancer'],
+        focusId: 'dancer',
+        imagePrompt:
+          'Medium Shot, eye-level, At Strasbourg Street under flickering amber torchlight, foreground left, Woman Dancer stands on stones. Details: Woman Dancer: Gaunt woman in coarse brown linen shift. Gritty photorealism with deep shadows. Vertical 9:16 portrait composition. --ar 9:16',
+      },
+    ],
+  };
+  const repairReq: GenerateStoryRequest = {
+    story: 'Woman Dancer knelt in the torchlit street.',
+    characterStyle: 'Gritty photorealism with deep shadows',
+    format: 'short',
+    platform: 'tiktok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: false,
+  };
+  let advisoryCalls = 0;
+  let rollbackCalls = 0;
+  let improveCalls = 0;
+  let repairMode: 'advisory' | 'rollback' | 'improve' = 'advisory';
+  const origFetchRepair = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => {
+      if (repairMode === 'advisory') {
+        advisoryCalls++;
+        return new Response('{}', { status: 200 });
+      }
+      if (repairMode === 'rollback') {
+        rollbackCalls++;
+        const worsePayload = {
+          scenes: [
+            {
+              sceneIndex: 1,
+              effectLevel: 1,
+              beats: [
+                {
+                  beatIndex: 1,
+                  shotType: 'Medium Shot',
+                  cameraAngle: 'eye-level',
+                  view: 'exterior',
+                  focusId: 'dancer',
+                  lighting: 'flickering amber torchlight',
+                  castIds: ['dancer'],
+                  locationId: 'strasbourg_street',
+                  visibleIds: [],
+                  showsKeyAction: true,
+                  showsActors: true,
+                  imagePrompt:
+                    'Medium Shot, eye-level, At Strasbourg Street under flickering amber torchlight, foreground left, brokenCamelToken proving this is a bad short prompt.',
+                },
+              ],
+            },
+          ],
+        };
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(worsePayload) }] } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      improveCalls++;
+      const cleanPayload = {
+        scenes: [
+          {
+            sceneIndex: 1,
+            effectLevel: 1,
+            beats: [
+              {
+                beatIndex: 1,
+                shotType: 'Medium Shot',
+                cameraAngle: 'eye-level',
+                view: 'exterior',
+                focusId: 'dancer',
+                lighting: 'flickering amber torchlight',
+                castIds: ['dancer'],
+                locationId: 'strasbourg_street',
+                visibleIds: [],
+                showsKeyAction: true,
+                showsActors: true,
+                imagePrompt: cleanRepairTestScene.beats[0].imagePrompt,
+              },
+            ],
+          },
+        ],
+      };
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(cleanPayload) }] } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    repairMode = 'advisory';
+    const warningOnlyOut = await repairFlaggedStoryboardBeats(
+      [cleanRepairTestScene],
+      [
+        {
+          sceneIndex: 1,
+          beatIndex: 1,
+          severity: 'warning',
+          code: 'repeated_composition',
+          message: 'Advisory placement nudge only',
+        },
+      ],
+      lightBible,
+      repairReq,
+      'mock-repair-key',
+      undefined,
+      undefined,
+      { validationOptions: { yearStampEnabled: false } }
+    );
+
+    repairMode = 'rollback';
+    const preErrorsForBroken = validateContinuityAndLedger([brokenShortScene], lightBible, 'image', {
+      yearStampEnabled: false,
+    });
+    const rolledBackOut = await repairFlaggedStoryboardBeats(
+      [brokenShortScene],
+      preErrorsForBroken,
+      lightBible,
+      repairReq,
+      'mock-repair-key',
+      undefined,
+      undefined,
+      { validationOptions: { yearStampEnabled: false } }
+    );
+
+    repairMode = 'improve';
+    const improvedOut = await repairFlaggedStoryboardBeats(
+      [brokenShortScene],
+      preErrorsForBroken,
+      lightBible,
+      repairReq,
+      'mock-repair-key',
+      undefined,
+      undefined,
+      { validationOptions: { yearStampEnabled: false } }
+    );
+    const postImprovedErrors = validateContinuityAndLedger(improvedOut, lightBible, 'image', {
+      yearStampEnabled: false,
+    }).filter((i) => i.severity !== 'warning');
+
+    assert(
+      advisoryCalls === 0 &&
+        warningOnlyOut[0].beats[0].imagePrompt === cleanRepairTestScene.beats[0].imagePrompt &&
+        rollbackCalls === 2 &&
+        rolledBackOut[0].beats[0].imagePrompt === brokenShortScene.beats[0].imagePrompt &&
+        improveCalls === 1 &&
+        postImprovedErrors.length === 0,
+      phase4EdgeSuite,
+      '31.7 Skips advisory warnings, rolls back non-improving repairs across max 2 passes, and keeps strict error-reducing repairs',
+      `advCalls=${advisoryCalls}, rollbackCalls=${rollbackCalls}, improveCalls=${improveCalls}, postErrs=${postImprovedErrors.length}`
+    );
+  } finally {
+    globalThis.fetch = origFetchRepair;
+  }
 
   // ============================================================================
   // SUMMARY REPORT
