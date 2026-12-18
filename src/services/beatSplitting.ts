@@ -1353,7 +1353,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
               WEAK_TRAILING_MODIFIERS.has(lastClean) ||
               isAdverbLike(lastClean));
           if (forbiddenPreOfEnd) {
-            chunkCost += 2500;
+            chunkCost += 2700;
           } else if (
             n - i > 8 &&
             len >= 4 &&
@@ -1369,20 +1369,20 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2200;
           }
         } else if (isAdjectiveLike(lastClean)) {
-          chunkCost += 2000;
+          chunkCost += 2600;
         } else if (!isPhrasalParticleOk && isAdverbLike(lastClean)) {
-          chunkCost += 2000;
+          chunkCost += 2600;
         } else if (isParticipleIng(lastClean)) {
-          chunkCost += 2000;
+          chunkCost += 2600;
         } else if (!endsWithClausePunct) {
           if (isMidProperName) {
             chunkCost += 2200;
           } else if (STRANDED_FUNCTION_WORDS.has(lastClean) || WEAK_TRAILING_MODIFIERS.has(lastClean)) {
             chunkCost += 2400;
           } else if (TRAILING_LINKING_OR_AUX_VERBS.has(lastClean)) {
-            chunkCost += 2200;
+            chunkCost += 2400;
           } else if (TRAILING_TRANSITIVE_VERBS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
-            chunkCost += 2000;
+            chunkCost += 2600;
           } else if (
             lastClean === 'you' &&
             /^(?:are|were|have|had|will|would|can|could|should|must|do|did|need|want|might|may|shall|started|began|open|opens|opened|turn|read|see|find|hold|notice|realize|stitch|use|look)$/.test(nextClean)
