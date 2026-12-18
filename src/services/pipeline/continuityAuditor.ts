@@ -1078,12 +1078,17 @@ export function validateContinuityAndLedger(
         }
 
         const dedupedCheck = deduplicateLockClauses(lock);
-        if (hasMalformedLockFragment(lock) || (dedupedCheck && dedupedCheck.length + 5 < lock.length)) {
+        const dupLockAdj = lock.match(
+          /\b(small|large|tiny|huge|red|blue|yellow|green|white|black|dark|light|bright|blocky|plastic|neutral|glossy|smooth|flat|rigid|wooden|clear)\s+\1\b/i
+        );
+        if (hasMalformedLockFragment(lock) || (dedupedCheck && dedupedCheck.length + 5 < lock.length) || dupLockAdj) {
           issues.push({
             sceneIndex: scene.index,
             beatIndex: beat.beatIndex,
             code: 'broken_lock_or_sentence',
-            message: `Lock for "${label}" repeats duplicate items or contains a malformed fragment ("${lock}")`,
+            message: dupLockAdj
+              ? `Lock for "${label}" contains consecutive duplicate word "${dupLockAdj[1]} ${dupLockAdj[1]}"`
+              : `Lock for "${label}" repeats duplicate items or contains a malformed fragment ("${lock}")`,
           });
         }
 
@@ -1896,6 +1901,10 @@ export function validateContinuityAndLedger(
     }
     const isInteriorLocOrView =
       beat.view === 'interior' || Boolean(matchedLocLoop2 && /\binterior\b/i.test(matchedLocLoop2.name));
+    const normBeatLightBase = (beat.lighting || '')
+      .trim()
+      .replace(/\s+(?:light|lighting|illumination)\s*$/i, '')
+      .trim();
     if (
       (isInteriorLocOrView &&
         ((beat.lighting || '').toLowerCase() === 'overcast' || /\bovercast\b/i.test(pureActionBody))) ||
@@ -1905,11 +1914,15 @@ export function validateContinuityAndLedger(
         ) ||
           (beat.lighting && beat.lighting.toLowerCase() !== 'overcast'))) ||
       (beat.lighting &&
-        /\bunder\s+(?:[a-z-]+\s+){0,2}([a-z]+)\s+light\b/i.test(pureActionBody) &&
-        !new RegExp(
-          `\\bunder\\s+(?:[a-z-]+\\s+){0,2}${escapeRegExp(beat.lighting)}(?:\\s+[a-z-]+){0,2}\\s+light\\b`,
-          'i'
-        ).test(pureActionBody))
+        /\bunder\s+(?:[a-z-]+\s+){0,6}([a-z]+)\s+light\b/i.test(pureActionBody) &&
+        !(
+          new RegExp(`\\bunder\\s+${escapeRegExp(beat.lighting.trim())}\\b`, 'i').test(pureActionBody) ||
+          (normBeatLightBase &&
+            new RegExp(
+              `\\bunder\\s+(?:[a-z-]+\\s+){0,4}${escapeRegExp(normBeatLightBase)}(?:\\s+[a-z-]+){0,4}\\s+(?:light|lighting|illumination)\\b`,
+              'i'
+            ).test(pureActionBody))
+        ))
     ) {
       issues.push({
         sceneIndex: scene.index,
@@ -1918,6 +1931,80 @@ export function validateContinuityAndLedger(
         message: isInteriorLocOrView && ((beat.lighting || '').toLowerCase() === 'overcast' || /\bovercast\b/i.test(pureActionBody))
           ? 'Interior beat cannot use overcast exterior light; use interior amber or directional natural light'
           : 'Lighting phrase in body conflicts with beat lighting field or alternates overcast with another light',
+      });
+    }
+
+    const dupActionAdj = pureActionBody.match(
+      /\b(small|large|tiny|huge|red|blue|yellow|green|white|black|dark|light|bright|blocky|plastic|neutral|glossy|smooth|flat|rigid|wooden|clear)\s+\1\b/i
+    );
+    if (dupActionAdj) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'broken_lock_or_sentence',
+        message: `Action body contains consecutive duplicate word "${dupActionAdj[1]} ${dupActionAdj[1]}"`,
+      });
+    }
+    if (/\bunder\s+beat[-\s]?specific\s+light(?:ing)?\b/i.test(pureActionBody) || /\b[a-z]{3,}_[a-z0-9_]{2,}\b/.test(pureActionBody)) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'placeholder_wording',
+        message: 'Action body contains an unresolved placeholder or snake_case lighting token',
+      });
+    }
+
+    const blockyStyleCombined = `${bible.worldStyle || ''} ${(bible.cast || []).map((c) => `${c.visualLock || ''} ${c.handsLock || ''} ${c.faceLock || ''}`).join(' ')}`;
+    const isBlockyToyStyle = /\b(?:roblox|r6|stud\s+head|c-shaped\s+(?:plastic\s+)?claw\s+hands?|2d\s+printed)\b/i.test(
+      blockyStyleCombined
+    );
+    if (isBlockyToyStyle) {
+      if (/\bC-shaped\s+(?:plastic\s+)?mouth\b/i.test(pureActionBody)) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'cast_trait_contradiction',
+          message: 'Describes a "C-shaped mouth" instead of a flat 2D decal mouth (confusing claw hands with mouth)',
+        });
+      }
+      if (
+        /\b(?:2d\s+printed|decal\s+face)\b/i.test(blockyStyleCombined) &&
+        /\b(?:plastic\s+jaw\s+moves|jaw\s+dropped\s+open|moving\s+jaw)\b/i.test(pureActionBody)
+      ) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'cast_trait_contradiction',
+          message: 'Describes a moving hinged jaw on a 2D decal blocky face',
+        });
+      }
+      if (
+        /\bC-shaped\s+(?:plastic\s+)?claw\s+hands?\b/i.test(blockyStyleCombined) &&
+        /\bpointing\s+(?:an?\s+)?accusatory\s+finger\b/i.test(pureActionBody)
+      ) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'cast_trait_contradiction',
+          message: 'Describes an individual pointing finger on a character with C-shaped claw hands',
+        });
+      }
+    }
+
+    if (
+      detailsMatch &&
+      detailsMatch[1] &&
+      /\b(?:clean|white|stay(?:s|ing)?\s+at|remains?\s+at|ticks?\s+(?:up\s+)?to)\s+zero\b|\bzero\s+floats?\b/i.test(
+        `${pureActionBody} ${beat.textSpan || ''}`
+      ) &&
+      !/\bred\s+(?:plastic\s+)?(?:number|digit)\b/i.test(pureActionBody) &&
+      (/\bGlowing\s+Number:\s*[^.]*\bred\b/i.test(detailsMatch[1]) || /\bred\s+(?:plastic\s+)?number\b/i.test(detailsMatch[1]))
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'state_variant_mismatch',
+        message: 'Details lock includes a glowing red number on a clean white zero beat',
       });
     }
 
@@ -3993,25 +4080,50 @@ export function validateContinuityAndLedger(
         scene.narratorLine || ''
       );
     if (!isDynamicContinuityStory && nonStampSceneBeats.length >= 2 && !sceneNarrMovesLoc) {
-      const baseBeat0 = nonStampSceneBeats[0];
-      const baseLocId = baseBeat0.locationId;
-      const cast0 = Array.isArray(baseBeat0.castIds) ? baseBeat0.castIds : [];
-      const focus0 = baseBeat0.focusId || '';
-      for (const b of nonStampSceneBeats.slice(1)) {
-        if (baseLocId && b.locationId && b.locationId !== baseLocId) {
-          const castB = Array.isArray(b.castIds) ? b.castIds : [];
-          const isDisjointCutaway =
-            (cast0.length > 0 && castB.length > 0 && !cast0.some((id) => castB.includes(id))) ||
-            (cast0.length !== castB.length &&
-              Boolean(b.focusId && focus0 && b.focusId !== focus0) &&
-              !cast0.some((id) => castB.includes(id)));
-          if (!isDisjointCutaway) {
-            issues.push({
-              sceneIndex: scene.index,
-              beatIndex: b.beatIndex,
-              code: 'whereabouts_mismatch',
-              message: `Scene ${scene.index} Beat ${b.beatIndex} switches location mid-scene without narration movement cues`,
-            });
+      const locCounts = new Map<string, number>();
+      for (const b of nonStampSceneBeats) {
+        if (b.locationId) {
+          locCounts.set(b.locationId, (locCounts.get(b.locationId) || 0) + 1);
+        }
+      }
+      if (locCounts.size > 1) {
+        const scenePos = scenes.indexOf(scene);
+        const prevScene = scenePos > 0 ? scenes[scenePos - 1] : undefined;
+        const prevSceneLastLocId = prevScene
+          ? [...(prevScene.beats || [])]
+              .reverse()
+              .find((pb) => !yearTargetMap.has(`${prevScene.index}:${pb.beatIndex}`) && pb.locationId)?.locationId
+          : undefined;
+        const maxCount = Math.max(...Array.from(locCounts.values()));
+        const topLocs = Array.from(locCounts.entries())
+          .filter(([, count]) => count === maxCount)
+          .map(([id]) => id);
+        const anchorLocId =
+          topLocs.length === 1
+            ? topLocs[0]
+            : prevSceneLastLocId && topLocs.includes(prevSceneLastLocId)
+              ? prevSceneLastLocId
+              : nonStampSceneBeats[0].locationId;
+        const anchorBeat =
+          nonStampSceneBeats.find((b) => b.locationId === anchorLocId) || nonStampSceneBeats[0];
+        const anchorCast = Array.isArray(anchorBeat.castIds) ? anchorBeat.castIds : [];
+        const anchorFocus = anchorBeat.focusId || '';
+        for (const b of nonStampSceneBeats) {
+          if (anchorLocId && b.locationId && b.locationId !== anchorLocId) {
+            const castB = Array.isArray(b.castIds) ? b.castIds : [];
+            const isDisjointCutaway =
+              (anchorCast.length > 0 && castB.length > 0 && !anchorCast.some((id) => castB.includes(id))) ||
+              (anchorCast.length !== castB.length &&
+                Boolean(b.focusId && anchorFocus && b.focusId !== anchorFocus) &&
+                !anchorCast.some((id) => castB.includes(id)));
+            if (!isDisjointCutaway) {
+              issues.push({
+                sceneIndex: scene.index,
+                beatIndex: b.beatIndex,
+                code: 'whereabouts_mismatch',
+                message: `Scene ${scene.index} Beat ${b.beatIndex} switches location mid-scene without narration movement cues`,
+              });
+            }
           }
         }
       }

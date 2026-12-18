@@ -992,6 +992,7 @@ export function sanitizeCurvedPropShapeWords(text: string): string {
 export function cleanCompleteLock(rawText: string | undefined, maxWords = 12): string {
   const cleaned = normalizeUnicodeAndDashes(String(rawText || ''))
     .replace(/[()]/g, '')
+    .replace(/\b(small|large|tiny|huge|red|blue|yellow|green|white|black|dark|light|bright|blocky|plastic|neutral|glossy|smooth|flat|rigid|wooden|clear)\s+\1\b/gi, '$1')
     .replace(/^(?:and|or|with|of)\s+/i, '')
     .replace(/[,;:.\s]+$/, '')
     .replace(/\s{2,}/g, ' ')
@@ -1000,13 +1001,21 @@ export function cleanCompleteLock(rawText: string | undefined, maxWords = 12): s
 
   const words = cleaned.split(/\s+/).filter(Boolean);
   if (words.length <= maxWords) {
-    return cleaned.replace(/\b(?:and|or|with|in|on|at|to|from|of|by)\s*$/i, '').replace(/[,;:.\s]+$/, '').trim();
+    return cleaned
+      .replace(/\b(?:with|in|on|at|under|by)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky)\s*$/i, '')
+      .replace(/\b(?:and|or|with|in|on|at|to|from|of|by|a|an|the)\s*$/i, '')
+      .replace(/[,;:.\s]+$/, '')
+      .trim();
   }
 
   const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0]?.replace(/[.!?]+$/, '').trim() || '';
   const firstSentenceWords = firstSentence ? firstSentence.split(/\s+/).filter(Boolean) : [];
   if (firstSentenceWords.length >= 3 && firstSentenceWords.length <= maxWords) {
-    return firstSentence;
+    return firstSentence
+      .replace(/\b(?:with|in|on|at|under|by)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky)\s*$/i, '')
+      .replace(/\b(?:and|or|with|in|on|at|to|from|of|by|a|an|the)\s*$/i, '')
+      .replace(/[,;:.\s]+$/, '')
+      .trim();
   }
 
   // Never cut inside a phrase: drop whole trailing clauses at commas (or semicolons) while keeping at least the first complete clause intact
@@ -1026,11 +1035,20 @@ export function cleanCompleteLock(rawText: string | undefined, maxWords = 12): s
         break;
       }
     }
-    return kept.join(', ').replace(/[,;:.\s]+$/, '').trim();
+    return kept
+      .join(', ')
+      .replace(/\b(?:with|in|on|at|under|by)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky)\s*$/i, '')
+      .replace(/\b(?:and|or|with|in|on|at|to|from|of|by|a|an|the)\s*$/i, '')
+      .replace(/[,;:.\s]+$/, '')
+      .trim();
   }
 
   // Single clause with no comma: keep intact so we never cut mid-phrase
-  return cleaned;
+  return cleaned
+    .replace(/\b(?:with|in|on|at|under|by)\s+(?:a|an|the)\s+(?:neutral|simple|plain|small|large|dark|light|bright|drab|blocky)\s*$/i, '')
+    .replace(/\b(?:and|or|with|in|on|at|to|from|of|by|a|an|the)\s*$/i, '')
+    .replace(/[,;:.\s]+$/, '')
+    .trim();
 }
 
 const KNOWN_ACTION_OR_LINKING_VERB_RE =
@@ -1118,6 +1136,7 @@ export function fixBrokenArticleLockGrammar(rawText: string | undefined): string
         return /\b(?:is|are|was|were)\b/i.test(beforeClause) ? `${subj} in ${art} ` : `${subj} wears ${art} `;
       }
     )
+    .replace(/\b(small|large|tiny|huge|red|blue|yellow|green|white|black|dark|light|bright|blocky|plastic|neutral|glossy|smooth|flat|rigid|wooden|clear)\s+\1\b/gi, '$1')
     .replace(/\s+\b(?:and|or)\b(?=\s*(?:[,.;]|$))/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/\s{2,}/g, ' ')
@@ -1429,11 +1448,15 @@ export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 
     .replace(/\band\s+with\b/gi, 'with')
     .replace(/\bwith\s+and\b/gi, 'with')
     .replace(/\bwith\s+with\b/gi, 'with')
+    .replace(/\b(small|large|tiny|huge|red|blue|yellow|green|white|black|dark|light|bright|blocky|plastic|neutral|glossy|smooth|flat|rigid|wooden|clear)\s+\1\b/gi, '$1')
     .replace(/\b([a-z]{3,}),\s+\1\b/gi, '$1')
     .replace(/,\s*,+/g, ',')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
+    .replace(/(?:^|[.;]\s*)(?:he|she|they)\s+(?:with|in|on|at|from)\s+(?:a|an|the)?\s*/gi, ', ')
+    .replace(/\b(?:he|she|they)\s+with\b/gi, '')
     .replace(/^(?:and|or|with|of)\s+/i, '')
     .replace(/^(?:is|are)\s*,\s*/i, '')
+    .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -1575,11 +1598,11 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
       ''
     )
     .replace(
-      /\b(?:under|in|beneath|by|with|illuminated\s+by|reflecting)\s+(?:an?|the)?\s*(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|abyssal|cyan|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit|pale|muted|yellowed|diffuse|ghost[-\s]?white|ghostly)?\s*(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light|glow|hue|flashes?|pulse|rays?|beams?|sky|skies|daylight|sunlight|moonlight|bioluminescence)\b[^,.]*/gi,
+      /\b(?:under|in|beneath|by|with|illuminated\s+by|reflecting)\s+(?:an?|the)?\s*(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|abyssal|cyan|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit|pale|muted|yellowed|diffuse|ghost[-\s]?white|ghostly)?\s*(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light(?!\s+(?:blue|gr[ae]y|brown|green|red|yellow|pink|purple|orange|tan|beige|wood|oak|pine|olive|cyan|teal|lavender|cream|ivory|toned|colored|coloured|weight|bulb|bulbs|fixture|fixtures|switch|switches)\b)|glow|hue|flashes?|pulse|rays?|beams?|sky|skies|daylight|sunlight|moonlight|bioluminescence)\b[^,.]*/gi,
       ''
     )
     .replace(
-      /\b(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit|yellowed|diffuse|ghost[-\s]?white|ghostly|muted)\s+(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light|glow|hue|flashes?|sky|skies|daylight|sunlight|moonlight|shadows?)\b(?:\s+on\s+[a-z]+)?/gi,
+      /\b(?:flat|harsh|soft|warm|cold|cool|dim|bright|directional|amber|golden|blue|overcast|clearing|intermittent|rhythmic|bioluminescent|moonlit|yellowed|diffuse|ghost[-\s]?white|ghostly|muted)\s+(?:beam\s+|lantern\s+|amber\s+|blue\s+|gray\s+|grey\s+)?(?:lighting|light(?!\s+(?:blue|gr[ae]y|brown|green|red|yellow|pink|purple|orange|tan|beige|wood|oak|pine|olive|cyan|teal|lavender|cream|ivory|toned|colored|coloured|weight|bulb|bulbs|fixture|fixtures|switch|switches)\b)|glow|hue|flashes?|sky|skies|daylight|sunlight|moonlight|shadows?)\b(?:\s+on\s+[a-z]+)?/gi,
       ''
     )
     .replace(/\b(?:dark\s+gray\s+sky|dark\s+grey\s+sky|overcast\s+sky|warm\s+beam\s+light|flat\s+lighting|flat\s+gr[ae]y\s+light|muted\s+shadows?|ghost[-\s]?white\s+light|diffuse\s+light|yellowed\s+light(?:\s+spills[^,.]*)?|warm\s+amber\s+hue(?:\s+on\s+[^,.]+)?|bioluminescent\s+glow|bright\s+golden\s+horizon\s+light|casting\s+long,?\s*distorted\s+shadows[^,.]*)\b/gi, '')
@@ -1849,7 +1872,7 @@ export function inferLocationType(loc: Partial<StoryBibleLocation>, bible?: Stor
     }
   }
   if (
-    /\b(?:interior|inside|internal|cross[-\s]?section|cutaway|alcove|recess|niche|room|cabin|cockpit|attic|hall|carriage|compartment|waiting\s+room|shop\s+interior|trailer|tent|bunker|laboratory|vault|chamber|cellar|basement|study|office|library|kitchen|workshop|warehouse|corridor|tunnel|cave|(?:subway|underground|metro)\s+(?:platform|station|tunnel))\b/i.test(
+    /\b(?:interior|inside|internal|cross[-\s]?section|cutaway|alcove|recess|niche|room|bedroom|living\s+room|dining\s+room|bathroom|restroom|hallway|foyer|closet|pantry|nursery|laundry\s+room|playroom|den|parlor|convenience\s+store|grocery\s+store|supermarket|diner|cafe|restaurant|bakery|cabin|cockpit|attic|hall|carriage|compartment|waiting\s+room|shop\s+interior|store\s+interior|trailer|tent|bunker|laboratory|vault|chamber|cellar|basement|study|office|library|kitchen|workshop|warehouse|corridor|tunnel|cave|(?:subway|underground|metro)\s+(?:platform|station|tunnel))\b/i.test(
       name
     )
   ) {
@@ -1997,13 +2020,16 @@ const DANGLING_PREP_CONJ_RE =
   /\b(?:a|an|the|and|or|but|in|on|at|with|of|to|from|by|into|onto|toward|towards|for|as|around|against|beneath|beside|between|behind|near|upon|his|her|their|its)\s*$/i;
 
 const BROKEN_INTERNAL_CLAUSE_RE =
-  /\b(?:in|on|at|with|by|from|to|for|into|onto|around|against|beneath|beside|upon)\s+(?:a|an|the|his|her|their|its)(?:\s+[a-z-]+){0,3}\s*$/i;
+  /\b(?:in|on|at|with|by|from|to|for|into|onto|around|against|under|beneath|beside|upon)\s+(?:a|an|the|his|her|their|its)(?:\s+[a-z-]+){0,3}\s*$/i;
+
+const BROKEN_INTERNAL_UNDER_ADJ_RE =
+  /\b(?:under|beneath)\s+(?:(?:a|an|the|his|her|their|its)\s+)?(?:[a-z-]+\s+){0,2}(?:bright|dark|dim|faint|pale|cold|warm|soft|harsh|flat|sharp|stark|diffuse|spectral|glowing|flickering|shimmering|fading|dying|intense|vibrant|hazy|muted|dull|overcast|clear|golden|amber|neutral)\s*$/i;
 
 const DANGLING_ADJ_OF_NOUN_RE =
   /^(?:the|a|an)\s+(?:[a-z-]+,\s*)*(?:faint|distant|soft|low|muffled|spectral|pale|cold|muddy|heavy)\s+of\b/i;
 
 const BARE_PREP_DET_END_RE =
-  /\b(?:in|on|at|with|by|from|to|for|into|onto|around|against|beneath|beside|upon)\s+(?:a|an|the|his|her|their|its)\s*$/i;
+  /\b(?:in|on|at|with|by|from|to|for|into|onto|around|against|under|beneath|beside|upon)\s+(?:a|an|the|his|her|their|its)\s*$/i;
 
 function endsWithCutoffTailWord(seg: string): boolean {
   return isCutoffTailClause(seg);
@@ -2013,7 +2039,7 @@ function isValidNounPhraseContinuation(nextSeg: string | undefined): boolean {
   const s = (nextSeg || '').replace(/[.!?]+$/, '').trim();
   if (!s || !/[a-z]{2,}/i.test(s)) return false;
   if (
-    /^(?:and|or|but|while|when|where|as|with|in|on|at|from|to|by|for|into|onto|around|against|under|over|through|across|the|a|an|his|her|their|its|he|she|they|it|there|here|foreground|midground|background)\b/i.test(
+    /^(?:and|or|but|while|when|where|as|with|in|on|at|from|to|by|for|into|onto|around|against|under|over|through|across|the|a|an|his|her|their|its|he|she|they|it|there|here|foreground|midground|background|gazing|looking|staring|peering|facing|angled|standing|sitting|seated|kneeling|crouching|leaning|holding|gripping|grasping|clutching|carrying|extending|reaching|pointing|walking|running|moving|casting|framing|showing|illuminating|reflecting|hovering|floating|drifting|waiting|watching|pressing|turning|stepping|opening|closing|raising|lowering|tilting)\b/i.test(
       s
     )
   ) {
@@ -2044,8 +2070,9 @@ export function stripTrailingCutoffFragment(text: string): string {
     const nextSeg = rawSegs[i + 1];
     const isLastSeg = i === rawSegs.length - 1;
     const hasTrailingBareDet = BARE_PREP_DET_END_RE.test(s);
+    const hasUnderAdjCutoff = BROKEN_INTERNAL_UNDER_ADJ_RE.test(s);
     const hasBrokenPrepClause =
-      hasTrailingBareDet || (BROKEN_INTERNAL_CLAUSE_RE.test(s) && endsWithCutoffTailWord(s));
+      hasTrailingBareDet || hasUnderAdjCutoff || (BROKEN_INTERNAL_CLAUSE_RE.test(s) && endsWithCutoffTailWord(s));
 
     if (hasTrailingBareDet && !isLastSeg && isValidNounPhraseContinuation(nextSeg)) {
       rebuiltSegs.push(`${s} ${nextSeg}`);
@@ -2058,7 +2085,10 @@ export function stripTrailingCutoffFragment(text: string): string {
         rebuiltSegs.push(s);
         continue;
       }
-      const stripped = s.replace(BROKEN_INTERNAL_CLAUSE_RE, '').trim();
+      const stripped = (hasUnderAdjCutoff
+        ? s.replace(BROKEN_INTERNAL_UNDER_ADJ_RE, '')
+        : s.replace(BROKEN_INTERNAL_CLAUSE_RE, '')
+      ).trim();
       if (stripped && !DANGLING_PREP_CONJ_RE.test(stripped) && !DANGLING_ADJ_OF_NOUN_RE.test(stripped)) {
         rebuiltSegs.push(stripped);
       }
@@ -2160,6 +2190,7 @@ export function isSentenceBrokenOrCutoff(sent: string): boolean {
     if (!seg) continue;
     const isBrokenSeg =
       BARE_PREP_DET_END_RE.test(seg) ||
+      BROKEN_INTERNAL_UNDER_ADJ_RE.test(seg) ||
       (BROKEN_INTERNAL_CLAUSE_RE.test(seg) && endsWithCutoffTailWord(seg));
     if (isBrokenSeg) {
       const isValidCoordPhrase =
@@ -5304,6 +5335,9 @@ export const ENVIRONMENTAL_PLURAL_LOCK_NOUNS = new Set([
   'shelf', 'cabinet', 'drawer', 'toilet', 'tub', 'sofa', 'couch', 'bench',
   'stool', 'console', 'countertop', 'backsplash', 'drain', 'faucet', 'island',
   'hearth', 'fireplace', 'staircase', 'hallway', 'carpet', 'mat',
+  'flooring', 'ceiling', 'paneling', 'siding', 'pavement', 'asphalt', 'cobblestone', 'gravel',
+  'linoleum', 'shelving', 'brickwork', 'woodwork', 'masonry', 'railing', 'foliage', 'undergrowth',
+  'grass', 'skyline', 'terrain',
 ]);
 
 export const SINGLE_WORD_WEARABLE_ALLOWLIST = new Set([

@@ -13540,6 +13540,385 @@ async function runTests() {
   );
 
   // ============================================================================
+  // 32. ROBLOX LIE-COUNTER AUDIT & PIPELINE FIX REGRESSIONS
+  // ============================================================================
+  const robloxSuite = '32. Roblox Lie-Counter Storyboard Regressions';
+
+  const rbxBible: StoryBible = {
+    worldStyle: 'Roblox R6-style 3D animation with rigid blocky limbs, glossy plastic surfaces, and vibrant colors',
+    styleFamily: classifyVisualStyleFamily('Roblox R6-style 3D animation'),
+    styleTag: 'Glossy plastic 3D shapes, vibrant solid color surfaces.',
+    colorPalette: 'vibrant red, bright blue, flat yellow, neutral beige, clean white',
+    lighting: 'Omnidirectional soft light standard for Roblox environments',
+    era: 'Contemporary Roblox-style digital world',
+    spatialMap: 'Living Room connects through an open doorway to the Kitchen with red dining table.',
+    cast: [
+      {
+        id: 'boy',
+        name: 'Boy',
+        role: 'protagonist',
+        visualLock: 'Yellow stud head, blue plastic shirt, muted grey trousers, neutral decal face',
+        shortLock: 'Yellow stud head, blue plastic shirt, muted grey trousers',
+        handsLock: 'Rigid C-shaped plastic claw hands',
+        faceLock: 'Yellow cylindrical stud head, 2D printed neutral decal face',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'maya',
+        name: 'Maya',
+        role: 'sister',
+        visualLock: 'Yellow stud head, red plastic dress, blocky yellow shoes',
+        shortLock: 'Yellow stud head, red plastic dress, blocky yellow shoes',
+        handsLock: 'Rigid C-shaped plastic claw hands',
+        faceLock: 'Yellow cylindrical stud head, 2D printed small smile, small smile decal',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'glowing_number',
+        name: 'Glowing Number',
+        shortLock: 'glowing red plastic digit',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'living_room',
+        name: 'Living Room',
+        locationType: 'interior',
+        visualLock: 'beige floor, wooden block shelf, light blue sofa',
+      },
+      {
+        id: 'kitchen',
+        name: 'Kitchen',
+        locationType: 'interior',
+        visualLock: 'yellow walls, red table, grey tiled floor',
+      },
+      {
+        id: 'bedroom',
+        name: 'Bedroom',
+        locationType: 'interior',
+        visualLock: 'blue walls, blocky bed, wooden desk',
+      },
+    ],
+    whereabouts: [],
+    motifs: ['floating red digit', 'sealed flat mouth'],
+    events: ['Boy stays at zero', 'Boy takes the blame'],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  // 32.1 "light blue sofa" must NOT be stripped or flagged as lighting_in_location_lock
+  const keptLightBlueLoc = stripLightingFromLocationLock('beige floor, wooden block shelf, light blue sofa', 15);
+  const lightBlueAudit = validateContinuityAndLedger(
+    [
+      {
+        index: 5,
+        narratorLine: 'Maya started sweating bullets inside the living room.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Maya started sweating bullets inside the living room.',
+            estimatedSeconds: 3,
+            shotType: 'Wide Shot',
+            cameraAngle: 'low-angle',
+            view: 'interior',
+            locationId: 'living_room',
+            lighting: 'warm indoor light',
+            castIds: ['boy', 'maya'],
+            imagePrompt:
+              'Wide Shot, low-angle, Inside Living Room under warm indoor light, midground center, Boy stands left and Maya stands right on the beige floor beside the light blue sofa as cartoon sweat drops pop along Maya head. Details: Boy: Yellow stud head, blue plastic shirt, muted grey trousers. Maya: Yellow stud head, red plastic dress, blocky yellow shoes. Living Room: beige floor, wooden block shelf, light blue sofa. Glossy plastic 3D shapes, vibrant solid color surfaces. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    rbxBible,
+    'image',
+    { yearStampEnabled: false }
+  );
+
+  // 32.2 Strip internal "under bright," & dedupe "small small"; strip small smile / red number on clean zero beats
+  const cutoffStripped = stripTrailingCutoffFragment(
+    'Protagonist walks down a flat grey sidewalk, past blocky brown houses with yellow windows under bright, gazing calmly forward at the street ahead.'
+  );
+  const cutoffStillFlagged = isSentenceBrokenOrCutoff(
+    'Protagonist walks down a flat grey sidewalk, past blocky brown houses with yellow windows under bright, gazing calmly forward.'
+  );
+  const dupWordClean = fixBrokenArticleLockGrammar('Yellow cylindrical stud head, 2D printed small small decal');
+  const zeroCounterBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 5,
+      shotType: 'Wide Establishing',
+      cameraAngle: 'low-angle',
+      view: 'interior',
+      focusId: 'boy',
+      locationId: 'kitchen',
+      lighting: 'dim blue ambient light',
+      castIds: ['boy'],
+      visibleIds: ['boy', 'glowing_number'],
+      showsKeyAction: true,
+      showsActors: true,
+      imagePrompt:
+        'Wide Establishing, low-angle, Inside Kitchen under dim blue ambient light, midground left, looking forward, Boy sits calmly at the table while a singular glowing white zero floats perfectly still above his yellow stud head. Details: Boy: Yellow stud head, blue plastic shirt, muted grey trousers, red number. Glowing Number: glowing red plastic digit. Glossy plastic 3D shapes, vibrant solid color surfaces. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 5, textSpan: 'and stay at a clean zero.', estimatedSeconds: 2.6 },
+    rbxBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+  const panicMayaBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      focusId: 'maya',
+      locationId: 'living_room',
+      lighting: 'neutral light',
+      castIds: ['maya'],
+      showsKeyAction: true,
+      showsActors: true,
+      imagePrompt:
+        'Close-Up, eye-level, Inside Living Room under neutral light, foreground center, gazing downward, Maya widens her 2D printed eyes in intense panic as her plastic torso shivers beside the sofa. Details: Maya: Yellow cylindrical stud head, 2D printed small smile, small smile decal. Glossy plastic 3D shapes, vibrant solid color surfaces. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 1, textSpan: 'Maya started sweating bullets', estimatedSeconds: 1.7 },
+    rbxBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 5 }
+  );
+
+  // 32.3 Mid-scene location switch majority anchor (Scene 7 Beat 1 in Bedroom vs Beats 2-4 in Kitchen flags Beat 1, not Beat 4)
+  // Plus Roblox R6 anatomical contradiction & duplicate word audit checks
+  const s7AndR6Issues = validateContinuityAndLedger(
+    [
+      {
+        index: 7,
+        narratorLine: 'My number immediately ticked up to one, Maya looked at me like I was her hero.',
+        estimatedSeconds: 6.8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'My number immediately ticked',
+            estimatedSeconds: 1.7,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'bedroom',
+            focusId: 'boy',
+            lighting: 'bright and clear soft plastic overhead light',
+            castIds: ['boy'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Bedroom under bright and clear soft plastic overhead light, midground center, Boy stands perfectly still while a glowing red plastic number snaps to one above his head and his C-shaped plastic mouth closes tight. Details: Boy: Yellow stud head, blue plastic shirt, muted grey trousers. Bedroom: blue walls, blocky bed, wooden desk. Glossy plastic 3D shapes, vibrant solid color surfaces. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'up to one,',
+            estimatedSeconds: 1.3,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'low-angle',
+            view: 'interior',
+            locationId: 'kitchen',
+            lighting: 'neutral light',
+            castIds: [],
+            imagePrompt:
+              'Extreme Close-Up, low-angle, Inside Kitchen under neutral light, foreground center, A vivid red plastic digit one hovers above Boy beside yellow kitchen walls. Details: Glowing Number: glowing red plastic digit. Glossy plastic 3D shapes, vibrant solid color surfaces. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'Maya looked at me',
+            estimatedSeconds: 1.7,
+            shotType: 'Close-Up',
+            cameraAngle: 'over-the-shoulder',
+            view: 'interior',
+            locationId: 'kitchen',
+            focusId: 'maya',
+            lighting: 'neutral light',
+            castIds: ['maya'],
+            imagePrompt:
+              'Close-Up, over-the-shoulder, Inside Kitchen under neutral light, foreground right, Maya looks up at Boy with bright wide 2D printed eyes and a small grateful smile. Details: Maya: Yellow cylindrical stud head, 2D printed small small decal. Glossy plastic 3D shapes, vibrant solid color surfaces. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 4,
+            textSpan: 'like I was her hero,',
+            estimatedSeconds: 2.1,
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'kitchen',
+            focusId: 'boy',
+            lighting: 'neutral light',
+            castIds: ['boy'],
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Kitchen under neutral light, midground center, Boy stands tall beside the red kitchen table with glowing red digit one above his stud head. Details: Boy: Yellow stud head, blue plastic shirt, muted grey trousers. Kitchen: yellow walls, red table, grey tiled floor. Glossy plastic 3D shapes, vibrant solid color surfaces. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    rbxBible,
+    'image',
+    { yearStampEnabled: false }
+  );
+
+  assert(
+    keptLightBlueLoc.includes('light blue sofa') &&
+      !lightBlueAudit.some((i) => i.code === 'lighting_in_location_lock') &&
+      !lightBlueAudit.some((i) => i.code === 'overcast_light_conflict') &&
+      !/under bright/i.test(cutoffStripped) &&
+      cutoffStillFlagged &&
+      dupWordClean === 'Yellow cylindrical stud head, 2D printed small decal' &&
+      !/red number/i.test(zeroCounterBeat.imagePrompt) &&
+      !/Glowing Number:/i.test(zeroCounterBeat.imagePrompt) &&
+      !/small smile/i.test(panicMayaBeat.imagePrompt) &&
+      s7AndR6Issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 1 && i.code === 'whereabouts_mismatch') &&
+      !s7AndR6Issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 4 && i.code === 'whereabouts_mismatch') &&
+      s7AndR6Issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 1 && i.code === 'cast_trait_contradiction') &&
+      s7AndR6Issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 3 && i.code === 'broken_lock_or_sentence') &&
+      !s7AndR6Issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 1 && i.code === 'overcast_light_conflict'),
+    robloxSuite,
+    '32.1-32.3 Preserves light blue sofa, clears multi-word lighting false positives, strips under-bright cutoffs & duplicate words, strips red number on clean zero & small smile on panic, flags Scene 7 Beat 1 anomaly and R6 mouth contradictions',
+    `loc="${keptLightBlueLoc}", audit=${JSON.stringify(lightBlueAudit.map((x) => `${x.code}:${x.message}`))}, cutoff="${cutoffStripped}", zero="${zeroCounterBeat.imagePrompt}", panic="${panicMayaBeat.imagePrompt}", s7=${JSON.stringify(s7AndR6Issues.map((x) => `B${x.beatIndex}:${x.code}`))}`
+  );
+
+  // ============================================================================
+  // PART 33: MEMORY CURRENCY STORYBOARD FIXES & SPECIFICS LOCKING
+  // ============================================================================
+  const memSuite = 'Part 33 - Memory Story & Specifics Fixes';
+  const memoryStoryText =
+    "In this town, every time you buy something at a store, you don't pay with cash or a credit card—you pay with an actual memory from your own life, leaving a permanent blank spot in your brain. My older cousin Jake is addicted to flexing expensive designer sneakers and shiny watches. Yesterday afternoon, I walked into the corner convenience store and saved the only memory he had left of our late grandpa teaching us how to fish at the lake.";
+  const memoryStoryArchetype = classifyStoryArchetype(memoryStoryText);
+  const bedroomLocType = inferLocationType({ id: 'jakes_bedroom', name: "Jake's Bedroom", visualLock: 'metal bed, sticky notes' });
+  const porchLocType = inferLocationType({ id: 'porch_ext', name: 'Porch Exterior', visualLock: 'wooden railings, porch chair' });
+  const porchLockValid = !hasMalformedLockFragment('Blocky wooden railings, geometric chair, flooring');
+  const cleanHeLock = sanitizePoseNeutralLock(
+    'Young man with short messy hair in a simple charcoal cotton hoodie. He stands with a neutral expression',
+    18
+  );
+
+  const memBible: StoryBible = {
+    cast: [
+      {
+        id: 'cashier',
+        name: 'Convenience Store Cashier',
+        role: 'Antagonist',
+        visualLock: '48-year-old pale man, receding brown hair, black glasses, thin mustache, olive-green uniform vest, white button-up shirt',
+        shortLock: '48-year-old pale man, receding brown hair, black glasses, mustache, olive-green vest, white shirt',
+        interiorLock: '48-year-old pale man, receding brown hair, black glasses, mustache, olive-green vest, white shirt',
+        firstSceneIndex: 2,
+      },
+    ],
+    props: [
+      {
+        id: 'memory_orb',
+        name: 'Memory Orb',
+        shortLock: 'Faceted translucent glass sphere, glowing electric blue core',
+        interiorLock: 'Faceted translucent glass sphere, glowing electric blue core',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'store_int',
+        name: 'Convenience Store Interior',
+        locationType: 'interior',
+        visualLock: 'Cramped blocky shelves, grey linoleum tiles, checkout counter',
+        interiorLock: 'Cramped blocky shelves, grey linoleum tiles, checkout counter',
+      },
+    ],
+    worldStyle: 'Low-poly retro 3D, vertex-snapped, flat-shaded',
+    styleTag: 'Low-poly retro 3D, vertex-snapped, flat-shaded',
+    colorPalette: 'Desaturated grey, muted green, electric blue',
+    lighting: 'Cool fluorescent light',
+    styleFamily: 'stylized_3d',
+    whereabouts: [],
+    motifs: ['glowing memory orb'],
+    events: ['Memory transaction at convenience store'],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  const s1b1Cashier = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Wide Establishing',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'store_int',
+      lighting: 'bright_daylight',
+      castIds: ['cashier'],
+      imagePrompt:
+        'Wide Establishing, eye-level, Inside Convenience Store Interior under bright_daylight, midground center, The Convenience Store Cashier stands behind the automatic register in his olive-green vest and white shirt. Low-poly retro 3D, vertex-snapped, flat-shaded. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 1, textSpan: 'In this town,', estimatedSeconds: 1.3 },
+    memBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1 }
+  );
+
+  const leakFixedBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      shotType: 'Wide Establishing',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'store_int',
+      lighting: 'beat-specific',
+      castIds: ['cashier'],
+      imagePrompt:
+        'Wide Establishing, eye-level, Inside Convenience Store Interior under beat-specific light, midground center, The Convenience Store Cashier watches the Memory The orb slide open with a sharp mechanical, casting The its light across the floor. Low-poly retro 3D, vertex-snapped, flat-shaded. Vertical 9:16 portrait composition. --ar 9:16',
+    },
+    { beatIndex: 2, textSpan: 'of your real memories,', estimatedSeconds: 1.7 },
+    memBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+
+  const placeholderAuditIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 20,
+        narratorLine: 'because I still have every memory that actually matters.',
+        estimatedSeconds: 3.9,
+        beats: [
+          {
+            beatIndex: 2,
+            textSpan: 'that actually matters.',
+            estimatedSeconds: 1.3,
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'store_int',
+            lighting: 'beat-specific',
+            castIds: [],
+            imagePrompt:
+              'Wide Establishing, eye-level, Inside Convenience Store Interior under beat-specific light, foreground left, The shelves stand tall under bright_daylight inside the shop. Details: Convenience Store Interior: Cramped blocky shelves, grey linoleum tiles, checkout counter. Low-poly retro 3D, vertex-snapped, flat-shaded. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    memBible,
+    'image',
+    { yearStampEnabled: false }
+  );
+
+  assert(
+    memoryStoryArchetype === 'character_narrative' &&
+      bedroomLocType === 'interior' &&
+      porchLocType === 'exterior' &&
+      porchLockValid &&
+      !/\bHe\s+with\s+a\s+neutral\s*$/i.test(cleanHeLock) &&
+      s1b1Cashier.imagePrompt.includes('Convenience Store Cashier:') &&
+      s1b1Cashier.imagePrompt.includes('48-year-old') &&
+      !/bright_daylight/i.test(s1b1Cashier.imagePrompt) &&
+      !/beat-specific/i.test(leakFixedBeat.imagePrompt) &&
+      !/Memory\s+The\s+orb/i.test(leakFixedBeat.imagePrompt) &&
+      !/\bThe\s+its\b/i.test(leakFixedBeat.imagePrompt) &&
+      placeholderAuditIssues.some((i) => i.code === 'placeholder_wording'),
+    memSuite,
+    '33.1-33.6 Routes first-person memory story to character_narrative, detects Bedroom interior, clears flooring mass noun, guards dangling He-with lock, locks Scene 1 Beat 1 Cashier specifics, and strips/flags bright_daylight and beat-specific light leaks',
+    `arch=${memoryStoryArchetype}, bed=${bedroomLocType}, porch=${porchLocType}, porchValid=${porchLockValid}, cleanHe="${cleanHeLock}", s1b1="${s1b1Cashier.imagePrompt}", leakFixed="${leakFixedBeat.imagePrompt}", issues=${JSON.stringify(placeholderAuditIssues.map((x) => x.code))}`
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');
