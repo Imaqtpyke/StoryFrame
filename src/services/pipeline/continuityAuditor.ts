@@ -4713,6 +4713,91 @@ export function validateContinuityAndLedger(
         code: 'broken_field_order',
         message: 'Extreme Close-Up placement must be foreground (left/right/center), not background',
       });
+    } else if (/^Close-Up\b/i.test(promptText)) {
+      const cuPlacement = extractCanonicalPlacement(actOnly);
+      if (cuPlacement && !cuPlacement.startsWith('foreground')) {
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          severity: 'warning',
+          code: 'broken_field_order',
+          message: `Close-Up placement ("${cuPlacement}") should be foreground (left/right/center), not midground or background`,
+        });
+      }
+    }
+
+    if (
+      /^Close-Up\b/i.test(promptText) &&
+      /\bhigh-angle\b/i.test(beat.cameraAngle || promptText) &&
+      /\b(?:looking|facing|gazing|staring)\s+(?:slightly\s+)?down(?:ward|wards)?\b/i.test(actOnly) &&
+      /\b(?:wide\s+eyes|eyes?|pupils?|face|cheek|brow|expression|mouth|lips)\b/i.test(actOnly) &&
+      !/\b(?:from\s+(?:high\s+)?above|bird'?s[-\s]?eye|top[-\s]?down|directly\s+above|overhead)\b/i.test(actOnly)
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        severity: 'warning',
+        code: 'repeated_composition',
+        message: 'Close-Up facial/eye reaction looking downward should use eye-level instead of high-angle so eyes remain visible',
+      });
+    }
+
+    if (
+      /\b(?:tight,?\s*dark,?\s*claustrophobic\s+frame|deep,?\s*muted\s+(?:color\s+)?tones?)\b/i.test(actOnly)
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'banned_style_vocabulary',
+        message: 'Inline framing/tone phrase ("tight, dark, claustrophobic frame" / "deep, muted tones") leaked into action body before Details:',
+      });
+    }
+
+    if (
+      /\b(?:kneels?|kneeling)\s+(?:before|beside|by|at|near)\s+(?:the\s+)?(?:[a-z-]+\s+){0,3}(?:potting\s+bench|workbench|work\s+bench|worktable|counter(?:top)?|table|desk)\b/i.test(
+        actOnly
+      ) &&
+      !/\b(?:on\s+(?:the\s+)?floor|on\s+(?:the\s+)?ground|floorboards?|cobbles|cobblestones|rug|mat|carpet|dropped\s+(?:to|on|beside)|base\s+of|legs?\s+of|(?:under(?:neath)?|beneath)\s+(?:the\s+)?(?:[a-z-]+\s+){0,2}(?:potting\s+bench|workbench|work\s+bench|worktable|counter(?:top)?|table|desk)|petals?\s+on)\b/i.test(
+        actOnly
+      )
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        severity: 'warning',
+        code: 'repeated_composition',
+        message: 'Character kneels beside a waist-high bench/table without floor-level target; use standing or leaning forward posture',
+      });
+    }
+
+    if (idx > 0 && flat[idx - 1].scene.index === scene.index) {
+      const prevBeatSameScene = flat[idx - 1].beat;
+      const prevCast = (prevBeatSameScene.castIds || []).filter(Boolean);
+      const currCast = (beat.castIds || []).filter(Boolean);
+      if (prevCast.length === 1 && currCast.length === 1 && prevCast[0] === currCast[0]) {
+        const prevActSameScene = (prevBeatSameScene.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
+        const hasTurnCue =
+          /\b(?:turns?\s+(?:around|back|away|toward)|spins?\s+around|pivots?|revers(?:es?|ing)|opposite\s+(?:side|angle)|over-the-shoulder|facing\s+away)\b/i.test(
+            actOnly
+          ) || /over-the-shoulder/i.test(beat.cameraAngle || '');
+        if (!hasTurnCue) {
+          const prevP = extractCanonicalPlacement(prevActSameScene);
+          const currP = extractCanonicalPlacement(actOnly);
+          const prevSide = prevP.endsWith(' left') ? 'left' : prevP.endsWith(' right') ? 'right' : '';
+          const currSide = currP.endsWith(' left') ? 'left' : currP.endsWith(' right') ? 'right' : '';
+          const prevFace = prevActSameScene.match(/\b(?:facing|gazing|looking|staring)\s+(?:slightly\s+|toward(?:s)?\s+(?:the\s+)?)?(left|right)\b/i)?.[1]?.toLowerCase() || '';
+          const currFace = actOnly.match(/\b(?:facing|gazing|looking|staring)\s+(?:slightly\s+|toward(?:s)?\s+(?:the\s+)?)?(left|right)\b/i)?.[1]?.toLowerCase() || '';
+          if ((prevSide && currSide && prevSide !== currSide) || (prevFace && currFace && prevFace !== currFace)) {
+            issues.push({
+              sceneIndex: scene.index,
+              beatIndex: beat.beatIndex,
+              severity: 'warning',
+              code: 'repeated_composition',
+              message: `Same-scene solo character flipped screen direction (${prevSide || prevFace} -> ${currSide || currFace}) without a narrated turn`,
+            });
+          }
+        }
+      }
     }
 
     if (

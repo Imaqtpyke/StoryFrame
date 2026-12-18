@@ -28,6 +28,7 @@ import {
   enforceCanonicalFieldOrder,
   enforcePerScenePrimaryLighting,
   enforcePlacementVariety,
+  enrichCastDemographicAndGarmentColors,
   ensureArchetypeClauseFirst,
   ensureImpliedAgentsInBible,
   ensureImpliedPropsAndLocationElements,
@@ -58,6 +59,7 @@ import {
   normalizeShotType,
   packMicroSceneBatches,
   packSceneBatches,
+  pickBodyPartDetailLock,
   planNarrationClips,
   rebuildCastLockWithTraits,
   repairBrokenPeriodPunctuation,
@@ -13298,6 +13300,243 @@ async function runTests() {
     phase4EdgeSuite,
     '31.8 Fixes noun echo preservation, mental cues, near-duplicate sentence collapse, period-after-gaze header, ECU bench exclusion, middle stub audit, and surrounding_forest detection',
     `nounEcho="${nounEchoOut}", nearDupCount=${nearDupSentenceCount}, ecuHasBench=${ecuMimicFernCompiled.imagePrompt.includes('Potting Bench:')}, middleStub=${middleStubIssues.some((i) => i.code === 'short_tail_sentence')}, forestQueued=${botanistMissingSettings.some((m) => m.id === 'surrounding_forest')}`
+  );
+
+  // 31.9 Part 1-2 Continuity & Budget fixes: demographic + garment colors, Close-Up outfit retention, Location survival under <35% Details cap
+  const enrichedBotanistLock = enrichCastDemographicAndGarmentColors(
+    'Canvas apron, wool sweater, trousers, muddy work boots, tangled dark hair',
+    {
+      name: 'Botanist',
+      role: 'protagonist',
+      visualLock: 'The botanist wears a worn canvas apron over a wool sweater and trousers, muddy work boots, tangled dark hair.',
+    },
+    'A reclusive botanist finds a rare fern. As she nurtures it, the trees begin to shift.',
+    botanistAuditBible,
+    14
+  );
+  const untouchedSoldiersLock = enrichCastDemographicAndGarmentColors(
+    'Muddy olive-drab wool tunics, steel Brodie helmets',
+    { name: 'British Soldiers', role: 'group', visualLock: 'Soldiers in olive-drab tunics' },
+    'British Soldiers held the line.'
+  );
+
+  const botanistFaceCastMember = {
+    id: 'botanist',
+    name: 'Botanist',
+    role: 'protagonist',
+    visualLock: 'Woman with tangled dark hair, olive canvas apron, charcoal wool sweater, dark trousers, muddy work boots',
+    shortLock: 'Woman, olive canvas apron, charcoal wool sweater, dark trousers, tangled dark hair',
+    faceLock: 'Tangled dark hair, wide eyes',
+  };
+  const closeUpRetainsOutfit = pickBodyPartDetailLock(
+    botanistFaceCastMember,
+    'looks down with wide eyes at the glowing fern',
+    'Close-Up'
+  );
+  const ecuStaysEyeTight = pickBodyPartDetailLock(
+    botanistFaceCastMember,
+    'dilated pupils reflect the pale flicker',
+    'Extreme Close-Up'
+  );
+
+  const budgetBotanistBible: StoryBible = {
+    ...botanistAuditBible,
+    cast: [
+      {
+        ...botanistFaceCastMember,
+        interiorLock: 'Woman, olive canvas apron, charcoal wool sweater, dark trousers, tangled dark hair',
+        firstSceneIndex: 1,
+      },
+    ],
+  };
+  const mediumShotWithSetting = compileBeatFromSlots(
+    {
+      beatIndex: 1,
+      subjectPlacement: 'Woman stands at midground left beside the weathered potting bench facing right',
+      physicalAction: 'Botanist parts damp dark soil around the wooden potting bench with soil-stained fingers while mist drifts over clay pots',
+      beatCue: 'cool overcast skylight filtering across rusted iron mullions and mossy shelves',
+    },
+    { beatIndex: 1, textSpan: 'She inspected the damp potting bench.', estimatedSeconds: 3.0 },
+    budgetBotanistBible,
+    {
+      sceneIndex: 1,
+      beatIndex: 1,
+      locationId: 'greenhouse',
+      view: 'interior',
+      lighting: 'cool misty skylight',
+      castIds: ['botanist'],
+      focusId: 'botanist',
+      visibleIds: [],
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+    },
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: 'A reclusive botanist inspects her bench.',
+    }
+  );
+  const extractDetailsOnlySegment = (prompt: string): string => {
+    const bodyWithoutTail = prompt.replace(/\s*Painterly twilight illustration[\s\S]*$/i, '').trim();
+    const m = bodyWithoutTail.match(/\bDetails:\s*[\s\S]*$/i);
+    return m ? m[0] : '';
+  };
+  const mediumDetailsSeg = extractDetailsOnlySegment(mediumShotWithSetting.imagePrompt);
+  const mediumDetailsRatio = mediumDetailsSeg ? mediumDetailsSeg.length / Math.max(1, mediumShotWithSetting.imagePrompt.length) : 0;
+
+  const propHeavyMedium = compileBeatFromSlots(
+    {
+      beatIndex: 2,
+      subjectPlacement: 'Woman stands at midground left beside the weathered potting bench facing right',
+      physicalAction: 'Botanist parts damp dark soil around the coiled Mimic Fern with soil-stained fingers while mist drifts over clay pots',
+      beatCue: 'cool overcast skylight filtering across rusted iron mullions and mossy shelves',
+    },
+    { beatIndex: 2, textSpan: 'She noticed the strange fern on her bench.', estimatedSeconds: 3.0 },
+    budgetBotanistBible,
+    {
+      sceneIndex: 1,
+      beatIndex: 2,
+      locationId: 'greenhouse',
+      view: 'interior',
+      lighting: 'cool misty skylight',
+      castIds: ['botanist'],
+      focusId: 'botanist',
+      visibleIds: ['mimic_fern'],
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+    },
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: 'A reclusive botanist finds a rare fern.',
+    }
+  );
+  const propHeavyDetailsSeg = extractDetailsOnlySegment(propHeavyMedium.imagePrompt);
+  const propHeavyRatio = propHeavyDetailsSeg ? propHeavyDetailsSeg.length / Math.max(1, propHeavyMedium.imagePrompt.length) : 0;
+
+  assert(
+    /\bwoman\b/i.test(enrichedBotanistLock) &&
+      /\b(?:olive|tan)\s+canvas\s+apron\b/i.test(enrichedBotanistLock) &&
+      /\b(?:charcoal|moss-green)\s+wool\s+sweater\b/i.test(enrichedBotanistLock) &&
+      untouchedSoldiersLock === 'Muddy olive-drab wool tunics, steel Brodie helmets' &&
+      /\bwoman\b/i.test(closeUpRetainsOutfit) &&
+      /\b(?:olive\s+canvas\s+apron|charcoal\s+wool\s+sweater)\b/i.test(closeUpRetainsOutfit) &&
+      !/\btrousers\b/i.test(closeUpRetainsOutfit) &&
+      ecuStaysEyeTight === 'Tangled dark hair, wide eyes' &&
+      mediumShotWithSetting.imagePrompt.includes('Victorian Greenhouse:') &&
+      mediumShotWithSetting.imagePrompt.includes('Botanist:') &&
+      /\bwoman\b/i.test(mediumDetailsSeg) &&
+      /\b(?:apron|sweater)\b/i.test(mediumDetailsSeg) &&
+      mediumDetailsRatio < 0.35 &&
+      propHeavyRatio < 0.35,
+    phase4EdgeSuite,
+    '31.9 Enriches cast demographic & garment colors, retains Close-Up upper outfit while keeping ECU tight, and preserves Setting + Cast under <35% budget',
+    `enriched="${enrichedBotanistLock}", cu="${closeUpRetainsOutfit}", ecu="${ecuStaysEyeTight}", det="${mediumDetailsSeg}", ratio=${mediumDetailsRatio.toFixed(3)}, propRatio=${propHeavyRatio.toFixed(3)}`
+  );
+
+  // 31.10 Part 3-4 Screen direction, Close-Up foreground + eye-level downward face reaction, waist-high bench posture & inline style-leak cleanup
+  const p3RawScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'A reclusive botanist finds a rare fern.',
+      estimatedSeconds: 4.5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'A reclusive botanist',
+          estimatedSeconds: 1.5,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'interior',
+          locationId: 'greenhouse',
+          castIds: ['botanist'],
+          focusId: 'botanist',
+          imagePrompt:
+            'Medium Shot, eye-level, Inside Victorian Greenhouse under cool misty skylight, midground left, facing right toward the bench, Botanist kneels before the potting bench while her soil-stained fingers part wet dark soil.',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'finds a rare fern',
+          estimatedSeconds: 1.5,
+          shotType: 'Medium Shot',
+          cameraAngle: 'low-angle',
+          view: 'interior',
+          locationId: 'greenhouse',
+          castIds: ['botanist'],
+          focusId: 'botanist',
+          imagePrompt:
+            'Medium Shot, low-angle, Inside Victorian Greenhouse under cool misty skylight, foreground right, facing left toward the bench, Botanist steadies one elbow beside the clay pot as glowing spores rise.',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'that mimics human speech.',
+          estimatedSeconds: 1.5,
+          shotType: 'Close-Up',
+          cameraAngle: 'high-angle',
+          view: 'interior',
+          locationId: 'greenhouse',
+          castIds: ['botanist'],
+          focusId: 'botanist',
+          imagePrompt:
+            'Close-Up, high-angle, Inside Victorian Greenhouse under cool misty skylight, midground center, looking down with wide eyes at the glowing fern, Botanist parts serrated fronds drifting cold mist.',
+        },
+      ],
+    },
+  ];
+  const p3AuditRawIssues = validateContinuityAndLedger(p3RawScenes, budgetBotanistBible, 'image', {
+    yearStampEnabled: false,
+  });
+  const p3Normalized = enforcePlacementVariety(p3RawScenes);
+  const p3b1 = p3Normalized[0].beats[0];
+  const p3b2 = p3Normalized[0].beats[1];
+  const p3b3 = p3Normalized[0].beats[2];
+  const p3b2Place = extractCanonicalPlacement(p3b2.imagePrompt || '');
+  const p3b3Place = extractCanonicalPlacement(p3b3.imagePrompt || '');
+
+  const styleLeakSanitized = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      focusId: 'botanist',
+      lighting: 'cool misty skylight',
+      castIds: ['botanist'],
+      locationId: 'greenhouse',
+      visibleIds: ['mimic_fern'],
+      showsKeyAction: true,
+      showsActors: true,
+      imagePrompt:
+        'Medium Shot, eye-level, Inside Victorian Greenhouse under cool misty skylight, foreground left, facing right toward the bench, Botanist recoils against the potting bench with raised fingers, bioluminescent blue spores illuminating her face, damp decaying wood and moss textures visible in the tight, dark, claustrophobic frame, deep, muted tones. Details: Botanist: Woman, olive canvas apron, charcoal wool sweater. Painterly twilight illustration with damp moss greens.',
+    },
+    { beatIndex: 1, textSpan: 'She was trapped inside the greenhouse.', estimatedSeconds: 3.0 },
+    budgetBotanistBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3 }
+  );
+
+  assert(
+    p3AuditRawIssues.some((i) => /kneels beside a waist-high/i.test(i.message)) &&
+      p3AuditRawIssues.some((i) => /flipped screen direction/i.test(i.message)) &&
+      p3AuditRawIssues.some((i) => /Close-Up placement/i.test(i.message)) &&
+      p3AuditRawIssues.some((i) => /should use eye-level instead of high-angle/i.test(i.message)) &&
+      /\bleans forward before the potting bench\b/i.test(p3b1.imagePrompt || '') &&
+      !/\bkneels\b/i.test(p3b1.imagePrompt || '') &&
+      (p3b2Place.endsWith(' left') || p3b2Place.endsWith(' center')) &&
+      /\bfacing right\b/i.test(p3b2.imagePrompt || '') &&
+      p3b3Place.startsWith('foreground') &&
+      p3b3.cameraAngle === 'eye-level' &&
+      /^Close-Up,\s*eye-level/i.test(p3b3.imagePrompt || '') &&
+      !/claustrophobic\s+frame|deep,?\s*muted\s+tones/i.test(
+        (styleLeakSanitized.imagePrompt.split(/\bDetails:\s*/i)[0] || '')
+      ) &&
+      styleLeakSanitized.imagePrompt.includes('Painterly twilight illustration with damp moss greens.'),
+    phase4EdgeSuite,
+    '31.10 Preserves same-scene screen direction, keeps Close-Up foreground + eye-level downward face reaction, fixes waist-high bench kneel, and strips inline frame/tone leaks',
+    `b1="${p3b1.imagePrompt}", b2Place="${p3b2Place}", b3Place="${p3b3Place}", b3Angle="${p3b3.cameraAngle}", leakOut="${styleLeakSanitized.imagePrompt.split(/\bDetails:\s*/i)[0]}"`
   );
 
   // ============================================================================

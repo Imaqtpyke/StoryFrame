@@ -459,7 +459,7 @@ export function isHandsLeverObjectCrop(actionText: string): boolean {
 
 export function isFaceEyesCrop(actionText: string): boolean {
   return (
-    /\b(?:faces?|eyes?|profiles?|visor|helmet|head|eyebrows?|expression|gaze|glasses|spectacles|lenses|peering|beak|grin|smile|smirk|mustache|cheeks?|gills?)\b/i.test(
+    /\b(?:faces?|eyes?|pupils?|profiles?|visor|helmet|head|eyebrows?|expression|gaze|glasses|spectacles|lenses|peering|beak|grin|smile|smirk|mustache|cheeks?|gills?)\b/i.test(
       actionText
     ) && !/\b(?:hands?(?!\s*[-–]?\s*(?:drawn|painted|illustrated|crafted|inked|lettered|mirror))|fingers?|fingertips?|gloves?|boots?|foot|feet|full\s+figure|thumbs?|activation\s+button)\b/i.test(actionText)
   );
@@ -848,7 +848,8 @@ export function resolveBeatFocusId(
 
 export function pickBodyPartDetailLock(
   member: StoryBibleCastMember,
-  actionText: string
+  actionText: string,
+  shotType = ''
 ): string {
   const fullSource = deduplicateLockClauses(
     sanitizePoseNeutralLock(member.detailLock || member.shortLock || member.visualLock, 12)
@@ -953,8 +954,9 @@ export function pickBodyPartDetailLock(
     return '';
   }
 
-  // Rule 7: Face / eye / spectacles crops strictly use faceLock (never hands, legs, or boots)
+  // Rule 7: Face / eye / spectacles crops strictly use faceLock (never hands, legs, or boots; keep upper collar/outfit on standard Close-Up)
   if (isFaceEyesCrop(actionText)) {
+    const isExtremeCloseUp = /^Extreme Close-Up$/i.test(shotType);
     const stripNonFaceFromFaceLock = (raw: string): string =>
       raw
         .split(/\s*[,;]\s*/)
@@ -962,14 +964,47 @@ export function pickBodyPartDetailLock(
         .filter(
           (c) =>
             Boolean(c) &&
-            !/\b(?:human\s+legs?|legs?|feet|foot|boots?|shoes?|trousers|pants|leggings|hands?|fingers?|fingernails?|gloves?|apron|gold\s+ring|ring|torso)\b/i.test(
+            !/\b(?:human\s+legs?|legs?|feet|foot|boots?|shoes?|trousers|pants|leggings|hands?|fingers?|fingernails?|gloves?|gold\s+ring|ring|torso)\b/i.test(
               c
             )
         )
         .join(', ');
+
+    const appendUpperLayerIfNeeded = (baseLock: string): string => {
+      if (isExtremeCloseUp || !baseLock) return baseLock;
+      const sourceClauses = [member.shortLock || '', member.visualLock || '']
+        .join(', ')
+        .split(/\s*[,;.]\s*/)
+        .map((c) => sanitizePoseNeutralLock(c, 8))
+        .filter(
+          (c) =>
+            Boolean(c) &&
+            !/\b(?:trousers|pants|leggings|boots?|shoes|legs|feet|hands?|fingers?|gloves|ring)\b/i.test(c)
+        );
+      const needsDemographic = !/\b(?:woman|man|girl|boy|elderly|young|female|male)\b/i.test(baseLock);
+      const needsUpperOutfit = !/\b(?:sweater|shirt|collar|coat|jacket|tunic|hoodie|cardigan|apron|vest|dress|suit|uniform|scarf|helmet|visor)\b/i.test(
+        baseLock
+      );
+      const extras: string[] = [];
+      if (needsDemographic) {
+        const demoClause = sourceClauses.find((c) => /\b(?:woman|man|girl|boy|elderly|young)\b/i.test(c));
+        if (demoClause) {
+          const demoMatch = demoClause.match(/\b(?:(?:elderly|young)\s+)?(?:woman|man|girl|boy)\b/i);
+          if (demoMatch) extras.push(demoMatch[0].toLowerCase());
+        }
+      }
+      if (needsUpperOutfit) {
+        const upperClause = sourceClauses.find((c) =>
+          /\b(?:sweater|shirt|collar|coat|jacket|tunic|hoodie|cardigan|apron|vest|dress|suit|uniform|scarf)\b/i.test(c)
+        );
+        if (upperClause) extras.push(upperClause);
+      }
+      return extras.length > 0 ? appendMissingTokensWithinCap(baseLock, extras, 14) : baseLock;
+    };
+
     if (member.faceLock) {
       const sanitizedFace = deduplicateLockClauses(stripNonFaceFromFaceLock(sanitizePoseNeutralLock(member.faceLock, 12)));
-      if (sanitizedFace) return sanitizedFace;
+      if (sanitizedFace) return appendUpperLayerIfNeeded(sanitizedFace);
     }
     const faceClauses = [
       member.detailLock || '',
@@ -983,18 +1018,20 @@ export function pickBodyPartDetailLock(
       .filter(Boolean)
       .filter(
         (c) =>
-          !/\b(?:trousers|pants|boots?|shoes|legs|hands?|fingers?|gloves?|apron|ring)\b/i.test(c) &&
+          !/\b(?:trousers|pants|boots?|shoes|legs|hands?|fingers?|gloves?|ring)\b/i.test(c) &&
           !(
             /\b(?:jumpsuit|overcoat|coverall)\b/i.test(c) &&
             !/\b(?:hair|eyes?|face|eyebrows?|head|visor|helmet|collar|freckles|expression|glasses|spectacles|lenses|weathered|stubble|beard|mustache|skin)\b/i.test(
               c
             )
           ) &&
-          /\b(?:girl|boy|woman|man|officer|soldier|pilot|hair|bob|eyes?|face|eyebrows?|head|visor|helmet|collar|freckles|expression|glasses|spectacles|lenses|round|wire|weathered|stubble|beard|mustache|grin|hollow|skin)\b/i.test(
+          /\b(?:girl|boy|woman|man|officer|soldier|pilot|hair|bob|eyes?|face|eyebrows?|head|visor|helmet|collar|freckles|expression|glasses|spectacles|lenses|round|wire|weathered|stubble|beard|mustache|grin|hollow|skin|sweater|shirt|apron|cardigan|tunic|hoodie)\b/i.test(
             c
           )
       );
-    if (faceClauses.length > 0) return deduplicateLockClauses(cleanCompleteLock(faceClauses.slice(0, 3).join(', '), 12));
+    if (faceClauses.length > 0) {
+      return appendUpperLayerIfNeeded(deduplicateLockClauses(cleanCompleteLock(faceClauses.slice(0, 3).join(', '), 12)));
+    }
   }
 
   return deduplicateLockClauses(cleanCompleteLock(fullSource, 12));
@@ -1006,14 +1043,15 @@ export function selectCastLockForView(
   actionText: string,
   whereaboutsEntry?: StoryBibleWhereaboutsEntry,
   activeMarkers: string[] = [],
-  worldStyle = ''
+  worldStyle = '',
+  shotType = ''
 ): string {
-  const baseShort = deduplicateLockClauses(sanitizePoseNeutralLock(member.shortLock || member.visualLock, 12));
+  const baseShort = deduplicateLockClauses(sanitizePoseNeutralLock(member.shortLock || member.visualLock, 14));
   let chosen: string;
   if (view === 'detail') {
-    chosen = pickBodyPartDetailLock(member, actionText);
+    chosen = pickBodyPartDetailLock(member, actionText, shotType);
   } else if (view === 'interior') {
-    let lock = deduplicateLockClauses(sanitizePoseNeutralLock(member.interiorLock || baseShort, 12));
+    let lock = deduplicateLockClauses(sanitizePoseNeutralLock(member.interiorLock || baseShort, 14));
     if (whereaboutsEntry?.suited === 'unsuited') {
       lock = lock
         .replace(/\b(?:crisp\s+)?(?:white\s+)?pressurized\s+(?:space\s*)?suit\b/gi, 'flight suit')
@@ -1023,7 +1061,7 @@ export function selectCastLockForView(
     }
     chosen = lock;
   } else {
-    chosen = deduplicateLockClauses(sanitizePoseNeutralLock(member.exteriorLock || baseShort, 12));
+    chosen = deduplicateLockClauses(sanitizePoseNeutralLock(member.exteriorLock || baseShort, 14));
   }
 
   const visibleSigs = selectVisibleSignatureFeatures(member, view, actionText, whereaboutsEntry);
@@ -1464,11 +1502,51 @@ function budgetDetailsEntries(
 
   const targetMaxRatio = 0.335;
   const actionLowerForBudget = actionClean.toLowerCase();
+  const isExtremeCloseUpBeat = /^Extreme Close-Up\b/i.test(headerPrefix || '');
+
+  // Pre-pass: On Wide / Medium / Close-Up beats, cleanly compact Location along complete multi-word comma clauses
+  // (never leaving a 1-word malformed fragment like "sandbags") before ever evicting Setting completely.
+  if (measureRatio(current) >= targetMaxRatio && current.length > 1 && !isExtremeCloseUpBeat) {
+    for (let i = 0; i < current.length && measureRatio(current) >= targetMaxRatio; i++) {
+      if (current[i].priority === 'location') {
+        const locClauses = current[i].lock
+          .split(',')
+          .map((c) => c.trim())
+          .filter((c) => c.split(/\s+/).filter(Boolean).length >= 2);
+        const stripLocTail = (s: string): string =>
+          s
+            .replace(
+              /\s+(?:crowded\s+with|filled\s+with|lined\s+with|packed\s+with|covered\s+(?:in|with)|surrounded\s+by|framed\s+by|framed\s+in|draped\s+in|with|amid|beneath|under)\s+.+$/i,
+              ''
+            )
+            .replace(/[,;:\s]+$/, '')
+            .trim();
+        const compactCandidate =
+          locClauses.length >= 2
+            ? cleanCompleteLock(locClauses.slice(0, 2).join(', '), 6)
+            : locClauses.length === 1
+              ? cleanCompleteLock(stripLocTail(locClauses[0]) || locClauses[0], 6)
+              : cleanCompleteLock(stripLocTail(current[i].lock) || current[i].lock, 6);
+        const compactLoc =
+          compactCandidate && !hasMalformedLockFragment(compactCandidate)
+            ? compactCandidate
+            : locClauses.length >= 1 && !hasMalformedLockFragment(stripLocTail(locClauses[0])) && stripLocTail(locClauses[0]).split(/\s+/).length >= 2
+              ? stripLocTail(locClauses[0])
+              : '';
+        if (compactLoc && compactLoc !== current[i].lock) {
+          current[i] = { ...current[i], lock: compactLoc };
+        }
+      }
+    }
+  }
+
   while (measureRatio(current) >= targetMaxRatio && current.length > 1) {
-    const locIdx = current.findIndex((e) => e.priority === 'location');
-    if (locIdx !== -1) {
-      current.splice(locIdx, 1);
-      continue;
+    if (isExtremeCloseUpBeat) {
+      const ecuLocIdx = current.findIndex((e) => e.priority === 'location');
+      if (ecuLocIdx !== -1) {
+        current.splice(ecuLocIdx, 1);
+        continue;
+      }
     }
     const propIdx = [...current]
       .reverse()
@@ -1483,6 +1561,11 @@ function budgetDetailsEntries(
       current.splice(current.length - 1 - propIdx, 1);
       continue;
     }
+    const locIdx = current.findIndex((e) => e.priority === 'location');
+    if (locIdx !== -1) {
+      current.splice(locIdx, 1);
+      continue;
+    }
     // Compact non-prop locks only while preserving unified prop locks identically across beats (including when a prop is the focus)
     let compacted = false;
     for (let i = current.length - 1; i >= 0; i--) {
@@ -1492,11 +1575,11 @@ function budgetDetailsEntries(
       const clauses = current[i].lock
         .split(',')
         .map((c) => c.trim())
-        .filter((c) => c.split(/\s+/).length >= 2 || ['hood', 'eyes', 'hair', 'beard', 'cloak', 'apron'].includes(c.toLowerCase()));
+        .filter((c) => c.split(/\s+/).length >= 2 || ['hood', 'eyes', 'hair', 'beard', 'cloak', 'apron', 'woman', 'man'].includes(c.toLowerCase()));
       if (clauses.length > 1) {
         const sigClause =
           clauses.find((c) =>
-            /\b(?:robot|face|mask|pauldrons|chainmail|tunic|furs?|leather|steel|brushed|polished|gears?|hair|coat|trench|jacket|eyes|prow|hull|sail|oars|axe|blade|shaft|hood|cape|beard|scar|shield|spear|cloak|glasses|spectacles|wingtips|speckled|helmet|belt|dress|vest|potato|onion|carrot|ochre|flint|cap|visor|puttees|headband|apron|crystal|machined|record|disc|grooves?|stencil|rocket|fingers?|knuckles?|palms?|fingertips?)\b/i.test(c)
+            /\b(?:robot|face|mask|pauldrons|chainmail|tunic|furs?|leather|steel|brushed|polished|gears?|hair|coat|trench|jacket|eyes|prow|hull|sail|oars|axe|blade|shaft|hood|cape|beard|scar|shield|spear|cloak|glasses|spectacles|wingtips|speckled|helmet|belt|dress|vest|potato|onion|carrot|ochre|flint|cap|visor|puttees|headband|apron|sweater|shirt|trousers|crystal|machined|record|disc|grooves?|stencil|rocket|fingers?|knuckles?|palms?|fingertips?)\b/i.test(c)
           ) || clauses[0];
         const tailClause = clauses[clauses.length - 1];
         const isOrphanModifier = (c: string): boolean =>
@@ -1529,13 +1612,13 @@ function budgetDetailsEntries(
     }
     if (compacted) continue;
 
-    // Trim any cast lock down to its single core signature trait before ever removing a visible cast member
+    // Trim multi-clause cast lock to [demographic + primary outfit/signature] before collapsing to 1 single clause
     let sigCollapsed = false;
     for (let i = current.length - 1; i >= 0; i--) {
       if ((current[i].priority !== 'cast' && current[i].priority !== 'focus') || current[i].isProp) continue;
       const clauses = current[i].lock.split(',').map((c) => c.trim()).filter(Boolean);
       const sigClause = clauses.find((c) =>
-        /\b(?:robot|face|mask|pauldrons|chainmail|tunic|furs?|leather|steel|brushed|polished|gears?|hair|coat|trench|jacket|eyes|prow|hull|sail|oars|axe|blade|shaft|hood|cape|beard|scar|shield|spear|cloak|glasses|spectacles|wingtips|speckled|helmet|belt|dress|vest|potato|onion|carrot|cap|visor|puttees|headband|apron|fingers?|knuckles?|palms?|fingertips?)\b/i.test(c)
+        /\b(?:robot|face|mask|pauldrons|chainmail|tunic|furs?|leather|steel|brushed|polished|gears?|hair|coat|trench|jacket|eyes|prow|hull|sail|oars|axe|blade|shaft|hood|cape|beard|scar|shield|spear|cloak|glasses|spectacles|wingtips|speckled|helmet|belt|dress|vest|potato|onion|carrot|cap|visor|puttees|headband|apron|sweater|shirt|trousers|fingers?|knuckles?|palms?|fingertips?)\b/i.test(c)
       );
       if (sigClause && clauses.length > 1 && current[i].lock !== sigClause) {
         current[i] = { ...current[i], lock: sigClause };
@@ -1651,7 +1734,7 @@ export function injectCastVisualLocks(
       (w) => w.sceneIndex === sceneIndex && (w.castId === member.id || w.castName?.toLowerCase() === member.name.toLowerCase())
     );
     const activeMarkers = getActiveCharacterStateMarkers(member, sceneIndex, beatIndex, bible, effectiveView, cleanText);
-    const lock = selectCastLockForView(member, effectiveView, cleanText, wb, activeMarkers);
+    const lock = selectCastLockForView(member, effectiveView, cleanText, wb, activeMarkers, '', shotType || '');
     if (lock) {
       entries.push({ label: member.name, lock });
     }
@@ -1687,7 +1770,7 @@ export function injectPropVisualLocks(
 }
 
 export const WRITER_STYLE_PHRASES_RE =
-  /\b(?:(?:classic\s+)?(?:\d{4}s\s+)?(?:(?:2d|3d|hand[-\s]?drawn|cel[-\s]?animated|cel[-\s]?shaded|vintage|slapstick|rubber[-\s]?hose)\s+)*(?:cartoon|animation|cel[-\s]?animated|illustrated|illustration)\s+style(?:\s+with\s+[^.,;]+)?|(?:classic\s+)?\d{4}s\s+(?:hand[-\s]?drawn|cel[-\s]?animated|cel[-\s]?shaded|cartoon|animated)(?:\s+style)?|classic\s+cel[-\s]?animated\s+style|hand[-\s]?drawn\s+\d{4}s\s+(?:cel[-\s]?animated|cartoon)(?:\s+style)?|1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|consistent\s+with\s+early\s+3D\s+console\s+(?:games|graphics)(?:,\s*pixelated)?(?:,\s*hard-edged)?(?:,\s*throughout)?|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|(?:blocky,\s*)?low[-\s]?polygon\s+pixelated\s+geometry(?:\s+with\s+distinct\s+vertex\s+surface\s+details)?(?:\s+in\s+[^.,;]+)?(?:\s+throughout)?|distinct\s+vertex\s+surface\s+details|chunky\s+low[-\s]?polygon\s+pixelated\s+graphics(?:\s+with\s+flat[-\s]?shaded(?:\s+[a-z-]+)?\s+surfaces?)?|blocky\s+geometry(?:,\s*sharp\s+edges)?|low[-\s]?polygon\s+textures?|(?:distinct|visible|crunchy)\s+vertex\s+(?:surface\s+details|edges)|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel|intricate\s+hand[-\s]?drawn\s+ink\s+lines\s+and\s+watercolor\s+texture|hand[-\s]?drawn\s+(?:pen\s+and\s+ink|ink)(?:\s+and\s+watercolor)?\s+style|textured\s+parchment\s+paper\s+aesthetic(?:\s+throughout)?|archival\s+quality(?:\s+\d{4}s)?\s+(?:parchment\s+texture|illustration\s+style)|meticulous\s+line\s+work|documentary-style\s+(?:cinematography|industrial\s+realism)|photorealistic\s+documentary\s+aesthetic|(?:capturing\s+)?1950s\s+(?:2d\s+)?(?:cel[-\s]?shaded|hand[-\s]?drawn)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+(?:animation|cartoon|illustration)(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|1950s\s+(?:hand[-\s]?drawn|cel[-\s]?shaded)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+illustration(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|vintage\s+illustration\s+aesthetic|thick\s+charcoal\s+line\s+work|muted\s+(?:[a-z]+\s+){1,4}and\s+(?:[a-z]+\s+){1,3}palette)\b[,;\s]*/gi;
+  /\b(?:(?:classic\s+)?(?:\d{4}s\s+)?(?:(?:2d|3d|hand[-\s]?drawn|cel[-\s]?animated|cel[-\s]?shaded|vintage|slapstick|rubber[-\s]?hose)\s+)*(?:cartoon|animation|cel[-\s]?animated|illustrated|illustration)\s+style(?:\s+with\s+[^.,;]+)?|(?:classic\s+)?\d{4}s\s+(?:hand[-\s]?drawn|cel[-\s]?animated|cel[-\s]?shaded|cartoon|animated)(?:\s+style)?|classic\s+cel[-\s]?animated\s+style|hand[-\s]?drawn\s+\d{4}s\s+(?:cel[-\s]?animated|cartoon)(?:\s+style)?|1990s\s+retro\s+video\s+game(?:\s+style)?|low[-\s]?polygon\s+1990s\s+retro\s+video\s+game(?:\s+style)?(?:\s+rendering\s+of)?|retro\s+video\s+game(?:\s+style)?|PS1\s+era\s+graphics|consistent\s+with\s+early\s+3D\s+console\s+(?:games|graphics)(?:,\s*pixelated)?(?:,\s*hard-edged)?(?:,\s*throughout)?|late\s+nineties\s+software\s+rendering(?:\s+constraints)?|classic\s+(?:1990s\s+)?console\s+(?:space\s+simulation\s+)?game(?:\s+aesthetic)?|early\s+gaming\s+models?|rigid\s+gaming\s+character\s+model|stylized\s+low[-\s]?polygon\s+3D\s+game\s+models?|low[-\s]?polygon\s+3D\s+rendering|(?:blocky,\s*)?low[-\s]?polygon\s+pixelated\s+geometry(?:\s+with\s+distinct\s+vertex\s+surface\s+details)?(?:\s+in\s+[^.,;]+)?(?:\s+throughout)?|distinct\s+vertex\s+surface\s+details|chunky\s+low[-\s]?polygon\s+pixelated\s+graphics(?:\s+with\s+flat[-\s]?shaded(?:\s+[a-z-]+)?\s+surfaces?)?|blocky\s+geometry(?:,\s*sharp\s+edges)?|low[-\s]?polygon\s+textures?|(?:distinct|visible|crunchy)\s+vertex\s+(?:surface\s+details|edges)|low[-\s]?resolution\s+textures?|flat[-\s]?shaded\s+surfaces?|visible\s+vertex\s+snaps?|aliased\s+edges(?:\s+and\s+vertex\s+snapping)?(?:\s+typical\s+of\s+PS1\s+era\s+graphics)?|vertex\s+snapping|crisp\s+vertex\s+edges|frame[-\s]?rate\s+limited|nostalgic\s+minimalist\s+feel|intricate\s+hand[-\s]?drawn\s+ink\s+lines\s+and\s+watercolor\s+texture|hand[-\s]?drawn\s+(?:pen\s+and\s+ink|ink)(?:\s+and\s+watercolor)?\s+style|textured\s+parchment\s+paper\s+aesthetic(?:\s+throughout)?|archival\s+quality(?:\s+\d{4}s)?\s+(?:parchment\s+texture|illustration\s+style)|meticulous\s+line\s+work|documentary-style\s+(?:cinematography|industrial\s+realism)|photorealistic\s+documentary\s+aesthetic|(?:capturing\s+)?1950s\s+(?:2d\s+)?(?:cel[-\s]?shaded|hand[-\s]?drawn)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+(?:animation|cartoon|illustration)(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|1950s\s+(?:hand[-\s]?drawn|cel[-\s]?shaded)(?:\s+(?:hand[-\s]?drawn|cel[-\s]?shaded))?\s+illustration(?:\s+style)?(?:\s+with\s+expressive\s+linework(?:\s+and\s+(?:deep\s+)?[a-z]+\s+lighting)?)?|vintage\s+illustration\s+aesthetic|thick\s+charcoal\s+line\s+work|muted\s+(?:[a-z]+\s+){1,4}and\s+(?:[a-z]+\s+){1,3}palette|visible\s+in\s+the\s+(?:tight,?\s*)?(?:dark,?\s*)?claustrophobic\s+frame(?:,\s*deep,?\s*muted\s+(?:color\s+)?tones?)?|(?:the\s+)?tight,?\s*dark,?\s*claustrophobic\s+frame(?:,\s*deep,?\s*muted\s+(?:color\s+)?tones?)?|deep,?\s*muted\s+(?:color\s+)?tones?)\b[,;\s]*/gi;
 
 export const INLINE_CONFLICTING_FRAMING_RE =
   /\b(?:(?:a|an|the)\s+)?(?:desolate\s+|dramatic\s+|tense\s+)?(?:(?:low|high|dutch)[-\s]?angle\s+(?:viewpoint(?:\s+framing)?|)|eye[-\s]?level\s+|overhead\s+|over[-\s]?the[-\s]?shoulder\s+)?(?:close\s+perspective\s+on|a\s+close[-\s]?up\s+view\s+(?:captures|shows|reveals|of)|close[-\s]?up\s+view\s+(?:captures|shows|reveals|of)|a\s+close\s+view\s+of|close\s+view\s+of|wide\s+cinematic\s+shot\s*(?:(?:on|of)\b|[.,])|wide\s+establishing(?:\s+shot)?\s*(?:(?:on|of)\b|[.,])|wide\s+landscape\s+view\s*(?:(?:of|across)\b|[.,])?|wide\s+(?:shot|view)\s*(?:(?:on|of)\b|[.,])|establishing\s+shot\s*(?:(?:on|of)\b|[.,])|long\s+shot\s*(?:(?:on|of)\b|[.,])|extreme\s+close[-\s]?up\s*(?:(?:showing|capturing|revealing|focusing\s+on)\b|(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)\b|[.,])|tight\s+close[-\s]?up\s*(?:(?:showing|capturing)\b|(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)\b|[.,])|medium\s+close[-\s]?up\s*(?:(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)\b|[.,])|medium\s+(?:shot|view)\s*(?:(?:on|of)\b|[.,])|close[-\s]?up\s*(?:(?:showing|capturing)\b|(?:(?:illustration|depiction|sketch|view)\s+)?(?:on|of)\b|[.,])|over[-\s]?the[-\s]?shoulder\s+(?:shot|view)\s*(?:(?:on|of)\b|[.,])|from\s+a\s+(?:low|high)[-\s]?angle(?:\s+perspective)?)\b[,:\s]*/gi;
@@ -1977,9 +2060,11 @@ function stripDuplicateStyleTagsFromBody(
   );
   out = out.replace(WRITER_STYLE_PHRASES_RE, ' ');
   out = out.replace(
-    /,?\s*\b(?:in\s+(?:a\s+)?)?(?:1970s\s+polaroid\s+instant\s+film\s+(?:aesthetic|style|look)|vintage\s+instant\s+film\s+(?:aesthetic|style|look)|(?:cel[-\s]?shaded\s+)?1990s\s+(?:retro\s+)?anime\s+(?:style|aesthetic)|(?:graphite|charcoal)\s+sketch\s+(?:style|aesthetic)(?:\s+with\s+heavy\s+grain)?|monochrome\s+noir\s+(?:aesthetic|style)|high[-\s]?contrast\s+digital\s+art\s+(?:style|aesthetic)|static\s+focus,\s*grainy\s+film\s+texture|rich\s+oil\s+painting\s+textures?|visceral,?\s*messy\s+charcoal(?:\s+sketch)?\s+lines|deep\s+charcoal\s+lines,?\s*messy\s+graphite\s+smudges|high[-\s]?contrast\s+monochrome(?:\s+texture)?|cool\s+desaturated\s+color\s+palette|sharp\s+window\s+light(?=\s*,\s*cool\s+desaturated))\b[.,]*/gi,
+    /,?\s*\b(?:in\s+(?:a\s+)?)?(?:1970s\s+polaroid\s+instant\s+film\s+(?:aesthetic|style|look)|vintage\s+instant\s+film\s+(?:aesthetic|style|look)|(?:cel[-\s]?shaded\s+)?1990s\s+(?:retro\s+)?anime\s+(?:style|aesthetic)|(?:graphite|charcoal)\s+sketch\s+(?:style|aesthetic)(?:\s+with\s+heavy\s+grain)?|monochrome\s+noir\s+(?:aesthetic|style)|high[-\s]?contrast\s+digital\s+art\s+(?:style|aesthetic)|static\s+focus,\s*grainy\s+film\s+texture|rich\s+oil\s+painting\s+textures?|visceral,?\s*messy\s+charcoal(?:\s+sketch)?\s+lines|deep\s+charcoal\s+lines,?\s*messy\s+graphite\s+smudges|high[-\s]?contrast\s+monochrome(?:\s+texture)?|cool\s+desaturated\s+color\s+palette|sharp\s+window\s+light(?=\s*,\s*cool\s+desaturated)|(?:[a-z]+\s+textures?\s+)?visible\s+in\s+the\s+(?:tight,?\s*)?(?:dark,?\s*)?claustrophobic\s+frame(?:,\s*deep,?\s*muted\s+(?:color\s+)?tones?)?|(?:the\s+)?tight,?\s*dark,?\s*claustrophobic\s+frame(?:,\s*deep,?\s*muted\s+(?:color\s+)?tones?)?|deep,?\s*muted\s+(?:color\s+)?tones?)\b[.,]*/gi,
     ' '
   );
+  // Normalize leftover dangling preposition/comma before Details: after stripping inline frame/tone leaks
+  out = out.replace(/,\s*(?:damp\s+decaying\s+[a-z\s,]+?\s+textures?)\s*(?=[.,]|$|\bDetails:\s*)/gi, '');
   if (bible.styleFamily === 'stop_motion') {
     out = out
       .replace(/\bclay,\s*([A-Z][a-z]+)/g, (_m, w: string) => `Clay ${w.toLowerCase()}`)
@@ -4653,6 +4738,7 @@ export function validateAndSanitizeBeat(
         .replace(/\s*;\s*,/g, ',')
         .replace(/\s{2,}/g, ' ')
         .trim();
+      body = normalizeWaistHighBenchKneeling(body);
       // Part 18 Rules 9, 10, 11, 14, 17, 18: Strip text/calendar/date-stamp/argument leaks & undeclared monochrome colors
       const allowCalendarOrNewspaper = /\b(?:calendar|date\s+stamp|newspaper|almanac)\b/i.test(
         options.fullNarration || options.sceneNarration || ''
@@ -5109,7 +5195,7 @@ export function validateAndSanitizeBeat(
           plannedBeat.textSpan,
           options.sceneNarration
         );
-        let cLock = selectCastLockForView(member, resolvedView, actionClean, wb, activeMarkers, bible.worldStyle || '');
+        let cLock = selectCastLockForView(member, resolvedView, actionClean, wb, activeMarkers, bible.worldStyle || '', shotType);
         if (cLock && hasSeparateRecordPropInBeat && /\b(?:voyager|probe|spacecraft)\b/i.test(member.name)) {
           cLock = cLock
             .replace(/,?\s*\b(?:gold[-\s]?plated\s+copper\s+phonograph\s+record|circular\s+grooves|etched\s+surface\s+texture|gold-plated\s+copper\s+record)\b/gi, '')
@@ -5338,6 +5424,7 @@ export function validateAndSanitizeBeat(
         actionClean = actionClean.replace(/\bstands\s+motionless\b/gi, 'holds still');
       }
 
+      actionClean = normalizeWaistHighBenchKneeling(actionClean);
       actionClean = repairBrokenPeriodPunctuation(
         stripTrailingCutoffFragment(
           collapseDoubleColorModifiers(neutralizeForbiddenSceneHues(actionClean, beatSceneColor))
@@ -5716,8 +5803,29 @@ export function enforcePerScenePrimaryLighting(scenes: Scene[], bible: StoryBibl
   });
 }
 
+export function normalizeWaistHighBenchKneeling(text: string): string {
+  if (!text) return text;
+  const actionPart = text.split(/\bDetails:\s*/i)[0] || '';
+  if (
+    /\b(?:on\s+(?:the\s+)?floor|on\s+(?:the\s+)?ground|floorboards?|cobbles|cobblestones|rug|mat|carpet|dropped\s+(?:to|on|beside)|base\s+of|legs?\s+of|(?:under(?:neath)?|beneath)\s+(?:the\s+)?(?:[a-z-]+\s+){0,2}(?:potting\s+bench|workbench|work\s+bench|worktable|counter(?:top)?|table|desk)|petals?\s+on)\b/i.test(
+      actionPart
+    )
+  ) {
+    return text;
+  }
+  return text.replace(
+    /\b(kneels?|kneeling)\s+(before|beside|by|at|near)\s+((?:the\s+)?(?:[a-z-]+\s+){0,3}(?:potting\s+bench|workbench|work\s+bench|worktable|counter(?:top)?|table|desk))\b/gi,
+    (_m, verb: string, prep: string, target: string) => {
+      const replacement = /^kneeling$/i.test(verb) ? 'leaning forward' : 'leans forward';
+      return `${replacement} ${prep} ${target}`;
+    }
+  );
+}
+
 /**
- * Enforces <= 20% "midground center" cap and avoids consecutive identical placements.
+ * Enforces <= 20% "midground center" cap and avoids consecutive identical placements,
+ * keeps Close-Up / Extreme Close-Up in foreground, maintains same-scene solo cast screen-side
+ * consistency, and fixes incompatible Close-Up angle/downward gaze combinations.
  */
 export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
   const totalBeats = scenes.reduce((acc, sc) => acc + (sc.beats?.length || 0), 0);
@@ -5730,30 +5838,69 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
 
   const objectAngleCount = new Map<string, number>();
 
-  const placementNormalizedScenes = scenes.map((sc) => ({
-    ...sc,
-    beats: (sc.beats || []).map((beat) => {
-      const current = extractCanonicalPlacement(beat.imagePrompt || '');
-      const isClose = /\b(?:close-up|detail)\b/i.test(`${beat.shotType || ''} ${beat.view || ''}`);
-      const isExtremeClose = /\bextreme\s+close-up\b/i.test(beat.shotType || '');
-      const needsReroll =
-        !current ||
-        (prevPlacement !== '' && current === prevPlacement) ||
-        (current === 'midground center' && midgroundCenterUsed >= maxMidgroundCenter) ||
-        (isExtremeClose && !current.startsWith('foreground'));
+  const extractFacingSide = (promptText: string): 'left' | 'right' | '' => {
+    const act = (promptText || '').split(/\bDetails:\s*/i)[0] || '';
+    const m = act.match(/\b(?:facing|gazing|looking|staring)\s+(?:slightly\s+|toward(?:s)?\s+(?:the\s+)?)?(left|right)\b/i);
+    return m ? (m[1].toLowerCase() as 'left' | 'right') : '';
+  };
 
-      let chosen = current;
-      if (needsReroll) {
-        const pool = isExtremeClose
-          ? ['foreground left', 'foreground right', 'foreground center']
-          : isClose
-            ? [
-                'foreground left',
-                'foreground right',
-                'foreground center',
-                'midground left',
-                'midground right',
-              ]
+  const replaceOppositeFacingSide = (promptText: string, targetSide: 'left' | 'right'): string => {
+    const opp = targetSide === 'left' ? 'right' : 'left';
+    const parts = promptText.split(/(\bDetails:\s*[\s\S]*$)/i);
+    const updatedHead = (parts[0] || '').replace(
+      new RegExp(`\\b(facing|gazing|looking|staring)(\\s+(?:slightly\\s+|toward(?:s)?\\s+(?:the\\s+)?)?)${opp}\\b`, 'i'),
+      `$1$2${targetSide}`
+    );
+    return `${updatedHead}${parts[1] || ''}`;
+  };
+
+  const placementNormalizedScenes = scenes.map((sc) => {
+    let prevInScenePlacement = '';
+    let prevInSceneSoloCastId = '';
+    let prevInSceneFacing: 'left' | 'right' | '' = '';
+
+    return {
+      ...sc,
+      beats: (sc.beats || []).map((beat, beatIdx) => {
+        const current = extractCanonicalPlacement(beat.imagePrompt || '');
+        const isClose = /\b(?:close-up|detail)\b/i.test(`${beat.shotType || ''} ${beat.view || ''}`);
+        const isExtremeClose = /\bextreme\s+close-up\b/i.test(beat.shotType || '');
+        const actOnly = (beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
+        const currCast = (beat.castIds || []).filter(Boolean);
+        const currSoloCastId = currCast.length === 1 ? currCast[0] : '';
+        const sameSoloCastInScene =
+          beatIdx > 0 && Boolean(prevInSceneSoloCastId) && prevInSceneSoloCastId === currSoloCastId;
+        const hasExplicitTurn =
+          /\b(?:turns?\s+(?:around|back|away|toward)|spins?\s+around|pivots?|revers(?:es?|ing)|opposite\s+(?:side|angle)|over-the-shoulder|facing\s+away)\b/i.test(
+            actOnly
+          ) || /over-the-shoulder/i.test(beat.cameraAngle || '');
+
+        const prevSceneSide = prevInScenePlacement.endsWith(' left')
+          ? 'left'
+          : prevInScenePlacement.endsWith(' right')
+            ? 'right'
+            : '';
+        const currSide = current.endsWith(' left')
+          ? 'left'
+          : current.endsWith(' right')
+            ? 'right'
+            : '';
+        const hasSameSceneAxisFlip =
+          sameSoloCastInScene &&
+          !hasExplicitTurn &&
+          Boolean(prevSceneSide && currSide && prevSceneSide !== currSide);
+
+        const needsReroll =
+          !current ||
+          (prevPlacement !== '' && current === prevPlacement) ||
+          (current === 'midground center' && midgroundCenterUsed >= maxMidgroundCenter) ||
+          (isClose && !current.startsWith('foreground')) ||
+          hasSameSceneAxisFlip;
+
+        let chosen = current;
+        if (needsReroll) {
+          const basePool = isExtremeClose || isClose
+            ? ['foreground left', 'foreground right', 'foreground center']
             : [
                 'midground left',
                 'midground right',
@@ -5764,42 +5911,86 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
                 'background right',
                 'foreground center',
               ];
-        for (let step = 0; step < pool.length; step++) {
-          const cand = pool[(rotationCursor + step) % pool.length];
-          if (cand !== prevPlacement) {
-            chosen = cand;
-            rotationCursor = (rotationCursor + step + 1) % pool.length;
-            break;
+          const preferredPool =
+            sameSoloCastInScene && !hasExplicitTurn && prevSceneSide
+              ? [
+                  ...basePool.filter((p) => p.endsWith(` ${prevSceneSide}`)),
+                  ...basePool.filter((p) => p.endsWith(' center')),
+                  ...basePool.filter((p) => !p.endsWith(` ${prevSceneSide}`) && !p.endsWith(' center')),
+                ]
+              : basePool;
+
+          chosen = '';
+          for (let step = 0; step < preferredPool.length; step++) {
+            const idx = sameSoloCastInScene && !hasExplicitTurn && prevSceneSide ? step : (rotationCursor + step) % preferredPool.length;
+            const cand = preferredPool[idx];
+            if (cand !== prevPlacement) {
+              chosen = cand;
+              if (!(sameSoloCastInScene && !hasExplicitTurn && prevSceneSide)) {
+                rotationCursor = (rotationCursor + step + 1) % preferredPool.length;
+              }
+              break;
+            }
+          }
+          if (!chosen || chosen === prevPlacement) {
+            chosen = prevPlacement === 'foreground left' ? 'foreground center' : 'foreground left';
           }
         }
-        if (!chosen || chosen === prevPlacement) {
-          chosen = prevPlacement === 'foreground left' ? 'midground right' : 'foreground left';
+
+        if (chosen === 'midground center') {
+          midgroundCenterUsed++;
         }
-      }
+        prevPlacement = chosen;
+        prevInScenePlacement = chosen;
+        prevInSceneSoloCastId = currSoloCastId;
 
-      if (chosen === 'midground center') {
-        midgroundCenterUsed++;
-      }
-      prevPlacement = chosen;
+        const currFacing = extractFacingSide(beat.imagePrompt || '');
+        const needsFacingSync =
+          sameSoloCastInScene &&
+          !hasExplicitTurn &&
+          Boolean(prevInSceneFacing && currFacing && prevInSceneFacing !== currFacing);
+        const syncedFacing = needsFacingSync ? prevInSceneFacing : currFacing;
+        if (syncedFacing) {
+          prevInSceneFacing = syncedFacing;
+        }
 
-      if (!needsReroll || chosen === current) {
-        return beat;
-      }
+        const benchPostureFixedPrompt = beat.imagePrompt
+          ? normalizeWaistHighBenchKneeling(beat.imagePrompt)
+          : beat.imagePrompt;
+        const benchPostureChanged = benchPostureFixedPrompt !== beat.imagePrompt;
 
-      const updatedPrompt = beat.imagePrompt ? replacePlacementInPrompt(beat.imagePrompt, chosen) : beat.imagePrompt;
-      const updatedStart = beat.startFramePrompt
-        ? replacePlacementInPrompt(beat.startFramePrompt, chosen)
-        : beat.startFramePrompt;
+        if ((!needsReroll || chosen === current) && !needsFacingSync && !benchPostureChanged) {
+          return beat;
+        }
 
-      return {
-        ...beat,
-        imagePrompt: updatedPrompt,
-        ...(updatedStart ? { startFramePrompt: updatedStart } : {}),
-      };
-    }),
-  }));
+        let updatedPrompt = benchPostureFixedPrompt;
+        if (updatedPrompt && needsReroll && chosen !== current) {
+          updatedPrompt = replacePlacementInPrompt(updatedPrompt, chosen);
+        }
+        if (updatedPrompt && needsFacingSync && prevInSceneFacing) {
+          updatedPrompt = replaceOppositeFacingSide(updatedPrompt, prevInSceneFacing);
+        }
 
-  // Break 3+ repeated same-object + same-camera-angle combinations (e.g., boundary_line:eye-level 3x) cleanly
+        let updatedStart = beat.startFramePrompt
+          ? normalizeWaistHighBenchKneeling(beat.startFramePrompt)
+          : beat.startFramePrompt;
+        if (updatedStart && needsReroll && chosen !== current) {
+          updatedStart = replacePlacementInPrompt(updatedStart, chosen);
+        }
+        if (updatedStart && needsFacingSync && prevInSceneFacing) {
+          updatedStart = replaceOppositeFacingSide(updatedStart, prevInSceneFacing);
+        }
+
+        return {
+          ...beat,
+          imagePrompt: updatedPrompt,
+          ...(updatedStart ? { startFramePrompt: updatedStart } : {}),
+        };
+      }),
+    };
+  });
+
+  // Break 3+ repeated same-object + same-camera-angle combinations and incompatible downward Close-Up angles cleanly
   return placementNormalizedScenes.map((sc) => ({
     ...sc,
     beats: (sc.beats || []).map((beat) => {
@@ -5809,18 +6000,29 @@ export function enforcePlacementVariety(scenes: Scene[]): Scene[] {
         /\b(?:looking|facing|gazing|staring|gaze\s+(?:fixed|directed|focused|pointed|cast|turned))\s+(?:slightly\s+)?down(?:ward|wards)?\b/i.test(
           actOnly
         );
-      if (angleKey === 'low-angle' && looksDownward && /\bclose-up\b/i.test(beat.shotType || '')) {
-        const fixedAngle = 'high-angle';
+      const hasFaceOrEyeReaction =
+        /\b(?:wide\s+eyes|eyes?|pupils?|face|cheek|brow|expression|mouth|lips)\b/i.test(actOnly);
+      const isExplicitOverhead =
+        /\b(?:from\s+(?:high\s+)?above|bird'?s[-\s]?eye|top[-\s]?down|directly\s+above|overhead)\b/i.test(actOnly);
+      const isStandardCloseUp =
+        /\bclose-up\b/i.test(beat.shotType || '') && !/\bextreme\s+close-up\b/i.test(beat.shotType || '');
+
+      if (
+        isStandardCloseUp &&
+        looksDownward &&
+        (angleKey === 'low-angle' || (angleKey === 'high-angle' && hasFaceOrEyeReaction && !isExplicitOverhead))
+      ) {
+        const fixedAngle = angleKey === 'low-angle' && !hasFaceOrEyeReaction ? 'high-angle' : 'eye-level';
         const fixPrefix = (promptStr?: string): string | undefined =>
           promptStr
             ? promptStr.replace(
-                /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*)low-angle(\s*,)/i,
+                /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*)(?:low-angle|high-angle)(\s*,)/i,
                 `$1${fixedAngle}$2`
               )
             : promptStr;
         const nextFlag = (beat.flaggedIssue || '')
           .split(/\s*;\s*/)
-          .filter((msg) => msg && !/Low-angle camera conflicts with downward/i.test(msg))
+          .filter((msg) => msg && !/Low-angle camera conflicts with downward|High-angle Close-Up/i.test(msg))
           .join('; ');
         return {
           ...beat,

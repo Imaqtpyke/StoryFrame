@@ -1214,6 +1214,106 @@ export function rebuildCastLockWithTraits(
   );
 }
 
+const CAST_DEMOGRAPHIC_ANCHOR_RE =
+  /\b(?:woman|women|man|men|girl|girls|boy|boys|female|male|lady|ladies|gentleman|child|children|teen(?:ager)?|elderly|older|young|year[-\s]?old|human\s+figure|figure|astronaut|pilot|officer|soldier|knight|sailor|farmer|detective|doctor|scientist|baker|clockmaker|tailor|chef|keeper|botanist\s+(?:woman|man)|robot|android|automaton|cyborg)\b/i;
+
+const COLLECTIVE_OR_NONHUMAN_CAST_RE =
+  /\b(?:soldiers?|crowds?|pedestrians?|collectors?|neighbors?|tourists?|people|commuters?|villagers?|guards?|crew|workers?|musicians?|audience|spectators?|researchers?|barons?|warriors?|citizens?|travelers?|visitors?|robot|android|automaton|cyborg|voyager|probe|spacecraft|ghost|phantom|shadow|monster|creature|specter|skeleton)\b/i;
+
+const GARMENT_COLOR_OR_SHADE_RE =
+  /\b(?:olive|moss(?:y)?|green|emerald|sage|forest|jade|blue|navy|slate|cobalt|azure|cyan|teal|indigo|red|crimson|scarlet|maroon|ruby|burgundy|brown|tan|khaki|beige|cream|ivory|white|off-white|black|ebony|jet|charcoal|gray|grey|dark|light|pale|faded|yellow|amber|ochre|gold|golden|orange|rust|russet|purple|violet|lavender|muddy|mud-streaked|stained|earth(?:en)?|earth-toned|soot-stained|ash|walnut|mahogany|tattered)\b/i;
+
+export function enrichCastDemographicAndGarmentColors(
+  lock: string | undefined,
+  member: Pick<StoryBibleCastMember, 'name' | 'role' | 'visualLock' | 'shortLock'>,
+  fullNarration = '',
+  bible?: Pick<StoryBible, 'worldStyle' | 'colorPalette' | 'styleFamily'> & { cast?: StoryBibleCastMember[] },
+  maxWords = 15
+): string {
+  const raw = (lock || '').trim();
+  if (!raw) return '';
+  if (COLLECTIVE_OR_NONHUMAN_CAST_RE.test(`${member.name || ''} ${member.role || ''} ${member.visualLock || ''}`)) {
+    return raw;
+  }
+
+  let out = raw;
+  const isMono = bible ? isMonochromeWorldStyle(bible) : false;
+
+  if (!isMono) {
+    const paletteLow = `${bible?.colorPalette || ''} ${bible?.worldStyle || ''}`.toLowerCase();
+    const apronColor = /\bolive\b/.test(paletteLow)
+      ? 'olive'
+      : /\b(?:brown|tan|earth)\b/.test(paletteLow)
+        ? 'tan'
+        : 'olive';
+    const sweaterColor = /\bcharcoal\b/.test(paletteLow)
+      ? 'charcoal'
+      : /\b(?:moss|forest\s+green|deep\s+(?:forest\s+)?green)\b/.test(paletteLow)
+        ? 'moss-green'
+        : 'charcoal';
+    const shirtColor = /\b(?:cream|ivory|white)\b/.test(paletteLow) ? 'cream' : 'faded grey';
+    const coatColor = /\bnavy\b/.test(paletteLow) ? 'navy' : 'dark brown';
+
+    const garmentRules: Array<{ rx: RegExp; colorFor: (matched: string) => string }> = [
+      { rx: /\b(?:thick\s+|worn\s+|heavy\s+)?canvas\s+apron\b|\bapron\b/gi, colorFor: () => apronColor },
+      { rx: /\b(?:wool|knit|cable-knit)\s+sweater\b|\bsweater\b|\bcardigan\b/gi, colorFor: () => sweaterColor },
+      { rx: /\b(?:cotton|linen|flannel)\s+shirt\b|\bshirt\b|\bblouse\b/gi, colorFor: () => shirtColor },
+      { rx: /\b(?:trench\s+coat|overcoat|wool\s+coat|coat|jacket)\b/gi, colorFor: () => coatColor },
+      { rx: /\b(?:work\s+)?trousers\b|\bpants\b|\bjeans\b/gi, colorFor: () => 'dark' },
+      { rx: /\bhoodie\b/gi, colorFor: () => 'dark grey' },
+      { rx: /\b(?:tunic|dress|vest)\b/gi, colorFor: () => 'muted brown' },
+    ];
+
+    for (const rule of garmentRules) {
+      out = out.replace(rule.rx, (matched, offset: number, full: string) => {
+        const beforeSlice = full.slice(Math.max(0, offset - 34), offset);
+        const sameClauseSlice = beforeSlice.split(/[,;]/).pop() || '';
+        const priorTokens = sameClauseSlice
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(-3)
+          .join(' ');
+        if (GARMENT_COLOR_OR_SHADE_RE.test(priorTokens) || GARMENT_COLOR_OR_SHADE_RE.test(matched)) {
+          return matched;
+        }
+        const chosenColor = rule.colorFor(matched);
+        if (/\b(?:dark|charcoal|olive|brown|tan|moss|grey|gray|cream)\b/i.test(chosenColor) && new RegExp(`\\b${chosenColor}\\b`, 'i').test(sameClauseSlice)) {
+          return matched;
+        }
+        const loweredMatch = matched.charAt(0).toLowerCase() + matched.slice(1);
+        return `${chosenColor} ${loweredMatch}`;
+      });
+    }
+  }
+
+  if (!CAST_DEMOGRAPHIC_ANCHOR_RE.test(out)) {
+    const selfText = `${member.visualLock || ''} ${member.shortLock || ''} ${member.name || ''}`;
+    const singularCastCount = (bible?.cast || []).filter(
+      (c) => !COLLECTIVE_OR_NONHUMAN_CAST_RE.test(`${c.name || ''} ${c.role || ''}`)
+    ).length;
+    const clueText = singularCastCount <= 1 ? `${selfText} ${fullNarration}` : selfText;
+    const hasFemale = /\b(?:woman|girl|female|lady|she|her|hers|mother|sister|daughter|wife|queen|maya|clara|elena)\b/i.test(clueText);
+    const hasMale = /\b(?:man|boy|male|gentleman|he|him|his|father|brother|son|husband|king|elias|arthur|silas)\b/i.test(clueText);
+    if (hasFemale && !hasMale) {
+      const agePrefix = /\belderly\b/i.test(selfText)
+        ? 'elderly woman'
+        : /\byoung\b/i.test(selfText)
+          ? 'young woman'
+          : 'woman';
+      out = `${agePrefix}, ${out}`;
+    } else if (hasMale && !hasFemale) {
+      const agePrefix = /\belderly\b/i.test(selfText)
+        ? 'elderly man'
+        : /\byoung\b/i.test(selfText)
+          ? 'young man'
+          : 'man';
+      out = `${agePrefix}, ${out}`;
+    }
+  }
+
+  return deduplicateLockClauses(cleanCompleteLock(sanitizePoseNeutralLock(out, maxWords), maxWords));
+}
+
 export function sanitizePoseNeutralLock(rawText: string | undefined, maxWords = 12): string {
   if (!rawText) return '';
   let out = normalizeUnicodeAndDashes(String(rawText))
@@ -2627,6 +2727,19 @@ export function deriveStyleVocabulary(
 export function scrubBannedStyleVocabulary(text: string, bible?: StoryBible): string {
   let out = text || '';
   if (!out) return out;
+  out = out
+    .replace(
+      /,?\s*(?:[a-z]+\s+textures?\s+)?visible\s+in\s+the\s+(?:tight,?\s*)?(?:dark,?\s*)?claustrophobic\s+frame(?:,\s*deep,?\s*muted\s+(?:color\s+)?tones?)?/gi,
+      ''
+    )
+    .replace(
+      /,?\s*\b(?:the\s+)?tight,?\s*dark,?\s*claustrophobic\s+frame(?:,\s*deep,?\s*muted\s+(?:color\s+)?tones?)?/gi,
+      ''
+    )
+    .replace(/,?\s*\bdeep,?\s*muted\s+(?:color\s+)?tones?\b/gi, '')
+    .replace(/,\s*,+/g, ',')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
   const cartoon = bible ? isCartoonOrAnimatedStyle(bible.worldStyle) : false;
   const anime = !cartoon && (bible ? isAnimeStyle(bible.styleFamily, bible.worldStyle) : false);
   const stopMotion = bible?.styleFamily === 'stop_motion';
@@ -3920,18 +4033,26 @@ export function ensureImpliedPropsAndLocationElements(
   const cast = (bible.cast || []).map((member) => {
     if (isAnimalOrBirdEntity(member)) return member;
     const memberFirstScene = member.firstSceneIndex ?? 1;
-    const cleanedVisualRaw = rebuildCastLockWithTraits(cleanCastStr(member.visualLock) || member.visualLock, member.visualLock, 15);
-    const cleanedVisual = stripLateHandheldProps(cleanedVisualRaw, memberFirstScene) || cleanedVisualRaw;
-    const cleanedShortRaw = rebuildCastLockWithTraits(cleanCastStr(member.shortLock) || cleanedVisual, member.visualLock, 12);
-    const cleanedShort = stripLateHandheldProps(cleanedShortRaw, memberFirstScene) || cleanedVisual;
+    const cleanedVisualRaw = rebuildCastLockWithTraits(cleanCastStr(member.visualLock) || member.visualLock, member.visualLock, 16);
+    const cleanedVisualBase = stripLateHandheldProps(cleanedVisualRaw, memberFirstScene) || cleanedVisualRaw;
+    const cleanedVisual = enrichCastDemographicAndGarmentColors(cleanedVisualBase, member, fullNarration, bible, 16);
+    const cleanedShortRaw = rebuildCastLockWithTraits(cleanCastStr(member.shortLock) || cleanedVisual, member.visualLock, 14);
+    const cleanedShortBase = stripLateHandheldProps(cleanedShortRaw, memberFirstScene) || cleanedVisual;
+    const cleanedShort = enrichCastDemographicAndGarmentColors(cleanedShortBase, member, fullNarration, bible, 14);
     const cleanedExteriorRaw = member.exteriorLock
-      ? rebuildCastLockWithTraits(cleanCastStr(member.exteriorLock), member.visualLock, 12)
+      ? rebuildCastLockWithTraits(cleanCastStr(member.exteriorLock), member.visualLock, 14)
       : undefined;
-    const cleanedExterior = stripLateHandheldProps(cleanedExteriorRaw, memberFirstScene);
+    const cleanedExteriorBase = stripLateHandheldProps(cleanedExteriorRaw, memberFirstScene);
+    const cleanedExterior = cleanedExteriorBase
+      ? enrichCastDemographicAndGarmentColors(cleanedExteriorBase, member, fullNarration, bible, 14)
+      : undefined;
     const cleanedInteriorRaw = member.interiorLock
-      ? rebuildCastLockWithTraits(cleanCastStr(member.interiorLock), member.visualLock, 12)
+      ? rebuildCastLockWithTraits(cleanCastStr(member.interiorLock), member.visualLock, 14)
       : undefined;
-    const cleanedInterior = stripLateHandheldProps(cleanedInteriorRaw, memberFirstScene);
+    const cleanedInteriorBase = stripLateHandheldProps(cleanedInteriorRaw, memberFirstScene);
+    const cleanedInterior = cleanedInteriorBase
+      ? enrichCastDemographicAndGarmentColors(cleanedInteriorBase, member, fullNarration, bible, 14)
+      : undefined;
     const cleanedDetail = member.detailLock
       ? rebuildCastLockWithTraits(cleanCastStr(member.detailLock), member.visualLock, 12)
       : undefined;
@@ -3947,8 +4068,8 @@ export function ensureImpliedPropsAndLocationElements(
     if (!faceLock) {
       const faceClauses = clauses.filter(
         (c) =>
-          !/\b(?:hands?|fingers?|gloves?|gloved|boots?|shoes?|apron|floor|ring|key)\b/i.test(c) &&
-          /\b(?:hair|skin|cel|eyes?|face|glasses|spectacles|beard|mustache|hollow|tired|anxious|sorrow|pale|elderly|woman|man|jaw)\b/i.test(c)
+          !/\b(?:hands?|fingers?|gloves?|gloved|boots?|shoes?|trousers|pants|leggings|floor|ring|key)\b/i.test(c) &&
+          /\b(?:hair|skin|cel|eyes?|face|glasses|spectacles|beard|mustache|hollow|tired|anxious|sorrow|pale|elderly|woman|man|girl|boy|collar|sweater|shirt|coat|jacket|apron)\b/i.test(c)
       );
       if (faceClauses.length > 0) {
         faceLock = deduplicateLockClauses(cleanCompleteLock(faceClauses.slice(0, 4).join(', '), 15));
