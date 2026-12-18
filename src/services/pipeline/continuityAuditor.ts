@@ -987,19 +987,25 @@ export function validateContinuityAndLedger(
       });
     }
 
-    // Rule 3: Reject any body whose last sentence is under 4 words ("Air ripples.", "Grass bends.")
-    const pureBodySentences = pureActionBody
+    // Rule 3: Reject any body containing an under-4-word stub sentence ("Air ripples.", "The botanist stands.")
+    const pureBodyWithoutCards = pureActionBody.replace(TITLE_CARD_SENTENCE_RE, '').trim();
+    const pureBodySentences = pureBodyWithoutCards
       .split(/(?<=[.!?])\s+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (pureBodySentences.length >= 2) {
-      const lastSentenceWords = pureBodySentences[pureBodySentences.length - 1].split(/\s+/).filter(Boolean).length;
-      if (lastSentenceWords > 0 && lastSentenceWords < 4) {
+      const stubSent = pureBodySentences
+        .slice(1)
+        .find((s) => {
+          const w = s.split(/\s+/).filter(Boolean).length;
+          return w > 0 && w < 4;
+        });
+      if (stubSent) {
         issues.push({
           sceneIndex: scene.index,
           beatIndex: beat.beatIndex,
           code: 'short_tail_sentence',
-          message: `Last body sentence "${pureBodySentences[pureBodySentences.length - 1]}" is under 4 words; fold one concrete visible change into the main sentence`,
+          message: `Body stub sentence "${stubSent}" is under 4 words; fold one concrete visible change into the main sentence`,
         });
       }
     }

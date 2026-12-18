@@ -5116,6 +5116,13 @@ export function detectMissingSettingNames(
     ) {
       queueMissing('internal_anatomy_cross_section', 'Internal Anatomy Cross Section', true, line);
     }
+    if (
+      /\b(?:trees?\s+begin\s+to\s+shift|shifting\s+trees?|labyrinth)\b/i.test(line) &&
+      bible.locations.some((l) => inferLocationType(l, bible) === 'interior') &&
+      !bible.locations.some((l) => inferLocationType(l, bible) === 'exterior' && /\b(?:forest|woods|trees?|grove|exterior|labyrinth)\b/i.test(l.name))
+    ) {
+      queueMissing('surrounding_forest', 'Surrounding Forest', false, line);
+    }
   }
 
   // For dynamic multi-location stories (What-If / Zack D. / Listicle), guarantee at least targetMinDistinctLocations

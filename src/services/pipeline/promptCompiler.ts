@@ -2243,11 +2243,47 @@ export function deduplicatePromptSentences(text: string): string {
     if (!cleanedSentence) continue;
 
     const sentTokens = normalizeWordTokensForOverlap(cleanedSentence);
+    const stemToken = (t: string): string =>
+      t.length > 5
+        ? t.replace(/(?:ing|ed|es|s)$/, '')
+        : t.length > 4 && t.endsWith('s') && !t.endsWith('ss')
+          ? t.slice(0, -1)
+          : t;
+    const STEM_STOPWORDS = new Set([
+      'with', 'from', 'into', 'over', 'under', 'through', 'outside', 'inside',
+      'across', 'beside', 'around', 'toward', 'towards', 'between', 'behind',
+      'above', 'below', 'against', 'along', 'near', 'this', 'that', 'these',
+      'those', 'their', 'there', 'where', 'while', 'when', 'which', 'what',
+      'both', 'each', 'some', 'such', 'only', 'just', 'still', 'then',
+    ]);
+    const sentStems = new Set(
+      sentTokens
+        .filter((t) => t.length >= 4 && !STEM_STOPWORDS.has(t))
+        .map(stemToken)
+    );
     let isDupSentence = false;
     for (const prevTokens of seenSentenceTokens) {
       if (sentTokens.length >= 3 && prevTokens.length >= 3 && computeTokenOverlapRatio(prevTokens, sentTokens) > 0.7) {
         isDupSentence = true;
         break;
+      }
+      if (sentTokens.length >= 5 && prevTokens.length >= 5) {
+        const prevStems = new Set(
+          prevTokens
+            .filter((t) => t.length >= 4 && !STEM_STOPWORDS.has(t))
+            .map(stemToken)
+        );
+        let sharedStems = 0;
+        for (const st of sentStems) {
+          if (prevStems.has(st)) sharedStems++;
+        }
+        const minStemCount = Math.min(sentStems.size, prevStems.size);
+        const stemContainment = minStemCount > 0 ? sharedStems / minStemCount : 0;
+        const ratio = computeTokenOverlapRatio(prevTokens, sentTokens);
+        if ((sharedStems >= 4 && ratio >= 0.54) || (sharedStems >= 5 && stemContainment >= 0.38)) {
+          isDupSentence = true;
+          break;
+        }
       }
     }
     if (!isDupSentence) {
@@ -2665,6 +2701,16 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
         return 'snap visibly';
       }
     )
+    // Preserve noun-form "echo" ("the hiker's echo", "an echo", "the echo of") cleanly without turning into a verb phrase
+    .replace(
+      /('s|’s)\s+echo(?:es)?\b/gi,
+      '$1 faint visual imprint'
+    )
+    .replace(
+      /\b(the|an?|pale|faint|distant|ghostly|lingering|spectral|visual|human|final)\s+echo(?:es)?\b/gi,
+      (_, det: string) =>
+        det.toLowerCase() === 'an' ? 'a faint visual imprint' : `${det} faint visual imprint`
+    )
     // Handle infinitives ("to echo", "to groan", "to creak", "to rumble", "to roar") before inflected forms so we never produce "begins to ripples"
     .replace(/\bto\s+echo(?:es|ed|ing)?\b/gi, 'to ripple subtly across suspended dust')
     .replace(/\becho(?:es|ed|ing)?\b/gi, 'ripples subtly across suspended dust')
@@ -2934,7 +2980,7 @@ function dropRestatedFinalClauseIfLongEnough(pureActionBody: string, minWords: n
 }
 
 export const MENTAL_STATE_WORDS_RE =
-  /\b(?:realizes?|realized|realizing|realization|contemplates?|contemplated|contemplating|contemplation|accepts?|accepted|accepting|acceptance|understood|understands?|understanding|profound|hypnotic|signaling|signifies|signify|signifying|triumphantly|triumphant|arrogance|predatory\s+focus|avian\s+arrogance|emphasizing|highlights|permanence|transience|melancholy|melancholic)\b/gi;
+  /\b(?:realizes?|realized|realizing|realization|contemplates?|contemplated|contemplating|contemplation|accepts?|accepted|accepting|acceptance|understood|understands?|understanding|profound|hypnotic|signaling|signifies|signify|signifying|triumphantly|triumphant|arrogance|predatory\s+focus|avian\s+arrogance|emphasizing|highlights|permanence|transience|melancholy|melancholic|bewilderment|dawning\s+horror|captivated|(?:weary|fearful|focused|anxious)\s+expression|fearful\s+face)\b/gi;
 
 const TRANSACTIONAL_ACCEPT_AFTER_RE =
   /^\s+(?:(?:the|a|an|his|her|their|your|my|this|that|these|those|some|any)\s+)?(?:coins?|cash|money|cards?|pen|pens|payments?|offers?|keys?|maps?|tickets?|gifts?|drinks?|food|cups?|bowls?|notes?|letters?|packages?|refunds?|forms?|documents?|pass(?:es)?|books?|phones?|tablets?|change|bills?|receipts?|envelopes?|flowers?|parcels?|invitations?|from|it\s+from)\b/i;
@@ -3013,7 +3059,13 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
     .replace(/\bemphasizing\b/gi, 'framing')
     .replace(/\bpermanence\b/gi, 'heavy weathered bulk')
     .replace(/\btransience\b/gi, 'tiny delicate gears')
-    .replace(/\bmelancholic|melancholy\b/gi, 'downcast');
+    .replace(/\bmelancholic|melancholy\b/gi, 'downcast')
+    .replace(/\bbewilderment\b/gi, 'widened eyes and parted lips')
+    .replace(/\bdawning\s+horror\b/gi, 'widened eyes and tense jaw')
+    .replace(/\bcaptivated\b/gi, 'leaning closer with fixed eyes')
+    .replace(/\bfearful\s+(?:face|expression)\b/gi, 'wide-eyed face with tight jaw')
+    .replace(/\bfocused\s+expression\b/gi, 'narrowed eyes and lowered brow')
+    .replace(/\b(?:weary|anxious)\s+expression\b/gi, 'lowered eyelids and set jaw');
 
   return out.replace(/,\s*,+/g, ',').replace(/\s{2,}/g, ' ').trim();
 }
@@ -3917,14 +3969,14 @@ export function enforceCanonicalFieldOrder(
       .replace(/^\s*(?:,\s*|;\s*)?\b(?:ed|ing|ly|centered|focused|positioned)\b\s*[;,]\s*/i, ', ');
 
     let bodyTail = tailPart.replace(/^[,\s]+/, '').trim();
-    const GAZE_CLAUSE_HEAD_RE = /^((?:gaze|gazing|facing|looking|staring|peering|watching|angled)\s+[^,.]+?)(?=\s*,|\s*$)/i;
+    const GAZE_CLAUSE_HEAD_RE = /^((?:gaze|gazing|facing|looking|staring|peering|watching|angled)\s+[^,.]{1,55}?)(?=\s*[,.]|\s*$)/i;
     let gazeSlot = '';
     let midHeaderSubject = '';
 
     const directGazeMatch = bodyTail.match(GAZE_CLAUSE_HEAD_RE);
     if (directGazeMatch) {
       gazeSlot = directGazeMatch[1].trim();
-      bodyTail = bodyTail.slice(directGazeMatch[0].length).replace(/^[,\s]+/, '').trim();
+      bodyTail = bodyTail.slice(directGazeMatch[0].length).replace(/^[,.\s]+/, '').trim();
     } else {
       const firstCommaIdx = bodyTail.indexOf(',');
       if (firstCommaIdx > 0 && firstCommaIdx < 45) {
@@ -3940,7 +3992,7 @@ export function enforceCanonicalFieldOrder(
         ) {
           midHeaderSubject = candSubj;
           gazeSlot = afterGazeMatch[1].trim();
-          bodyTail = afterFirstComma.slice(afterGazeMatch[0].length).replace(/^[,\s]+/, '').trim();
+          bodyTail = afterFirstComma.slice(afterGazeMatch[0].length).replace(/^[,.\s]+/, '').trim();
         }
       }
     }
@@ -5092,9 +5144,20 @@ export function validateAndSanitizeBeat(
           return b.name.length - a.name.length;
         });
 
+      const hasFocusedPropInBeat = Boolean(
+        focusAfterClean && sortedProps.some((p) => p.id === focusAfterClean)
+      );
       for (const prop of sortedProps) {
         if (prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) continue;
         if (resolvedView === 'detail' && focusIsAnimal && prop.id !== focusAfterClean && !/\bnote|capsule\b/i.test(prop.name)) {
+          continue;
+        }
+        if (
+          /^Extreme Close-Up$/i.test(shotType) &&
+          hasFocusedPropInBeat &&
+          prop.id !== focusAfterClean &&
+          /\b(?:bench|table|desk|counter|shel(?:f|ves)|floor|wall|stand)\b/i.test(prop.name)
+        ) {
           continue;
         }
         const pLock = selectPropLockForView(prop, resolvedView, states, actionClean);

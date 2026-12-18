@@ -17,6 +17,7 @@ import {
   compileStoryBeatLedger,
   type ContinuityIssueRecord,
   deduplicateLockClauses,
+  deduplicatePromptSentences,
   deriveStyleVocabulary,
   detectEraAnachronisms,
   detectMentalStateWords,
@@ -13120,6 +13121,184 @@ async function runTests() {
   } finally {
     globalThis.fetch = origFetchRepair;
   }
+
+  // 31.8 Botanist storyboard audit regressions (noun echo, mental cues, near-dup collapse, period-after-gaze, ECU bench exclusion, middle stub audit, surrounding_forest)
+  const nounEchoOut = sanitizeSoundWordsForImagePrompt(
+    "revealing the hiker's echo and an echo across mist while boots echo."
+  );
+  const mentalCueOut = sanitizeMentalStatesToVisibleCues(
+    'weary expression, bewilderment, dawning horror, captivated, fearful face'
+  );
+  const wearyShouldersOut = sanitizeMentalStatesToVisibleCues('Slumped weary shoulders leaning over potted soil');
+  const nearDupCollapsed = deduplicatePromptSentences(
+    'Intertwined, thick tree roots violently smash through the iron-framed glass roof, creating a claustrophobic wooden cage. Twisted ancient roots pierce the greenhouse glass roof, plunging the workspace into a claustrophobic cage of dark, damp timber.'
+  );
+  const nearDupSentenceCount = nearDupCollapsed
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean).length;
+
+  const botanistAuditBible: StoryBible = {
+    worldStyle: 'Painterly twilight illustration with damp moss greens',
+    styleFamily: 'illustration_2d',
+    colorPalette: 'damp moss green, muted earth brown, cool blue',
+    archetype: 'character_narrative',
+    openingPlace: {
+      locationId: 'greenhouse',
+      name: 'Victorian Greenhouse',
+      visualLock: 'Iron-framed glass greenhouse crowded with misted terracotta pots',
+    },
+    lighting: 'Cool overcast greenhouse light filtering through misty panes',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'botanist',
+        name: 'The Botanist',
+        role: 'protagonist',
+        visualLock: 'Woman in a mud-streaked canvas apron and rolled linen sleeves',
+        shortLock: 'Mud-streaked canvas apron, rolled linen sleeves',
+        handsLock: 'Soil-stained bare fingers smudged with dark loam',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      {
+        id: 'mimic_fern',
+        name: 'Mimic Fern',
+        shortLock: 'Serrated emerald fern frond curled in dark terracotta pot',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'potting_bench',
+        name: 'Potting Bench',
+        shortLock: 'Weathered timber potting bench dusted with damp soil',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'greenhouse',
+        name: 'Victorian Greenhouse',
+        locationType: 'interior',
+        visualLock: 'Iron-framed glass greenhouse crowded with misted terracotta pots',
+        fixedElements: ['iron-framed glass roof', 'terracotta pots'],
+      },
+    ],
+  };
+
+  const periodGazeSanitized = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      focusId: 'botanist',
+      lighting: 'cool misty skylight',
+      castIds: ['botanist'],
+      locationId: 'greenhouse',
+      visibleIds: ['mimic_fern'],
+      showsKeyAction: true,
+      showsActors: true,
+      imagePrompt:
+        'Medium Shot, eye-level, At Victorian Greenhouse under cool misty skylight, foreground left, gazing downward at the bench. The Botanist lifts a damp clay pot toward cool overcast skylight with soil-stained fingers. Details: The Botanist: Mud-streaked canvas apron, rolled linen sleeves. Painterly twilight illustration with damp moss greens.',
+    },
+    { beatIndex: 1, textSpan: 'She noticed the strange fern on her bench.', estimatedSeconds: 3.0 },
+    botanistAuditBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1 }
+  );
+
+  const ecuMimicFernCompiled = compileBeatFromSlots(
+    {
+      beatIndex: 1,
+      subjectPlacement: 'Mimic Fern isolated at frame center',
+      physicalAction: 'coiling serrated emerald fronds tremble gently beneath condensed water droplets',
+      beatCue: 'cool misty skylight catching damp soil grains',
+    },
+    { beatIndex: 1, textSpan: 'Its serrated leaves pulsed softly.', estimatedSeconds: 2.5 },
+    botanistAuditBible,
+    {
+      sceneIndex: 1,
+      beatIndex: 1,
+      locationId: 'greenhouse',
+      view: 'interior',
+      lighting: 'cool misty skylight',
+      castIds: [],
+      focusId: 'mimic_fern',
+      visibleIds: ['mimic_fern', 'potting_bench'],
+      shotType: 'Extreme Close-Up',
+      cameraAngle: 'eye-level',
+    },
+    {
+      format: 'short',
+      generationMode: 'image',
+      isI2V: false,
+      sceneIndex: 1,
+      sceneNarration: 'Its serrated leaves pulsed softly.',
+    }
+  );
+
+  const middleStubScene: Scene = {
+    index: 1,
+    narratorLine: 'The botanist freezes beside the bench as dark tendrils curl.',
+    estimatedSeconds: 3.5,
+    beats: [
+      {
+        beatIndex: 1,
+        textSpan: 'The botanist freezes beside the bench as dark tendrils curl.',
+        estimatedSeconds: 3.5,
+        shotType: 'Medium Shot',
+        cameraAngle: 'eye-level',
+        view: 'interior',
+        locationId: 'greenhouse',
+        lighting: 'cool misty skylight',
+        castIds: ['botanist'],
+        focusId: 'botanist',
+        imagePrompt:
+          'Medium Shot, eye-level, At Victorian Greenhouse under cool misty skylight, foreground left, facing toward the bench, The Botanist lowers one mud-stained palm beside a curved terracotta rim as mist thickens near the iron mullions. The botanist stands. Thick droplets cling tightly along the dark fern stem above the soil. Details: The Botanist: Mud-streaked canvas apron, rolled linen sleeves. Victorian Greenhouse: Iron-framed glass greenhouse crowded with misted terracotta pots. Painterly twilight illustration with damp moss greens. Vertical 9:16 portrait composition. --ar 9:16',
+      },
+    ],
+  };
+  const middleStubIssues = validateContinuityAndLedger([middleStubScene], botanistAuditBible, 'image', {
+    yearStampEnabled: false,
+  });
+
+  const botanistForestPlanned: PlannedClipScene[] = [
+    {
+      index: 1,
+      narratorLine: 'As she nurtures it, the trees begin to shift their positions, trapping her in a labyrinth of her own making.',
+      estimatedSeconds: 4.0,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'As she nurtures it, the trees begin to shift their positions, trapping her in a labyrinth of her own making.',
+          estimatedSeconds: 4.0,
+        },
+      ],
+    },
+  ];
+  const botanistMissingSettings = detectMissingSettingNames(botanistAuditBible, botanistForestPlanned);
+
+  assert(
+    nounEchoOut.includes("hiker's faint visual imprint") &&
+      nounEchoOut.includes('an faint visual imprint') === false &&
+      !nounEchoOut.includes("hiker's ripples") &&
+      !/\becho\b/i.test(nounEchoOut) &&
+      detectMentalStateWords(mentalCueOut).length === 0 &&
+      wearyShouldersOut === 'Slumped weary shoulders leaning over potted soil' &&
+      nearDupSentenceCount === 1 &&
+      /gazing downward at the bench,\s*The Botanist/i.test(periodGazeSanitized.imagePrompt) &&
+      !/\bgazing downward at the bench\./i.test(periodGazeSanitized.imagePrompt) &&
+      ecuMimicFernCompiled.imagePrompt.includes('Mimic Fern:') &&
+      !ecuMimicFernCompiled.imagePrompt.includes('Potting Bench:') &&
+      middleStubIssues.some((i) => i.code === 'short_tail_sentence' && i.message.includes('The botanist stands.')) &&
+      botanistMissingSettings.some((m) => m.id === 'surrounding_forest' && m.isInterior === false),
+    phase4EdgeSuite,
+    '31.8 Fixes noun echo preservation, mental cues, near-duplicate sentence collapse, period-after-gaze header, ECU bench exclusion, middle stub audit, and surrounding_forest detection',
+    `nounEcho="${nounEchoOut}", nearDupCount=${nearDupSentenceCount}, ecuHasBench=${ecuMimicFernCompiled.imagePrompt.includes('Potting Bench:')}, middleStub=${middleStubIssues.some((i) => i.code === 'short_tail_sentence')}, forestQueued=${botanistMissingSettings.some((m) => m.id === 'surrounding_forest')}`
+  );
 
   // ============================================================================
   // SUMMARY REPORT
