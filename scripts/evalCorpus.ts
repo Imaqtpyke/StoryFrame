@@ -3,9 +3,14 @@ import path from 'path';
 import { stage0PrepareNarration } from '../src/services/stage0Prepare';
 import {
   CURVED_PROP_NAME_RE,
+  clampStyleTag,
   hasMalformedLockFragment,
   isSentenceBrokenOrCutoff,
 } from '../src/services/pipeline/lockSanitizers';
+import {
+  repairBrokenPeriodPunctuation,
+  splitDetailEntriesPreservingAbbreviations,
+} from '../src/services/pipeline/promptTextUtils';
 import { hybridResolveArchetype } from '../src/services/storyAdapter';
 import {
   sanitizeSoundWordsForImagePrompt,
@@ -206,6 +211,28 @@ function scanCorpus(): void {
       isSentenceBrokenOrCutoff('A male driver wearing a dark, grips the wheel.') &&
       isSentenceBrokenOrCutoff('Mummy facing the Mummy, the hero backs away.') &&
       !isSentenceBrokenOrCutoff('The sedan occupies the lane with the driver visible.'),
+  });
+
+  const styleTagCheck = clampStyleTag('Low-poly 3D models with vertex-heavy jagged geometry', 'Low-poly 3D');
+  const punctCheck = repairBrokenPeriodPunctuation(
+    'Warm candle light fills the desk while dancers move inside the street. focused on The page turns to reveal stars. The which remains flat.'
+  );
+  const splitDetailsCheck = splitDetailEntriesPreservingAbbreviations(
+    'D.B. Cooper: Dark suit. St. Louis Marathon Course: Dirt road.'
+  );
+  checks.push({
+    name: 'Universal post-assembly invariants hold (complete styleTag, clean grammar joins, abbrev-safe Details split)',
+    pass:
+      !/vertex-heavy$/i.test(styleTagCheck) &&
+      !/\bwith$/i.test(styleTagCheck) &&
+      punctCheck.includes('candlelight') &&
+      punctCheck.includes('in the street') &&
+      !punctCheck.includes('focused on The page') &&
+      !punctCheck.includes('The which remains') &&
+      splitDetailsCheck.length === 2 &&
+      splitDetailsCheck[0].startsWith('D.B. Cooper:') &&
+      splitDetailsCheck[1].startsWith('St. Louis Marathon Course:'),
+    detail: JSON.stringify({ styleTagCheck, punctCheck, splitDetailsCheck }),
   });
 
   const isStrict = process.argv.includes('--strict');

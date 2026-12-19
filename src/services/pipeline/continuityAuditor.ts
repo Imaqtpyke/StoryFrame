@@ -6,6 +6,7 @@ import {
 } from "../../types";
 import { PlannedClipScene } from "../groundedCheckpoint";
 import { isFullClauseText, isStandaloneDatePhrase } from "../beatSplitting";
+import { splitDetailEntriesPreservingAbbreviations } from "./promptTextUtils";
 import {
   isConfinedSingleSettingStory,
   isDynamicMultiLocationArchetype,
@@ -958,11 +959,20 @@ export function validateContinuityAndLedger(
 
     // Part 9 (2, 4, 5), Part 13 Rule 7, & Part 15 Bug 7a: Validate Details:
     const parsedDetails: Array<{ label: string; lock: string }> = [];
+    if (Array.isArray(beat.detailsEntries) && beat.detailsEntries.length > 0) {
+      for (const item of beat.detailsEntries) {
+        if (item?.label && item?.lock) {
+          parsedDetails.push({ label: item.label.trim(), lock: item.lock.trim() });
+        }
+      }
+    }
     if (detailsMatch && detailsMatch[1]) {
-      const rawEntries = detailsMatch[1]
-        .split(/\.\s+/)
-        .map((s) => s.replace(/\.$/, '').trim())
-        .filter(Boolean);
+      const rawEntries =
+        parsedDetails.length > 0
+          ? parsedDetails.map((e) => `${e.label}: ${e.lock}`)
+          : splitDetailEntriesPreservingAbbreviations(detailsMatch[1]);
+      const usePreParsed = parsedDetails.length > 0;
+      if (usePreParsed) parsedDetails.length = 0;
       for (const entryStr of rawEntries) {
         if (!/^[A-Z]/.test(entryStr)) {
           issues.push({
@@ -4356,7 +4366,7 @@ export function validateContinuityAndLedger(
         message: 'Preserve apostrophes in place names (write "No Man\'s Land", never "no-man-s-land")',
       });
     }
-    for (const seg of detOnly.split(/\.\s+/).map((s) => s.trim()).filter(Boolean)) {
+    for (const seg of splitDetailEntriesPreservingAbbreviations(detOnly)) {
       const colonIdx = seg.indexOf(':');
       const lockVal = colonIdx >= 0 ? seg.slice(colonIdx + 1).trim() : seg;
       if (lockVal && hasMalformedLockFragment(lockVal)) {

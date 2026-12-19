@@ -271,6 +271,7 @@ export interface Beat {
   castIds?: string[];
   locationId?: string;
   visibleIds?: string[];
+  detailsEntries?: Array<{ label: string; lock: string }>;
   states?: string[];
   actorState?: string;
   showsKeyAction?: boolean;

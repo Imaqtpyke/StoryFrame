@@ -118,6 +118,10 @@ export function repairBrokenPeriodPunctuation(text: string): string {
     .replace(/([.!?])\s*,+\s*/g, '$1 ')
     .replace(/,\s*\./g, '.')
     .replace(/(\d),\s+(\d{3})\b/g, '$1,$2')
+    .replace(/\bcandle\s+light\b/gi, 'candlelight')
+    .replace(/\binside\s+the\s+(street|road|courtyard|plaza|square|alley|field|forest|meadow|desert)\b/gi, 'in the $1')
+    .replace(/\bfocused\s+on\s+(?=(?:The|A|An)\s+[a-z]+\s+(?:turns?|shows?|reveals?|sits?|rests?|stands?|lies?|opens?|closes?|moves?)\b)/g, '')
+    .replace(/\bThe\s+which\s+remains\b/g, 'The ground remains')
     .replace(/\b(the)\s+(?:a|an)\b/gi, '$1')
     .replace(/\b(with|in|of)\s+(?:a|an)\s+((?:[a-z-]+\s+)?(?:eyes|hands|fingers|feet|boots|shoes|glasses|spectacles|legs|arms|ears|lips|shoulders))\b(?!\s+(?:case|frame|pair|box|rack|bag|mark|print|outline|shadow|reflection|shape|size|color|lens))/gi, '$1 $2')
     .replace(/,\s+(?:side|front|back)\s*,/gi, ',')
@@ -306,4 +310,33 @@ export function deduplicatePromptSentences(text: string): string {
     .join(' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+const DETAIL_ABBREV_RE = /^(?:st|mt|ft|dr|mr|mrs|ms|prof|jr|sr|rev|gen|col|lt|sgt|capt|no|fig|vol|vs|etc)$/i;
+
+/**
+ * Splits a compiled `Details:` string into entity entries without splitting after
+ * dotted abbreviations (St., Dr., Mr., Mt.) or initials (D.B., J.K., U.S.).
+ */
+export function splitDetailEntriesPreservingAbbreviations(text: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  const dotSpaceRe = /\.\s+/g;
+  let m: RegExpExecArray | null;
+  while ((m = dotSpaceRe.exec(text || '')) !== null) {
+    const before = (text || '').slice(start, m.index).trimEnd();
+    const lastTok = (before.split(/[\s,;:("']+/).pop() || '').replace(/\.$/, '');
+    const isDottedInitial =
+      (/^(?:[A-Za-z]\.)*[A-Za-z]$/.test(lastTok) && lastTok.length === 1) ||
+      /^(?:[A-Za-z]\.)+[A-Za-z]$/.test(lastTok);
+    if (DETAIL_ABBREV_RE.test(lastTok) || isDottedInitial) {
+      continue;
+    }
+    const chunk = (text || '').slice(start, m.index).replace(/\.$/, '').trim();
+    if (chunk) out.push(chunk);
+    start = m.index + m[0].length;
+  }
+  const tail = (text || '').slice(start).replace(/\.$/, '').trim();
+  if (tail) out.push(tail);
+  return out;
 }

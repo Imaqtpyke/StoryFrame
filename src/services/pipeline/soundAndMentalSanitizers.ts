@@ -168,8 +168,17 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
     .replace(/\bwhispered\b/gi, 'leaned close with parted lips')
     .replace(/\bwhispers?\b/gi, 'leans close with parted lips')
     .replace(
-      /\b(?:cheers?|cheering)\b/gi,
-      isTrenchOrColdCarolsContext ? 'open mouths and raised arms in cold air' : 'open mouths and raised arms'
+      /\b(?:in|with)\s+(?:still\s+)?(?:cheers?|cheering)\b|\b(?:cheers?|cheering)\b/gi,
+      (match, offset: number, full: string) => {
+        const before = full.slice(Math.max(0, offset - 65), offset);
+        if (/\b(?:open\s+mouths?|mouths?\s+open|raised\s+arms?|arms?\s+raised)\b/i.test(before)) {
+          return /^(?:in|with)\b/i.test(match) ? '' : '';
+        }
+        const replacement = isTrenchOrColdCarolsContext
+          ? 'open mouths and raised arms in cold air'
+          : 'open mouths and raised arms';
+        return /^(?:in|with)\b/i.test(match) ? `with ${replacement}` : replacement;
+      }
     )
     .replace(/\bshouting\b/gi, (_m, offset: number, full: string) => {
       const localClause = full.slice(Math.max(0, offset - 50), offset + 35);
@@ -421,7 +430,7 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
       if (/^contemplating$/i.test(m)) {
         return 'studying';
       }
-      return 'lowers brow while staring at';
+      return 'frowns intently at';
     })
     .replace(/\baccepting\s+(?:that[^.,;]*)\b/gi, 'shoulders dropped and hands lowered')
     .replace(/\b(?:the\s+)?acceptance\s+in\s+his\s+eyes\b/gi, 'relaxed eyelids and lowered jaw')

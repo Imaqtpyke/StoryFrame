@@ -173,6 +173,12 @@ export const GENERIC_CAST_NAME_TOKENS = new Set([
   'organisms',
   'stone',
   'wooden',
+  'runner',
+  'runners',
+  'competitor',
+  'competitors',
+  'spectator',
+  'spectators',
   'iron',
   'brass',
   'golden',
@@ -2211,7 +2217,8 @@ export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict 
       .replace(/\b([a-z0-9-]+(?:[\s,]+[a-z0-9-]+){0,5})\s*,\s*\1\b/gi, '$1')
       .replace(/\b(diffuse|soft|warm|cool|cold|harsh|pale|clear|bright|dim|overcast),\s+(?=[a-z-]+\s+(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow|pulses?)\b)/gi, '$1 ')
       .replace(/\b((?:[a-z0-9-]+(?:,\s*|\s+)){1,4}(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow|pulses?))(?:\s*,\s*\1)+/gi, '$1')
-      .replace(/,?\s*\bcasting\s+(?:sharp|long|deep|harsh|soft|dark|dramatic|heavy|stark|faint|angled)\s*$/i, '')
+      .replace(/,?\s*\b(?:creating|casting|producing|throwing|leaving|giving|making|forming)\s+(?:a\s+|an\s+|the\s+)?(?:distinct|sharp|long|deep|harsh|soft|dark|dramatic|heavy|stark|faint|angled|minimal|strong|subtle|crisp|flat|vivid|bold|warm|cool|cold)\s*$/i, '')
+      .replace(/,?\s*\b(?:creating|casting)\s+(?:distinct|sharp|long|deep|harsh|soft|dark|dramatic|heavy|stark|faint|angled)\s*,\s*(?=[a-z-]+\s+shadows?\b)/gi, ', ')
       .replace(/[.,;:\s]+$/, '')
       .replace(/\s{2,}/g, ' ')
       .trim()
@@ -2227,7 +2234,7 @@ export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict 
         .split(/\s+/)
         .filter((w) => w.length >= 3 && !['the', 'from', 'and', 'with', 'into'].includes(w));
     for (const part of lightParts) {
-      if (/^casting\s+(?:sharp|long|deep|harsh|soft|dark|dramatic|heavy|stark|faint|angled)$/i.test(part)) continue;
+      if (/^(?:creating|casting|producing|throwing|leaving|giving|making|forming)\s+(?:a\s+|an\s+|the\s+)?(?:distinct|sharp|long|deep|harsh|soft|dark|dramatic|heavy|stark|faint|angled|minimal|strong|subtle|crisp|flat|vivid|bold|warm|cool|cold)$/i.test(part)) continue;
       const key = part.toLowerCase();
       if (seenLights.has(key)) continue;
       const pToks = tokenizeLight(part);
@@ -2337,8 +2344,10 @@ export function resolveStyleTagForLocation(
   isColdExteriorLocation: boolean;
 } {
   const rawTag = (bible.styleTag || clampStyleTag(undefined, bible.worldStyle))
-    .replace(/,?\s*\b(?:with|and|featuring|of)\s+(?:(?:blocky|rectangular|prismatic|jagged)\s+)?geometry\b(?=\s*(?:[,.;]|$))/gi, '')
+    .replace(/,?\s*\b(?:with|and|featuring|of)\s+(?:[a-z0-9-]+-heavy\s+)?(?:(?:blocky|rectangular|prismatic|jagged)\s+)?geometry\b(?=\s*(?:[,.;]|$))/gi, '')
     .replace(/,?\s*\bgeometry\b(?=\s*(?:[,.;]|$))/gi, '')
+    .replace(/,?\s*\b(?:with|and|featuring|of)\s+[a-z0-9]+-(?:heavy|shaded|textured|styled|resolution|detail)\s*$/gi, '')
+    .replace(/,?\s*\b(?:with|and|featuring|of|in|on)\s*$/gi, '')
     .trim();
   const hasGardenOrDreamLoc = (bible.locations || []).some(
     (l) => /\b(?:memory\s+garden|dreamscape|dream\s+garden)\b/i.test(l.name) || Boolean(l.moodTag)
@@ -3607,6 +3616,7 @@ export function validateAndSanitizeBeat(
   const sceneIndex = options.sceneIndex ?? 1;
 
   let imagePrompt = replaceInternalTokensAndCamelCase(String(rawBeat.imagePrompt || ''), bible);
+  let compiledDetailsEntries: Array<{ label: string; lock: string }> | undefined;
   let startFramePrompt = rawBeat.startFramePrompt
     ? replaceInternalTokensAndCamelCase(String(rawBeat.startFramePrompt), bible)
     : undefined;
@@ -4354,12 +4364,18 @@ export function validateAndSanitizeBeat(
         .replace(/^[,\s]+/, '')
         .replace(/^(?:gazing|looking|facing|staring|glancing|watching|peering|angled)[^,]*,?\s*/i, '')
         .trim();
-      if (
+      const actionWordsAfterLoc = actionClean
+        .replace(/^(?:At|Inside)\s+[^,]+,?\s*/i, '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean).length;
+      const shouldRunVerblessFallback =
         !isOpeningPlaceStampBeat &&
+        actionWordsAfterLoc < 6 &&
         (!afterLocPlacementCheck ||
           afterLocPlacementCheck.split(/\s+/).length < 4 ||
-          !hasFiniteOrActionVerb(afterLocPlacementCheck))
-      ) {
+          !hasFiniteOrActionVerb(afterLocPlacementCheck));
+      if (shouldRunVerblessFallback) {
         const focusMember = bible.cast.find((c) => c.id === resolvedFocusId) || bible.cast[0];
         const focusProp = (bible.props || []).find((p) => p.id === resolvedFocusId) || (bible.props || [])[0];
         const subjectLabel = focusMember?.name || focusProp?.name || resolvedLocation?.name || 'The figure';
@@ -4373,6 +4389,14 @@ export function validateAndSanitizeBeat(
           (resolvedLocation?.fixedElements && resolvedLocation.fixedElements[0]) ||
           resolvedLocation?.name ||
           'the weathered stone floor';
+        const genericFallbackOptions = [
+          `${subjectLabel} pauses beside ${propObject} with eyes focused on the surface details`,
+          `${subjectLabel} shifts weight near ${propObject}, hands held visibly against the setting`,
+          `${subjectLabel} leans closer to inspect ${propObject} under ${effectiveBeatLighting || 'natural'} light`,
+          `${subjectLabel} stands alert beside ${propObject} across ${resolvedLocation?.name || 'the scene'}`,
+        ];
+        const genericFallback =
+          genericFallbackOptions[Math.abs((options.sceneIndex || 1) * 7 + (plannedBeat.beatIndex || 1)) % genericFallbackOptions.length];
         const verbAction = /\b(?:landed|touchdown)\b/i.test(spanHint)
           ? `${subjectLabel} settles onto the surface as landing struts compress into fine dust`
           : /\b(?:returned|splashdown|home)\b/i.test(spanHint)
@@ -4387,7 +4411,7 @@ export function validateAndSanitizeBeat(
                     ? `${subjectLabel} presses mineral pigment with steady fingers against the damp rock wall`
                     : /\b(?:stub(?:bed|bing)?\s+(?:my\s+|his\s+|her\s+|their\s+)?toe)\b/i.test(spanHint)
                       ? `${subjectLabel} winces and pulls back a bare foot beside the wooden bedframe corner`
-                      : `${subjectLabel} steadies both extended hands firmly upon ${propObject} with braced posture and clear surface contact under ${effectiveBeatLighting || 'natural'} light across ${resolvedLocation?.name || 'the scene'}`;
+                      : genericFallback;
         actionClean = actionClean ? `${actionClean}, ${verbAction}` : verbAction;
       }
 
@@ -4622,7 +4646,35 @@ export function validateAndSanitizeBeat(
         }
       }
 
-      const sortedProps = resolvedPropIds
+      const propIdSet = new Set(resolvedPropIds);
+      const distinctPropHintWords = (prop: StoryBibleProp): string[] => {
+        const words = `${prop.name} ${prop.shortLock || ''}`
+          .toLowerCase()
+          .replace(/[^a-z0-9\s-]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 5 && !/^(?:metal|brass|wooden|leather|glass|round|black|brown|white|aged|worn|small|large|heavy|light|thin|thick|dark|bright|faded|dirty|clean|solid|empty|open|closed|sharp|polish|polished|painted|surface|handle|cover|pages?|texture|edges?|label|frame|strap|strap|wheel|wheels)$/.test(w));
+        return Array.from(new Set(words)).filter(
+          (w) =>
+            (bible.props || []).filter((other) =>
+              `${other.name} ${other.shortLock || ''}`.toLowerCase().includes(w)
+            ).length === 1
+        );
+      };
+      for (const candidateProp of bible.props || []) {
+        if (propIdSet.has(candidateProp.id)) continue;
+        if (candidateProp.firstSceneIndex && candidateProp.firstSceneIndex > sceneIndex) continue;
+        const propNameRx = new RegExp(`\\b${escapeRegExp(candidateProp.name)}\\b`, 'i');
+        const hints = distinctPropHintWords(candidateProp).filter((w) =>
+          /^(?:tripod|transit|telescope|binoculars|compass|lantern|magnifier|scroll|ledger|journal|briefcase|parachute|camera|radio|microscope|thermometer|syringe|scalpel|wrench|lantern|satchel|suitcase)$/.test(w)
+        );
+        const mentionedByHint = hints.some((h) =>
+          new RegExp(`\\b${escapeRegExp(h)}\\b`, 'i').test(actionWithoutLocHeader)
+        );
+        if (propNameRx.test(actionWithoutLocHeader) || mentionedByHint) {
+          propIdSet.add(candidateProp.id);
+        }
+      }
+      const sortedProps = Array.from(propIdSet)
         .map((pid) => (bible.props || []).find((p) => p.id === pid))
         .filter((p): p is StoryBibleProp => Boolean(p))
         .sort((a, b) => {
@@ -4897,6 +4949,9 @@ export function validateAndSanitizeBeat(
         tagBaseForBudget,
         orientationTail
       );
+      compiledDetailsEntries = budgetedEntries
+        .filter((e) => Boolean(e?.label && e?.lock))
+        .map((e) => ({ label: e.label, lock: e.lock }));
 
       const bodyWithDetails = composeActionPlusDetails(actionClean, budgetedEntries);
 
@@ -4915,6 +4970,18 @@ export function validateAndSanitizeBeat(
         body = bodyClean ? `${bodyClean}. ${tagBase}.` : `${tagBase}.`;
       } else {
         body = bodyClean ? `${bodyClean}.` : '';
+      }
+
+      if (
+        /\bclose[-\s]?up\b/i.test(shotType) &&
+        /\b(?:hundreds\s+of|thousands\s+of|sprawling\s+crowd|fills?\s+the\s+entire\s+(?:square|street|plaza|hall|room|field)|dense\s+(?:crowd|mob|mass\s+of\s+figures)|entire\s+square)\b/i.test(
+          actionClean
+        ) &&
+        !isHandsLeverObjectCrop(actionClean) &&
+        !isBootsOnlyCrop(actionClean) &&
+        !isFaceEyesCrop(actionClean)
+      ) {
+        shotType = 'Wide Shot';
       }
 
       imagePrompt = restoreLocationPlaceNames(
@@ -5054,6 +5121,9 @@ export function validateAndSanitizeBeat(
     ...(visualJob ? { visualJob } : {}),
     ...(resolvedYearStamp ? { yearStamp: resolvedYearStamp } : {}),
     ...(resolvedFocusId ? { focusId: resolvedFocusId } : {}),
+    ...(compiledDetailsEntries && compiledDetailsEntries.length > 0
+      ? { detailsEntries: compiledDetailsEntries }
+      : {}),
     ...(() => {
       const headerUnderMatch =
         options.generationMode === 'image' && imagePrompt

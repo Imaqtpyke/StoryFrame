@@ -1641,9 +1641,11 @@ export function clampStyleTag(rawTag: string | undefined, fallbackWorldStyle: st
   const cleaned = normalizeUnicodeAndDashes(String(rawTag || fallbackWorldStyle || 'Cohesive visual storytelling'))
     .replace(/\s*--ar\s+[0-9:]+/gi, '')
     .replace(/\s*\b(?:focusing on|tactile textures of)\b[^.]*/gi, '')
-    .replace(/,?\s*\b(?:with|and|featuring|of)\s+(?:(?:blocky|rectangular|prismatic|jagged)\s+)?geometry\b(?=\s*(?:[,.;]|$))/gi, '')
+    .replace(/,?\s*\b(?:with|and|featuring|of)\s+(?:[a-z0-9-]+-heavy\s+)?(?:(?:blocky|rectangular|prismatic|jagged)\s+)?geometry\b(?=\s*(?:[,.;]|$))/gi, '')
     .replace(/\b(?:blocky|rectangular|prismatic|jagged)\b,?\s*/gi, '')
     .replace(/,?\s*\bgeometry\b(?=\s*(?:[,.;]|$))/gi, '')
+    .replace(/,?\s*\b(?:with|and|featuring|of)\s+[a-z0-9]+-(?:heavy|shaded|textured|styled|resolution|detail)\s*$/gi, '')
+    .replace(/,?\s*\b(?:with|and|featuring|of|in|on)\s*$/gi, '')
     .replace(/[.]+$/g, '')
     .replace(/,\s*,+/g, ',')
     .replace(/^,\s*|\s*,$/g, '')
@@ -3368,6 +3370,19 @@ export function ensureImpliedPropsAndLocationElements(
         }
       }
     }
+  }
+  for (const p of props) {
+    const fixInnerPages = (s?: string): string | undefined =>
+      s
+        ? s.replace(
+            /\b(?:black|dark|ebony|charcoal)\s+((?:parchment|vellum|paper)\s+pages?)\b/gi,
+            'aged $1'
+          )
+        : s;
+    p.shortLock = fixInnerPages(p.shortLock) || p.shortLock;
+    if (p.exteriorLock) p.exteriorLock = fixInnerPages(p.exteriorLock);
+    if (p.interiorLock) p.interiorLock = fixInnerPages(p.interiorLock);
+    if (p.detailLock) p.detailLock = fixInnerPages(p.detailLock);
   }
 
   const styleVocabulary = deriveStyleVocabulary(bible.styleFamily, bible.worldStyle, bible.styleVocabulary);

@@ -87,8 +87,12 @@ import {
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
 } from '../services/directPipeline';
-import { selectLocationLockForView } from '../services/pipeline/promptCompiler';
-import { stripBareTraitNounsFromLock } from '../services/pipeline/lockSanitizers';
+import {
+  isCastMemberMentionedInText,
+  selectLocationLockForView,
+} from '../services/pipeline/promptCompiler';
+import { clampStyleTag, stripBareTraitNounsFromLock } from '../services/pipeline/lockSanitizers';
+import { splitDetailEntriesPreservingAbbreviations } from '../services/pipeline/promptTextUtils';
 import {
   analyzeStoryAdaptation,
   buildBeatPatternDirective,
@@ -14929,6 +14933,314 @@ async function runTests() {
     !/Cooper:/i.test(absentDetails) && !/Ransom Bag:/i.test(absentDetails),
     dbCooperSuite,
     '41.4 Suppresses ghost Details locks for absent cast (Cooper) and absent props (Ransom Bag)'
+  );
+
+  // ============================================================================
+  // SUITE 42: 1904 MARATHON REGRESSION GUARDS (ABBREVS, LIGHTING, SANITIZERS)
+  // ============================================================================
+  const marathonSuite = '42. Abbreviation, Lighting & Sanitizer Guards';
+  const marathonBible = {
+    storyGist: 'Chaotic 1904 marathon.',
+    archetype: 'character_narrative' as const,
+    styleFamily: 'stylized_3d' as const,
+    worldStyle: 'low-poly retro 3D',
+    colorPalette: 'dusty brown, navy blue, white',
+    lighting: 'High-noon direct overhead light, creating distinct, sharp-edged shadows.',
+    era: '1904',
+    cast: [
+      {
+        id: 'lorz',
+        name: 'Frederick Lorz',
+        role: 'Marathon Winner',
+        visualLock: '22-year-old male, pale skin, short dark hair, white singlet',
+        shortLock: '22-year-old male, pale skin, white singlet',
+      },
+      {
+        id: 'hallucinating_runner',
+        name: 'Hallucinating Runner',
+        role: 'Marathon Competitor',
+        visualLock: '25-year-old male, olive skin, messy black hair, gray jersey',
+        shortLock: '25-year-old male, olive skin, gray jersey',
+      },
+    ],
+    props: [],
+    locations: [
+      {
+        id: 'st_louis_course',
+        name: 'St. Louis Marathon Course',
+        visualLock: 'winding dirt road, wooden fences, blocky trees',
+        shortLock: 'winding dirt road, wooden fences, blocky trees',
+        type: 'exterior' as const,
+      },
+    ],
+    events: ['Chaos unfolded on the dirt course.'],
+    withheld: [],
+    forbidden: [],
+  };
+  const stLouisIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'During the 1904 Olympic marathon in St. Louis, chaos unfolded.',
+        estimatedSeconds: 3.0,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'During the 1904 Olympic marathon in St. Louis,',
+            estimatedSeconds: 3.0,
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'st_louis_course',
+            lighting: 'high-noon direct overhead light',
+            castIds: ['lorz'],
+            imagePrompt:
+              'Wide Establishing, eye-level, At St. Louis Marathon Course under high-noon direct overhead light, foreground center, facing forward, Frederick Lorz stands on the dusty winding dirt road wearing his white singlet beside wooden fences. Details: Frederick Lorz: 22-year-old male, pale skin, white singlet. St. Louis Marathon Course: winding dirt road, wooden fences, blocky trees. Low poly, retro 3D. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    marathonBible as any,
+    'image'
+  );
+  assert(
+    !stLouisIssues.some((i) => /"St"|\("St"\)/.test(i.message)),
+    marathonSuite,
+    '42.1 Preserves dotted abbreviations (St. Louis Marathon Course) when auditing Details entries'
+  );
+
+  const marathonLightClean = formatLightSuffix(
+    'High-noon direct overhead light, creating distinct, sharp-edged shadows.'
+  );
+  assert(
+    !/creating\s+distinct/i.test(marathonLightClean) &&
+      /high-noon direct overhead light/i.test(marathonLightClean),
+    marathonSuite,
+    '42.2 Drops dangling participial lighting clauses ("creating distinct,") in formatLightSuffix'
+  );
+
+  const cheeredCleaned = sanitizeSoundWordsForImagePrompt(
+    'Spectators stand with their arms raised and mouths open in still cheering while runners pass.'
+  );
+  const mentalCleaned = sanitizeMentalStatesToVisibleCues(
+    'The runner contemplates the open metal tin on the dusty ground.'
+  );
+  assert(
+    !/open mouths and raised arms.*open mouths and raised arms|mouths open.*open mouths/i.test(cheeredCleaned) &&
+      /frowns intently at/i.test(mentalCleaned) &&
+      !/lowers brow while staring/i.test(mentalCleaned),
+    marathonSuite,
+    '42.3 Avoids duplicating "open mouths and raised arms" after cheering and outputs grammatical "frowns intently at"'
+  );
+
+  assert(
+    !isCastMemberMentionedInText(
+      { id: 'hallucinating_runner', name: 'Hallucinating Runner' },
+      'The Race Official holds a raised hand toward the runner while two runners lean on the fence.',
+      marathonBible.cast
+    ) &&
+      isCastMemberMentionedInText(
+        { id: 'hallucinating_runner', name: 'Hallucinating Runner' },
+        'The hallucinating runner stares down at the open tin.',
+        marathonBible.cast
+      ),
+    marathonSuite,
+    '42.4 Stops generic unnamed role words (runner/runners) from matching Hallucinating Runner'
+  );
+
+  // ============================================================================
+  // SUITE 43: STRUCTURAL FIXES (STYLE TAG, FALLBACK GUARD, UNIVERSAL CHECKS)
+  // ============================================================================
+  const structSuite = '43. Style Tag, Fallback & Grammar Invariants';
+  const clampedLowPoly = clampStyleTag(
+    'Low-poly 3D models with vertex-heavy jagged geometry',
+    'Low-poly 3D'
+  );
+  assert(
+    !/vertex-heavy$/i.test(clampedLowPoly) &&
+      !/\b(?:with|and|featuring|of)$/i.test(clampedLowPoly) &&
+      /low-poly 3d/i.test(clampedLowPoly),
+    structSuite,
+    '43.1 clampStyleTag never leaves orphaned trailing modifiers like "with vertex-heavy"'
+  );
+
+  const repairedBatch = repairBrokenPeriodPunctuation(
+    'Warm candle light glows while dancers spin inside the street. focused on The page turns to reveal stars. The which remains flat.'
+  );
+  assert(
+    repairedBatch.includes('candlelight') &&
+      repairedBatch.includes('in the street') &&
+      !repairedBatch.includes('focused on The page') &&
+      !repairedBatch.includes('The which remains'),
+    structSuite,
+    '43.2 Repairs candle light, inside the street, focused-on collision, and The-which fragment'
+  );
+
+  const abbrevSplit = splitDetailEntriesPreservingAbbreviations(
+    'D.B. Cooper: Dark suit. St. Louis Marathon Course: Dirt road.'
+  );
+  assert(
+    abbrevSplit.length === 2 &&
+      abbrevSplit[0] === 'D.B. Cooper: Dark suit' &&
+      abbrevSplit[1] === 'St. Louis Marathon Course: Dirt road',
+    structSuite,
+    '43.3 Shared splitDetailEntriesPreservingAbbreviations preserves D.B. and St. entries intact'
+  );
+
+  const realActionBeat = compileBeatFromSlots(
+    {
+      beatIndex: 2,
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'study',
+      lighting: 'warm directional light',
+      castIds: ['res'],
+      visibleIds: ['res', 'ms'],
+      subjectPlacement: 'midground left',
+      physicalAction:
+        'The Researcher leans quietly over the parchment, studying the circular astronomical diagrams beside the candle.',
+      beatCue: 'Warm golden light catches the brass handle of the lens.',
+    },
+    {
+      beatIndex: 2,
+      textSpan: 'a lost language,',
+      estimatedSeconds: 1.8,
+    },
+    {
+      storyGist: 'Voynich mystery.',
+      archetype: 'historical_documentary',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'low-poly retro 3D',
+      colorPalette: 'sepia, parchment beige, oak brown',
+      lighting: 'warm directional light',
+      cast: [
+        {
+          id: 'res',
+          name: 'The Researcher',
+          role: 'Historian',
+          visualLock: '35-year-old male, tweed jacket, wire-rimmed glasses',
+          shortLock: '35-year-old male, tweed jacket',
+        },
+      ],
+      props: [
+        {
+          id: 'ms',
+          name: 'Voynich Manuscript',
+          shortLock: 'aged parchment codex with ink script',
+        },
+      ],
+      locations: [
+        {
+          id: 'study',
+          name: 'Medieval Study Library',
+          visualLock: 'stone walls, wooden bookshelves, heavy oak desk',
+          shortLock: 'stone walls, oak desk',
+          type: 'interior',
+        },
+      ],
+      events: [],
+      withheld: [],
+      forbidden: [],
+    } as any,
+    {
+      sceneIndex: 3,
+      beatIndex: 2,
+      locationId: 'study',
+      view: 'interior',
+      lighting: 'warm directional light',
+      castIds: ['res'],
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+    },
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3 }
+  );
+  assert(
+    !/steadies both extended hands firmly upon/i.test(realActionBeat.imagePrompt) &&
+      /circular astronomical diagrams/i.test(realActionBeat.imagePrompt),
+    structSuite,
+    '43.4 Never overwrites a real model-written action beat with the canned "steadies both extended hands" fallback'
+  );
+
+  // ============================================================================
+  // SUITE 44: STRUCTURED DETAILS, CROWD SCALE, PROP SYNC & CONCISE PROMPT
+  // ============================================================================
+  const preVideoSuite = '44. Pre-Video Hardening (Details, Scale, Props)';
+  const taigaCrowdBeat = compileBeatFromSlots(
+    {
+      beatIndex: 2,
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'taiga',
+      lighting: 'cool daylight',
+      castIds: [],
+      visibleIds: [],
+      subjectPlacement: 'foreground left',
+      physicalAction:
+        'A sprawling crowd fills the entire square while a researcher inspects bare soil near tripod legs beside fallen pine trunks.',
+      beatCue: 'Cool pale daylight crosses the wide cobblestone clearing.',
+    },
+    {
+      beatIndex: 2,
+      textSpan: 'the entire square filled with searchers near the tripod',
+      estimatedSeconds: 2.0,
+    },
+    {
+      storyGist: 'Tunguska search.',
+      archetype: 'historical_documentary',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'low-poly retro 3D',
+      colorPalette: 'pine green, slate grey, brown',
+      lighting: 'cool daylight',
+      cast: [],
+      props: [
+        {
+          id: 'transit',
+          name: 'Surveyors Transit',
+          shortLock: 'brass tripod, angular metal lens casing, thin adjustable legs',
+        },
+      ],
+      locations: [
+        {
+          id: 'taiga',
+          name: 'Siberian Taiga',
+          visualLock: 'vast forest, rocky ground, fallen pine trees',
+          shortLock: 'vast forest, rocky ground',
+          type: 'exterior',
+        },
+      ],
+      events: [],
+      withheld: [],
+      forbidden: [],
+    } as any,
+    {
+      sceneIndex: 3,
+      beatIndex: 2,
+      locationId: 'taiga',
+      view: 'exterior',
+      lighting: 'cool daylight',
+      castIds: [],
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+    },
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3 }
+  );
+  assert(
+    Array.isArray(taigaCrowdBeat.detailsEntries) &&
+      taigaCrowdBeat.detailsEntries.length >= 1 &&
+      taigaCrowdBeat.shotType === 'Wide Shot' &&
+      /^Wide Shot,/i.test(taigaCrowdBeat.imagePrompt) &&
+      taigaCrowdBeat.detailsEntries.some((d) => d.label === 'Surveyors Transit'),
+    preVideoSuite,
+    '44.1 Populates structured beat.detailsEntries, promotes Close-Up to Wide Shot on sprawling crowd beats, and auto-syncs mentioned props (tripod -> Surveyors Transit)'
+  );
+
+  assert(
+    batchWordBudgetInfo.prompt.includes('RAPID-CUT VARIETY') &&
+      batchWordBudgetInfo.prompt.length < 18000,
+    preVideoSuite,
+    '44.2 Step 3 writer prompt stays concise and keeps rapid-cut variety guidance intact'
   );
 
   // ============================================================================
