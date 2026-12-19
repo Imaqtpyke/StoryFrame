@@ -1019,12 +1019,13 @@ For EVERY beat fill creative slots (subjectPlacement, physicalAction, beatCue) c
 - beatCue: 1 visible beat-specific detail plus light direction (plus optional imagePrompt fallback).
 - shotType MUST be one of: Wide Establishing, Wide Shot, Medium Shot, Close-Up, Extreme Close-Up. Put angle ONLY in cameraAngle (lowercase).
 - Set view to "exterior", "interior", or "detail", set focusId, and set lighting in plain natural English (e.g. "overcast daylight", "cool fluorescent", "warm golden", "dim ambient" — NEVER snake_case or "beat-specific").
-- DO NOT write framing prose, Details: blocks, or styleTag inside slots.
+- DO NOT write framing prose (e.g. "Low-angle Wide Shot"), art-style adjectives (e.g. "low-poly", "stylized 3D"), lighting labels inside physicalAction, Details: blocks, or styleTag inside slots.
+- ABSENT / EMPTY BEATS: If a beat shows an empty search area or absence of a person or object, set castIds: [] / propIds: [] for those absent entities and depict only the visible place/evidence.
 - VERB PAYOFF, ACTORS & CAUSE BEFORE EFFECT: Depict keyAction (showsKeyAction=true), keyActors (showsActors=true), named groups/forces (show multiple members or gear, never empty scenery or unrelated animals), and causal agents BEFORE effects.
-- PERSISTENT STATE & NO UNLISTED ITEMS: Reflect active stateTimeline markers; NEVER invent unlisted <object> props, glowing fantasy effects, or character items (such as unlisted gloves or watches) absent from the Story Bible or narration.
+- PERSISTENT STATE, CHRONOLOGY & NO UNLISTED ITEMS: Advance actions strictly forward across beats (never jump back to preparing an action already executed in an earlier beat, and keep worn/strapped gear such as a parachute visible once equipped); reflect active stateTimeline markers; NEVER invent unlisted <object> props, glowing fantasy effects, or character items (such as unlisted gloves or watches) absent from the Story Bible or narration.
 - QUANTITY PROXY: On scenes with Required Quantity Proxy, tag one beat showsQuantityProxy=true depicting a concrete visual count, distance, or dispersion proxy.
 - SETUP BEFORE PAYOFF: When Beat N spotlights an <object>, introduce that <object> inside Beat N-1's visible space (visibleIds) first!
-- Positive visuals only: NEVER write negative phrasing ("no <object>", "without <subject>", "nothing", or "not visible").`;
+- Positive visuals only: NEVER write negative phrasing ("no <object>", "without <subject>", "absence of", "no trace of", "nothing", or "not visible").`;
 
   const prompt = `Write complete visual beat slots for these scenes while matching every beat's own voiceover words, preserving strict continuity, whereabouts accuracy, and chronology.
 ${bible.storyGist ? `\nSTORY GIST (Internal writer context):\n${bible.storyGist}\n` : ''}

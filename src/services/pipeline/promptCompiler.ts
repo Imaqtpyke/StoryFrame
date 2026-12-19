@@ -1865,6 +1865,10 @@ export function stripProseFramingOpeners(text: string): string {
     /,\s*(?:an?\s+)?(?:extreme\s+close[-\s]?up|tight\s+close[-\s]?up|medium\s+close[-\s]?up|close[-\s]?up|medium\s+shot|wide\s+shot|wide\s+establishing)(?:\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder))?\s*(?:,\s*|\s+(?:showing|capturing|revealing)\s+|\s+(?=(?:the|a|an|his|her|their|its|of|on)\b))/gi,
     ', '
   );
+  out = out.replace(
+    /(?:^|[.,;]\s*)\b(?:low|high|dutch|eye|overhead|over[-\s]?the[-\s]?shoulder)[-\s]?(?:angle|level)?\s+(?:wide\s+establishing|wide\s+shot|medium\s+close[-\s]?up|medium\s+shot|extreme\s+close[-\s]?up|tight\s+close[-\s]?up|close[-\s]?up)\s*(?:,\s*|\s+(?=(?:the|a|an|his|her|their|its|of|on)\b)|(?=[A-Z][a-z]))/gi,
+    (m) => (m.startsWith('.') ? '. ' : m.startsWith(',') ? ', ' : '')
+  );
   out = out.replace(/,?\s*\b(?:an?\s+)?(?:extreme\s+|tight\s+)?close[-\s]?up\s+(?:captures|shows|reveals|frames|focuses\s+on)\s+/gi, ' ');
   out = out.replace(/,?\s*\bclose\s+crop\s+of\s+/gi, ', ');
   out = out.replace(/,?\s*\bframe\s+composed\s+with\s+tight\s+focus\s+on\s+[^.,;]*/gi, '');
@@ -2198,6 +2202,7 @@ const LIGHT_WORD_ENDING_RE =
 export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict = false): string {
   let collapsed = collapseDoubleColorModifiers(
     (explicitLight || '')
+      .replace(/\b(?:low[-\s]?poly(?:gon)?|angular\s+3d|claymation|cel[-\s]?shad(?:ed|ing)|anime|cartoon|stylized|pixelated|blocky|retro|photorealistic)\s+/gi, '')
       .replace(/\bharsh,\s*(high[-\s]?noon|noon|midday)\b/gi, 'harsh $1')
       .replace(/\bsun\s+light\b/gi, 'sunlight')
       .replace(/\bbioluminescence\s+light\b/gi, 'bioluminescence')
@@ -4467,7 +4472,7 @@ export function validateAndSanitizeBeat(
         const refPat = nameTokens.map((t) => escapeRegExp(t)).join('|');
         if (refPat) {
           const absentRx = new RegExp(
-            `\\b(?:(?:the\\s+)?(?:${refPat})\\s+(?:is\\s+(?:now\\s+)?gone|has\\s+(?:vanished|disappeared|left)|previously\\s+(?:loomed|stood|sat|appeared|waited))|where\\s+(?:the\\s+)?(?:${refPat})\\s+(?:previously|once|earlier))\\b`,
+            `\\b(?:(?:the\\s+)?(?:${refPat})\\s+(?:is\\s+(?:now\\s+)?gone|has\\s+(?:vanished|disappeared|left)|previously\\s+(?:loomed|stood|sat|appeared|waited)|(?:was|were)\\s+never\\s+found)|where\\s+(?:the\\s+)?(?:${refPat})\\s+(?:previously|once|earlier)|(?:no\\s+trace|no\\s+sign|absence|neither|without)\\s+(?:of\\s+)?(?:any\\s+|the\\s+)?(?:wider\\s+|remaining\\s+|other\\s+)?(?:[A-Z]\\.){0,3}\\s*(?:${refPat}))\\b`,
             'i'
           );
           const presentRefRx = new RegExp(
@@ -4475,6 +4480,17 @@ export function validateAndSanitizeBeat(
             'i'
           );
           if (absentRx.test(actionWithoutLocHeader) && !presentRefRx.test(actionWithoutLocHeader)) {
+            return true;
+          }
+          const visiblePartOfCastRx = new RegExp(
+            `\\b(?:hand|arm|silhouette|figure|profile|face|eyes?)\\s+of\\s+(?:the\\s+)?(?:${refPat})\\b`,
+            'i'
+          );
+          if (
+            absentRx.test(plannedBeat.textSpan || '') &&
+            !presentRefRx.test(actionWithoutLocHeader) &&
+            !visiblePartOfCastRx.test(actionWithoutLocHeader)
+          ) {
             return true;
           }
         }
@@ -4615,11 +4631,28 @@ export function validateAndSanitizeBeat(
           return b.name.length - a.name.length;
         });
 
+      const isPropAbsentOrOffScreen = (prop: StoryBibleProp): boolean => {
+        const namePat = escapeRegExp(prop.name);
+        if (!namePat) return false;
+        const propAbsentRx = new RegExp(
+          `\\b(?:(?:no\\s+trace|no\\s+sign|absence|neither|without)\\s+(?:of\\s+)?(?:any\\s+|the\\s+)?(?:wider\\s+|remaining\\s+|other\\s+|missing\\s+)?${namePat}|(?:the\\s+)?${namePat}\\s+(?:is\\s+(?:now\\s+)?gone|has\\s+(?:vanished|disappeared)|(?:was|were)\\s+never\\s+found))\\b`,
+          'i'
+        );
+        const propPresentRx = new RegExp(
+          `\\b(?:${namePat})\\s+(?:rests?|lies?|sits?|hangs?|opens?|spills?|slips?|slides?|drops?|falls?|clutched|held|strapped)\\b`,
+          'i'
+        );
+        return (
+          (propAbsentRx.test(actionWithoutLocHeader) || propAbsentRx.test(plannedBeat.textSpan || '')) &&
+          !propPresentRx.test(actionWithoutLocHeader)
+        );
+      };
       const hasFocusedPropInBeat = Boolean(
         focusAfterClean && sortedProps.some((p) => p.id === focusAfterClean)
       );
       for (const prop of sortedProps) {
         if (prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) continue;
+        if (isPropAbsentOrOffScreen(prop)) continue;
         if (resolvedView === 'detail' && focusIsAnimal && prop.id !== focusAfterClean && !/\bnote|capsule\b/i.test(prop.name)) {
           continue;
         }

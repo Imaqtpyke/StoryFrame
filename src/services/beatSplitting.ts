@@ -1326,8 +1326,13 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
           endsWithClausePunct &&
           isAdjectiveLike(lastClean) &&
           isAdjectiveLike(nextClean);
+        const lastStrippedOpen = lastToken.replace(/^["'“‘(\[]+/, '');
+        const lastCoreNoTrailDot = lastStrippedOpen.replace(/\.$/, '').toLowerCase();
+        const isDottedInitialOrTitle =
+          /^(?:[A-Za-z]\.){1,4}$/.test(lastStrippedOpen) && lastCoreNoTrailDot !== 'i' ||
+          (/\.$/.test(lastStrippedOpen) && SENTENCE_ABBREVIATIONS.has(lastCoreNoTrailDot));
         const isMidProperName =
-          /^[A-Z][A-Za-z0-9'-]*$/.test(lastToken) &&
+          (/^[A-Z][A-Za-z0-9'-]*$/.test(lastToken) || isDottedInitialOrTitle) &&
           /^[A-Z]/.test(tokens[j]) &&
           lastClean !== 'i';
 

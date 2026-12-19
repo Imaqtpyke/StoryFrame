@@ -88,6 +88,7 @@ import {
   validateContinuityAndLedger,
 } from '../services/directPipeline';
 import { selectLocationLockForView } from '../services/pipeline/promptCompiler';
+import { stripBareTraitNounsFromLock } from '../services/pipeline/lockSanitizers';
 import {
   analyzeStoryAdaptation,
   buildBeatPatternDirective,
@@ -14807,6 +14808,127 @@ async function runTests() {
       sseProgressHits.length >= 1,
     mdEnrichSuite,
     '40.3 Parses multi-chunk Gemini SSE streams while separating thinking parts, capturing usageMetadata, and emitting progress updates'
+  );
+
+  // ============================================================================
+  // SUITE 41: D.B. COOPER REGRESSION GUARDS (INITIALS, LOCKS, CLEANUP, ABSENCE)
+  // ============================================================================
+  const dbCooperSuite = '41. Zero-Token Cleanup & Absence Guards';
+  const dbSplits = splitSentenceIntoPhraseBeats(
+    'In 1971, a man known only as D.B. Cooper hijacked a Boeing 727 passenger jet.'
+  );
+  assert(
+    !dbSplits.some((b) => /\bD\.B\.$/.test(b.trim())) &&
+      dbSplits.some((b) => /\bD\.B\.\s+Cooper\b/.test(b)),
+    dbCooperSuite,
+    '41.1 Keeps dotted initials attached to following proper names (D.B. Cooper never splits across beats)'
+  );
+
+  const strippedBareFace = stripBareTraitNounsFromLock(
+    '45-year-old man, tan skin, hair, thick dark eyebrows, eyes'
+  );
+  const cleanedAgentHands = sanitizeHandsLockForCastMember(
+    'human hands, with manila folder, holding a pen',
+    '45-year-old man, tan skin, human hands'
+  );
+  assert(
+    strippedBareFace === '45-year-old man, tan skin, thick dark eyebrows' &&
+      !/manila|folder|pen/i.test(cleanedAgentHands) &&
+      !/^with\s/i.test(cleanedAgentHands),
+    dbCooperSuite,
+    '41.2 Strips bare unmodified trait nouns (hair, eyes) and prop-carrying clauses (with manila folder) from cast locks'
+  );
+
+  const fixedThousands = repairBrokenPeriodPunctuation('He demanded $200, 000 in ransom bills.');
+  const cleanedLight = formatLightSuffix('low-poly ambient moonlight');
+  const cleanedMidShot = stripProseFramingOpeners(
+    'Heavy rain falls. Low-angle Wide Shot, D.B. Cooper grips the metal rail.'
+  );
+  assert(
+    fixedThousands.includes('$200,000') &&
+      !/low-poly/i.test(cleanedLight) &&
+      /ambient moonlight/i.test(cleanedLight) &&
+      !/low-angle\s+wide\s+shot/i.test(cleanedMidShot) &&
+      /D\.B\.\s+Cooper grips/i.test(cleanedMidShot),
+    dbCooperSuite,
+    '41.3 Repairs spaced thousands (200,000), strips style leaks from lighting, and removes mid-sentence angle+shot labels'
+  );
+
+  const dbBible = {
+    storyGist: 'Hijacking mystery.',
+    archetype: 'mystery_documentary' as const,
+    styleFamily: 'stylized_3d' as const,
+    worldStyle: 'low-poly stylized 3D',
+    colorPalette: 'slate blue, pine green, pale moonlight',
+    lighting: 'ambient moonlight',
+    era: '1971',
+    cast: [
+      {
+        id: 'cooper',
+        name: 'Cooper',
+        role: 'Hijacker',
+        visualLock: 'man in dark charcoal suit, black sunglasses, dark tie',
+        shortLock: 'man in dark charcoal suit, black sunglasses',
+      },
+    ],
+    props: [
+      {
+        id: 'ransom_bag',
+        name: 'Ransom Bag',
+        shortLock: 'canvas duffel bag filled with bundled bills',
+      },
+    ],
+    locations: [
+      {
+        id: 'forest',
+        name: 'Washington Forest',
+        visualLock: 'dense towering pine trees, muddy floor, misty night air',
+        shortLock: 'dense towering pine trees, muddy floor',
+        type: 'exterior' as const,
+      },
+    ],
+    events: ['Searchers comb the forest.'],
+    withheld: [],
+    forbidden: [],
+  };
+  const compiledAbsentBeat = compileBeatFromSlots(
+    {
+      beatIndex: 4,
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'forest',
+      lighting: 'ambient moonlight',
+      castIds: ['cooper'],
+      visibleIds: ['cooper', 'ransom_bag'],
+      subjectPlacement: 'midground center',
+      physicalAction:
+        'A muddy clearing under pine branches shows empty overturned leaves framing the absence of the wider ransom bag and no trace of D.B. Cooper across the damp moss.',
+      beatCue: 'Cold pale moonlight falls across wet ferns and dark pine trunks.',
+    },
+    {
+      beatIndex: 4,
+      textSpan: 'No trace of D.B. Cooper or the ransom bag was ever found.',
+      estimatedSeconds: 2.8,
+    },
+    dbBible as any,
+    {
+      sceneIndex: 3,
+      beatIndex: 4,
+      locationId: 'forest',
+      view: 'exterior',
+      lighting: 'ambient moonlight',
+      castIds: ['cooper'],
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+    },
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3 }
+  );
+  const absentDetails = compiledAbsentBeat.imagePrompt.split('Details:')[1] || '';
+  assert(
+    !/Cooper:/i.test(absentDetails) && !/Ransom Bag:/i.test(absentDetails),
+    dbCooperSuite,
+    '41.4 Suppresses ghost Details locks for absent cast (Cooper) and absent props (Ransom Bag)'
   );
 
   // ============================================================================

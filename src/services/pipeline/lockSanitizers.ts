@@ -2008,7 +2008,19 @@ export function isNarratedHeroObjectWarranted(
 }
 
 const HAND_LOCK_PROP_LEAK_RE =
-  /\b(?:tea\s*cup|cup|mug|saucer|teapot|kettle|furniture|chair|table|desk|sofa|couch|clipboard|tablet|screen|spreadsheet|briefcase|chart|board|graph|broom|key|acorn|nuts?|book|paper|pen|pencil|lever|switch|door|knob|handle|tool|wrench|edges?|smartphone|phone|camera|flashlight|torch|lighter)\b/i;
+  /\b(?:tea\s*cup|cup|mug|saucer|teapot|kettle|furniture|chair|table|desk|sofa|couch|clipboard|folder|folders|manila|envelope|map|note|slip|bag|satchel|case|suitcase|parachute|backpack|money|cash|banknote|weapon|gun|radio|lantern|scroll|bottle|box|helmet|watch|ring|tablet|screen|spreadsheet|briefcase|chart|board|graph|broom|key|acorn|nuts?|book|paper|pen|pencil|lever|switch|door|knob|handle|tool|wrench|edges?|smartphone|phone|camera|flashlight|torch|lighter)\b/i;
+
+export function stripBareTraitNounsFromLock(value: string): string {
+  const bareNounRe = /^(?:hair|eyes?|skin|nose|mouth|face|eyebrows?|ears?|lips?|chin|jaw|neck|hands?|feet|boots?|shoes?|clothing|outfit)$/i;
+  return (value || '')
+    .split(/\s*,\s*/)
+    .map((part) => part.trim())
+    .filter((part) => Boolean(part) && !bareNounRe.test(part))
+    .join(', ')
+    .replace(/,\s*,+/g, ',')
+    .replace(/^[,\s]+|[,\s]+$/g, '')
+    .trim();
+}
 
 export function sanitizeHandsLockForCastMember(
   rawHandsLock: string,
@@ -2024,7 +2036,12 @@ export function sanitizeHandsLockForCastMember(
   const keptClauses = cleaned
     .split(/\s*[,;]\s*/)
     .map((c) => c.trim())
-    .filter((c) => Boolean(c) && !HAND_LOCK_PROP_LEAK_RE.test(c));
+    .filter(
+      (c) =>
+        Boolean(c) &&
+        !HAND_LOCK_PROP_LEAK_RE.test(c) &&
+        !/^(?:with|holding|carrying|clutching|gripping)\s+(?:a\s+|an\s+|the\s+)?/i.test(c)
+    );
   if (keptClauses.length === 0) return '';
   const joined = deduplicateLockClauses(cleanCompleteLock(keptClauses.join(', '), 12));
   if (!joined || hasMalformedLockFragment(joined)) return '';
@@ -3381,7 +3398,8 @@ export function ensureImpliedPropsAndLocationElements(
       .trim();
     const grammarFixed = fixBrokenArticleLockGrammar(scrubBannedStyleVocabulary(stripped, bibleForScrub));
     const monoCleaned = stripUndeclaredColorsInMonochrome(grammarFixed, bible);
-    return monoCleaned || undefined;
+    const nounCleaned = stripBareTraitNounsFromLock(monoCleaned);
+    return nounCleaned || undefined;
   };
   const LATE_HANDHELD_PROP_HEAD_RE =
     /\b(clipboard|folder|dossier|briefcase|satchel|vacuum|dishes|sheets|broom|umbrella|lantern|flashlight|torch|sign|signpost|placard|megaphone|telephone|cellphone|smartphone|wrench|hammer|shovel|doormat|mat|trophy|medal|letter|envelope|scroll|parchment)\b/gi;
@@ -3460,7 +3478,9 @@ export function ensureImpliedPropsAndLocationElements(
       .map((c) => sanitizePoseNeutralLock(c, 8))
       .filter(Boolean);
 
-    let faceLock = cleanCastStr(member.faceLock) ? deduplicateLockClauses(sanitizePoseNeutralLock(cleanCastStr(member.faceLock), 15)) : '';
+    let faceLock = cleanCastStr(member.faceLock)
+      ? stripBareTraitNounsFromLock(deduplicateLockClauses(sanitizePoseNeutralLock(cleanCastStr(member.faceLock), 15)))
+      : '';
     if (!faceLock) {
       const faceClauses = clauses.filter(
         (c) =>
@@ -3468,7 +3488,7 @@ export function ensureImpliedPropsAndLocationElements(
           /\b(?:hair|skin|cel|eyes?|face|glasses|spectacles|beard|mustache|hollow|tired|anxious|sorrow|pale|elderly|woman|man|girl|boy|collar|sweater|shirt|coat|jacket|apron)\b/i.test(c)
       );
       if (faceClauses.length > 0) {
-        faceLock = deduplicateLockClauses(cleanCompleteLock(faceClauses.slice(0, 4).join(', '), 15));
+        faceLock = stripBareTraitNounsFromLock(deduplicateLockClauses(cleanCompleteLock(faceClauses.slice(0, 4).join(', '), 15)));
       }
     }
 

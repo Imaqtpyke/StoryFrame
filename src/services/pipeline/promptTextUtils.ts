@@ -117,6 +117,7 @@ export function repairBrokenPeriodPunctuation(text: string): string {
   return (text || '')
     .replace(/([.!?])\s*,+\s*/g, '$1 ')
     .replace(/,\s*\./g, '.')
+    .replace(/(\d),\s+(\d{3})\b/g, '$1,$2')
     .replace(/\b(the)\s+(?:a|an)\b/gi, '$1')
     .replace(/\b(with|in|of)\s+(?:a|an)\s+((?:[a-z-]+\s+)?(?:eyes|hands|fingers|feet|boots|shoes|glasses|spectacles|legs|arms|ears|lips|shoulders))\b(?!\s+(?:case|frame|pair|box|rack|bag|mark|print|outline|shadow|reflection|shape|size|color|lens))/gi, '$1 $2')
     .replace(/,\s+(?:side|front|back)\s*,/gi, ',')

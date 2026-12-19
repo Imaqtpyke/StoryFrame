@@ -168,13 +168,39 @@ export async function repairFlaggedStoryboardBeats(
   const countBeatErrors = (errs: ContinuityIssueRecord[], sceneIndex: number, beatIndex: number): number =>
     errs.filter((e) => e.sceneIndex === sceneIndex && e.beatIndex === beatIndex).length;
 
-  // Deterministic pre-pass: clamp scene.effectLevel to allowed ceiling without spending an LLM repair call
+  // Deterministic pre-pass: clamp scene.effectLevel and collapse duplicate light words at zero tokens
   let clampedAnyEffect = false;
+  const collapseDupLightWords = (s?: string): string | undefined =>
+    s
+      ? s
+          .replace(/\bsun\s+light\b/gi, 'sunlight')
+          .replace(/\b([a-z]*(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|lighting|lights?))\s+light\b/gi, '$1')
+          .replace(/\b(pulses?|flicker|shimmer|beams?|rays?|hues?|glint|shadows?)\s+light\b/gi, '$1')
+      : s;
   workingScenes = workingScenes.map((sc) => {
     const maxLvl = inferMaxSceneEffectLevel(sc, bible);
-    if (typeof sc.effectLevel === 'number' && sc.effectLevel > maxLvl) {
-      clampedAnyEffect = true;
-      return { ...sc, effectLevel: maxLvl };
+    const nextEffect =
+      typeof sc.effectLevel === 'number' && sc.effectLevel > maxLvl ? maxLvl : sc.effectLevel;
+    if (nextEffect !== sc.effectLevel) clampedAnyEffect = true;
+    let beatsChanged = false;
+    const nextBeats = (sc.beats || []).map((b) => {
+      const nextImg = collapseDupLightWords(b.imagePrompt);
+      const nextStart = collapseDupLightWords(b.startFramePrompt);
+      const nextLight = collapseDupLightWords(b.lighting);
+      if (nextImg !== b.imagePrompt || nextStart !== b.startFramePrompt || nextLight !== b.lighting) {
+        beatsChanged = true;
+        return {
+          ...b,
+          ...(nextImg !== undefined ? { imagePrompt: nextImg } : {}),
+          ...(nextStart !== undefined ? { startFramePrompt: nextStart } : {}),
+          ...(nextLight !== undefined ? { lighting: nextLight } : {}),
+        };
+      }
+      return b;
+    });
+    if (nextEffect !== sc.effectLevel || beatsChanged) {
+      if (beatsChanged) clampedAnyEffect = true;
+      return { ...sc, effectLevel: nextEffect, beats: nextBeats };
     }
     return sc;
   });
@@ -213,12 +239,28 @@ export async function repairFlaggedStoryboardBeats(
       groupedByTarget.set(key, existing);
     }
 
+    // Deterministic compiler formatting codes should never spend an LLM repair call on their own
+    const LOCAL_FORMATTING_ONLY_CODES = new Set<ContinuityIssueRecord['code']>([
+      'camel_case_leak',
+      'interior_of_phrase',
+      'duplicate_light_word',
+      'repeated_lighting_phrase',
+      'style_tag_count',
+      'wrong_location_preposition',
+      'invalid_label_or_style',
+      'subsecond_nonclause_beat',
+      'duplicate_location',
+    ]);
+
     // One focused repair call per failing beat, with strict per-beat error-score rollback
     for (const target of groupedByTarget.values()) {
       if (userSignal?.aborted) break;
 
       const preBeatErrors = countBeatErrors(currentErrors, target.sceneIndex, target.beatIndex);
       if (preBeatErrors === 0) continue;
+      if (Array.from(target.codes).every((code) => LOCAL_FORMATTING_ONLY_CODES.has(code))) {
+        continue;
+      }
       const attemptSig = `${target.sceneIndex}:${target.beatIndex}:${Array.from(target.codes).sort().join('|')}`;
       if (seenAttemptSignatures.has(attemptSig)) {
         // Oscillation guard: skip repeating the exact same failing issue set on the same beat
