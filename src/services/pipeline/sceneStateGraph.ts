@@ -285,19 +285,20 @@ function resolveProps(
 function extractWardrobeHints(prompt: string, castNames: string[]): Record<string, string[]> {
   const hints: Record<string, string[]> = {};
   for (const castName of castNames) {
-    const re = new RegExp(`\\b${escapeRegExp(castName)}\\b`, 'i');
-    const match = re.exec(prompt);
-    if (!match) continue;
-    const windowText = prompt.slice(match.index, Math.min(prompt.length, match.index + castName.length + 140));
+    const re = new RegExp(`\\b${escapeRegExp(castName)}\\b`, 'gi');
     const found: string[] = [];
     const seen = new Set<string>();
-    GARMENT_COLOR_RE.lastIndex = 0;
-    let gm: RegExpExecArray | null;
-    while ((gm = GARMENT_COLOR_RE.exec(windowText)) !== null) {
-      const token = gm[1].toLowerCase().replace(/\s+/g, ' ').trim();
-      if (!seen.has(token)) {
-        seen.add(token);
-        found.push(token);
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(prompt)) !== null) {
+      const windowText = prompt.slice(match.index, Math.min(prompt.length, match.index + castName.length + 140));
+      GARMENT_COLOR_RE.lastIndex = 0;
+      let gm: RegExpExecArray | null;
+      while ((gm = GARMENT_COLOR_RE.exec(windowText)) !== null) {
+        const token = gm[1].toLowerCase().replace(/\s+/g, ' ').trim();
+        if (!seen.has(token)) {
+          seen.add(token);
+          found.push(token);
+        }
       }
     }
     if (found.length > 0) {

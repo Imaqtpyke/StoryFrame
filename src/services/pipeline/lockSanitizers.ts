@@ -135,6 +135,10 @@ export function extractQuantityCuesAndAgents(sentence: string): {
   while ((m = qtyRegex.exec(s)) !== null) {
     const candidate = m[1].replace(/\s+/g, ' ').trim();
     if (/^(?:October|July|1918|1932|1969)\b/i.test(candidate)) continue;
+    const trailing = s.slice(m.index + m[0].length, m.index + m[0].length + 18);
+    if (/\b(?:miles|kilometers|km|feet|meters)\b/i.test(candidate) && /^\s*(?:per\s+(?:hour|second|minute)|an?\s+hour|\/\s*(?:h|hr|s|sec))\b/i.test(trailing)) {
+      continue;
+    }
     if (!quantityCues.includes(candidate)) {
       quantityCues.push(candidate);
     }
@@ -1539,9 +1543,21 @@ export function isSentenceBrokenOrCutoff(sent: string): boolean {
     return true;
   }
   if (/^(?:the|a)\s+(?:revealing|showing|capturing)\b/i.test(s)) return true;
-  if (/\b(?:occupies|fills|spans|anchors)\s+the\s+(?:with|in|at|on|under|from|by)\b/i.test(s)) return true;
+  if (/\b(?:occupies|fills|spans|anchors)\s+the\s+(?:of|with|in|at|on|under|from|by)\b/i.test(s)) return true;
+  if (/\bcreating\s+a\s+(?:solid|dense|large|small|dark|bright|heavy|thin|thick|sharp|deep|wide|narrow)\s*[.!?]*$/i.test(s)) return true;
+  if (/\b(?:in|into|through|across|amid|around)\s+the\s+(?:vast|dark|empty|deep|cold|wide|silent|dense)\s+(?:He|She|They|It|The|A|An)\b/.test(s)) return true;
+  if (/\bpositioned\s+in\s+the\s+[A-Z]/.test(s)) return true;
+  if (/\bgazing\s+at\s+The\s+[a-z]/.test(s)) return true;
   if (/\bwearing\s+(?:a|an|the)\s+(?:dark|light|pale|bright|deep|heavy|worn|old|red|blue|green|black|white|gray|grey|brown),\s/i.test(s)) return true;
   if (/\b([A-Z][a-z]{2,})\s+facing\s+the\s+\1\b/.test(s)) return true;
+  // Detect bare lock-fragment sentence with no verb (e.g. "pale skin, salt-and-pepper hair, glasses, green vest, white shirt.")
+  if (
+    /^(?:pale|fair|tan|olive|dark|brown|aged|\d+-year-old)\s+(?:skin|male|female|man|woman)\b/i.test(s) &&
+    s.split(',').length >= 3 &&
+    !/\b(?:is|are|was|were|stands?|standing|sits?|sitting|floats?|floating|drifts?|drifting|holds?|holding|looks?|looking|gazes?|gazing|peers?|peering|watches?|watching|walks?|walking|reaches?|reaching|wears?|wearing)\b/i.test(s)
+  ) {
+    return true;
+  }
   const sansPunct = s.replace(/[.!?]+$/, '').trim();
   if (DANGLING_PREP_CONJ_RE.test(sansPunct)) return true;
   if (TRAILING_DANGLING_PREP_ADJ_RE.test(s)) return true;
@@ -1839,17 +1855,21 @@ export function ensureImpliedAgentsInBible(
 
   // Group actors rule (Fix 2 & Part 23 Rule 6): ensure plural group entities exist in Bible when narration names soldiers/men/troops/thousands
   const fullNarrationText = plannedScenes.map((sc) => sc.narratorLine || '').join(' ');
+  const narrationForMilitaryCheck = fullNarrationText.replace(
+    /\bmilitary\s+(?:communications?|satellites?|history|technology|grade|time|background|spending|intelligence\s+agenc(?:y|ies)|contract(?:s|ors?)?)\b/gi,
+    ' '
+  );
   const hasPluralSoldierGroup = cast.some((c) =>
     /\b(?:soldiers|troops|squad|platoon|company|ranks|infantry|gunners)\b/i.test(`${c.id} ${c.name} ${c.role}`)
   );
   const hasMilitaryNarrationContext =
     /\b(?:soldiers?|military|army|troops?|battalion|regiment|platoon|infantry|artillery|gunners?|war(?:fare)?|battle|trench(?:es)?|frontline|commander|general|major|officer|rifles?|muskets?|barons?|knights?)\b/i.test(
-      fullNarrationText
+      narrationForMilitaryCheck
     );
   if (
-    (/\b(?:soldiers?|military|army|troops?)\b/i.test(fullNarrationText) ||
-      (/\b(?:thousands|hundreds)\s+of\s+(?:soldiers?|troops?|men|fighters?|warriors?)\b/i.test(fullNarrationText)) ||
-      (hasMilitaryNarrationContext && /\b(?:thousands|hundreds|men|in\s+some\s+areas)\b/i.test(fullNarrationText))) &&
+    (/\b(?:soldiers?|military|army|troops?)\b/i.test(narrationForMilitaryCheck) ||
+      (/\b(?:thousands|hundreds)\s+of\s+(?:soldiers?|troops?|men|fighters?|warriors?)\b/i.test(narrationForMilitaryCheck)) ||
+      (hasMilitaryNarrationContext && /\b(?:thousands|hundreds|men|in\s+some\s+areas)\b/i.test(narrationForMilitaryCheck))) &&
     !hasPluralSoldierGroup
   ) {
     const firstSoldierScene =

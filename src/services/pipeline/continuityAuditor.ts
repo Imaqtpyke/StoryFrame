@@ -872,7 +872,7 @@ export function validateContinuityAndLedger(
     const actionWordCount = pureActionBody ? pureActionBody.split(/\s+/).filter(Boolean).length : 0;
     const hasDepthPos = /\b(?:foreground|midground|background)\b/i.test(pureActionBody);
     const hasSidePos = /\b(?:left|right|center|centered)\b/i.test(pureActionBody);
-    const hasGaze = /\b(?:gaze|gazes|gazing|look|looks|looking|stare|stares|staring|face|faces|facing|peer|peers|peering|eye|eyes|watch|watches|watching|turns?|turned|turning|angled|tilted|pointed|pointing|directed|oriented|scans?|scanning|inspects?|inspecting|aims?|aiming|aimed|focus|focuses|focused|track|tracks|tracking|glances?|glancing|follow|follows|following|meeting|squints?|squinting|side\s+profile(?:\s+view)?|in\s+profile|collinear)\b/i.test(
+    const hasGaze = /\b(?:gaze|gazes|gazing|look|looks|looking|stare|stares|staring|face|faces|facing|peer|peers|peering|eye|eyes|watch|watches|watching|observ(?:e|es|ing)|analyz(?:e|es|ing)|stud(?:y|ies|ying)|survey(?:s|ing)?|monitor(?:s|ing)?|examin(?:e|es|ing)|gestur(?:e|es|ing)(?:\s+toward)?|back\s+to\s+(?:the\s+)?camera|turns?|turned|turning|angled|tilted|pointed|pointing|directed|oriented|scans?|scanning|inspects?|inspecting|aims?|aiming|aimed|focus|focuses|focused|track|tracks|tracking|glances?|glancing|follow|follows|following|meeting|squints?|squinting|side\s+profile(?:\s+view)?|in\s+profile|collinear)\b/i.test(
       pureActionBody
     );
     const pureActionNoZeroFigures = pureActionBody.replace(/\bwith\s+zero\s+figures\s+present\b/gi, '');
@@ -1593,11 +1593,18 @@ export function validateContinuityAndLedger(
         }
       }
 
-      // Part 9 (8): Quantity cues need concrete visual proxy
-      const qtyCues =
+      // Part 9 (8): Quantity cues need concrete visual proxy (exclude speed/rate units like "thousand miles per hour")
+      const rawQtyCues =
         Array.isArray(scene.quantityCues) && scene.quantityCues.length > 0
           ? scene.quantityCues
           : extracted.quantityCues;
+      const qtyCues = rawQtyCues.filter((q) => {
+        if (/\b(?:miles|kilometers|km|feet|meters)\b/i.test(q)) {
+          const speedRx = new RegExp(`${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(?:per\\s+(?:hour|second|minute)|an?\\s+hour|/\\s*(?:h|hr|s|sec))\\b`, 'i');
+          if (speedRx.test(scene.narratorLine || '')) return false;
+        }
+        return true;
+      });
       if (qtyCues.length > 0) {
         const isAntiquityTimeSpanCue =
           qtyCues.every((q) => /\b(?:hundred|thousand|million)\s+years?\b/i.test(q)) &&

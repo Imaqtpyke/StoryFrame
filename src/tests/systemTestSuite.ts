@@ -90,6 +90,8 @@ import {
 import {
   enforceGarmentColorConsistency,
   enforceInstrumentVerbAccuracy,
+  inferLocationEnvironmentType,
+  inferMaxSceneEffectLevel,
   isCastMemberMentionedInText,
   PLACEHOLDER_WORDING_RE,
   rewriteNegativeEvidenceToPositive,
@@ -16313,6 +16315,259 @@ async function runTests() {
       ),
     emuSuite,
     '49.6 Auditor honors exteriorLock/fixedElements "red earth", skips muzzle-flash demand on expended rounds, exempts ink sketches from body pose checks, and cleans inline style echoes / rusted wood'
+  );
+
+  // ============================================================================
+  // TEST SUITE 50: KESSLER SYNDROME (1978) SYSTEMIC FIXES
+  // ============================================================================
+  const kesslerSuite = '50. Kessler Syndrome Fixes';
+
+  // 50.1 Sound sanitizer preserves noun "ring" (orbital ring / ring of debris)
+  const keptOrbitalRing = sanitizeSoundWordsForImagePrompt(
+    'A silent, dense orbital ring of metallic debris encircles Earth against the star field.'
+  );
+  const rewrittenBell = sanitizeSoundWordsForImagePrompt('The brass chime rings once inside the quiet room.');
+  assert(
+    /\borbital ring\b/i.test(keptOrbitalRing) &&
+      !/frozen mid-swing/i.test(keptOrbitalRing) &&
+      /frozen mid-swing/i.test(rewrittenBell),
+    kesslerSuite,
+    '50.1 sanitizeSoundWordsForImagePrompt keeps "orbital ring" intact while still rewriting audio chime rings'
+  );
+
+  // 50.2 Earth Orbit auto-classified as outer_space, reroutes unsuited Kessler desk work indoors, and forces starlight
+  const kesslerBible: StoryBible = {
+    worldStyle: 'Low-poly retro PS1-style 3D graphics, blocky geometry, dithering.',
+    styleTag: 'low-poly 3D retro PS1 style.',
+    colorPalette: 'Grey, brown, navy blue, metallic silver, white, gold.',
+    lighting: 'Low contrast flat desk lighting',
+    styleFamily: 'stylized_3d',
+    era: '1978',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'kessler',
+        name: 'Donald Kessler',
+        role: 'Scientist',
+        visualLock: '48-year-old male, pale skin, salt-and-pepper brown hair, black rectangular glasses, green vest, white shirt',
+        shortLock: '48-year-old male, pale skin, salt-and-pepper hair, glasses, green vest, white shirt',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      { id: 'research_chart', name: 'Research Chart', shortLock: 'rectangular paper, black ink coordinate graph' },
+      { id: 'debris_fragment', name: 'Debris Fragment', shortLock: 'jagged metal shard, gray scorched surface' },
+    ],
+    locations: [
+      {
+        id: 'nasa_office',
+        name: 'NASA Research Office',
+        locationType: 'interior',
+        visualLock: 'wooden desk, green cabinets, wall maps, paper, telephone',
+      },
+      {
+        id: 'earth_orbit',
+        name: 'Earth Orbit',
+        locationType: 'exterior',
+        visualLock: 'curved planet horizon, star field, satellite machinery, thin atmosphere line',
+      },
+    ],
+    whereabouts: [],
+  };
+  const deskBeatRerouted = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'The debris field grows exponentially.',
+      imagePrompt:
+        'Close-Up, eye-level, At Earth Orbit under warm desk lamp, foreground center, Donald Kessler holds a pencil marking a sharp rise on the research chart.',
+      shotType: 'Close-Up',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'earth_orbit',
+      castIds: ['kessler'],
+      visibleIds: ['kessler', 'research_chart'],
+      estimatedSeconds: 2.1,
+    },
+    { beatIndex: 1, textSpan: 'The debris field grows exponentially.', estimatedSeconds: 2.1 },
+    kesslerBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 12 }
+  );
+  const unmannedSpaceBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'unusable for generations.',
+      imagePrompt:
+        'Wide Shot, eye-level, At Earth Orbit under natural light, foreground center, A single jagged gray debris fragment drifts slowly through the dark orbital path. No satellites remain in this section of the orbit.',
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'earth_orbit',
+      castIds: [],
+      visibleIds: ['debris_fragment'],
+      estimatedSeconds: 1.7,
+    },
+    { beatIndex: 1, textSpan: 'unusable for generations.', estimatedSeconds: 1.7 },
+    kesslerBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 7 }
+  );
+  assert(
+    inferLocationEnvironmentType(kesslerBible.locations[1]) === 'outer_space' &&
+      deskBeatRerouted.locationId === 'nasa_office' &&
+      /under dim starlight/i.test(unmannedSpaceBeat.imagePrompt) &&
+      !/natural light/i.test(unmannedSpaceBeat.imagePrompt) &&
+      !/No satellites remain/i.test(unmannedSpaceBeat.imagePrompt),
+    kesslerSuite,
+    '50.2 Earth Orbit auto-classifies as outer_space, reroutes desk/chart beats to NASA Research Office, forces dim starlight, and rewrites "No satellites remain"'
+  );
+
+  // 50.3 isSentenceBrokenOrCutoff catches all Kessler truncated, spliced, and bare-lock fragments
+  assert(
+    isSentenceBrokenOrCutoff('The irregular metallic surfaces catch the dim light, creating a solid.') &&
+      isSentenceBrokenOrCutoff('The dense swarm of hardware occupies the of space.') &&
+      isSentenceBrokenOrCutoff('Donald Kessler drifts suspended in the vast He stares down toward the planet.') &&
+      isSentenceBrokenOrCutoff('facing the satellite model positioned in the Donald Kessler maneuvers a net.') &&
+      isSentenceBrokenOrCutoff('gazing at The rocket is cold, grounded, and surrounded by structural stillness.') &&
+      isSentenceBrokenOrCutoff('pale skin, salt-and-pepper hair, glasses, green vest, white shirt.'),
+    kesslerSuite,
+    '50.3 isSentenceBrokenOrCutoff catches bare-lock fragments, missing nouns, and broken splices'
+  );
+
+  // 50.4 Non-combat "military communication" does not inject Soldiers; "Kessler Syndrome" stays intact
+  const kesslerBibleNoSoldiers = ensureImpliedAgentsInBible(
+    {
+      ...kesslerBible,
+      cast: [...kesslerBible.cast],
+    },
+    [
+      {
+        index: 10,
+        estimatedSeconds: 4,
+        narratorLine: 'GPS, weather forecasting, and military communication depend on satellites.',
+        beats: [],
+      },
+    ]
+  );
+  const theoryBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'It is known as the Kessler Syndrome.',
+      imagePrompt:
+        'Medium Shot, low-angle, At NASA Research Office under dim desk lamp, foreground left, Donald Kessler analyzes diagrams explaining the Kessler Syndrome. Blocky PS1-style geometry glints on the page. Low-poly retro PS1 aesthetic.',
+      shotType: 'Medium Shot',
+      cameraAngle: 'low-angle',
+      view: 'interior',
+      locationId: 'nasa_office',
+      castIds: ['kessler'],
+      visibleIds: ['kessler'],
+      estimatedSeconds: 2.0,
+    },
+    { beatIndex: 1, textSpan: 'It is known as the Kessler Syndrome.', estimatedSeconds: 2.0 },
+    kesslerBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+  const grenadeSceneLevel = inferMaxSceneEffectLevel(
+    {
+      index: 17,
+      estimatedSeconds: 4,
+      narratorLine: 'Even a small screw carries the destructive force of a grenade.',
+      beats: [],
+    },
+    kesslerBible
+  );
+  assert(
+    !kesslerBibleNoSoldiers.cast.some((c) => /soldier/i.test(c.name)) &&
+      /the Kessler Syndrome/i.test(theoryBeat.imagePrompt) &&
+      !/Donald Kessler Syndrome/i.test(theoryBeat.imagePrompt) &&
+      !/PS1-style geometry/i.test(theoryBeat.imagePrompt) &&
+      !/Low-poly retro PS1 aesthetic\./i.test(theoryBeat.imagePrompt.replace(/low-poly 3D retro PS1 style\.[^$]*$/i, '')) &&
+      grenadeSceneLevel === 4,
+    kesslerSuite,
+    '50.4 Blocks hallucinated Soldiers from "military communication", protects "Kessler Syndrome", cleans inline PS1 echoes, and lifts grenade effect ceiling'
+  );
+
+  // 50.5 Speed units skipped in quantity cues; wardrobe_drift checks Details block; observing/back-to-camera count as gaze
+  const speedQty = extractQuantityCuesAndAgents('a screw traveling at 17 thousand miles per hour');
+  const kesslerGraph = buildSceneStateGraph({
+    totalDurationSeconds: 5,
+    generationMode: 'image',
+    styleProfile: { artStyle: 'Low-poly', colorPalette: 'Grey', lighting: 'Flat', eraAndSetting: '1978' },
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: kesslerBible,
+    scenes: [
+      {
+        index: 10,
+        estimatedSeconds: 5,
+        narratorLine: 'We rely on satellites.',
+        beats: [
+          {
+            beatIndex: 2,
+            textSpan: 'weather forecasting',
+            shotType: 'Wide Shot',
+            cameraAngle: 'high-angle',
+            view: 'interior',
+            locationId: 'nasa_office',
+            castIds: ['kessler'],
+            visibleIds: ['kessler'],
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Wide Shot, high-angle, Inside NASA Research Office under dim desk lamp, midground center, Donald Kessler wears his green vest and reaches across the wooden desk. Details: Donald Kessler: 48-year-old male, pale skin, salt-and-pepper hair, black rectangular glasses, green vest, white shirt. low-poly 3D retro PS1 style.',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'on the thin layer',
+            shotType: 'Medium Shot',
+            cameraAngle: 'over-the-shoulder',
+            view: 'interior',
+            locationId: 'nasa_office',
+            castIds: ['kessler'],
+            visibleIds: ['kessler'],
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Medium Shot, over-the-shoulder, Inside NASA Research Office under dim desk lamp, foreground left, Donald Kessler stands with his back to the camera, observing the orbital map pinned beside his wooden desk as warm lamp light grazes his shoulder, and gesturing toward the upper chart margin for clarity and perspective. Details: Donald Kessler: 48-year-old male, pale skin, salt-and-pepper hair, black rectangular glasses, green vest, white shirt. low-poly 3D retro PS1 style.',
+          },
+        ],
+      },
+    ],
+  });
+  const falseWardrobeDrift = kesslerGraph.anomalies.filter((a) => a.code === 'wardrobe_drift');
+  const kesslerAudit = validateContinuityAndLedger(
+    [
+      {
+        index: 4,
+        estimatedSeconds: 2.5,
+        narratorLine: 'Even a small screw hits at 17 thousand miles per hour.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'As we launch',
+            shotType: 'Wide Shot',
+            cameraAngle: 'over-the-shoulder',
+            view: 'interior',
+            locationId: 'nasa_office',
+            castIds: ['kessler'],
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Wide Shot, over-the-shoulder, Inside NASA Research Office under dim desk lamp, midground left, Donald Kessler stands with his back to the camera, observing the launch telemetry display on his desk screen under soft amber desk lamp light as he sketches notes with a pencil on gridded paper. Details: Donald Kessler: 48-year-old male, pale skin, salt-and-pepper hair, black rectangular glasses, green vest, white shirt. low-poly 3D retro PS1 style. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    kesslerBible,
+    'image'
+  );
+  const falseSpeedFlag = kesslerAudit.find((x) => x.code === 'missing_quantity_proxy');
+  const falseGazeFlag = kesslerAudit.find((x) => /gaze\/facing direction/i.test(x.message));
+  assert(
+    speedQty.quantityCues.length === 0 &&
+      falseWardrobeDrift.length === 0 &&
+      !falseSpeedFlag &&
+      !falseGazeFlag,
+    kesslerSuite,
+    '50.5 Excludes speed units from quantity cues, scans Details blocks for wardrobe_drift, and accepts back-to-camera/observing as gaze direction'
   );
 
   // ============================================================================

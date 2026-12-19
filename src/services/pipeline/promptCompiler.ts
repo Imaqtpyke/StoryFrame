@@ -225,6 +225,8 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bwithout\s+any\s+physical\s+(?:body|form|source)(?:\s+attached(?:\s+to\s+[^.,;]{1,30})?)?\b/gi, 'hovering as a pure translucent shape of light'],
   [/\bfails?\s+to\s+(?:manifest|appear|return|respond)(?:\s+again)?\b/gi, 'stays completely quiet and unchanged'],
   [/\bthe\s+lack\s+of\s+a\s+second\s+signal(?:\s+alongside\s+the\s+first\s+one)?\b/gi, 'the lone isolated signal sitting against blank surrounding grid lines'],
+  [/\bno\s+(?:satellites?|craft|ships?|objects?|vessels?)\s+remain(?:\s+in\s+this\s+(?:section|region|zone|band|layer)\s+of\s+[^.,;]{1,35})?\b/gi, 'the empty expanse stretches dark and open'],
+  [/\bno\s+[a-z-]+\s+remain(?:\s+in\s+this\s+(?:section|region|zone|band|layer)\s+of\s+[^.,;]{1,35})?\b/gi, 'the empty expanse stands quiet and clear'],
 ];
 
 /**
@@ -1553,7 +1555,7 @@ export function inferLocationEnvironmentType(
   if (/\b(?:abstract\s+(?:signal\s+|data\s+)?void|signal\s+void|data\s+void|mindscape|dreamscape|conceptual\s+space)\b/i.test(combined)) {
     return 'abstract';
   }
-  if (/\b(?:star\s+cluster|nebula(?:e|r|ous)?|deep\s+space|outer\s+space|cosmic\s+void|galaxy|galactic|interstellar|orbital\s+void|gas\s+giants?)\b/i.test(combined)) {
+  if (/\b(?:star\s+cluster|nebula(?:e|r|ous)?|deep\s+space|outer\s+space|cosmic\s+void|galaxy|galactic|interstellar|orbital\s+void|gas\s+giants?|(?:low\s+)?earth\s+orbit|outer\s+orbit|lunar\s+orbit|planetary\s+orbit|solar\s+orbit|high\s+orbit|geo(?:stationary|synchronous)\s+orbit|space\s+void|vacuum\s+of\s+space)\b/i.test(combined)) {
     return 'outer_space';
   }
   return 'inhabitable';
@@ -3408,7 +3410,7 @@ export function enforceCanonicalFieldOrder(
   const rawLightCandidate = resolvedLighting || extractedLight || envDefaultLight;
   const chosenRawLight =
     (locEnvType === 'outer_space' || locEnvType === 'abstract') &&
-    /\b(?:natural\s+(?:light|daylight)|sunny|afternoon\s+(?:light|sun)|morning\s+sun|bright\s+daylight)\b/i.test(rawLightCandidate)
+    /\b(?:natural\s+(?:light|daylight)|sunny|afternoon\s+(?:light|sun)|morning\s+sun|bright\s+daylight|(?:warm\s+|dim\s+)?desk\s+lamp|office\s+light|fluorescent)\b/i.test(rawLightCandidate)
       ? envDefaultLight
       : rawLightCandidate;
   const sceneColor = undefined;
@@ -3944,7 +3946,7 @@ export function validateAndSanitizeBeat(
               inferLocationEnvironmentType(l) === 'inhabitable' &&
               /\b(?:analysis|control|lab|laboratory|observatory|station|office|desk|center|room)\b/i.test(l.name)
           );
-        const beatLooksHumanAction = /\b(?:stand|stands|standing|stare|stares|point|points|touch|touches|hold|holds|scan|scans|examine|examines|paper|printout|desk|monitor|equipment)\b/i.test(
+        const beatLooksHumanAction = /\b(?:stand|stands|standing|stare|stares|point|points|touch|touches|hold|holds|holding|scan|scans|examine|examines|writes?|writing|pencil|chart|graph|coordinate|telemetry|notebook|screen|paper|printout|desk|monitor|equipment)\b/i.test(
           promptForEntityMatch
         );
         if (analysisIndoorLoc && beatLooksHumanAction) {
@@ -4552,7 +4554,7 @@ export function validateAndSanitizeBeat(
               );
             } else {
               body = body.replace(
-                new RegExp(`(?<!\\b${escapeRegExp(prefix)}\\s+)\\b${escapeRegExp(suffix)}\\b`, 'g'),
+                new RegExp(`(?<!\\b${escapeRegExp(prefix)}\\s+)\\b${escapeRegExp(suffix)}\\b(?!\\s+(?:Syndrome|Effect|Paradox|Principle|Theory|Law|Conjecture|Hypothesis|Equation|Constant|Scale|Theorem|Cycle|Belt|Gap|Zone|Field|Mission|Project|Program)\\b)`, 'g'),
                 member.name
               );
             }
@@ -5325,8 +5327,9 @@ export function validateAndSanitizeBeat(
         .replace(/\bstands\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:street|road|alley|alleyway|square|plaza|cobblestone\s+street|ridge|field|deck))\b/gi, 'stands on the $1')
         .replace(/\brests\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:desk|table|counter|bench|shelf|berth|bunk|floor|ground))\b/gi, 'rests on the $1')
         // Strip inline low-poly style-boilerplate echoes (canonical styleTag is appended once at end)
-        .replace(/(\.)\s*(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+graphics|geometric\s+3d|3d)\s+(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '$1')
-        .replace(/(?:,\s*|\s+in\s+a\s+)(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+graphics|geometric\s+3d|3d)\s+(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '')
+        .replace(/(\.)\s*(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+(?:graphics|ps1)|geometric\s+3d|3d)\s+(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '$1')
+        .replace(/(?:,\s*|\s+in\s+a\s+)(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+(?:graphics|ps1)|geometric\s+3d|3d)?\s*(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '')
+        .replace(/\b(?:blocky\s+)?PS1[-\s]?style\s+geometry\b/gi, 'angular faceted geometry')
         .replace(/(?:\.\s*|\s+)Sharp\s+geometric\s+edges,\s*flat\s+shading\.?/gi, '.')
         .replace(/\.{2,}/g, '.')
         // Wood doesn't rust
@@ -6156,7 +6159,7 @@ export function inferMaxSceneEffectLevel(scene: Scene, bible: StoryBible): numbe
     return fromBible.maxLevel;
   }
   const line = (scene.narratorLine || '').toLowerCase();
-  if (/\b(?:dissolve|infinite|concert hall|transform|transforms|erupt|shatter|explod)\b/.test(line)) {
+  if (/\b(?:dissolve|infinite|concert hall|transform|transforms|erupt|shatter|explod|grenade|detonat|blast\s+force|shockwave)\b/.test(line)) {
     return 4;
   }
   if (/\b(?:swirling|chase\s+away|cosmic\s+energy|glowing\s+beams|radiat)\b/.test(line)) {

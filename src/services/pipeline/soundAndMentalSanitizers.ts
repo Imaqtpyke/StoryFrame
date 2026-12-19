@@ -60,7 +60,10 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
     );
   out = out
     .replace(/\bcausing\s+the\s+rusted\s+iron\s+clapper\s+to\s+swing\s+and\s+softly\s+ring\s+once\b/gi, 'leaving a pendulum frozen mid-swing behind the brass chime')
-    .replace(/\b(?:to\s+swing\s+and\s+)?(?:softly\s+|loudly\s+)?(?:ring(?:ing)?(?:\s+once)?|rang)\b/gi, 'frozen mid-swing')
+    .replace(/\bto\s+swing\s+and\s+(?:softly\s+|loudly\s+)?(?:ring(?:ing)?(?:\s+once)?|rang)\b/gi, 'frozen mid-swing')
+    .replace(/\b(?:softly|loudly)\s+(?:ring(?:ing)?(?:\s+once)?|rang)\b/gi, 'frozen mid-swing')
+    .replace(/\b((?:chime|bell|clapper|phone)[^.,;]{0,30})\b(?:rings?|ringing|rang)\b/gi, '$1frozen mid-swing')
+    .replace(/\b(?:rings?|ringing|rang)\s+(?:once|loudly|softly|out|through)\b/gi, 'frozen mid-swing')
     .replace(
       /\ba\s+(?:slow,?\s+discordant\s+)?clicking\s+sound\s+that\s+echoes\s+through\s+the\s+small\s+shop\b/gi,
       'tiny brass teeth catching visibly against the stationary steel comb'
