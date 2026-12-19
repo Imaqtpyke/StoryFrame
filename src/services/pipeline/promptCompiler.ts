@@ -4727,9 +4727,8 @@ export function validateAndSanitizeBeat(
         .filter(Boolean).length;
       const shouldRunVerblessFallback =
         !isOpeningPlaceStampBeat &&
-        actionWordsAfterLoc < 6 &&
         (!afterLocPlacementCheck ||
-          afterLocPlacementCheck.split(/\s+/).length < 4 ||
+          (actionWordsAfterLoc < 6 && afterLocPlacementCheck.split(/\s+/).length < 4) ||
           !hasFiniteOrActionVerb(afterLocPlacementCheck));
       if (shouldRunVerblessFallback) {
         const nonCastNamesForFallback = [
@@ -4782,12 +4781,20 @@ export function validateAndSanitizeBeat(
         if (focusMember) {
           const subjectLabel = focusMember.name;
           const propObject = focusProp?.name || locFixture;
-          const actorFallbackOptions = [
-            `${subjectLabel} pauses beside ${propObject} with eyes focused on the surface details`,
-            `${subjectLabel} shifts weight near ${propObject}, hands held visibly against the setting`,
-            `${subjectLabel} leans closer to inspect ${propObject} under ${effectiveBeatLighting || 'natural'} light`,
-            `${subjectLabel} stands alert beside ${propObject} across ${resolvedLocation?.name || 'the scene'}`,
-          ];
+          const actorFallbackOptions =
+            propObject === resolvedLocation?.name
+              ? [
+                  `${subjectLabel} pauses inside ${propObject} with eyes focused on the surface details`,
+                  `${subjectLabel} shifts weight near ${propObject}, hands held visibly against the setting`,
+                  `${subjectLabel} leans closer to inspect the details at ${propObject} under ${effectiveBeatLighting || 'natural'} light`,
+                  `${subjectLabel} stands alert across ${propObject}`,
+                ]
+              : [
+                  `${subjectLabel} pauses beside ${propObject} with eyes focused on the surface details`,
+                  `${subjectLabel} shifts weight near ${propObject}, hands held visibly against the setting`,
+                  `${subjectLabel} leans closer to inspect ${propObject} under ${effectiveBeatLighting || 'natural'} light`,
+                  `${subjectLabel} stands alert beside ${propObject} across ${resolvedLocation?.name || 'the scene'}`,
+                ];
           const actorGeneric =
             actorFallbackOptions[Math.abs((options.sceneIndex || 1) * 7 + (plannedBeat.beatIndex || 1)) % actorFallbackOptions.length];
           verbAction = /\b(?:landed|touchdown)\b/i.test(spanHint)
@@ -4815,7 +4822,15 @@ export function validateAndSanitizeBeat(
           verbAction =
             envFallbackOptions[Math.abs((options.sceneIndex || 1) * 5 + (plannedBeat.beatIndex || 1)) % envFallbackOptions.length];
         }
-        actionClean = actionClean ? `${actionClean}, ${verbAction}` : verbAction;
+        if (!afterLocPlacementCheck) {
+          actionClean = actionClean ? `${actionClean}, ${verbAction}` : verbAction;
+        } else if (!hasFiniteOrActionVerb(afterLocPlacementCheck)) {
+          const prefixIdx = actionClean.indexOf(afterLocPlacementCheck);
+          const cleanPrefix = prefixIdx > 0 ? actionClean.slice(0, prefixIdx).replace(/[,\s]+$/, '') : '';
+          actionClean = cleanPrefix ? `${cleanPrefix}, ${verbAction}` : verbAction;
+        } else {
+          actionClean = actionClean ? `${actionClean}, ${verbAction}` : verbAction;
+        }
       }
 
       // Part 22 Rule 6: Place contrast beats ("Outside,", "Inside,", "Meanwhile at ...") keep one visible link to the previous location
@@ -4899,7 +4914,7 @@ export function validateAndSanitizeBeat(
         const refPat = nameTokens.map((t) => escapeRegExp(t)).join('|');
         if (refPat) {
           const absentRx = new RegExp(
-            `\\b(?:(?:the\\s+)?(?:${refPat})\\s+(?:is\\s+(?:now\\s+)?gone|has\\s+(?:vanished|disappeared|left)|previously\\s+(?:loomed|stood|sat|appeared|waited)|(?:was|were)\\s+never\\s+found)|where\\s+(?:the\\s+)?(?:${refPat})\\s+(?:previously|once|earlier)|(?:no\\s+trace|no\\s+sign|absence|neither|without)\\s+(?:of\\s+)?(?:any\\s+|the\\s+)?(?:wider\\s+|remaining\\s+|other\\s+)?(?:[A-Z]\\.){0,3}\\s*(?:${refPat}))\\b`,
+            `\\b(?:(?:the\\s+)?(?:${refPat})\\s+(?:is\\s+(?:now\\s+)?gone|has\\s+(?:vanished|disappeared|left)|previously\\s+(?:loomed|stood|sat|appeared|waited)|(?:was|were)\\s+never\\s+found)|where\\s+(?:the\\s+)?(?:${refPat})\\s+(?:previously|once|earlier)|(?:(?:no\\s+trace|no\\s+sign|absence|neither|without|lacking)\\s+(?:of\\s+)?|(?:devoid|empty|free|clear(?:ed)?|stripped|bare|naked|rid)\\s+of\\s+)(?:any\\s+|the\\s+)?(?:wider\\s+|remaining\\s+|other\\s+|missing\\s+)?(?:[A-Z]\\.){0,3}\\s*(?:${refPat}))\\b`,
             'i'
           );
           const presentRefRx = new RegExp(
@@ -5109,7 +5124,7 @@ export function validateAndSanitizeBeat(
         const namePat = escapeRegExp(prop.name);
         if (!namePat) return false;
         const propAbsentRx = new RegExp(
-          `\\b(?:(?:no\\s+trace|no\\s+sign|absence|neither|without)\\s+(?:of\\s+)?(?:any\\s+|the\\s+)?(?:wider\\s+|remaining\\s+|other\\s+|missing\\s+)?${namePat}|(?:the\\s+)?${namePat}\\s+(?:is\\s+(?:now\\s+|completely\\s+|entirely\\s+)?gone|(?:completely|entirely)\\s+gone|has\\s+(?:vanished|disappeared)|(?:was|were)\\s+never\\s+found))\\b`,
+          `\\b(?:(?:(?:no\\s+trace|no\\s+sign|absence|neither|without|lacking)\\s+(?:of\\s+)?|(?:devoid|empty|free|clear(?:ed)?|stripped|bare|naked|rid)\\s+of\\s+)(?:any\\s+|the\\s+)?(?:wider\\s+|remaining\\s+|other\\s+|missing\\s+)?${namePat}|(?:the\\s+)?${namePat}\\s+(?:is\\s+(?:now\\s+|completely\\s+|entirely\\s+)?gone|(?:completely|entirely)\\s+gone|has\\s+(?:vanished|disappeared)|(?:was|were)\\s+never\\s+found))\\b`,
           'i'
         );
         const cakeIsEatenEmptyPlate =
@@ -5144,7 +5159,21 @@ export function validateAndSanitizeBeat(
         ) {
           continue;
         }
-        const pLock = selectPropLockForView(prop, resolvedView, states, actionClean);
+        let pLock = selectPropLockForView(prop, resolvedView, states, actionClean);
+        if (
+          pLock &&
+          /\b(?:naked|bare|empty|dry|without|stripped|scraped|missing)\b/i.test(`${actionWithoutLocHeader} ${plannedBeat.textSpan || ''}`)
+        ) {
+          // Avoid locking contradictory spread/filling/contents (e.g. "cream cheese spread inside") on a stripped/naked/empty beat
+          const strippedClauseLock = pLock
+            .split(/\s*,\s*/)
+            .filter((cl) => !/\b(?:spread|filling|filled|inside|topped\s+with|stuffed\s+with|containing)\b/i.test(cl))
+            .join(', ')
+            .trim();
+          if (strippedClauseLock.split(/\s+/).filter(Boolean).length >= 2) {
+            pLock = strippedClauseLock;
+          }
+        }
         if (pLock) {
           orderedEntries.push({
             label: prop.name,
@@ -6205,20 +6234,26 @@ export function stripStyleTagAndTailForChecks(promptText: string, styleTag?: str
 
 export function inferMaxSceneEffectLevel(scene: Scene, bible: StoryBible): number {
   const fromBible = bible.sceneEffectLevels?.find((s) => s.sceneIndex === scene.index);
-  if (fromBible && typeof fromBible.maxLevel === 'number') {
-    return fromBible.maxLevel;
-  }
   const line = (scene.narratorLine || '').toLowerCase();
-  if (/\b(?:dissolve|infinite|concert hall|transform|transforms|erupt|shatter|explod|grenade|detonat|blast\s+force|shockwave)\b/.test(line)) {
-    return 4;
+  const inferredSurrealOrHigh =
+    /\b(?:dissolve|infinite|concert hall|transform|transforms|erupt|shatter|explod|grenade|detonat|blast\s+force|shockwave|portal|dodecahedron|vertical\s+wall|hovering\s+on\s+the\s+ceiling|gravity\s+(?:only|corrects|fall)|physics\s+engine|plaid\s+sky|shade\s+of\s+plaid)\b/.test(
+      line
+    )
+      ? 4
+      : /\b(?:swirling|chase\s+away|cosmic\s+energy|glowing\s+beams|radiat|pentagon(?:al)?\s+shadow|angular\s+light|freezes?\s+mid-?air|floating\s+like|warped|panic)\b/.test(
+            line
+          )
+        ? 3
+        : /\b(?:faint|hum|hums|vibration|shimmer|glimmer|flicker|firing|artillery|opened\s+fire|gunfire|shot\s+in|shelling|launched|blast)\b/.test(
+              line
+            )
+          ? 2
+          : 1;
+  if (fromBible && typeof fromBible.maxLevel === 'number') {
+    // Allow obviously surreal/physics/explosive narration to lift an overly low Bible ceiling
+    return Math.max(fromBible.maxLevel, inferredSurrealOrHigh);
   }
-  if (/\b(?:swirling|chase\s+away|cosmic\s+energy|glowing\s+beams|radiat)\b/.test(line)) {
-    return 3;
-  }
-  if (/\b(?:faint|hum|hums|vibration|shimmer|glimmer|flicker|firing|artillery|opened\s+fire|gunfire|shot\s+in|shelling|launched|blast)\b/.test(line)) {
-    return 2;
-  }
-  return 1;
+  return inferredSurrealOrHigh;
 }
 
 export function detectSplitVerbObjectGap(

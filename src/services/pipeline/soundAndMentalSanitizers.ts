@@ -129,7 +129,7 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
       isTrenchOrColdCarolsContext ? 'holding raised faces with heads turned toward the opposing side' : 'tilting head attentively with quiet focus'
     )
     .replace(
-      /\b(listens?)(?:\s+(?:intently|quietly|closely|carefully))?(?:\s+to\b)?/gi,
+      /\b(listens?)\b(?:\s+(?:intently|quietly|closely|carefully))?(?:\s+to\b)?/gi,
       (m, verb: string, offset: number, full: string) => {
         const before = full.slice(Math.max(0, offset - 40), offset).toLowerCase();
         const hasTo = /\bto\s*$/i.test(m);
@@ -207,18 +207,30 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
     })
     .replace(/\bshouts?\b/gi, (_m, offset: number, full: string) => {
       const before = full.slice(Math.max(0, offset - 25), offset);
+      const after = full.slice(offset + _m.length);
       if (/\b(?:in|with|into)\s+(?:a|an|the)\s+(?:[a-z-]+\s+){0,2}$/i.test(before)) {
         return 'sharp outcry with mouth open wide';
       }
       const localClause = full.slice(Math.max(0, offset - 50), offset + 35);
+      const isAnimalSubject = /\b(?:squirrels?|birds?|pigeons?|crows?|geese|goose|cats?|mice|mouse|dogs?|rodents?|animals?|creatures?|wolves?|bears?|ducks?|emus?|owls?|frogs?)\b/i.test(
+        localClause
+      );
+      const hasDirectObjectAfter = /^\s+(?:(?:a|an|the|his|her|their|its|his|out)\s+)[a-z]/i.test(after) &&
+        !/^\s+(?:into|toward|towards|at|across|over|through|from|in|on|with|while|as|and|or)\b/i.test(after);
       const hasSingularLocal =
-        /\b(?:he|she|his|her|reenactor|protagonist|faller|traveler|survivor|tourist|homeowner|reader|man|woman|boy|girl|astronaut|gardener|guest|musician|officer|commander|pilot|soldier)\b/i.test(
+        /\b(?:he|she|his|her|it|its|reenactor|protagonist|faller|traveler|survivor|tourist|homeowner|reader|man|woman|boy|girl|astronaut|gardener|guest|musician|officer|commander|pilot|soldier)\b/i.test(
           localClause
         );
       const isPlural =
         !hasSingularLocal &&
         (isTrenchOrColdCarolsContext ||
           /\b(?:crowds?|soldiers|men|people|troops|workers|villagers|both|they|suspects|figures)\b/i.test(localClause));
+      if (hasDirectObjectAfter) {
+        return isPlural ? 'mouth open wide calling out' : 'calls out wide-mouthed with';
+      }
+      if (isAnimalSubject) {
+        return isPlural ? 'open mouths wide' : 'opens mouth wide';
+      }
       return isPlural ? 'open mouths wide with raised arms' : 'opens mouth wide';
     })
     .replace(
@@ -419,8 +431,17 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
     .replace(/\b(?:sudden|panicked|quiet|slow|abrupt|sharp),?\s*(?:and\s+)?(?:panicked\s+)?realization\s+of\b/gi, 'widened eyes and stiffened shoulders facing')
     .replace(/\bin\s+(?:sudden\s+|quiet\s+|slow\s+)?realization\b/gi, 'with brow furrowed and gaze locked')
     .replace(/\brealization\s+of\b/gi, 'fixed gaze on')
-    .replace(/\brealization\b/gi, 'lowered brow and fixed gaze')
-    .replace(/\b(?:realizes?|realized|realizing)\b/gi, 'eyes fixed ahead with brow lowered')
+    .replace(/\brealization\s+(?:that|about)\b/gi, 'widened eyes at')
+    .replace(/\b(?:a\s+(?:moment\s+of\s+)?(?:sudden|quiet|slow|bizarre|sharp|dawning)\s+)?realization\b/gi, 'widened eyes and lowered brow')
+    .replace(/\b(realizes?|realized|realizing)\b/gi, (m, _verb: string, offset: number, full: string) => {
+      const after = full.slice(offset + m.length);
+      if (/^\s+(?:that|the|a|an|his|her|their|its|what|how|why)\b/i.test(after)) {
+        if (/^realizing$/i.test(m)) return 'noticing';
+        if (/^realized$/i.test(m)) return 'noticed';
+        return /^realizes$/i.test(m) ? 'notices' : 'notice';
+      }
+      return 'eyes fixed ahead with brow lowered';
+    })
     .replace(/\bwhile\s+he\s+contemplates\s+(?:the\s+)?(?:concept\s+of\s+time|lost\s+time)\b/gi, 'shoulders dropping slightly as gaze lowers')
     .replace(/\bas\s+he\s+contemplates\s+(?:the\s+)?(?:lost\s+time|nature\s+of\s+his\s+work)\b/gi, 'jaw set and shoulders lowered over the bench')
     .replace(/\bcontemplation\b/gi, 'steady downward gaze')

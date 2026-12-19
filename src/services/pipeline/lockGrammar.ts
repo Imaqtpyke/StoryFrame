@@ -91,8 +91,8 @@ export function hasFiniteOrActionVerb(text: string): boolean {
     .trim();
   if (!cleaned) return false;
   if (KNOWN_ACTION_OR_LINKING_VERB_RE.test(cleaned)) return true;
-  // Fallback: check regular 3rd-person singular/past verb after a noun phrase (excluding non-verb words like left/right/center/fg/mg/bg)
-  return /\b(?:[A-Za-z]+)\s+(?!(?:left|right|center|foreground|midground|background|flames?|stones?|walls?|trees?|tools?|hands?|faces?|bodies?|eyes?|rocks?|embers?|logs?)\b)[a-z]{3,}(?:s|es|ed)\b/.test(cleaned);
+  // Fallback: check regular 3rd-person singular/past verb after a noun phrase (excluding non-verb words like left/right/center/fg/mg/bg and noun endings -ss/-us/-is/-as/-os like grass/glass/brass/moss)
+  return /\b(?:[A-Za-z]+)\s+(?!(?:left|right|center|foreground|midground|background|flames?|stones?|walls?|trees?|tools?|hands?|faces?|bodies?|eyes?|rocks?|embers?|logs?|chairs?|desks?|books?|windows?|doors?|fences?|pipes?|wires?|tiles?|bricks?|planks?|clouds?|waves?|birds?|cars?|houses?|streets?|roads?|yards?|parks?)\b)(?![a-z]*(?:ss|us|is|as|os)\b)[a-z]{3,}(?:s|es|ed)\b/.test(cleaned);
 }
 
 export const NON_VERB_ING_WORDS = new Set([
@@ -289,6 +289,24 @@ export const SINGLE_WORD_WEARABLE_ALLOWLIST = new Set([
   'smoke', 'unsettling', 'dusty', 'mist', 'fog', 'steam',
 ]);
 
+const DANGLING_SINGLE_WORD_LOCK_FRAGMENTS = new Set([
+  'slender', 'pale', 'sharp', 'tall', 'dark', 'face', 'astronaut',
+  'gaze', 'expression', 'posture', 'stunted', 'weathered', 'broken',
+  'cracked', 'faded', 'worn', 'muted', 'bright', 'soft', 'harsh',
+  'cold', 'warm', 'heavy', 'light', 'thin', 'thick', 'small', 'large',
+  'tiny', 'huge', 'giant', 'massive', 'hollow', 'sunken', 'gaunt',
+  'empty', 'vacant', 'quiet', 'still', 'rigid', 'smooth', 'rough',
+  'jagged', 'ragged', 'dirty', 'clean', 'shiny', 'dull', 'glossy',
+  'matte', 'flat', 'round', 'square', 'wooden', 'metallic', 'plastic',
+  'leather', 'glass', 'metal', 'stone', 'iron', 'brass', 'steel',
+  'gold', 'golden', 'silver', 'white', 'black', 'grey', 'gray',
+  'red', 'blue', 'green', 'yellow', 'orange', 'brown', 'purple',
+  'violet', 'pink', 'cyan', 'beige', 'tan', 'olive', 'khaki', 'navy',
+  'a', 'an', 'the', 'and', 'or', 'but', 'with', 'without', 'in', 'on',
+  'at', 'of', 'to', 'from', 'by', 'for', 'into', 'onto', 'over', 'under',
+  'near', 'this', 'that', 'these', 'those', 'his', 'her', 'their', 'its',
+]);
+
 export function hasMalformedLockFragment(lock: string): boolean {
   if (!lock) return false;
   const low = lock.toLowerCase();
@@ -306,13 +324,21 @@ export function hasMalformedLockFragment(lock: string): boolean {
   return parts.some((p, idx) => {
     const pl = p.toLowerCase();
     if (pl.split(/\s+/).length >= 2) return false;
-    if (SINGLE_WORD_WEARABLE_ALLOWLIST.has(pl)) return false;
+    if (SINGLE_WORD_WEARABLE_ALLOWLIST.has(pl) && !/^(?:pale|sharp|tall|dark|face|astronaut)$/i.test(pl)) {
+      return false;
+    }
     if (parts.length >= 2 && ENVIRONMENTAL_PLURAL_LOCK_NOUNS.has(pl)) return false;
-    const isKnownDanglingSingle = /^(?:slender|pale|sharp|tall|dark|face|astronaut)$/i.test(pl);
-    if (!isKnownDanglingSingle && idx < parts.length - 1) {
-      const restPhrase = parts.slice(idx + 1).join(', ');
-      if (parts[parts.length - 1].split(/\s+/).length >= 2 && !/\b(?:a|an|the)\s+[a-z]+\s+object\b/i.test(restPhrase)) {
+    const isKnownDanglingSingle = DANGLING_SINGLE_WORD_LOCK_FRAGMENTS.has(pl);
+    if (!isKnownDanglingSingle) {
+      // Single non-dangling word (e.g., "brim", "backyard", "clasp", "dock", "spires") is valid when part of a multi-part lock
+      if (parts.length >= 2 && /^[a-z][a-z-]{2,}$/.test(pl) && !/(?:ing|ly)$/i.test(pl)) {
         return false;
+      }
+      if (idx < parts.length - 1) {
+        const restPhrase = parts.slice(idx + 1).join(', ');
+        if (parts[parts.length - 1].split(/\s+/).length >= 2 && !/\b(?:a|an|the)\s+[a-z]+\s+object\b/i.test(restPhrase)) {
+          return false;
+        }
       }
     }
     return true;

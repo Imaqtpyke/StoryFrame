@@ -842,10 +842,13 @@ export function buildMissingLocationsPrompt(params: {
   missing: Array<{ id: string; name: string; isInterior: boolean; contextHint: string }>;
 }): string {
   const { bible, missing } = params;
-  return `Create complete Story Bible location locks for these missing story settings so beats never fall back to the wrong setting.
+  return `Create concise Story Bible location locks for these missing story settings so beats never fall back to the wrong setting.
 World Style: ${bible.worldStyle}
 Palette: ${bible.colorPalette}
-Rules: Describe ONLY physical place features (shapes, surfaces, fixed objects, real named-place character when known). NEVER write lighting or style/aesthetic sentences inside location locks.
+Rules:
+- Describe ONLY physical place features (shapes, surfaces, fixed objects, real named-place character when known).
+- Write visualLock (<=20 words) and exteriorLock/interiorLock/detailLock (<=12 words each) as short comma-separated noun phrases — NEVER prose paragraphs.
+- NEVER write lighting, style/aesthetic sentences, or meta-commentary (no "as this is an exterior/interior", "not applicable", or "sky").
 
 MISSING SETTINGS:
 ${missing.map((m) => `- [${m.id}] ${m.name} (${m.isInterior ? "interior" : "exterior"}): ${m.contextHint}`).join("\n")}
@@ -1060,12 +1063,28 @@ export function buildSceneBatchPrompt(params: {
           `  Zack D. / Faceless Visual Focus: Stage in "${sceneAdaptPlan.suggestedSettingTheme}" or matching ledger location; vary scale across beats (world/wide -> human -> macro cutaway).`
         );
       }
-      if (sceneWhereabouts.length > 0 && !batchAdaptation.isMultiLocationDynamic) {
+      // Carry forward each character's latest known whereabouts (location + inside/outside + suited/unsuited) at or before sc.index
+      const carriedWhereaboutsMap = new Map<string, NonNullable<StoryBible['whereabouts']>[number]>();
+      for (const wb of [...(bible.whereabouts || [])].sort((a, b) => a.sceneIndex - b.sceneIndex)) {
+        if (wb.sceneIndex <= sc.index) {
+          carriedWhereaboutsMap.set(String(wb.castId || wb.castName || '').toLowerCase(), wb);
+        }
+      }
+      const activeWhereabouts =
+        sceneWhereabouts.length > 0 ? sceneWhereabouts : Array.from(carriedWhereaboutsMap.values());
+      const sceneContractForHeader = (bible.sceneContracts || []).find((c) => c.sceneIndex === sc.index);
+      if (sceneContractForHeader?.locationId) {
+        const contractLoc = bible.locations.find((l) => l.id === sceneContractForHeader.locationId);
+        if (contractLoc) {
+          headerParts.push(`  Locked Scene Location: "${contractLoc.name}" [${contractLoc.id}]`);
+        }
+      }
+      if (activeWhereabouts.length > 0 && !batchAdaptation.isMultiLocationDynamic) {
         headerParts.push(
-          `  Whereabouts: ${sceneWhereabouts.map((w) => `${w.castName || w.castId} -> ${w.place} (${w.insideOutside}, ${w.suited})`).join('; ')}`
+          `  Active Whereabouts & Outfit State: ${activeWhereabouts.map((w) => `${w.castName || w.castId} -> ${w.place} (${w.insideOutside}, ${w.suited})`).join('; ')}`
         );
       }
-      if (ceiling !== undefined) headerParts.push(`  Max Effect Level: ${ceiling}`);
+      if (ceiling !== undefined) headerParts.push(`  Max Effect Level: ${ceiling} (NEVER exceed ${ceiling})`);
       if (colorCue) {
         headerParts.push(
           `  Color Script: ${colorCue.palette}${colorCue.lightHue ? ` | Light: ${colorCue.lightHue}` : ''}${colorCue.forbiddenHues && colorCue.forbiddenHues.length > 0 ? ` | Forbidden hues: ${colorCue.forbiddenHues.join(', ')}` : ''}`

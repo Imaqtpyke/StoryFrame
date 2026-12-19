@@ -16852,6 +16852,304 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 52: Production Storyboard Audits (Squirrel & Sun/Physics Regressions)
+  // ============================================================================
+  const prodAuditSuite = '52. Production Storyboard Regressions';
+
+  // 52.1 Word-boundary listener fix, animal/transitive shout fix, realization grammar fix
+  const listenersFixed = sanitizeSoundWordsForImagePrompt('Nearby listeners turn toward the park bench.');
+  const squirrelShoutFixed = sanitizeSoundWordsForImagePrompt('Two squirrels shout from the oak branch.');
+  const demandShoutFixed = sanitizeSoundWordsForImagePrompt('The park ranger shouts a demand across the grass.');
+  const mentalNounFixed = sanitizeMentalStatesToVisibleCues('The sudden realization that gravity failed hit him.');
+  const mentalVerbFixed = sanitizeMentalStatesToVisibleCues('She realizes the rule about shadows.');
+  assert(
+    !/attentivelyers/i.test(listenersFixed) &&
+      /listeners/i.test(listenersFixed) &&
+      !/raised arms/i.test(squirrelShoutFixed) &&
+      !/shouts\b/i.test(demandShoutFixed) &&
+      !/lowered brow and fixed gaze that/i.test(mentalNounFixed) &&
+      !/eyes fixed ahead with brow lowered the rule/i.test(mentalVerbFixed),
+    prodAuditSuite,
+    '52.1 Preserves listeners, omits arms on animal shouts, keeps transitive shout/realize grammar clean'
+  );
+
+  // 52.2 Single-word lock fragments (allow valid noun parts; reject dangling descriptors/meta labels)
+  assert(
+    !hasMalformedLockFragment('black felt, tall cylinder, white band, brim') &&
+      !hasMalformedLockFragment('green grass, wooden fence, stone walkway, backyard') &&
+      hasMalformedLockFragment('gaze') &&
+      hasMalformedLockFragment('expression') &&
+      hasMalformedLockFragment('pale sharp') &&
+      hasMalformedLockFragment('wooden fence in'),
+    prodAuditSuite,
+    '52.2 Accepts valid single-word noun lock parts while flagging dangling meta/adjective/preposition fragments'
+  );
+
+  // 52.3 Strip LLM meta-commentary from location locks
+  const strippedLoc = stripLightingFromLocationLock(
+    'Green grass, wooden fence, stone walkway, as this is an exterior backyard.'
+  );
+  assert(
+    !/as this is an exterior/i.test(strippedLoc) && /green grass/i.test(strippedLoc),
+    prodAuditSuite,
+    '52.3 Strips "as this is an exterior" meta-commentary from location locks'
+  );
+
+  // 52.4 Figurative "army of squirrels and crows" does not inject Soldiers cast member
+  const squirrelBaseBible = ensureImpliedAgentsInBible(
+    {
+      storyGist: 'A comedic park story about squirrels and birds.',
+      styleTag: 'Vibrant animated illustration.',
+      worldStyle: 'Vibrant animated illustration',
+      colorPalette: 'natural greens and warm sunlight',
+      lighting: 'soft daylight',
+      styleFamily: 'illustration_2d',
+      assumptions: [],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      cast: [
+        { id: 'narrator', name: 'Narrator', role: 'protagonist', visualLock: 'Adult man in green jacket' },
+        { id: 'squirrel', name: 'Squirrel', role: 'animal', visualLock: 'Grey fluffy squirrel' },
+      ],
+      props: [],
+      locations: [
+        { id: 'park', name: 'City Park', visualLock: 'Green grass, park benches, oak trees' },
+      ],
+      motifs: ['acorns'],
+    },
+    [
+      {
+        index: 1,
+        estimatedSeconds: 3,
+        narratorLine: 'By noon an army of squirrels and crows marched past the bench.',
+        beats: [{ beatIndex: 1, textSpan: 'By noon an army of squirrels and crows marched past the bench.', estimatedSeconds: 3 }],
+      },
+    ]
+  );
+  assert(
+    !squirrelBaseBible.cast.some((c) => /soldier/i.test(c.name) || /soldier/i.test(c.id)),
+    prodAuditSuite,
+    '52.4 Masks figurative "army of squirrels and crows" so phantom Soldiers are not injected'
+  );
+
+  // 52.5 Non-combat truce gating, figurative army quantity proxy, and container prop intro exemption
+  const squirrelAuditBible: StoryBible = {
+    ...squirrelBaseBible,
+    props: [
+      {
+        id: 'briefcase',
+        name: 'Briefcase',
+        shortLock: 'Worn brown leather briefcase, brass clasps',
+        firstSceneIndex: 12,
+      },
+      {
+        id: 'bagel',
+        name: 'Bagel',
+        shortLock: 'Toasted sesame bagel, cream cheese spread inside',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'geese',
+        name: 'The Geese',
+        shortLock: 'Three white geese, orange beaks',
+        firstSceneIndex: 1,
+      },
+    ],
+  };
+  const nonCombatAudit = validateContinuityAndLedger(
+    [
+      {
+        index: 5,
+        estimatedSeconds: 2.5,
+        narratorLine: 'The squirrel offered me a truce beside an army of squirrels and crows.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The squirrel offered me a truce',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'park',
+            castIds: ['narrator', 'squirrel'],
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Medium Shot, eye-level, At City Park under daylight, midground center, Narrator crouches beside Squirrel holding out an acorn. Details: Narrator: Adult man in green jacket. Squirrel: Grey fluffy squirrel. City Park: Green grass, park benches, oak trees.',
+          },
+        ],
+      },
+      {
+        index: 12,
+        estimatedSeconds: 2.5,
+        narratorLine: 'He snapped open the briefcase on the bench.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'He snapped open the briefcase',
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            view: 'exterior',
+            locationId: 'park',
+            castIds: ['narrator'],
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Close-Up, high-angle, At City Park under daylight, foreground center, Narrator pops open Briefcase on the wooden bench. Details: Briefcase: Worn brown leather briefcase, brass clasps. City Park: Green grass, park benches, oak trees.',
+          },
+        ],
+      },
+    ],
+    squirrelAuditBible,
+    'image'
+  );
+  assert(
+    !nonCombatAudit.some((i) => /lowered or propped weapons/i.test(i.message)) &&
+      !nonCombatAudit.some((i) => i.code === 'missing_quantity_proxy') &&
+      !nonCombatAudit.some((i) => i.sceneIndex === 12 && /briefcase/i.test(i.message)),
+    prodAuditSuite,
+    '52.5 Gates WWI truce weapons check to combat stories, masks figurative army proxy, and exempts container props on intro scene'
+  );
+
+  // 52.6 Negated entity omission ("devoid of geese"), contradictory filling stripping ("naked bagel"), and verbless noun fallback
+  const devoidGeeseBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'The pond was devoid of geese.',
+      imagePrompt:
+        'Wide Shot, eye-level, At City Park under daylight, midground center, Narrator stands beside a quiet pond completely devoid of geese.',
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'park',
+      castIds: ['narrator'],
+      visibleIds: ['narrator', 'geese'],
+      estimatedSeconds: 2,
+    },
+    { beatIndex: 1, textSpan: 'The pond was devoid of geese.', estimatedSeconds: 2 },
+    squirrelAuditBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+  const nakedBagelBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      textSpan: 'holding a completely naked bagel.',
+      imagePrompt:
+        'Close-Up, high-angle, At City Park under daylight, foreground center, Narrator holds up a completely naked bagel.',
+      shotType: 'Close-Up',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      locationId: 'park',
+      castIds: ['narrator'],
+      visibleIds: ['narrator', 'bagel'],
+      estimatedSeconds: 2,
+    },
+    { beatIndex: 2, textSpan: 'holding a completely naked bagel.', estimatedSeconds: 2 },
+    squirrelAuditBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 3 }
+  );
+  const verblessNounBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 3,
+      textSpan: 'Back in the quiet yard.',
+      imagePrompt:
+        'Wide Shot, eye-level, At City Park under daylight, midground left, wooden fence, stone walkway, green grass, backyard.',
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'park',
+      castIds: ['narrator'],
+      visibleIds: ['narrator'],
+      estimatedSeconds: 2,
+    },
+    { beatIndex: 3, textSpan: 'Back in the quiet yard.', estimatedSeconds: 2 },
+    squirrelAuditBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 4 }
+  );
+  assert(
+    !/The Geese:/i.test(devoidGeeseBeat.imagePrompt) &&
+      /Bagel:/i.test(nakedBagelBeat.imagePrompt) &&
+      !/cream cheese spread inside/i.test(nakedBagelBeat.imagePrompt) &&
+      !/midground left, wooden fence, stone walkway, green grass, backyard\./i.test(verblessNounBeat.imagePrompt),
+    prodAuditSuite,
+    '52.6 Suppresses "devoid of geese" lock, keeps Bagel lock while stripping "cream cheese spread inside", and recovers verbless noun-only beats'
+  );
+
+  // 52.7 Surreal physics ceiling lift, carried-forward whereabouts, and adaptive 4-scene/6-beat micro batching
+  const surrealBible: StoryBible = {
+    ...squirrelBaseBible,
+    sceneEffectLevels: [{ sceneIndex: 1, maxLevel: 1 }],
+    whereabouts: [
+      {
+        sceneIndex: 9,
+        castId: 'narrator',
+        castName: 'Narrator',
+        place: 'City Park',
+        insideOutside: 'outside',
+        suited: 'suited',
+      },
+    ],
+  };
+  const liftedCeiling = inferMaxSceneEffectLevel(
+    {
+      index: 1,
+      estimatedSeconds: 3,
+      narratorLine: 'A glowing portal opened and gravity only worked on the vertical wall as a dodecahedron hovered.',
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'A glowing portal opened',
+          shotType: 'Wide Shot',
+          cameraAngle: 'low-angle',
+          view: 'exterior',
+          locationId: 'park',
+          castIds: ['narrator'],
+          estimatedSeconds: 3,
+          imagePrompt: 'Wide Shot, low-angle, At City Park, midground center, Narrator stares at a glowing portal.',
+        },
+      ],
+    },
+    surrealBible
+  );
+  const { prompt: carriedPrompt } = buildSceneBatchPrompt({
+    batchScenes: [
+      {
+        index: 12,
+        estimatedSeconds: 2,
+        narratorLine: 'Narrator hid behind the oak tree.',
+        beats: [{ beatIndex: 1, textSpan: 'Narrator hid behind the oak tree.', estimatedSeconds: 2 }],
+      },
+    ],
+    bible: surrealBible,
+    previousBeatSummaries: [],
+    req: {
+      story: 'A narrator puts on a suit in the park and hides.',
+      characterStyle: 'Vibrant animated illustration',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+    },
+  });
+  const packedFour = packMicroSceneBatches(
+    [1, 2, 3, 4, 5].map((idx) => ({
+      index: idx,
+      estimatedSeconds: 1.5,
+      narratorLine: `Short line ${idx}.`,
+      beats: [{ beatIndex: 1, textSpan: `Short line ${idx}.`, estimatedSeconds: 1.5 }],
+    })),
+    4,
+    6
+  );
+  assert(
+    liftedCeiling >= 3 &&
+      /Active Whereabouts & Outfit State:.*Narrator -> City Park \(outside, suited\)/i.test(carriedPrompt) &&
+      packedFour.length === 2 &&
+      packedFour[0].length === 4 &&
+      packedFour[1].length === 1,
+    prodAuditSuite,
+    '52.7 Lifts surreal physics effect ceiling, carries forward scene-9 suited whereabouts into scene 12, and packs 4 short scenes per batch within 6-beat cap'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

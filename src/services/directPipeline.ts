@@ -106,6 +106,7 @@ import {
   extractPrimaryActionVerbLemma,
   findConsecutiveBeatRepetitions,
   formatBeatLedgerSummary,
+  inferMaxSceneEffectLevel,
   normalizeConsecutiveGroupCounts,
   pruneUnusedBibleLocations,
   type RawSlotBeatInput,
@@ -1311,7 +1312,19 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
       ...(planned.eraOfPeople || matched?.eraOfPeople
         ? { eraOfPeople: normalizeUnicodeAndDashes(String(planned.eraOfPeople || matched?.eraOfPeople)) }
         : {}),
-      ...(typeof matched?.effectLevel === 'number' ? { effectLevel: matched.effectLevel } : {}),
+      ...(() => {
+        if (typeof matched?.effectLevel !== 'number') return {};
+        const maxLvl = inferMaxSceneEffectLevel(
+          {
+            index: planned.index,
+            narratorLine: planned.narratorLine,
+            estimatedSeconds: isVideo ? targetClipSec : planned.estimatedSeconds,
+            beats,
+          },
+          bible
+        );
+        return { effectLevel: Math.max(1, Math.min(matched.effectLevel, maxLvl)) };
+      })(),
       ...(colorScriptObj?.palette ? { colorScriptCue: colorScriptObj.palette } : {}),
       ...(planned.keyAction ? { keyAction: planned.keyAction } : {}),
       ...(planned.keyActors && planned.keyActors.length > 0 ? { keyActors: planned.keyActors } : {}),
@@ -1712,7 +1725,7 @@ export async function executeDirectPipeline(
       : undefined,
   };
 
-  const remainingBatches = packMicroSceneBatches(plannedScenes.slice(completedScenes.length), 2, 6);
+  const remainingBatches = packMicroSceneBatches(plannedScenes.slice(completedScenes.length), 4, 6);
   const sharedRepairSignatures = new Set<string>();
   let previousSummaries: string[] = completedScenes
     .flatMap((s) => s.beats.map((b) => formatBeatLedgerSummary(s.index, b)))

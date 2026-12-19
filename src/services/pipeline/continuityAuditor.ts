@@ -228,16 +228,26 @@ export function validateContinuityAndLedger(
           if (!propIsFeatured) continue;
           if (prop.firstSceneIndex !== undefined && prop.firstSceneIndex > scene.index) continue;
           if (prop.firstSceneIndex !== undefined && prev.scene.index < prop.firstSceneIndex) continue;
-          // Allow an object stored inside a case/satchel or newly revealed on a door lock beat to appear on its reveal beat
+          // Allow an object stored inside a container (case/briefcase/satchel/box/chest) or newly revealed on a door lock beat to appear on its reveal beat
+          const isContainerItself = /\b(?:case|briefcase|bag|satchel|box|trunk|chest|luggage|backpack|purse|envelope|folder|pouch|jar|crate|locker|drawer)\b/i.test(prop.name);
+          const containerRevealContext = /\b(?:open|opens|opened|hinges?|lid|latch|unbuckl|draws?|retriev|pull|reveal|contain|inside)\b/i.test(
+            `${prev.beat.textSpan} ${prev.beat.imagePrompt || ''} ${beat.textSpan} ${body}`
+          );
           const isInsideContainerOpening =
-            /\bviolin\b/i.test(prop.name) &&
-            !/\bcase\b/i.test(prop.name) &&
-            /\b(?:open|opens|hinges|lid|reveal)\b/i.test(`${beat.textSpan} ${prev.beat.textSpan}`);
-          const isContainerItself = /\b(?:case|bag|satchel|box|trunk|chest|luggage)\b/i.test(prop.name);
+            !isContainerItself &&
+            /\b(?:case|briefcase|satchel|bag|box|trunk|chest|luggage|backpack|purse|crate|drawer|pocket)\b/i.test(
+              `${prev.beat.textSpan} ${prev.beat.imagePrompt || ''} ${beat.textSpan} ${body}`
+            ) &&
+            containerRevealContext;
+          const isFirstNamedPropInScene =
+            prop.firstSceneIndex !== undefined &&
+            prop.firstSceneIndex === scene.index &&
+            isContainerItself &&
+            /\b(?:open|opens|opened|pull|pulls|grab|grabs|lift|lifts|reveal|take|takes|set|sets)\b/i.test(
+              `${beat.textSpan} ${scene.narratorLine || ''}`
+            );
           const isRevealedOnOpenOrAppear =
-            (!isContainerItself &&
-              /\bsatchel\b/i.test(`${prev.beat.textSpan} ${prev.beat.imagePrompt || ''} ${beat.textSpan} ${body}`) &&
-              /\b(?:unbuckl|open|draws?|retriev|pull)/i.test(`${beat.imagePrompt || ''} ${body}`)) ||
+            isFirstNamedPropInScene ||
             (/\bappeared\b/i.test(scene.narratorLine || '') && /\b(?:lock|door\s*lock|brass\s+lock)\b/i.test(prop.name)) ||
             ((bible.withheld || []).some((w) => propNameRx.test(w)) &&
               Boolean(beat.states?.some((s) => s.includes('lock_revealed') || s.includes('inserted')))) ||
@@ -4521,8 +4531,13 @@ export function validateContinuityAndLedger(
       }
     }
 
-    // Rule 3: Abstract states get concrete visible signs
+    // Rule 3: Abstract states get concrete visible signs (combat weapon rule gated strictly to armed/military narratives)
+    const isArmedCombatNarrative =
+      /\b(?:war(?:fare)?|battle(?:field)?|trench(?:es)?|frontline|soldiers?|troops?|rifles?|guns?|weapons?|artillery|firing|shelling|gunfire|combat|military|infantry|bayonet)\b/i.test(
+        fullNarrationForContinuity
+      );
     if (
+      isArmedCombatNarrative &&
       /\b(?:peace|calm|quiet\s+fell|fell\s+silent|truce)\b/i.test(spanLow) &&
       !/\b(?:lowered|propped|resting|aside|relaxed|above\s+cover|raised\s+head|heads?\s+raised|still\s+smoke|dust\s+hanging\s+still|open\s+palm|open\s+hand)\b/i.test(
         actLow
@@ -4807,21 +4822,25 @@ export function validateContinuityAndLedger(
       }
     }
 
+    const narrWithoutFigurativeArmy = narr.replace(
+      /\barmy\s+of\s+(?:[a-z-]+\s+){0,2}(?:squirrels?|crows?|birds?|pigeons?|geese|ducks?|cats?|mice|rats?|ants?|bees?|insects?|bugs?|dogs?|wolves?|emus?|animals?|creatures?|robots?|drones?|toys?|dolls?|books?|plants?|clouds?|shadows?)\b/gi,
+      ' '
+    );
     if (
       /\b(?:thousands|hundreds|in\s+some\s+areas|crowds?|battalion|regiment|army)\b|\b(?:soldiers|men|troops)\s+(?:marched|charged|advanced|gathered|lined|stood\s+in\s+ranks|fired|waited|flooded|crowded)\b/i.test(
-        narr
+        narrWithoutFigurativeArmy
       )
     ) {
       const hasGroupBeat = beats.some((b) => {
         const a = ((b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '').toLowerCase();
         return (
-          /\b(?:crowd|line\s+of|rows?\s+of|ranks|group\s+of|dozens|hundreds|thousands|many\s+(?:small\s+)?figures|several\s+soldiers|cluster|scattered\s+groups|(?:four|five|six|seven|eight|nine|ten|twelve|\d{1,3})\s+(?:soldiers|men|figures|troops))\b/i.test(
+          /\b(?:crowd|line\s+of|rows?\s+of|ranks|group\s+of|dozens|hundreds|thousands|many\s+(?:small\s+)?figures|several\s+(?:soldiers|people|figures|animals|birds|squirrels|crows)|cluster|flock|herd|pack|swarm|scattered\s+groups|(?:four|five|six|seven|eight|nine|ten|twelve|\d{1,3})\s+(?:soldiers|men|figures|troops|squirrels|crows|birds|geese|animals))\b/i.test(
             a
           ) ||
           Boolean(
             b.castIds?.some((cid) => {
               const m = bible.cast.find((c) => c.id === cid);
-              return m && /\b(?:soldiers|troops|group|crowd)\b/i.test(`${m.name} ${m.role}`);
+              return m && /\b(?:soldiers|troops|group|crowd|flock|herd|pack|swarm)\b/i.test(`${m.name} ${m.role}`);
             })
           )
         );

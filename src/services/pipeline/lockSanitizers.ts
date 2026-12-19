@@ -207,9 +207,13 @@ export function extractSceneKeyActionAndActors(sentence: string): {
       actorSet.add(name);
     }
   }
-  // 2. Standalone proper names or known cast/crew/flock groups
+  // 2. Standalone proper names or known cast/crew/flock groups (skip figurative "army of <animals/objects>")
+  const sForGroupActors = s.replace(
+    /\barmy\s+of\s+(?:[a-z-]+\s+){0,2}(?:squirrels?|crows?|birds?|pigeons?|geese|ducks?|cats?|mice|rats?|ants?|bees?|insects?|bugs?|bugs|dogs?|wolves?|emus?|animals?|creatures?|robots?|drones?|toys?|dolls?|books?|plants?|clouds?|shadows?)\b/gi,
+    ' '
+  );
   const groupMatches =
-    s.match(
+    sForGroupActors.match(
       /\b(?:the\s+crew|(?:the\s+)?(?:australian\s+)?military|army|troops?|soldiers?|emus?|flock|population|birds?|farmers?|citizens?|villagers?|astronauts?|humans?|human|humanity|crew|pilot|keeper|pigeon|bird)\b/gi
     ) || [];
   for (const gm of groupMatches) {
@@ -978,6 +982,9 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
   if (!placeholderFree) return '';
   let out = normalizeUnicodeAndDashes(placeholderFree)
     .replace(/[()]/g, '')
+    // Strip LLM meta-commentary prefixes (e.g., "as this is an exterior, the pond floor is...")
+    .replace(/\b(?:as|since|because)\s+this\s+is\s+(?:an?\s+)?(?:exterior|interior)(?:\s+(?:location|setting|scene|space))?[,:\s]*/gi, '')
+    .replace(/\b(?:not\s+applicable|n\/a\s*[-:]?)\s*(?:for\s+(?:an?\s+)?(?:exterior|interior))?[,:\s]*/gi, '')
     // Strip aesthetic, style, contrast, and lighting sentences/clauses (locations describe physical place only)
     .replace(
       /\b(?:high[-\s]?contrast|monochrome(?:\s+film)?|cinematic\s+film|editorial|photoreal(?:istic)?)\s+(?:film\s+)?(?:aesthetic|style|look|feel|rendering)\b[^.,;]*/gi,
@@ -1859,10 +1866,15 @@ export function ensureImpliedAgentsInBible(
 
   // Group actors rule (Fix 2 & Part 23 Rule 6): ensure plural group entities exist in Bible when narration names soldiers/men/troops/thousands
   const fullNarrationText = plannedScenes.map((sc) => sc.narratorLine || '').join(' ');
-  const narrationForMilitaryCheck = fullNarrationText.replace(
-    /\bmilitary\s+(?:communications?|satellites?|history|technology|grade|time|background|spending|intelligence\s+agenc(?:y|ies)|contract(?:s|ors?)?)\b/gi,
-    ' '
-  );
+  const narrationForMilitaryCheck = fullNarrationText
+    .replace(
+      /\bmilitary\s+(?:communications?|satellites?|history|technology|grade|time|background|spending|intelligence\s+agenc(?:y|ies)|contract(?:s|ors?)?)\b/gi,
+      ' '
+    )
+    .replace(
+      /\barmy\s+of\s+(?:[a-z-]+\s+){0,2}(?:squirrels?|crows?|birds?|pigeons?|geese|ducks?|cats?|mice|rats?|ants?|bees?|insects?|bugs?|dogs?|wolves?|emus?|animals?|creatures?|robots?|drones?|toys?|dolls?|books?|plants?|clouds?|shadows?|volunteers?|tourists?|fans?|kids?|children|ants|spiders?|crabs?|frogs?|fish|penguins?)\b/gi,
+      ' '
+    );
   const hasPluralSoldierGroup = cast.some((c) =>
     /\b(?:soldiers|troops|squad|platoon|company|ranks|infantry|gunners)\b/i.test(`${c.id} ${c.name} ${c.role}`)
   );
