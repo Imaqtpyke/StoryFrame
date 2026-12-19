@@ -154,12 +154,13 @@ function buildGeminiGeneratePayload(opts: {
   if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
   if (responseSchema) generationConfig.responseSchema = responseSchema;
 
+  const isGemini4Family = modelId === 'gemini-helium' || modelId === 'gemini-4-hydrogen';
   const usingThinking = isGeminiThinkingModel(modelId) && thinkingLevel !== 'none';
   if (usingThinking) {
     generationConfig.thinkingConfig = {
       thinkingLevel: resolveThinkingLevelForModel(modelId, thinkingLevel as 'minimal' | 'low' | 'medium' | 'high'),
     };
-  } else {
+  } else if (!isGemini4Family) {
     if (typeof temperature === 'number') generationConfig.temperature = temperature;
     if (typeof topP === 'number') generationConfig.topP = topP;
   }
@@ -274,7 +275,7 @@ export async function fetchGeminiWithThinkingFallback(opts: {
             body: JSON.stringify(makePayload(nextLevel)),
             signal: attemptSignal || userSignal,
           }),
-        { signal: userSignal, maxAttempts: 3, ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}) }
+        { signal: userSignal, maxAttempts: 1, ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}) }
       );
       if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
         resp = await fetchWithExponentialBackoff(
@@ -285,7 +286,7 @@ export async function fetchGeminiWithThinkingFallback(opts: {
               body: JSON.stringify(makePayload('none')),
               signal: attemptSignal || userSignal,
             }),
-          { signal: userSignal, maxAttempts: 3, ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}) }
+          { signal: userSignal, maxAttempts: 1, ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}) }
         );
       }
     } else {

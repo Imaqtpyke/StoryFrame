@@ -92,6 +92,7 @@ export default function AssistantChatDrawer({
     fileName: string;
   } | null>(null);
   const [isSending, setIsSending] = useState(false);
+  const [statusText, setStatusText] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [appliedId, setAppliedId] = useState<string | null>(null);
@@ -433,6 +434,7 @@ export default function AssistantChatDrawer({
       }
     }
     setIsSending(true);
+    setStatusText(null);
 
     requestAbortRef.current?.abort();
     const controller = new AbortController();
@@ -448,7 +450,12 @@ export default function AssistantChatDrawer({
         modelQuality,
         storyContext,
         attachmentsToSend,
-        controller.signal
+        controller.signal,
+        (msg) => {
+          if (!controller.signal.aborted && sendId === activeSendNonceRef.current) {
+            setStatusText(msg);
+          }
+        }
       );
       if (
         controller.signal.aborted ||
@@ -485,6 +492,7 @@ export default function AssistantChatDrawer({
       if (requestAbortRef.current === controller) {
         requestAbortRef.current = null;
         setIsSending(false);
+        setStatusText(null);
       }
     }
   };
@@ -1149,9 +1157,25 @@ export default function AssistantChatDrawer({
                     STORYFRAME ASSISTANT
                   </span>
                   <div className="p-3.5 bg-[#131312] border border-white/10 rounded-[2px] max-w-[85%] space-y-2">
-                    <div className="flex items-center space-x-2 text-xs text-[#8C8C86]">
-                      <span className="inline-block w-2 h-2 rounded-[1px] bg-white animate-pulse" />
-                      <span className="font-mono text-[11px]">Thinking with Gemini...</span>
+                    <div className="flex items-center justify-between gap-3 text-xs text-[#8C8C86]">
+                      <div className="flex items-center space-x-2 min-w-0">
+                        <span className="inline-block w-2 h-2 rounded-[1px] bg-white animate-pulse shrink-0" />
+                        <span className="font-mono text-[11px] truncate">
+                          {statusText || 'Thinking with Gemini...'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          requestAbortRef.current?.abort();
+                          requestAbortRef.current = null;
+                          setIsSending(false);
+                          setStatusText(null);
+                        }}
+                        className="font-mono text-[10px] uppercase tracking-wider text-[#B8B8B0] hover:text-white underline underline-offset-2 shrink-0 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
                     </div>
                     <div className="space-y-1.5 w-48 sm:w-64 pt-1">
                       <div className="h-2 bg-white/10 rounded-[1px] animate-pulse" />

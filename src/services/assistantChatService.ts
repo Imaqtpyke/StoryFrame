@@ -413,7 +413,8 @@ export async function sendChatMessage(
   modelQuality: GeminiModelQuality = 'standard',
   storyContext?: string,
   newAttachments: AssistantImageAttachment[] = [],
-  userSignal?: AbortSignal
+  userSignal?: AbortSignal,
+  onStatusMessage?: (msg: string) => void
 ): Promise<string> {
   const trimmedKey = (apiKey || '').trim();
   if (!trimmedKey) {
@@ -488,7 +489,20 @@ export async function sendChatMessage(
       maxTokens: 4096,
       userSignal,
       hasFallbackNext: false,
-      maxAttempts: 4,
+      maxAttempts: 2,
+      timeoutMs: 35000,
+      onRetry: (attempt, maxAttemptsCount, delayMs, err) => {
+        if (onStatusMessage) {
+          const sec = Math.ceil(delayMs / 1000);
+          const errMsg = err instanceof Error ? err.message : String(err ?? '');
+          const reason = errMsg.includes('429')
+            ? 'Rate limit (429)'
+            : errMsg.toLowerCase().includes('timed out')
+              ? 'Request timed out'
+              : 'Model busy';
+          onStatusMessage(`${reason}. Retrying in ${sec}s (${attempt}/${maxAttemptsCount})...`);
+        }
+      },
       formatBadRequestError: (status, bodyText) =>
         sanitizeGeminiErrorMessage(`API error (${status}): ${bodyText}`, trimmedKey, targetModel),
     });
