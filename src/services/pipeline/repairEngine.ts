@@ -86,12 +86,12 @@ export async function repairFlaggedStoryboardBeats(
     validationOptions?: Parameters<typeof validateContinuityAndLedger>[3];
     scopeSceneIndices?: Set<number>;
     includeStateGraph?: boolean;
+    seenAttemptSignatures?: Set<string>;
   }
 ): Promise<Scene[]> {
   const initialErrors = issues.filter(isErrorSeverityIssue);
   if (initialErrors.length === 0) return scenes;
   const isI2VStartFrameRepair = req.generationMode === 'video';
-  if (req.generationMode === 'video' && !isI2VStartFrameRepair) return scenes;
 
   const castSummary = bible.cast
     .map(
@@ -180,7 +180,7 @@ export async function repairFlaggedStoryboardBeats(
   });
 
   const MAX_REPAIR_PASSES = 2;
-  const seenAttemptSignatures = new Set<string>();
+  const seenAttemptSignatures = repairOptions?.seenAttemptSignatures ?? new Set<string>();
   let currentErrors = evaluateErrorIssues(workingScenes);
   if (currentErrors.length === 0) {
     currentErrors = clampedAnyEffect ? [] : initialErrors;

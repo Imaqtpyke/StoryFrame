@@ -32,7 +32,13 @@ export const RawStoryBibleResponseSchema = z.looseObject({
 });
 
 export const RawBeatSchema = z.looseObject({
-  beatIndex: z.union([z.number(), z.string()]).optional(),
+  beatIndex: z
+    .union([z.number(), z.string()])
+    .transform((v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    })
+    .optional(),
   shotType: z.string().optional(),
   cameraAngle: z.string().optional(),
   imagePrompt: z.string().optional(),
@@ -48,6 +54,10 @@ export const RawSceneBatchResponseSchema = z.looseObject({
       beats: z.array(RawBeatSchema).optional(),
     })
   ),
+});
+
+export const RawLocationsResponseSchema = z.looseObject({
+  locations: z.array(RawLocationSchema).optional(),
 });
 
 export function validateGeminiBoundary<T>(

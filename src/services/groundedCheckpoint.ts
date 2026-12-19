@@ -55,12 +55,16 @@ const memoryFallbackStore = new Map<string, GroundedPipelineCheckpoint>();
 let hasLocalMutationBeforeHydrate = false;
 
 function hashText(input: string): string {
-  let hash = 2166136261;
+  let h1 = 2166136261;
+  let h2 = 2246822507;
   for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 16777619);
+    h2 ^= ch + (i & 255);
+    h2 = Math.imul(h2, 3266489909);
   }
-  return (hash >>> 0).toString(36);
+  return `${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
 }
 
 export function buildCheckpointKey(

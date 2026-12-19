@@ -27,12 +27,13 @@ import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
   getGroundedCheckpoint,
-  GroundedCheckpointProgress,
   PlannedClipScene,
   saveGroundedCheckpoint,
-  summarizeGroundedCheckpoint,
 } from "./groundedCheckpoint";
-import { stage0PrepareNarration } from "./stage0Prepare";
+export {
+  clearGroundedProgressForRequest,
+  getGroundedProgressForRequest,
+} from "./groundedProgress";
 import {
   classifyVisualStyleFamily,
   formatEntityDisplayName,
@@ -52,7 +53,11 @@ import {
   SCENE_BATCH_SCHEMA,
   STORY_BIBLE_SCHEMA,
 } from "./pipeline/schemasAndPrompts";
-import { RawStoryBibleResponseSchema } from "./pipeline/boundarySchemas";
+import {
+  RawLocationsResponseSchema,
+  RawSceneBatchResponseSchema,
+  RawStoryBibleResponseSchema,
+} from "./pipeline/boundarySchemas";
 import {
   attachBeatNotesToPlannedScenes,
   clampStyleTag,
@@ -848,6 +853,7 @@ export async function ensureMissingBibleLocations(
         prompt: buildMissingLocationsPrompt({ bible, missing }),
         modelQuality: req.modelQuality || 'standard',
         responseSchema: MISSING_LOCATIONS_SCHEMA,
+        zodSchema: RawLocationsResponseSchema,
         temperature: 0.2,
         thinkingLevel: 'low',
         errorContext: 'Missing Bible locations generation',
@@ -967,6 +973,7 @@ async function generateSceneBatch(
     prompt,
     modelQuality: req.modelQuality || 'standard',
     responseSchema: SCENE_BATCH_SCHEMA,
+    zodSchema: RawSceneBatchResponseSchema,
     temperature: 0.35,
     thinkingLevel: 'low',
     errorContext: `Scene prompt writing (${batchScenes[0]?.index}-${batchScenes[batchScenes.length - 1]?.index})`,
@@ -1035,6 +1042,7 @@ MISSING BEATS TO FILL:
 ${missingBlock}`,
         modelQuality: req.modelQuality || 'standard',
         responseSchema: SCENE_BATCH_SCHEMA,
+        zodSchema: RawSceneBatchResponseSchema,
         temperature: 0.3,
         thinkingLevel: 'low',
         errorContext: `Missing beats retry (${missingRequests.length})`,
@@ -1207,6 +1215,7 @@ Locations: ${locationSummary}
 Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${currBeat.beatIndex} with distinct slots (subjectPlacement, physicalAction, beatCue), shotType, and cameraAngle.`,
             modelQuality: req.modelQuality || 'standard',
             responseSchema: SCENE_BATCH_SCHEMA,
+            zodSchema: RawSceneBatchResponseSchema,
             temperature: 0.45,
             thinkingLevel: 'low',
             errorContext: `Variety repair Scene ${planned.index} Beat ${currBeat.beatIndex}`,
@@ -1464,72 +1473,6 @@ export function assembleStoryResult(params: {
   };
 }
 
-export function getGroundedProgressForRequest(
-  req: GenerateStoryRequest | null | undefined
-): GroundedCheckpointProgress | null {
-  if (!req || !req.story || !req.story.trim()) return null;
-  const prepared = stage0PrepareNarration(req.story, undefined, {
-    stripNumericBeatMarkers: req.beatMode === 'custom',
-  });
-  if (prepared.words.length === 0) return null;
-
-  const isVideo = req.generationMode === 'video';
-  const key = buildCheckpointKey(
-    prepared.cleanNarration,
-    prepared.authorNotes,
-    req.format || 'short',
-    req.generationMode || 'image',
-    req.modelQuality || 'standard',
-    req.characterStyle,
-    resolveTargetVideoDuration(req),
-    isVideo ? 'i2v' : undefined,
-    isVideo ? req.videoVoiceoverAudio : undefined,
-    {
-      beatMode: req.beatMode,
-      customScenes: req.customScenes,
-      yearStamp: req.yearStamp,
-      storyMode: req.storyMode,
-      loopEndingToHook: req.loopEndingToHook,
-      platform: req.platform,
-      durationMode: req.durationMode,
-      durationSeconds: req.durationSeconds,
-    }
-  );
-  return summarizeGroundedCheckpoint(key);
-}
-
-export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null | undefined): void {
-  if (!req || !req.story || !req.story.trim()) return;
-  const prepared = stage0PrepareNarration(req.story, undefined, {
-    stripNumericBeatMarkers: req.beatMode === 'custom',
-  });
-  if (prepared.words.length === 0) return;
-
-  const isVideo = req.generationMode === 'video';
-  const key = buildCheckpointKey(
-    prepared.cleanNarration,
-    prepared.authorNotes,
-    req.format || 'short',
-    req.generationMode || 'image',
-    req.modelQuality || 'standard',
-    req.characterStyle,
-    resolveTargetVideoDuration(req),
-    isVideo ? 'i2v' : undefined,
-    isVideo ? req.videoVoiceoverAudio : undefined,
-    {
-      beatMode: req.beatMode,
-      customScenes: req.customScenes,
-      yearStamp: req.yearStamp,
-      storyMode: req.storyMode,
-      loopEndingToHook: req.loopEndingToHook,
-      platform: req.platform,
-      durationMode: req.durationMode,
-      durationSeconds: req.durationSeconds,
-    }
-  );
-  clearGroundedCheckpoint(key);
-}
-
 export function arePlannedScenesCompatible(
   cached: PlannedClipScene[] | undefined,
   fresh: PlannedClipScene[]
@@ -1762,6 +1705,7 @@ export async function executeDirectPipeline(
   };
 
   const remainingBatches = packMicroSceneBatches(plannedScenes.slice(completedScenes.length), 2, 6);
+  const sharedRepairSignatures = new Set<string>();
   let previousSummaries: string[] = completedScenes
     .flatMap((s) => s.beats.map((b) => formatBeatLedgerSummary(s.index, b)))
     .slice(-2);
@@ -1806,7 +1750,7 @@ export async function executeDirectPipeline(
     completedScenes.push(...writtenBatch);
 
     // Inline Self-Healing Gate: verify this micro-batch immediately before advancing to next scenes
-    if ((!isVideo || isI2V) && !userSignal?.aborted) {
+    if (!userSignal?.aborted) {
       if (!isVideo) {
         const variedInline = enforcePlacementVariety(completedScenes);
         completedScenes.splice(0, completedScenes.length, ...variedInline);
@@ -1849,7 +1793,11 @@ export async function executeDirectPipeline(
           apiKey,
           userSignal,
           onStatusMessage,
-          { validationOptions, scopeSceneIndices: batchIndices }
+          {
+            validationOptions,
+            scopeSceneIndices: batchIndices,
+            seenAttemptSignatures: sharedRepairSignatures,
+          }
         );
         completedScenes.splice(0, completedScenes.length, ...patchedCompleted);
       }
@@ -1884,7 +1832,7 @@ export async function executeDirectPipeline(
   }
 
   let finalScenes = completedScenes;
-  if ((!isVideo || isI2V) && !userSignal?.aborted) {
+  if (!userSignal?.aborted) {
     if (!isVideo) {
       finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
     }
@@ -1919,7 +1867,7 @@ export async function executeDirectPipeline(
         apiKey,
         userSignal,
         onStatusMessage,
-        { validationOptions }
+        { validationOptions, seenAttemptSignatures: sharedRepairSignatures }
       );
       if (!isVideo) {
         finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
@@ -1936,6 +1884,14 @@ export async function executeDirectPipeline(
       const remainingIssues = validateContinuityAndLedger(postAuditScenes, bible, 'image', validationOptions).filter(
         isErrorSeverityIssue
       );
+      const remainingSeen = new Set(remainingIssues.map((i) => `${i.sceneIndex}:${i.beatIndex}:${i.code}`));
+      for (const ge of collectStateGraphErrorIssues(postAuditScenes, bible, 'image')) {
+        const key = `${ge.sceneIndex}:${ge.beatIndex}:${ge.code}`;
+        if (!remainingSeen.has(key)) {
+          remainingSeen.add(key);
+          remainingIssues.push(ge);
+        }
+      }
       if (remainingIssues.length > 0) {
         finalScenes = finalScenes.map((sc) => ({
           ...sc,

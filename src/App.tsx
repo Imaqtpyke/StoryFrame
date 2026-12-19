@@ -3,22 +3,21 @@ import Header from './components/Header';
 import Footer from './components/Footer';
 import BackgroundEffect from './components/BackgroundEffect';
 import GeneratorForm from './components/GeneratorForm';
-import ResultsView from './components/ResultsView';
 import ResultsSkeleton from './components/ResultsSkeleton';
 import ResultsErrorView from './components/ResultsErrorView';
 import Forbidden403View from './components/Forbidden403View';
 import ScrollToTopButton from './components/ScrollToTopButton';
 import { ApiKeyProvider, useApiKey } from './context/ApiKeyContext';
 
+const ResultsView = lazy(() => import('./components/ResultsView'));
 const LegalView = lazy(() => import('./components/LegalViews'));
 const AiUsageView = lazy(() => import('./components/AiUsageView'));
 const HistoryModal = lazy(() => import('./components/HistoryModal'));
 const AssistantChatDrawer = lazy(() => import('./components/AssistantChatDrawer'));
 import {
-  executeDirectPipeline,
   getGroundedProgressForRequest,
   clearGroundedProgressForRequest,
-} from './services/directPipeline';
+} from './services/groundedProgress';
 import {
   getHistoryItems,
   addHistoryItem,
@@ -125,6 +124,11 @@ function StoryFrameMain() {
         throw new Error(
           'Gemini API key is required. Please apply your key under Model & API Settings before generating a breakdown.'
         );
+      }
+
+      const { executeDirectPipeline } = await import('./services/directPipeline');
+      if (controller.signal.aborted || activeAbortControllerRef.current !== controller) {
+        return;
       }
 
       const responseData = await executeDirectPipeline(
@@ -290,7 +294,7 @@ function StoryFrameMain() {
     sceneIndex: number,
     beatIndex: number,
     newPrompt: string,
-    options?: { isUndo?: boolean; previousBeat?: Beat }
+    options?: { isUndo?: boolean; previousBeat?: Beat; target?: 'start_frame' | 'motion' }
   ) => {
     const current = resultRef.current;
     if (!current) return;
@@ -312,11 +316,18 @@ function StoryFrameMain() {
 
     const isLongForm = lastRequest?.format === 'long';
     const isVideoMode = current.generationMode === 'video';
-    const isI2V = isVideoMode;
     const arFlag = isLongForm ? '--ar 16:9' : '--ar 9:16';
 
-    let cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
-    if (isVideoMode) {
+    const rawTrimmed = normalizeUnicodeAndDashes(newPrompt || '').trim();
+    const looksLikeStillFrame =
+      isVideoMode &&
+      (options?.target === 'start_frame' ||
+        (!options?.target &&
+          /--ar\s+(?:9:16|16:9)\b/i.test(rawTrimmed) &&
+          !/^\(\s*~?\d+s\s+clip\s*\)/i.test(rawTrimmed)));
+
+    let cleanPrompt = rawTrimmed;
+    if (isVideoMode && !looksLikeStillFrame) {
       cleanPrompt = cleanPrompt
         .replace(/\s*--ar\s+[0-9:]+/gi, '')
         .replace(/\s{2,}/g, ' ')
@@ -332,15 +343,29 @@ function StoryFrameMain() {
       if (scene.index !== sceneIndex) return scene;
       const updatedBeats = scene.beats.map((beat) => {
         if (beat.beatIndex !== beatIndex) return beat;
+        if (looksLikeStillFrame) {
+          return {
+            ...beat,
+            startFramePrompt: cleanPrompt,
+            userRewritten: !options?.isUndo,
+            flaggedIssue: undefined,
+          };
+        }
         return {
           ...beat,
           imagePrompt: cleanPrompt,
-          ...(isI2V ? { i2vMotionPrompt: cleanPrompt } : {}),
+          ...(isVideoMode ? { i2vMotionPrompt: cleanPrompt } : {}),
           userRewritten: !options?.isUndo,
           flaggedIssue: undefined,
         };
       });
-      return { ...scene, beats: updatedBeats };
+      const firstStartFrame =
+        looksLikeStillFrame ? updatedBeats.find((b) => b.startFramePrompt)?.startFramePrompt : scene.startFramePrompt;
+      return {
+        ...scene,
+        ...(looksLikeStillFrame && firstStartFrame ? { startFramePrompt: firstStartFrame } : {}),
+        beats: updatedBeats,
+      };
     });
 
     persistUpdatedResult({ ...current, scenes: updatedScenes }, current.title);
@@ -423,19 +448,30 @@ function StoryFrameMain() {
               }}
             />
           ) : result && lastRequest ? (
-            <ResultsView
-              result={result}
-              format={lastRequest.format}
-              platform={lastRequest.platform}
-              onBackToEdit={handleBackToEdit}
-              onReset={handleReset}
-              isGeneratingMore={isLoading}
-              totalPlannedScenes={result.progress?.totalPlannedScenes}
-              generationStatusMessage={generationStatusMessage}
-              onCancelGeneration={handleCancelRequest}
-              onUpdateBeat={handleUpdateBeat}
-              onOpenAssistant={() => setIsAssistantOpen(true)}
-            />
+            <Suspense
+              fallback={
+                <ResultsSkeleton
+                  request={lastRequest}
+                  onBackToEdit={handleBackToEdit}
+                  onCancelRequest={handleCancelRequest}
+                  statusMessage={generationStatusMessage}
+                />
+              }
+            >
+              <ResultsView
+                result={result}
+                format={lastRequest.format}
+                platform={lastRequest.platform}
+                onBackToEdit={handleBackToEdit}
+                onReset={handleReset}
+                isGeneratingMore={isLoading}
+                totalPlannedScenes={result.progress?.totalPlannedScenes}
+                generationStatusMessage={generationStatusMessage}
+                onCancelGeneration={handleCancelRequest}
+                onUpdateBeat={handleUpdateBeat}
+                onOpenAssistant={() => setIsAssistantOpen(true)}
+              />
+            </Suspense>
           ) : (
             <GeneratorForm
               onSubmit={handleGenerateStory}

@@ -62,6 +62,7 @@ export default function HistoryModal({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const revokeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revokeUrlRef = useRef<string | null>(null);
   const storageEngine = getStorageEngineLabel();
 
   useDialogAccessibility({
@@ -80,6 +81,10 @@ export default function HistoryModal({
       window.removeEventListener('resize', checkScreen);
       if (revokeTimerRef.current) {
         clearTimeout(revokeTimerRef.current);
+      }
+      if (revokeUrlRef.current) {
+        URL.revokeObjectURL(revokeUrlRef.current);
+        revokeUrlRef.current = null;
       }
     };
   }, []);
@@ -108,8 +113,15 @@ export default function HistoryModal({
       if (revokeTimerRef.current) {
         clearTimeout(revokeTimerRef.current);
       }
+      if (revokeUrlRef.current) {
+        URL.revokeObjectURL(revokeUrlRef.current);
+      }
+      revokeUrlRef.current = url;
       revokeTimerRef.current = setTimeout(() => {
         revokeTimerRef.current = null;
+        if (revokeUrlRef.current === url) {
+          revokeUrlRef.current = null;
+        }
         URL.revokeObjectURL(url);
       }, 1000);
       setBackupFeedback({

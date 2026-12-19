@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.github
+eval-corpus
+src/tests
+.env
+.env.*
+!.env.example
+*.log

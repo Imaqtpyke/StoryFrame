@@ -129,6 +129,10 @@ const SYSTEM_INSTRUCTION = `You are the StoryFrame Project Assistant.
     [REVISE_BEAT scene=X beat=Y]
     Full revised visual prompt text here...
     [/REVISE_BEAT]
+  - In Flow I2V Video Mode, add target="start_frame" when revising a frozen Start Frame image prompt (ending with --ar 9:16 or --ar 16:9) or target="motion" when revising the (~Xs clip) Flow Motion prompt:
+    [REVISE_BEAT scene=X beat=Y target="start_frame"]
+    Frozen opening keyframe prompt ending with --ar 9:16
+    [/REVISE_BEAT]
   - Match the active story's visual style, Story Adapter pacing (including multi-location cutaways, scale jumps, or visual metaphors for dynamic archetypes), cast locks, and modality (still frames end with --ar 9:16 or --ar 16:9 with zero motion verbs; video prompts include (~Xs clip) and Audio cue with zero --ar flag; keep editor overlay callout text separate from image prompts).
 
 6. REFERENCE IMAGE & VIDEO STYLE EXTRACTION:
@@ -151,6 +155,7 @@ export interface AssistantReviseBeatSegment {
   scene: number;
   beat: number;
   prompt: string;
+  target?: 'start_frame' | 'motion';
   tagId: string;
 }
 
@@ -176,7 +181,7 @@ export type AssistantMessageSegment =
 export function parseMessageSegments(content: string, messageId: string): AssistantMessageSegment[] {
   const segments: AssistantMessageSegment[] = [];
   const regex =
-    /\[(REVISE_BEAT\s+scene=(\d+)\s+beat=(\d+)|COPYABLE_PROMPT(?:\s+title="([^"]*)")?|APPLY_CHARACTER_STYLE)\]([\s\S]*?)\[\/(?:REVISE_BEAT|COPYABLE_PROMPT|APPLY_CHARACTER_STYLE)\]/gi;
+    /\[(REVISE_BEAT\s+scene=(\d+)\s+beat=(\d+)(?:\s+target="(start_frame|motion)")?|COPYABLE_PROMPT(?:\s+title="([^"]*)")?|APPLY_CHARACTER_STYLE)\]([\s\S]*?)\[\/(?:REVISE_BEAT|COPYABLE_PROMPT|APPLY_CHARACTER_STYLE)\]/gi;
 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -191,21 +196,25 @@ export function parseMessageSegments(content: string, messageId: string): Assist
     }
 
     const fullTag = match[1];
-    const body = (match[5] || '').trim();
+    const body = (match[6] || '').trim();
     const tagId = `${messageId}-seg-${indexCounter++}`;
 
     if (fullTag.toUpperCase().startsWith('REVISE_BEAT')) {
+      const rawTarget = (match[4] || '').toLowerCase();
       segments.push({
         type: 'revise_beat',
         scene: parseInt(match[2], 10),
         beat: parseInt(match[3], 10),
         prompt: body,
+        ...(rawTarget === 'start_frame' || rawTarget === 'motion'
+          ? { target: rawTarget }
+          : {}),
         tagId,
       });
     } else if (fullTag.toUpperCase().startsWith('COPYABLE_PROMPT')) {
       segments.push({
         type: 'copyable_prompt',
-        title: (match[4] || '').trim() || 'Ready-to-Use Prompt',
+        title: (match[5] || '').trim() || 'Ready-to-Use Prompt',
         prompt: body,
         tagId,
       });

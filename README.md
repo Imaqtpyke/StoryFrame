@@ -10,10 +10,10 @@ StoryFrame turns raw stories and narrator scripts into scene-by-scene visual pro
 
 - **Lightweight 3-Step Direct Pipeline**: Splits narration to match your exact clip timing, locks a unified Story Bible (cast, locations, events, secrets, visual style), and writes self-contained visual prompts in batches with automatic 5-rule cleanup.
 - **Style-Native Fidelity**: Honors your exact visual style (from minimalist stickman and 2D illustration to claymation, stylized 3D, or photoreal cinema) without forcing unwanted camera-lens jargon onto flat or drawn styles.
-- **Text to Image & Text to Video Modes**: Produces frozen single-still Image prompts (`--ar 9:16` / `--ar 16:9`), Standard Video clip prompts (`(~Xs clip)` + `Audio:`), or **Flow I2V** pairs (frozen Start Frame `--ar` + Flow Motion prompt).
+- **Text to Image & Flow I2V Video Modes**: Produces frozen single-still Image prompts (`--ar 9:16` / `--ar 16:9`) or **Flow I2V** pairs (frozen Start Frame `--ar` + Flow Motion prompt).
 - **Narrator Voiceover Audio & Pace Guard**: Video mode toggle (default ON) weaves spoken narration into trailing `Audio:` cues while keeping Start Frames frozen and silent, flagging tight spoken word counts on short clips.
 - **AI Assistant & Quick Rewrite**: Co-pilot drawer for story drafting, beat revisions, reference image/video style extraction, and one-click **Write Thumbnail Prompt** / **Write CTA Outro Prompt** cards, plus inline per-beat Quick Rewrite.
-- **Clean Exports & Local History**: One-click beat copy, Copy All Prompts, Reference Plates, Clean Markdown (`.md`) storyboard export/import, and `.json` History backups stored locally in your browser.
+- **Clean `.md` Exports & Local History**: One-click beat copy, Copy All Prompts, enriched Markdown (`.md`) storyboard export/import (including detailed cast, location, prop, hero-object, state-timeline, color-script, overlay, and continuity notes), and `.json` History backups stored locally in your browser.
 
 ---
 
@@ -32,14 +32,14 @@ StoryFrame turns raw stories and narrator scripts into scene-by-scene visual pro
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) (version 18 or higher recommended)
-- `npm`, `pnpm`, or `bun`
+- `npm`
 - A [Google Gemini API Key](https://aistudio.google.com/)
 
 ### Installation
 
 1. **Install dependencies**:
    ```bash
-   npm install
+   npm ci
    ```
 
 2. **Configure optional local-development environment variables**:
@@ -60,6 +60,8 @@ StoryFrame turns raw stories and narrator scripts into scene-by-scene visual pro
 - `npm run preview` - Previews the production build locally.
 - `npm run lint` - Runs TypeScript type-checking (`tsc --noEmit`).
 - `npm test` - Runs the automated verification suite (`tsx src/tests/systemTestSuite.ts`).
+- `npm run eval:corpus` - Scans `eval-corpus/` storyboards and runs live regression checks.
+- `npm run eval:corpus:strict` - Same as `eval:corpus`, failing if metrics exceed baseline ceilings.
 
 ---
 

@@ -464,7 +464,7 @@ export default function LegalView({
                     {[
                       {
                         q: 'How do I keep characters consistent across every clip?',
-                        a: 'StoryFrame locks character faces, outfits, and style cues in a single Story Bible. For Image-to-Video tools such as Google Flow, generate Reference Plates and Start Frame images first before animating motion.',
+                        a: 'StoryFrame locks character faces, outfits, locations, props, and style cues in a single Story Bible and applies them to every beat. For Image-to-Video tools such as Google Flow, generate your Start Frame images first before animating motion.',
                       },
                       {
                         q: 'How does Clip Duration work in Text to Video mode?',

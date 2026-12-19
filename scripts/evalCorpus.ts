@@ -4,6 +4,7 @@ import { stage0PrepareNarration } from '../src/services/stage0Prepare';
 import {
   CURVED_PROP_NAME_RE,
   hasMalformedLockFragment,
+  isSentenceBrokenOrCutoff,
 } from '../src/services/pipeline/lockSanitizers';
 import { hybridResolveArchetype } from '../src/services/storyAdapter';
 import {
@@ -47,6 +48,9 @@ function scanCorpus(): void {
 
   const scores: StoryScore[] = [];
   let totalBeats = 0;
+  let totalFullBoardBeats = 0;
+  let totalFullBoardFlagged = 0;
+  let issueOnlyFiles = 0;
   let totalFlagged = 0;
   let totalGrammar = 0;
   let totalOrphans = 0;
@@ -55,7 +59,10 @@ function scanCorpus(): void {
 
   for (const file of files) {
     const content = fs.readFileSync(path.join(CORPUS_DIR, file), 'utf8');
-    const beats = (content.match(/^#### Beat \d+/gm) || []).length;
+    const fullBoardBeats = (content.match(/^#### Beat \d+/gm) || []).length;
+    const issueSheetBeats = (content.match(/^### Scene \d+\s*[·-]\s*Beat \d+/gm) || []).length;
+    const isIssueOnlyFile = fullBoardBeats === 0 && issueSheetBeats > 0;
+    const beats = isIssueOnlyFile ? issueSheetBeats : fullBoardBeats;
     const flaggedMatch = content.match(/\*\*Flagged Beats:\*\*\s*(\d+)/);
     const flagged = flaggedMatch ? parseInt(flaggedMatch[1], 10) : 0;
     const grammarHits = (content.match(GRAMMAR_CORRUPTION_RE) || []).length;
@@ -68,6 +75,12 @@ function scanCorpus(): void {
     ).length;
 
     totalBeats += beats;
+    if (isIssueOnlyFile) {
+      issueOnlyFiles++;
+    } else {
+      totalFullBoardBeats += fullBoardBeats;
+      totalFullBoardFlagged += flagged;
+    }
     totalFlagged += flagged;
     totalGrammar += grammarHits;
     totalOrphans += orphanQuotes;
@@ -80,9 +93,11 @@ function scanCorpus(): void {
   }
 
   console.log('\n=== STORYFRAME CORPUS EVAL SCORECARD ===');
-  console.log(`Storyboards: ${files.length} | Total Beats: ${totalBeats}`);
   console.log(
-    `Flagged Beats: ${totalFlagged} (${totalBeats > 0 ? ((totalFlagged / totalBeats) * 100).toFixed(1) : '0.0'}%)`
+    `Storyboards: ${files.length} (${files.length - issueOnlyFiles} full, ${issueOnlyFiles} issue-only) | Total Beats Parsed: ${totalBeats}`
+  );
+  console.log(
+    `Full-Board Flagged: ${totalFullBoardFlagged}/${totalFullBoardBeats} (${totalFullBoardBeats > 0 ? ((totalFullBoardFlagged / totalFullBoardBeats) * 100).toFixed(1) : '0.0'}%) | All Flagged Beats: ${totalFlagged} (${totalBeats > 0 ? ((totalFlagged / totalBeats) * 100).toFixed(1) : '0.0'}%)`
   );
   console.log(
     `Grammar Corruptions: ${totalGrammar} | Orphan ">": ${totalOrphans} | False Lock Flags: ${totalFalseLocks} | False Curved Suitcase: ${totalFalseCurved}`
@@ -182,6 +197,15 @@ function scanCorpus(): void {
     name: 'collectStateGraphErrorIssues surfaces location whiplash & camera contradiction errors',
     pass: graphIssues.length >= 2 && graphCodes.has('missing_location') && graphCodes.has('state_ledger_violation'),
     detail: JSON.stringify(graphIssues.map((i) => ({ beat: `S${i.sceneIndex}B${i.beatIndex}`, code: i.code }))),
+  });
+
+  checks.push({
+    name: 'isSentenceBrokenOrCutoff catches missing-noun placement, cutoff garment adj, and self-facing duplicate entities',
+    pass:
+      isSentenceBrokenOrCutoff('The sedan occupies the with the driver visible.') &&
+      isSentenceBrokenOrCutoff('A male driver wearing a dark, grips the wheel.') &&
+      isSentenceBrokenOrCutoff('Mummy facing the Mummy, the hero backs away.') &&
+      !isSentenceBrokenOrCutoff('The sedan occupies the lane with the driver visible.'),
   });
 
   const isStrict = process.argv.includes('--strict');

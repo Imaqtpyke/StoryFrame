@@ -4,6 +4,7 @@ import {
   abortableSleep,
   fetchWithExponentialBackoff,
   parseRetryAfterMs,
+  readStreamChunkWithTimeout,
 } from '../utils/retryFetch';
 import { extractAndRecordGeminiUsage } from './aiUsageStorage';
 import { validateGeminiBoundary } from './pipeline/boundarySchemas';
@@ -105,10 +106,148 @@ interface GeminiResponsePart {
 
 interface GeminiResponsePayload {
   candidates?: Array<{
+    finishReason?: string;
     content?: {
       parts?: GeminiResponsePart[];
     };
   }>;
+  usageMetadata?: Record<string, unknown>;
+  error?: {
+    message?: string;
+    code?: number;
+  };
+}
+
+export interface GeminiSseProgress {
+  textLength: number;
+  thoughtLength: number;
+  elapsedMs: number;
+  isThinking: boolean;
+}
+
+export async function readGeminiSseStream(
+  response: Response,
+  opts?: {
+    idleTimeoutMs?: number;
+    userSignal?: AbortSignal;
+    onProgress?: (progress: GeminiSseProgress) => void;
+  }
+): Promise<{
+  text: string;
+  finishReason?: string;
+  usageMetadata?: Record<string, unknown>;
+}> {
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (!response.body || !contentType.includes('text/event-stream')) {
+    const json = (await response.json()) as GeminiResponsePayload;
+    if (json?.error?.message) {
+      throw new Error(json.error.message);
+    }
+    return {
+      text: extractGeminiResponseText(json),
+      finishReason: json?.candidates?.[0]?.finishReason,
+      usageMetadata: json?.usageMetadata,
+    };
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  const startedAt = Date.now();
+  const idleTimeoutMs = opts?.idleTimeoutMs ?? 45000;
+  let buffer = '';
+  let textChunks = '';
+  let thoughtChunks = '';
+  let finishReason: string | undefined;
+  let usageMetadata: Record<string, unknown> | undefined;
+  let lastProgressAt = 0;
+  let lastProgressChars = 0;
+
+  const emitProgress = (isThinking: boolean, force = false) => {
+    if (!opts?.onProgress) return;
+    const now = Date.now();
+    const totalChars = textChunks.length + thoughtChunks.length;
+    if (force || now - lastProgressAt >= 650 || totalChars - lastProgressChars >= 280) {
+      lastProgressAt = now;
+      lastProgressChars = totalChars;
+      opts.onProgress({
+        textLength: textChunks.length,
+        thoughtLength: thoughtChunks.length,
+        elapsedMs: now - startedAt,
+        isThinking,
+      });
+    }
+  };
+
+  const processEventBlock = (block: string) => {
+    const dataLines: string[] = [];
+    for (const rawLine of block.split(/\r?\n/)) {
+      if (rawLine.startsWith('data:')) {
+        dataLines.push(rawLine.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const dataStr = dataLines.join('\n').trim();
+    if (!dataStr || dataStr === '[DONE]') return;
+
+    let chunk: GeminiResponsePayload;
+    try {
+      chunk = JSON.parse(dataStr) as GeminiResponsePayload;
+    } catch {
+      return;
+    }
+    if (chunk?.error?.message) {
+      throw new Error(chunk.error.message);
+    }
+    if (chunk?.usageMetadata && typeof chunk.usageMetadata === 'object') {
+      usageMetadata = chunk.usageMetadata;
+    }
+    const candidate = chunk?.candidates?.[0];
+    if (candidate?.finishReason) {
+      finishReason = candidate.finishReason;
+    }
+    const parts = candidate?.content?.parts;
+    if (Array.isArray(parts)) {
+      let sawThought = false;
+      let sawText = false;
+      for (const part of parts) {
+        if (!part || typeof part.text !== 'string') continue;
+        if (part.thought) {
+          thoughtChunks += part.text;
+          sawThought = true;
+        } else {
+          textChunks += part.text;
+          sawText = true;
+        }
+      }
+      if (sawText) emitProgress(false);
+      else if (sawThought) emitProgress(true);
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await readStreamChunkWithTimeout(reader, idleTimeoutMs, opts?.userSignal);
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() ?? '';
+      for (const block of blocks) {
+        if (block.trim()) processEventBlock(block);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const block of buffer.split(/\r?\n\r?\n/)) {
+        if (block.trim()) processEventBlock(block);
+      }
+    }
+    emitProgress(false, true);
+  } finally {
+    reader.releaseLock();
+  }
+
+  const finalText = (textChunks.trim() || thoughtChunks.trim());
+  return { text: finalText, finishReason, usageMetadata };
 }
 
 interface GeminiErrorViolation {
@@ -266,6 +405,7 @@ export async function fetchGeminiWithThinkingFallback(opts: {
   if (!resp.ok && resp.status === 400 && isThinkingModel) {
     const firstErrText = await resp.text().catch(() => '');
     if (/\bthink/i.test(firstErrText)) {
+      const fallbackAttempts = hasFallbackNext ? 1 : maxAttempts;
       const nextLevel: 'low' | 'none' = requestedLevel === 'minimal' ? 'low' : 'none';
       resp = await fetchWithExponentialBackoff(
         (attemptSignal) =>
@@ -275,7 +415,13 @@ export async function fetchGeminiWithThinkingFallback(opts: {
             body: JSON.stringify(makePayload(nextLevel)),
             signal: attemptSignal || userSignal,
           }),
-        { signal: userSignal, maxAttempts: 1, ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}) }
+        {
+          signal: userSignal,
+          maxAttempts: fallbackAttempts,
+          initialDelayMs: 2000,
+          ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
+          onRetry,
+        }
       );
       if (!resp.ok && resp.status === 400 && nextLevel === 'low') {
         resp = await fetchWithExponentialBackoff(
@@ -286,7 +432,13 @@ export async function fetchGeminiWithThinkingFallback(opts: {
               body: JSON.stringify(makePayload('none')),
               signal: attemptSignal || userSignal,
             }),
-          { signal: userSignal, maxAttempts: 1, ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}) }
+          {
+            signal: userSignal,
+            maxAttempts: fallbackAttempts,
+            initialDelayMs: 2000,
+            ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
+            onRetry,
+          }
         );
       }
     } else {
@@ -464,6 +616,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
   onStatusMessage?: (msg: string) => void;
   maxAttempts?: number;
   timeoutMs?: number;
+  maxTokens?: number;
 }): Promise<T> {
   const {
     apiKey,
@@ -481,6 +634,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
     onStatusMessage,
     maxAttempts = 4,
     timeoutMs = 50000,
+    maxTokens,
   } = params;
 
   const trimmedKey = (apiKey || '').trim();
@@ -489,7 +643,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
   }
 
   const modelName = getGeminiExecutionChain(modelQuality, modelOverride)[0];
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:streamGenerateContent?alt=sse`;
   const requestedLevel = resolveThinkingLevelForModel(modelName, thinkingLevel);
 
   try {
@@ -503,6 +657,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
       responseMimeType,
       responseSchema,
       temperature,
+      maxTokens,
       userSignal,
       hasFallbackNext: false,
       maxAttempts,
@@ -526,11 +681,34 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
       );
     }
 
-    const json = await response.json();
-    extractAndRecordGeminiUsage(json, modelName);
-    const rawText = extractGeminiResponseText(json);
+    const streamResult = await readGeminiSseStream(response, {
+      idleTimeoutMs: Math.max(45000, timeoutMs),
+      userSignal,
+      onProgress: onStatusMessage
+        ? ({ textLength, thoughtLength, isThinking }) => {
+            if (isThinking && thoughtLength > 0) {
+              const kb = Math.max(0.1, Math.round((thoughtLength / 1000) * 10) / 10);
+              onStatusMessage(`${errorContext} — reasoning (${kb}k chars)...`);
+            } else if (textLength > 0) {
+              const kb = Math.max(0.1, Math.round((textLength / 1000) * 10) / 10);
+              onStatusMessage(`${errorContext} — streaming (${kb}k chars)...`);
+            }
+          }
+        : undefined,
+    });
+    extractAndRecordGeminiUsage(
+      streamResult.usageMetadata ? { usageMetadata: streamResult.usageMetadata } : {},
+      modelName
+    );
+    const finishReason = streamResult.finishReason;
+    const rawText = streamResult.text;
     if (!rawText) {
       throw new Error(`Empty response from ${errorContext}`);
+    }
+    if (finishReason === 'MAX_TOKENS' && responseMimeType === 'application/json') {
+      throw new Error(
+        `Response from ${errorContext} was truncated at the output token limit. Try a shorter script batch or switch models in Settings.`
+      );
     }
 
     if (responseMimeType === 'application/json') {

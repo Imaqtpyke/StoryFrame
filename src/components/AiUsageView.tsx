@@ -38,6 +38,10 @@ function UsageScopeCard({
   bucket: AiUsageBucket;
 }) {
   const combinedOutputTokens = bucket.outputTokens + bucket.thoughtTokens;
+  const thinkingSharePct =
+    combinedOutputTokens > 0
+      ? Math.round((bucket.thoughtTokens / combinedOutputTokens) * 100)
+      : 0;
 
   return (
     <section className="bg-[#121211] border border-white/10 rounded-[3px] p-5 flex flex-col justify-between space-y-5">
@@ -64,12 +68,15 @@ function UsageScopeCard({
           <dd className="text-[#E6E6E0]">{bucket.inputTokens.toLocaleString()}</dd>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-[#8C8C86]">Output Tokens</dt>
+          <dt className="text-[#8C8C86]">Output (incl. thinking)</dt>
           <dd className="text-[#E6E6E0]">{combinedOutputTokens.toLocaleString()}</dd>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-[#8C8C86]">Thinking Tokens</dt>
-          <dd className="text-[#B5B5AE]">{bucket.thoughtTokens.toLocaleString()}</dd>
+          <dt className="text-[#8C8C86]">Thinking Share</dt>
+          <dd className="text-[#B5B5AE]">
+            {bucket.thoughtTokens.toLocaleString()}
+            {combinedOutputTokens > 0 ? ` (${thinkingSharePct}%)` : ''}
+          </dd>
         </div>
       </dl>
     </section>
@@ -395,7 +402,7 @@ export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewP
 
       {/* Local Storage Privacy Notice */}
       <section className="bg-[#111110] border border-white/10 rounded-[3px] px-5 py-4 text-xs text-[#9C9C96] leading-relaxed">
-        Calculated directly from API responses and stored locally in your browser. Story history, presets, and checkpoints stay on this device and are never sent to external servers.
+        Calculated directly from API responses and stored locally in your browser. Story history, presets, and checkpoints stay on this device and are never sent to external servers. On Gemini thinking models, thinking tokens count inside the output token budget alongside visible JSON responses.
       </section>
     </div>
   );

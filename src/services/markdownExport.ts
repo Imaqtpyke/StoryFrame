@@ -179,11 +179,37 @@ export function generateProductionMarkdown(
     lines.push('');
   }
 
+  const normalizeLookupKey = (val: string) => val.trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const bibleCast = result.storyBible?.cast || [];
+  const bibleLocations = result.storyBible?.locations || [];
+
   const charEntries = Object.entries(result.characterSheet || {});
   if (charEntries.length > 0) {
     lines.push('## Cast Continuity Sheet');
     for (const [name, desc] of charEntries) {
       lines.push(`- **${name}:** ${desc}`);
+      const lookupKey = normalizeLookupKey(name);
+      const member = bibleCast.find(
+        (c) => normalizeLookupKey(c.name) === lookupKey || normalizeLookupKey(c.id) === lookupKey
+      );
+      if (member) {
+        const descLower = (desc || '').toLowerCase();
+        const addIfDistinct = (label: string, value?: string) => {
+          const clean = (value || '').trim();
+          if (!clean) return;
+          if (descLower.includes(clean.toLowerCase())) return;
+          lines.push(`  - _${label}:_ ${clean}`);
+        };
+        addIfDistinct('Face', member.faceLock);
+        addIfDistinct('Hands', member.handsLock);
+        addIfDistinct('Footwear', member.bootsLock);
+        if (Array.isArray(member.signature) && member.signature.length > 0) {
+          lines.push(`  - _Signature:_ ${member.signature.join(', ')}`);
+        }
+        addIfDistinct('Exterior', member.exteriorLock);
+        addIfDistinct('Interior', member.interiorLock);
+        addIfDistinct('Detail', member.detailLock);
+      }
     }
     lines.push('');
   }
@@ -193,6 +219,34 @@ export function generateProductionMarkdown(
     lines.push('## Location Continuity Sheet');
     for (const [name, desc] of locEntries) {
       lines.push(`- **${name}:** ${desc}`);
+      const lookupKey = normalizeLookupKey(name);
+      const loc = bibleLocations.find(
+        (l) => normalizeLookupKey(l.name) === lookupKey || normalizeLookupKey(l.id) === lookupKey
+      );
+      if (loc) {
+        const descLower = (desc || '').toLowerCase();
+        const addIfDistinct = (label: string, value?: string) => {
+          const clean = (value || '').trim();
+          if (!clean) return;
+          if (descLower.includes(clean.toLowerCase())) return;
+          lines.push(`  - _${label}:_ ${clean}`);
+        };
+        if (Array.isArray(loc.fixedElements) && loc.fixedElements.length > 0) {
+          lines.push(`  - _Fixed Elements:_ ${loc.fixedElements.join(', ')}`);
+        }
+        addIfDistinct('Exterior', loc.exteriorLock);
+        addIfDistinct('Interior', loc.interiorLock);
+        addIfDistinct('Detail', loc.detailLock);
+        addIfDistinct('Intact', loc.intactLock);
+        addIfDistinct('Devastated', loc.devastatedLock);
+        if (Array.isArray(loc.lightingVariants) && loc.lightingVariants.length > 0) {
+          for (const lv of loc.lightingVariants) {
+            if (lv.lighting && lv.lock) {
+              lines.push(`  - _Lighting (${lv.lighting}):_ ${lv.lock}`);
+            }
+          }
+        }
+      }
     }
     lines.push('');
   }
@@ -206,6 +260,35 @@ export function generateProductionMarkdown(
           ? ` _(states: ${prop.stateVariants.map((v) => v.state).join(', ')})_`
           : '';
       lines.push(`- **${prop.name}:** ${prop.shortLock}${variants}`);
+      const baseLower = (prop.shortLock || '').toLowerCase();
+      const addIfDistinct = (label: string, value?: string) => {
+        const clean = (value || '').trim();
+        if (!clean || baseLower.includes(clean.toLowerCase())) return;
+        lines.push(`  - _${label}:_ ${clean}`);
+      };
+      addIfDistinct('Exterior', prop.exteriorLock);
+      addIfDistinct('Interior', prop.interiorLock);
+      addIfDistinct('Detail', prop.detailLock);
+      if (Array.isArray(prop.stateVariants)) {
+        for (const sv of prop.stateVariants) {
+          if (sv.state && sv.lock) {
+            lines.push(`  - _State (${sv.state}):_ ${sv.lock}`);
+          }
+        }
+      }
+    }
+    lines.push('');
+  }
+
+  const bibleHeroObjects = (result.storyBible?.heroObjects || []).filter(
+    (h) => h.name && Array.isArray(h.requiredFeatures) && h.requiredFeatures.length > 0
+  );
+  if (bibleHeroObjects.length > 0) {
+    lines.push('## Hero Objects');
+    for (const hero of bibleHeroObjects) {
+      lines.push(
+        `- **${hero.name} (from Scene ${hero.sceneIndex}):** ${hero.requiredFeatures.join(', ')}`
+      );
     }
     lines.push('');
   }
@@ -341,81 +424,6 @@ export function generateProductionMarkdown(
       lines.push(`- **[${level}] Scene ${item.sceneIndex} · Beat ${item.beatIndex} (${item.code}):** ${item.message}`);
     }
     lines.push('');
-  }
-
-  return lines.join('\n').trim() + '\n';
-}
-
-export function generateStoryAndIssuesMarkdown(
-  result: StoryGenerationResult,
-  format: StoryFormat,
-  platform: string
-): string {
-  const isVideo = result.generationMode === 'video';
-  const isI2V = isVideo;
-  const scenes = result.scenes || [];
-  const fullStory = scenes
-    .map((s) => (s.narratorLine || '').trim())
-    .filter(Boolean)
-    .join(' ');
-  const { issueEntries } = collectBeatIssueEntries(result);
-
-  const lines: string[] = [];
-  lines.push('# Story & Beat Issue Notes');
-  lines.push('');
-  if (result.title?.trim()) {
-    lines.push(`- **Title:** ${result.title.trim()}`);
-  }
-  lines.push(`- **Platform:** ${platform} (${format === 'long' ? '16:9 Widescreen' : '9:16 Vertical'})`);
-  lines.push(
-    `- **Mode:** ${isVideo ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Image'}`
-  );
-  lines.push(`- **Total Duration:** ${result.totalDurationSeconds}s across ${scenes.length} scenes`);
-  lines.push(`- **Flagged Beats:** ${issueEntries.length}`);
-  lines.push('');
-
-  lines.push('## Story');
-  lines.push('');
-  lines.push(fullStory || '_No narration text available._');
-  lines.push('');
-
-  if (scenes.length > 0) {
-    lines.push('### Scene Narration Breakdown');
-    lines.push('');
-    for (const scene of scenes) {
-      const clipSec = isVideo
-        ? result.targetVideoDuration || scene.estimatedSeconds || 5
-        : scene.estimatedSeconds;
-      lines.push(`- **Scene ${scene.index} (${clipSec}s):** "${scene.narratorLine}"`);
-    }
-    lines.push('');
-  }
-
-  lines.push('## Beats With Issue Notes');
-  lines.push('');
-
-  if (issueEntries.length === 0) {
-    lines.push('No beat issue notes were flagged in this storyboard.');
-    lines.push('');
-  } else {
-    for (const entry of issueEntries) {
-      lines.push(
-        `### Scene ${entry.sceneIndex} · Beat ${entry.beatIndex} (${entry.beatDur}s · ${entry.shotType} · ${entry.cameraAngle})`
-      );
-      if (entry.textSpan) {
-        lines.push(`- **Voiceover Line:** "${entry.textSpan}"`);
-      }
-      for (const note of entry.notes) {
-        lines.push(`- **Note:** ${note}`);
-      }
-      if (isI2V && entry.startFramePrompt) {
-        lines.push(`- **Start Frame (Still):** \`${entry.startFramePrompt}\``);
-        lines.push(`- **Flow Motion Prompt:** \`${entry.primaryPrompt}\``);
-      } else if (entry.primaryPrompt) {
-        lines.push(`- **Prompt:** \`${entry.primaryPrompt}\``);
-      }
-      lines.push('');
-    }
   }
 
   return lines.join('\n').trim() + '\n';

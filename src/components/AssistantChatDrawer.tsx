@@ -60,7 +60,7 @@ interface AssistantChatDrawerProps {
     sceneIndex: number,
     beatIndex: number,
     newPrompt: string,
-    options?: { isUndo?: boolean; previousBeat?: Beat }
+    options?: { isUndo?: boolean; previousBeat?: Beat; target?: 'start_frame' | 'motion' }
   ) => void;
 }
 
@@ -572,14 +572,18 @@ export default function AssistantChatDrawer({
     tagId: string,
     sceneIndex: number,
     beatIndex: number,
-    newPrompt: string
+    newPrompt: string,
+    target?: 'start_frame' | 'motion'
   ) => {
     if (!currentResult || !onUpdateBeatPrompt) return;
     const targetScene = currentResult.scenes.find((s) => s.index === sceneIndex);
     const targetBeat = targetScene?.beats.find((b) => b.beatIndex === beatIndex);
-    const originalPrompt = targetBeat?.imagePrompt || '';
+    const originalPrompt =
+      target === 'start_frame'
+        ? targetBeat?.startFramePrompt || targetBeat?.imagePrompt || ''
+        : targetBeat?.i2vMotionPrompt || targetBeat?.imagePrompt || '';
 
-    onUpdateBeatPrompt(sceneIndex, beatIndex, newPrompt);
+    onUpdateBeatPrompt(sceneIndex, beatIndex, newPrompt, target ? { target } : undefined);
     setAppliedRevisions((prev) => ({
       ...prev,
       [tagId]: {
@@ -945,7 +949,12 @@ export default function AssistantChatDrawer({
                                     <div className="flex items-center gap-1.5">
                                       <Layers size={13} className="text-white shrink-0" />
                                       <span className="font-editorial-meta text-[10px] text-white uppercase tracking-wider font-semibold">
-                                        Scene {seg.scene} - Beat {seg.beat} Prompt Revision
+                                        Scene {seg.scene} - Beat {seg.beat}{' '}
+                                        {seg.target === 'start_frame'
+                                          ? 'Start Frame Revision'
+                                          : seg.target === 'motion'
+                                            ? 'Flow Motion Revision'
+                                            : 'Prompt Revision'}
                                       </span>
                                     </div>
                                     {isApplied && (
@@ -971,7 +980,8 @@ export default function AssistantChatDrawer({
                                                 seg.tagId,
                                                 seg.scene,
                                                 seg.beat,
-                                                seg.prompt
+                                                seg.prompt,
+                                                seg.target
                                               )
                                             }
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[2px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"

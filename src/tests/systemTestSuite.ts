@@ -120,6 +120,7 @@ import {
   extractGeminiResponseText,
   formatGemini429Error,
   getGeminiExecutionChain,
+  readGeminiSseStream,
   resolveGeminiModelId,
   resolveThinkingLevelForModel,
   robustJsonParse,
@@ -155,11 +156,6 @@ import {
   normalizeSingleStoryboardJson,
 } from '../services/universalImport';
 import {
-  generateCharacterReferencePacket,
-  generateLocationMasterPlate,
-  generatePropReferencePlate,
-} from '../services/characterContinuity';
-import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
   getGroundedCheckpoint,
@@ -181,11 +177,7 @@ import {
 import {
   calculatePacing,
   evaluateVideoClipVoiceoverPace,
-  extractOverlayCues,
   formatSrtTimestamp,
-  generateOverlayJson,
-  generateOverlaySrt,
-  generateSrtCaptions,
 } from '../services/timelineExport';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import {
@@ -912,35 +904,9 @@ async function runTests() {
   assert(importedMdSummary.kind === 'storyboard', 'Universal Import', 'Imports .md storyboard into History');
 
   // ============================================================================
-  // 8. CHARACTER & LOCATION PLATES + WORKSPACE + PACING
+  // 8. WORKSPACE + PACING
   // ============================================================================
-  console.log('--- Running Test Suite 8: Reference Plates, Workspace & Utilities ---');
-
-  const charPacket = generateCharacterReferencePacket(
-    'stickman_leo',
-    'Thin black-ink stickman with round head',
-    sampleResult.styleProfile,
-    'short'
-  );
-  assert(
-    charPacket.characterName === 'Stickman Leo' &&
-      charPacket.frontPortraitPrompt.endsWith('--ar 9:16') &&
-      !charPacket.frontPortraitPrompt.toLowerCase().includes('85mm'),
-    'Reference Plates',
-    'Generates style-faithful stickman character reference packet without lens jargon'
-  );
-
-  const locPlate = generateLocationMasterPlate(
-    'white_studio',
-    'Clean paper backdrop and wooden desk',
-    sampleResult.styleProfile,
-    'short'
-  );
-  assert(
-    locPlate.emptySetPrompt.includes('Empty environment') || locPlate.emptySetPrompt.includes('empty environment'),
-    'Reference Plates',
-    'Generates empty environment location master plate'
-  );
+  console.log('--- Running Test Suite 8: Workspace & Utilities ---');
 
   const paceOk = evaluateVideoClipVoiceoverPace('A stickman opens an envelope.', 3);
   assert(!paceOk.isTight, 'Pacing', 'Marks 5-word 3s clip as comfortable pace');
@@ -2980,7 +2946,7 @@ async function runTests() {
 
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        const m = url.match(/\/models\/([^:]+):generateContent/);
+        const m = url.match(/\/models\/([^:]+):(?:streamG|g)enerateContent/);
         const model = m ? m[1] : 'unknown';
         i2vModelsHit.push(model);
         const bodyRaw = typeof init?.body === 'string' ? init.body : '';
@@ -3428,7 +3394,7 @@ async function runTests() {
 
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        const m = url.match(/\/models\/([^:]+):generateContent/);
+        const m = url.match(/\/models\/([^:]+):(?:streamG|g)enerateContent/);
         const model = m ? m[1] : 'unknown';
         const bodyRaw = typeof init?.body === 'string' ? init.body : '';
         const bodyText = bodyRaw.toLowerCase();
@@ -7311,107 +7277,16 @@ async function runTests() {
   );
 
   // ============================================================================
-  // 22. WORKFLOW UPGRADES: SRT CAPTIONS & REFERENCE PLATES
+  // 22. TIMELINE TIMESTAMP FORMATTING
   // ============================================================================
-  const workflowSuite = '22. SRT Captions & Reference Plates';
-
-  const srtOutput = generateSrtCaptions({
-    ...assembledMolasses,
-    scenes: [
-      {
-        index: 1,
-        narratorLine: 'In 1919, a massive wave struck Boston.',
-        estimatedSeconds: 3.5,
-        beats: [
-          {
-            beatIndex: 1,
-            textSpan: 'In 1919,',
-            imagePrompt: 'Wide Establishing...',
-            estimatedSeconds: 1.2,
-          },
-          {
-            beatIndex: 2,
-            textSpan: 'a massive wave struck Boston.',
-            imagePrompt: 'Wide Shot...',
-            estimatedSeconds: 2.3,
-          },
-        ],
-      },
-    ],
-  });
+  const workflowSuite = '22. Timeline Timestamps';
 
   assert(
     formatSrtTimestamp(65.25) === '00:01:05,250' &&
-      srtOutput.includes('1\n00:00:00,000 --> 00:00:01,200\nIn 1919,') &&
-      srtOutput.includes('2\n00:00:01,200 --> 00:00:03,500\na massive wave struck Boston.'),
+      formatSrtTimestamp(0) === '00:00:00,000',
     workflowSuite,
-    'Exports sequential SubRip (.srt) timestamps aligned with beat durations'
+    'Formats sequential timestamp strings cleanly for Markdown overlay notes'
   );
-
-  const richCharPlate = generateCharacterReferencePacket(
-    'Boston Resident',
-    'Wool newsboy cap, thick overcoat, brass buttons',
-    assembledMolasses.styleProfile,
-    'short',
-    {
-      id: 'boston_resident',
-      name: 'Boston Resident',
-      role: 'Eyewitness',
-      visualLock: 'Man in wool newsboy cap and overcoat',
-      faceLock: 'Weathered cheeks, thick dark mustache',
-      signature: ['wool newsboy cap', 'brass coat buttons'],
-    },
-    [
-      {
-        castId: 'boston_resident',
-        fromSceneIndex: 3,
-        condition: 'Molasses Splattered',
-        visibleMarkers: ['amber molasses streaks on wool sleeve', 'scuffed leather boots'],
-      },
-    ]
-  );
-
-  const richLocPlate = generateLocationMasterPlate(
-    'North End Street',
-    'Narrow cobblestone street bordered by brick tenement buildings',
-    assembledMolasses.styleProfile,
-    'short',
-    {
-      id: 'north_end_street',
-      name: 'North End Street',
-      visualLock: 'Narrow cobblestone street bordered by brick tenement buildings',
-      detailLock: 'Weathered red brick mortar and wet cobblestones',
-      fixedElements: ['cobblestone street', 'brick facade', 'iron lamp post'],
-      lightingVariants: [
-        { lighting: 'amber', lock: 'Low angled amber sunlight across brick facade' },
-      ],
-    }
-  );
-
-  const propPlate = generatePropReferencePlate(
-    {
-      name: 'Riveted Molasses Tank',
-      description: 'Tall riveted cast-iron storage tank with curved steel plates',
-      detailLock: 'Thick iron rivets along vertical seam',
-      stateVariants: [{ state: 'ruptured', lock: 'Split vertical seam oozing dark amber molasses' }],
-    },
-    assembledMolasses.styleProfile,
-    'short'
-  );
-
-  assert(
-    Boolean(richCharPlate.signatureFeatures?.includes('wool newsboy cap')) &&
-      richCharPlate.frontPortraitPrompt.includes('Weathered cheeks') &&
-      (richCharPlate.stateVariants?.length || 0) === 1 &&
-      richCharPlate.stateVariants![0].prompt.includes('amber molasses streaks on wool sleeve') &&
-      Boolean(richLocPlate.detailSurfacePrompt?.includes('Weathered red brick mortar')) &&
-      (richLocPlate.lightingVariants?.length || 0) === 1 &&
-      propPlate.isolatedPlatePrompt.includes('Riveted Molasses Tank') &&
-      (propPlate.stateVariants?.length || 0) === 1,
-    workflowSuite,
-    'Builds signature/state Character Plates, detail/lighting Location Plates, and Prop Reference Plates from StoryBible'
-  );
-
   // ============================================================================
   // 23. NORSE / STORYBOARD AUDIT HARDENING & REGRESSION SUITE
   // ============================================================================
@@ -14445,25 +14320,17 @@ async function runTests() {
     `codes=${JSON.stringify([...anomalyCodes])}`
   );
 
-  const overlays = extractOverlayCues(whiplashStory);
-  const overlaySrt = generateOverlaySrt(whiplashStory);
-  const overlayJson = JSON.parse(generateOverlayJson(whiplashStory)) as {
-    totalOverlays: number;
-    overlays: Array<{ kind: string; text: string; beatKey: string }>;
-  };
+  const overlays = buildSceneStateGraph(whiplashStory).overlayCues;
 
   assert(
     overlays.length === 2 &&
       overlays[0].kind === 'note' &&
       overlays[0].text === 'Made too much.' &&
       overlays[1].text === "I'm not flattered." &&
-      overlaySrt.includes('[NOTE] Made too much.') &&
-      overlaySrt.includes("I'm not flattered.") &&
-      overlayJson.totalOverlays === 2 &&
-      overlayJson.overlays[0].beatKey === 'S1B1' &&
-      overlayJson.overlays[1].beatKey === 'S1B3',
+      overlays[0].key === 'S1B1' &&
+      overlays[1].key === 'S1B3',
     graphSuite,
-    '36.2 Extracts diegetic note/quote overlay cues and exports valid SRT and JSON editor manifests without mutating prompts',
+    '36.2 Extracts diegetic note/quote overlay cues cleanly for Markdown export without mutating prompts',
     `overlays=${JSON.stringify(overlays.map((o) => ({ key: o.key, kind: o.kind, text: o.text })))}`
   );
 
@@ -14821,6 +14688,125 @@ async function runTests() {
     systemicSuite,
     '39.2 Blocks facade locks on indoor beats and repairs double-article, article+plural, dangling side, and adj-list cutoffs without over-stripping',
     `lock="${indoorLabLock}", grammar="${cleanedGrammar}", cutoff="${flemingCleanedCutoff}"`
+  );
+
+  // ============================================================================
+  // 40. ENRICHED MARKDOWN EXPORT ROUND-TRIP & GRAMMAR GUARDS
+  // ============================================================================
+  const mdEnrichSuite = 'Suite 40: Enriched Markdown & Grammar Guards';
+  const richExportSample: StoryGenerationResult = {
+    ...sampleResult,
+    title: 'Molasses Tank Test',
+    characterSheet: { 'Boston Resident': 'Man in wool newsboy cap and thick overcoat' },
+    locationSheet: { 'North End Street': 'Narrow cobblestone street bordered by brick buildings' },
+    storyBible: {
+      ...(sampleResult.storyBible || {
+        events: [],
+        withheld: [],
+        forbidden: [],
+        worldStyle: 'Editorial ink',
+        colorPalette: 'Warm amber',
+        lighting: 'Low sun',
+        styleFamily: 'illustration_2d',
+        assumptions: [],
+        threat: '',
+      }),
+      cast: [
+        {
+          id: 'boston_resident',
+          name: 'Boston Resident',
+          role: 'Eyewitness',
+          visualLock: 'Man in wool newsboy cap and thick overcoat',
+          faceLock: 'Weathered cheeks, thick dark mustache',
+          bootsLock: 'Scuffed leather work boots',
+          signature: ['wool newsboy cap', 'brass coat buttons'],
+        },
+      ],
+      locations: [
+        {
+          id: 'north_end_street',
+          name: 'North End Street',
+          visualLock: 'Narrow cobblestone street bordered by brick buildings',
+          detailLock: 'Wet red brick mortar and slick cobblestones',
+          fixedElements: ['cobblestone street', 'iron lamp post'],
+          lightingVariants: [{ lighting: 'amber', lock: 'Low angled amber sunlight across brick' }],
+        },
+      ],
+      props: [
+        {
+          id: 'tank',
+          name: 'Riveted Molasses Tank',
+          shortLock: 'Tall riveted cast-iron storage tank',
+          detailLock: 'Thick iron rivets along vertical seam',
+          stateVariants: [{ state: 'ruptured', lock: 'Split vertical seam oozing dark molasses' }],
+        },
+      ],
+      heroObjects: [
+        {
+          name: 'Brass Pressure Gauge',
+          sceneIndex: 1,
+          requiredFeatures: ['cracked glass dial', 'red danger needle'],
+        },
+      ],
+    },
+  };
+  const enrichedMd = generateProductionMarkdown(richExportSample, 'short', 'TikTok');
+  const parsedEnrichedMd = parseProductionStoryboardMarkdown(enrichedMd);
+  assert(
+    enrichedMd.includes('  - _Face:_ Weathered cheeks, thick dark mustache') &&
+      enrichedMd.includes('  - _Footwear:_ Scuffed leather work boots') &&
+      enrichedMd.includes('  - _Signature:_ wool newsboy cap, brass coat buttons') &&
+      enrichedMd.includes('  - _Fixed Elements:_ cobblestone street, iron lamp post') &&
+      enrichedMd.includes('  - _Detail:_ Wet red brick mortar and slick cobblestones') &&
+      enrichedMd.includes('  - _Lighting (amber):_ Low angled amber sunlight across brick') &&
+      enrichedMd.includes('  - _State (ruptured):_ Split vertical seam oozing dark molasses') &&
+      enrichedMd.includes('## Hero Objects') &&
+      enrichedMd.includes('cracked glass dial, red danger needle') &&
+      Object.keys(parsedEnrichedMd.result.characterSheet || {}).length === 1 &&
+      Object.keys(parsedEnrichedMd.result.locationSheet || {}).length === 1 &&
+      !parsedEnrichedMd.result.characterSheet?.['_Face'],
+    mdEnrichSuite,
+    '40.1 Enriched Markdown (.md) continuity sheets include detailed StoryBible locks and round-trip cleanly without fake characters'
+  );
+
+  assert(
+    isSentenceBrokenOrCutoff('The sedan occupies the with the driver visible.') &&
+      isSentenceBrokenOrCutoff('A male driver wearing a dark, grips the wheel.') &&
+      isSentenceBrokenOrCutoff('Mummy facing the Mummy, the hero backs away.') &&
+      !isSentenceBrokenOrCutoff('The sedan occupies the lane with the driver visible.'),
+    mdEnrichSuite,
+    '40.2 Flags missing-noun placement cutoffs, cutoff garment adjectives, and self-facing duplicate entities without false positives'
+  );
+
+  const enc = new TextEncoder();
+  const sseChunks = [
+    'data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"planning..."}]}}]}\r\n\r\n',
+    'data: {"candidates":[{"content":{"parts":[{"text":"{\\"ok\\":"}]}}]}\n\n',
+    'data: {"candidates":[{"content":{"parts":[{"text":"true}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":5,"thoughtsTokenCount":3,"totalTokenCount":20}}\n\ndata: [DONE]\n\n',
+  ];
+  const sseStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const c of sseChunks) {
+        controller.enqueue(enc.encode(c));
+      }
+      controller.close();
+    },
+  });
+  const sseProgressHits: boolean[] = [];
+  const sseOut = await readGeminiSseStream(
+    new Response(sseStream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+    }),
+    { onProgress: (p) => sseProgressHits.push(p.isThinking) }
+  );
+  assert(
+    sseOut.text === '{"ok":true}' &&
+      sseOut.finishReason === 'STOP' &&
+      Number(sseOut.usageMetadata?.totalTokenCount) === 20 &&
+      sseProgressHits.length >= 1,
+    mdEnrichSuite,
+    '40.3 Parses multi-chunk Gemini SSE streams while separating thinking parts, capturing usageMetadata, and emitting progress updates'
   );
 
   // ============================================================================

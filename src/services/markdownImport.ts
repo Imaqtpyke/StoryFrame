@@ -270,6 +270,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
     }
 
     if (section === 'characters') {
+      if (/^\s+[-*]/.test(lines[i])) continue;
       const kv = line.match(/^-\s+\*\*(.+?):?\*\*:?\s*(.+)$/);
       if (kv) {
         characterSheet[kv[1].replace(/:$/, '').trim()] = kv[2].trim();
@@ -278,6 +279,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
     }
 
     if (section === 'locations') {
+      if (/^\s+[-*]/.test(lines[i])) continue;
       const kv = line.match(/^-\s+\*\*(.+?):?\*\*:?\s*(.+)$/);
       if (kv) {
         locationSheet[kv[1].replace(/:$/, '').trim()] = kv[2].trim();

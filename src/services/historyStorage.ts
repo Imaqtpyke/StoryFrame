@@ -341,23 +341,20 @@ export function updateHistoryResult(
     const current = getHistoryItems();
     if (current.length === 0) return [];
     const targetTitle = (storyTitle || updatedResult.title || '').trim();
+    const titleMatches =
+      !historyId && targetTitle
+        ? current.filter(
+            (item) =>
+              (item.result.title || '').trim() === targetTitle ||
+              item.storyTitle.trim() === targetTitle
+          )
+        : [];
+    const safeFallbackId = titleMatches.length === 1 ? titleMatches[0].id : undefined;
+    const matchId = historyId || safeFallbackId;
+
     let matchedItem: HistoryItem | undefined;
     const updated = current.map((item) => {
-      if (historyId) {
-        if (item.id === historyId) {
-          matchedItem = {
-            ...item,
-            result: updatedResult,
-          };
-          return matchedItem;
-        }
-        return item;
-      }
-      if (
-        !matchedItem &&
-        targetTitle &&
-        ((item.result.title || '').trim() === targetTitle || item.storyTitle.trim() === targetTitle)
-      ) {
+      if (matchId && item.id === matchId) {
         matchedItem = {
           ...item,
           result: updatedResult,
