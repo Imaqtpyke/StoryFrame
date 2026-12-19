@@ -76,6 +76,10 @@ export interface SceneStateGraph {
 }
 
 const DIAGRAM_RE = /\b(cross[- ]section|diagram|cutaway|infographic|anatomical|schematic|labelled\s+chart|labeled\s+chart|blueprint)\b/i;
+const INSERT_CUTAWAY_LOC_RE = /\b(microscopic|macro\s+view|cutaway|cross[- ]section|diagram|schematic|x-?ray|blueprint|window\s+view|lens\s+view|map\s+view|infographic|inset)\b/i;
+export function isInsertOrCutawayLocation(locationName: string): boolean {
+  return INSERT_CUTAWAY_LOC_RE.test((locationName || '').trim());
+}
 const INTERIOR_CUE_RE = /\b(living room|kitchen|bedroom|bathroom|hallway|foyer|parlor|office|basement|attic|garage|closet|corridor|lobby|studio|interior|inside the|indoor|dining room|stairwell)\b/i;
 const EXTERIOR_CUE_RE = /\b(street|sidewalk|driveway|lawn|yard|porch|intersection|crossroads|park|alley|rooftop|curb|highway|road|field|forest|woods|beach|desert|plaza|courtyard|outside|exterior|open sky|suburban street)\b/i;
 
@@ -542,9 +546,11 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
           prevNode.locationId || (prevNode.locationName !== 'Unspecified' ? prevNode.locationName.toLowerCase() : '');
         if (locToken && prevLocToken && locToken !== prevLocToken) {
           locationSwitches++;
+          const isCutawayTransition =
+            isInsertOrCutawayLocation(locationName) || isInsertOrCutawayLocation(prevNode.locationName);
           const isPingPong = seenLocationsInScene.includes(locToken);
           const hasTransition = TRANSITION_CUE_RE.test(`${scene.narratorLine || ''} ${textSpan}`);
-          if (isPingPong || !hasTransition) {
+          if (!isCutawayTransition && (isPingPong || !hasTransition)) {
             pushAnomaly(node, {
               code: 'location_whiplash',
               severity: isPingPong ? 'error' : 'warning',

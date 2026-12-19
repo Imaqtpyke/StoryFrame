@@ -1176,7 +1176,9 @@ export function validateContinuityAndLedger(
     const narrationFullLow = scenes.map((sc) => sc.narratorLine || '').join(' ').toLowerCase();
     const biblePropNamesLow = [
       ...(bible.props || []).map((p) => p.name.toLowerCase()),
-      ...(bible.locations || []).map((l) => `${l.visualLock || ''} ${(l.fixedElements || []).join(' ')}`.toLowerCase()),
+      ...(bible.locations || []).map((l) =>
+        `${l.name || ''} ${l.visualLock || ''} ${l.interiorLock || ''} ${l.exteriorLock || ''} ${(l.fixedElements || []).join(' ')}`.toLowerCase()
+      ),
     ].join(' ');
     const unapprovedProps = ['pedestal', 'podium', 'plinth', 'dais', 'display stand'];
     for (const badObj of unapprovedProps) {
@@ -1197,14 +1199,25 @@ export function validateContinuityAndLedger(
     const beatCastIdsForSig = new Set<string>();
     const visibleCastInBeat = (beat.visibleIds || []).filter((id) => bible.cast.some((c) => c.id === id));
     const beatIsEmptyVanishedFrame =
-      /\b(?:completely\s+empty|vacant\s+floorboards|once\s+stood|vanished\s+completely|empty\s+room|no\s+trace\s+of)\b/i.test(
+      /\b(?:completely\s+empty|vacant\s+floorboards|once\s+stood|vanished\s+completely|empty\s+room|no\s+trace\s+of|uninhabited|zero\s+figures?(?:\s+present)?|no\s+figures?(?:\s+present)?|no\s+people(?:\s+present)?|without\s+any\s+figures?|nobody\s+present|devoid\s+of\s+people)\b/i.test(
         pureActionBody
       ) &&
       visibleCastInBeat.length === 0;
+    // Strip location names (e.g. "Fleming's London Lab") so possessive place names do not count as on-screen character mentions
+    let actionWithoutLocationNames = pureActionBody;
+    for (const loc of bible.locations || []) {
+      const locName = (loc.name || '').trim();
+      if (locName.length >= 4) {
+        actionWithoutLocationNames = actionWithoutLocationNames.replace(
+          new RegExp(escapeRegExp(locName), 'gi'),
+          ' '
+        );
+      }
+    }
     for (const c of bible.cast) {
       const explicitInDetails = new RegExp(`\\b${escapeRegExp(c.name)}\\s*:`, 'i').test(detailsSegment);
       if (beatIsEmptyVanishedFrame && !explicitInDetails) continue;
-      if (isCastMemberMentionedInText(c, pureActionBody, bible.cast)) {
+      if (isCastMemberMentionedInText(c, actionWithoutLocationNames, bible.cast)) {
         if (
           /\b(?:once\s+stood|no\s+trace\s+of|empty\s+chair\s+where)\b/i.test(pureActionBody) &&
           !explicitInDetails &&
@@ -1215,9 +1228,9 @@ export function validateContinuityAndLedger(
         beatCastIdsForSig.add(c.id);
       }
     }
-    if (beatCastIdsForSig.size === 0 && Array.isArray(beat.castIds)) {
+    if (beatCastIdsForSig.size === 0 && !beatIsEmptyVanishedFrame && Array.isArray(beat.castIds)) {
       const hasAnyHumanSubject = /\b(?:figure|person|people|man|woman|boy|girl|soldier|astronaut|officer|commuter|planner|shopkeeper|citizen|worker|crowd|hand|hands|he|she|they)\b/i.test(
-        pureActionBody
+        actionWithoutLocationNames
       );
       if (hasAnyHumanSubject) {
         for (const cid of beat.castIds) beatCastIdsForSig.add(cid);

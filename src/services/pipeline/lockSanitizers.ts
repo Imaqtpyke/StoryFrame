@@ -1929,6 +1929,10 @@ export function stripTrailingCutoffFragment(text: string): string {
     if (trimmedPrepAdj === out) break;
     out = trimmedPrepAdj;
   }
+  out = out.replace(
+    /,\s*(?:maintained|kept|left|framed|bathed|lit|wrapped|held|set|arranged|dressed|rendered)\s+(?:in|on|at|with|under|by)\s+(?:a|an|the)\s+(?:[a-z-]+\s*,\s*)+(?:clean|bright|sterile|dark|pale|cold|warm|soft|harsh|empty|quiet|dim|sharp|wide|narrow|tall|small|large|heavy|thin|thick|smooth|rough|still|calm|crisp|stark|faint|muted|dull|clear|fresh|dusty|open|closed)\s*\.?$/i,
+    ''
+  ).trim();
 
   // Remove trailing dangling clauses/sentences ending in articles, prepositions, commas, or cutoff adjectives
   for (let i = 0; i < 5; i++) {

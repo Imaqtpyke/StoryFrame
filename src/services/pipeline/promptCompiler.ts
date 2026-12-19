@@ -1418,14 +1418,36 @@ export function selectLocationLockForView(
     }
   }
 
+  const EXTERIOR_FACADE_LOCK_RE =
+    /\b(?:building\s+facade|exterior\s+facade|brick\s+facade|stone\s+facade|hospital\s+wing\s+structure|building\s+entrance|masonry\s+exterior|full\s+uninhabited\s+exterior|exterior\s+view)\b/i;
+  const EXPLICIT_EXTERIOR_BEAT_RE =
+    /\b(?:uninhabited\s+exterior|building\s+facade|exterior\s+view|outside\s+the\s+building|city\s+street|across\s+the\s+street|sidewalk|driveway)\b/i;
+  const INDOOR_ACTION_CUE_RE =
+    /\b(?:worktable|laboratory\s+table|wooden\s+table|desk|shelves?|beakers?|test\s+tube|microscope|hospital\s+ward|bed\s+frame|bed\s+sheet|museum\s+gallery|display\s+case|pedestal|stainless\s+steel\s+counters?|fermentation\s+vats?|production\s+vats?|notebook|sofa|couch|bookshelf|fireplace|kitchen\s+counter|stove|oven|fridge|dining\s+table|bathtub|shower|mattress|carpet|podium|velvet\s+curtains?)\b/i;
+
   if (!selectedRaw) {
-    const isInteriorResolved = view === 'interior' || !isExteriorLocationOrView(harmonized, view);
-    selectedRaw = isInteriorResolved
-      ? (harmonized.interiorLock || harmonized.visualLock).replace(INTERIOR_EXTERIOR_NOISE_RE, '')
-      : harmonized.exteriorLock || harmonized.visualLock;
+    const actionLooksIndoor = INDOOR_ACTION_CUE_RE.test(actionText) && !EXPLICIT_EXTERIOR_BEAT_RE.test(actionText);
+    const isInteriorResolved = view === 'interior' || actionLooksIndoor || !isExteriorLocationOrView(harmonized, view);
+    if (isInteriorResolved) {
+      const candidateInt = (harmonized.interiorLock || harmonized.visualLock).replace(INTERIOR_EXTERIOR_NOISE_RE, '');
+      if (EXTERIOR_FACADE_LOCK_RE.test(candidateInt)) {
+        const nonFacadeVisual = (harmonized.visualLock || '').replace(INTERIOR_EXTERIOR_NOISE_RE, '');
+        if (nonFacadeVisual && !EXTERIOR_FACADE_LOCK_RE.test(nonFacadeVisual)) {
+          selectedRaw = nonFacadeVisual;
+        } else if (Array.isArray(harmonized.fixedElements) && harmonized.fixedElements.length > 0) {
+          selectedRaw = harmonized.fixedElements.join(', ');
+        } else {
+          selectedRaw = '';
+        }
+      } else {
+        selectedRaw = candidateInt;
+      }
+    } else {
+      selectedRaw = harmonized.exteriorLock || harmonized.visualLock;
+    }
   }
 
-  let cleaned = stripLightingFromLocationLock(selectedRaw, 12) || fallbackSheetLock;
+  let cleaned = stripLightingFromLocationLock(selectedRaw, 12) || (EXTERIOR_FACADE_LOCK_RE.test(fallbackSheetLock) && INDOOR_ACTION_CUE_RE.test(actionText) && !EXPLICIT_EXTERIOR_BEAT_RE.test(actionText) ? '' : fallbackSheetLock);
   if (explicitlyIntact) {
     cleaned = cleaned
       .replace(/\b(?:cracked\s+base|cracked|ruined|decayed|crumbling|shattered|charred|broken)\b/gi, 'intact')
@@ -2240,6 +2262,9 @@ export function repairBrokenPeriodPunctuation(text: string): string {
   return (text || '')
     .replace(/([.!?])\s*,+\s*/g, '$1 ')
     .replace(/,\s*\./g, '.')
+    .replace(/\b(the)\s+(?:a|an)\b/gi, '$1')
+    .replace(/\b(with|in|of)\s+(?:a|an)\s+((?:[a-z-]+\s+)?(?:eyes|hands|fingers|feet|boots|shoes|glasses|spectacles|legs|arms|ears|lips|shoulders))\b(?!\s+(?:case|frame|pair|box|rack|bag|mark|print|outline|shadow|reflection|shape|size|color|lens))/gi, '$1 $2')
+    .replace(/,\s+(?:side|front|back)\s*,/gi, ',')
     .replace(
       /\.\s+(casting|marking|merging|leaving|revealing|exposing|illuminating|projecting|creating|forming|reflecting|reacting|sending|drifting|rippling|swirling|glowing|shimmering|their|its|his|her)\b/gi,
       (_, tok: string) => `, ${tok.toLowerCase()}`

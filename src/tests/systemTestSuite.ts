@@ -87,6 +87,8 @@ import {
   validateAndSanitizeBeat,
   validateContinuityAndLedger,
 } from '../services/directPipeline';
+import { selectLocationLockForView } from '../services/pipeline/promptCompiler';
+import { selectLocationLockForView } from '../services/pipeline/promptCompiler';
 import {
   analyzeStoryAdaptation,
   buildBeatPatternDirective,
@@ -14645,6 +14647,181 @@ async function runTests() {
     flowOnlySuite,
     '38.2 Legacy standard video Markdown and JSON imports migrate cleanly to videoWorkflow i2v',
     `md=${parsedLegacyMd.result.videoWorkflow}, json=${parsedLegacyJson.result.videoWorkflow}`
+  );
+
+  // ============================================================================
+  // SUITE 39: Systemic Fixes from Fleming/Penicillin Live Audit
+  // ============================================================================
+  const systemicSuite = 'Suite 39: Systemic Audit & Grammar Fixes';
+  const flemingBible: StoryBible = {
+    era: '1928 to 1945',
+    worldStyle: 'Retro low polygon pixelated graphics',
+    styleFamily: 'stylized_3d',
+    events: [],
+    assumptions: [],
+    colorPalette: 'Brown, White, Grey, Yellow, Blue-Green, Gold',
+    lighting: 'Warm directional natural light',
+    cast: [
+      {
+        id: 'c_fleming',
+        name: 'Alexander Fleming',
+        role: 'Scientist',
+        visualLock: '47-year-old man, pale skin, short grey hair, wire-rimmed glasses, tweed vest',
+        shortLock: '47-year-old man, pale skin, short grey hair, wire-rimmed glasses, tweed vest',
+        signature: ['wire-rimmed glasses', 'tweed vest'],
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'loc_lab',
+        name: "Fleming's London Lab",
+        visualLock: 'Cluttered wooden worktables, shelves filled with glass beakers, large window',
+        exteriorLock: 'Brick building facade with tall narrow windows',
+        interiorLock: 'Brick building facade with tall narrow windows',
+        fixedElements: ['wooden worktable', 'glass shelving unit', 'window frame'],
+      },
+      {
+        id: 'loc_micro',
+        name: 'Microscopic Cutaway',
+        visualLock: 'Abstract circular field filled with yellow agar substrate and blue-green mold',
+        fixedElements: ['agar substrate'],
+      },
+      {
+        id: 'loc_podium',
+        name: 'Awards Podium',
+        visualLock: 'Staged area with dark velvet curtains and ceremonial floral arrangements',
+        fixedElements: ['wooden stand', 'velvet curtains'],
+      },
+    ],
+    props: [
+      {
+        id: 'p_dish',
+        name: 'Petri Dish',
+        shortLock: 'Circular glass container with lid, transparent material',
+      },
+    ],
+    withheld: [],
+    forbidden: [],
+    whereabouts: [],
+  };
+  const flemingScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'In September 1928, Alexander Fleming returned to his lab.',
+      estimatedSeconds: 4,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'In September 1928,',
+          estimatedSeconds: 2,
+          shotType: 'Wide Establishing',
+          cameraAngle: 'eye-level',
+          view: 'exterior',
+          locationId: 'loc_lab',
+          castIds: ['c_fleming'],
+          imagePrompt:
+            "Wide Establishing, eye-level, At Fleming's London Lab under warm natural light, full uninhabited exterior view with zero figures present. An upper-third title card reads \"SEP 1928\" in blocky pixel lettering, White, on a beveled dark slate frame. Low polygon graphics. --ar 9:16",
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'Alexander Fleming returned to his lab.',
+          estimatedSeconds: 2,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'interior',
+          locationId: 'loc_podium',
+          castIds: ['c_fleming'],
+          imagePrompt:
+            'Medium Shot, eye-level, At Awards Podium under warm light, midground center, Alexander Fleming in wire-rimmed glasses and tweed vest stands on the wooden podium. Low polygon graphics. --ar 9:16',
+        },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'One dish had grown mold.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'One dish',
+          estimatedSeconds: 2,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'interior',
+          locationId: 'loc_lab',
+          castIds: ['c_fleming'],
+          imagePrompt: "Medium Shot, eye-level, At Fleming's London Lab, Alexander Fleming checks the wooden table. --ar 9:16",
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'had grown',
+          estimatedSeconds: 2,
+          shotType: 'Extreme Close-Up',
+          cameraAngle: 'high-angle',
+          view: 'detail',
+          locationId: 'loc_micro',
+          castIds: [],
+          imagePrompt: 'Extreme Close-Up, high-angle, Inside Microscopic Cutaway, blue-green fungal filaments spread across agar. --ar 9:16',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'mold.',
+          estimatedSeconds: 2,
+          shotType: 'Medium Shot',
+          cameraAngle: 'eye-level',
+          view: 'interior',
+          locationId: 'loc_lab',
+          castIds: ['c_fleming'],
+          imagePrompt: "Medium Shot, eye-level, At Fleming's London Lab, Alexander Fleming looks toward the window. --ar 9:16",
+        },
+      ],
+    },
+  ];
+
+  const flemingAudit = validateContinuityAndLedger(flemingScenes, flemingBible, 'image');
+  const s1b1SigIssues = flemingAudit.filter(
+    (i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'missing_signature_feature'
+  );
+  const s1b2PropIssues = flemingAudit.filter(
+    (i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'unapproved_invented_prop'
+  );
+  const flemingStateIssues = collectStateGraphErrorIssues(flemingScenes, flemingBible, 'image');
+  assert(
+    s1b1SigIssues.length === 0 && s1b2PropIssues.length === 0 && flemingStateIssues.length === 0,
+    systemicSuite,
+    '39.1 Eliminates uninhabited possessive-location false positives, honors location-named props, and exempts cutaway inserts from whiplash',
+    `sig=${s1b1SigIssues.length}, prop=${s1b2PropIssues.length}, whiplash=${flemingStateIssues.length}`
+  );
+
+  const indoorLabLock = selectLocationLockForView(
+    flemingBible.locations[0],
+    'exterior',
+    undefined,
+    1,
+    2,
+    'Alexander Fleming walks toward the cluttered wooden worktable covered in glass beakers'
+  );
+  const cleanedGrammar = repairBrokenPeriodPunctuation(
+    "The a recovered patient's hand rests beside shelves, side, with a narrowed eyes."
+  );
+  const flemingCleanedCutoff = stripTrailingCutoffFragment(
+    'Howard Florey leans over the bed, maintained in a bright, clean.'
+  );
+  const preservedValid = stripTrailingCutoffFragment(
+    'The scientist stands beside the window, bathed in a soft light.'
+  );
+  assert(
+    !/brick building facade/i.test(indoorLabLock) &&
+      /wooden worktable/i.test(indoorLabLock) &&
+      !/\bThe a\b/i.test(cleanedGrammar) &&
+      !/\bwith a narrowed eyes\b/i.test(cleanedGrammar) &&
+      !/,\s*side\s*,/i.test(cleanedGrammar) &&
+      !/maintained in a bright, clean/i.test(flemingCleanedCutoff) &&
+      /bathed in a soft light/i.test(preservedValid),
+    systemicSuite,
+    '39.2 Blocks facade locks on indoor beats and repairs double-article, article+plural, dangling side, and adj-list cutoffs without over-stripping',
+    `lock="${indoorLabLock}", grammar="${cleanedGrammar}", cutoff="${flemingCleanedCutoff}"`
   );
 
   // ============================================================================
