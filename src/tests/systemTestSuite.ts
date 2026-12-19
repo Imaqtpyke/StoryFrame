@@ -91,6 +91,7 @@ import {
   detectFramingContradiction,
   enforceGarmentColorConsistency,
   enforceInstrumentVerbAccuracy,
+  hasNegativeVisualPhrasing,
   inferLocationEnvironmentType,
   inferMaxSceneEffectLevel,
   isCastMemberMentionedInText,
@@ -17313,6 +17314,277 @@ async function runTests() {
       !falseFlagAudit.some((i) => i.code === 'palette_out_of_bounds' && /green/i.test(i.message)),
     tuesdaySuite,
     '53.5 Allows center-left gaze, exempts "cold cuts" from cold-weather sensory check, and exempts "green lettuce" from palette violations'
+  );
+
+  // ============================================================================
+  // SUITE 54: Lawnmower & Shadow Regressions
+  // ============================================================================
+  const lsSuite = '54. Lawnmower & Shadow Regressions';
+
+  // 54.1 Negative phrasing check ignores Details locks & rewrites "no facial features" / "no signs of life or movement" positively
+  const shadowRewritten = rewriteNegativeEvidenceToPositive(
+    'A solid black silhouette with no facial features sits on the lawn with no signs of life or movement from the engine.'
+  );
+  const shadowDetailsOnly =
+    'Wide Establishing, eye-level, At Suburban Sidewalk under low sun sharp contrast light, foreground center, facing downward. A 30-year-old male stands while his flat black shadow pulls away from his shoes. Details: Shadow Silhouette: Solid black silhouette, flat black texture, no facial features.';
+  assert(
+    !/\bno\s+facial\s+features\b/i.test(shadowRewritten) &&
+      /\bblank\s+featureless\s+face\b/i.test(shadowRewritten) &&
+      !/\bno\s+signs?\s+of\s+life\b/i.test(shadowRewritten) &&
+      !hasNegativeVisualPhrasing(shadowDetailsOnly.replace(/\bDetails:\s*[\s\S]*$/i, '').trim()) &&
+      hasNegativeVisualPhrasing('The shadow remains flat, casting no natural shadow of its own.'),
+    lsSuite,
+    '54.1 Rewrites negative feature/stillness phrases positively and checks negative phrasing on action body without flagging Details locks'
+  );
+
+  // 54.2 "the owner" does not trigger Former Owner when Protagonist is the active actor
+  const formerOwnerMember = { id: 'former_owner', name: 'Former Owner', role: 'Seller' };
+  const protagonistOwnerMember = { id: 'protagonist', name: 'Protagonist', role: 'Owner' };
+  assert(
+    !isCastMemberMentionedInText(
+      formerOwnerMember,
+      'The lawnmower deck tilts as the owner tries to align it with the driveway edge.',
+      [protagonistOwnerMember, formerOwnerMember]
+    ) &&
+      isCastMemberMentionedInText(
+        formerOwnerMember,
+        'The former owner gestures toward the neon purple lawnmower.',
+        [protagonistOwnerMember, formerOwnerMember]
+      ),
+    lsSuite,
+    '54.2 Prevents generic "the owner" from injecting Former Owner while preserving explicit "former owner" matches'
+  );
+
+  // 54.3 Truncated "recognizable, faceted." is caught by isSentenceBrokenOrCutoff
+  assert(
+    isSentenceBrokenOrCutoff(
+      'The manicured green hedge has been expertly trimmed into a recognizable, faceted.'
+    ),
+    lsSuite,
+    '54.3 Catches truncated adjective tail ending in "recognizable, faceted."'
+  );
+
+  // 54.4 white shirt <-> white button-up shirt does not trigger false wardrobe_drift in SceneStateGraph
+  const shadowBible: StoryBible = {
+    storyGist: 'A shadow detaches and lives its own life.',
+    styleTag: 'Low poly retro 3D model.',
+    worldStyle: 'Low poly retro 3D',
+    colorPalette: 'Suburban gray, ocean blue, sandy yellow',
+    lighting: 'Low sun sharp contrast',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    cast: [
+      {
+        id: 'office_worker',
+        name: 'Office Worker',
+        role: 'Protagonist',
+        visualLock: '30-year-old male, fair skin, short brown hair, black glasses, white button-up shirt',
+        shortLock: '30-year-old male, white button-up shirt',
+      },
+    ],
+    locations: [
+      {
+        id: 'home_office',
+        name: 'Home Office',
+        locationType: 'interior',
+        visualLock: 'Small room with wooden desk and task chair',
+        fixedElements: ['wooden desk', 'task chair'],
+      },
+      {
+        id: 'sidewalk',
+        name: 'Suburban Sidewalk',
+        locationType: 'exterior',
+        visualLock: 'Concrete slabs arranged in a grid',
+        fixedElements: ['concrete pavement'],
+      },
+      {
+        id: 'shoreline',
+        name: 'Coastal Shoreline',
+        locationType: 'exterior',
+        visualLock: 'Sandy polygon beach and ocean tide line',
+        fixedElements: ['ocean tide line'],
+      },
+    ],
+    props: [
+      {
+        id: 'premium_sod',
+        name: 'Premium Sod',
+        shortLock: 'Square green grass tiles, thick soil base',
+      },
+    ],
+  };
+  const shadowGraph = buildSceneStateGraph({
+    totalDurationSeconds: 4,
+    generationMode: 'image',
+    styleProfile: {
+      artStyle: 'Low poly retro 3D',
+      colorPalette: 'Suburban gray, ocean blue, sandy yellow',
+      lighting: 'Low sun sharp contrast',
+      eraAndSetting: 'Contemporary',
+    },
+    scenes: [
+      {
+        index: 3,
+        estimatedSeconds: 4,
+        narratorLine: 'You are dragged along behind it.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'you are dragged',
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            view: 'exterior',
+            locationId: 'sidewalk',
+            castIds: ['office_worker'],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Medium Shot, high-angle, At Suburban Sidewalk under bright sunlight, foreground left, facing down. The Office Worker slides in his white shirt. Details: Office Worker: 30-year-old male, white button-up shirt.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'along behind it.',
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            view: 'exterior',
+            locationId: 'sidewalk',
+            castIds: ['office_worker'],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Medium Shot, high-angle, At Suburban Sidewalk under bright sunlight, foreground center, facing down. His glasses sit askew as he is pulled across the concrete. Details: Office Worker: 30-year-old male, fair skin, short brown hair, black glasses, white button-up shirt.',
+          },
+        ],
+      },
+    ],
+    storyBible: shadowBible,
+    characterSheet: {},
+    locationSheet: {},
+  });
+  assert(
+    !shadowGraph.nodes.some((n) => n.anomalies.some((a) => a.code === 'wardrobe_drift')),
+    lsSuite,
+    '54.4 Recognizes "white button-up shirt" in Details as matching "white shirt" without false wardrobe_drift'
+  );
+
+  // 54.5 pushes/sweeps satisfy pose & gaze checks and shelf-discovery debut exempts reaching for sod after scanning shelves
+  const lawnmowerAudit = validateContinuityAndLedger(
+    [
+      {
+        index: 2,
+        estimatedSeconds: 4,
+        narratorLine: 'I pushed it onto the lawn and swept the driveway.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'I pushed it',
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            view: 'exterior',
+            locationId: 'sidewalk',
+            castIds: ['office_worker'],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Medium Shot, high-angle, At Suburban Sidewalk under natural sunlight, foreground right, facing forward, With narrowed eyes and lowered brow, the Office Worker pushes the lawnmower forward across the front lawn, his white shirt stretches slightly with the effort under bright sunlight. Details: Office Worker: 30-year-old male, white button-up shirt.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'and swept the driveway.',
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            view: 'exterior',
+            locationId: 'sidewalk',
+            castIds: ['office_worker'],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Medium Shot, low-angle, At Suburban Sidewalk under soft natural sunlight, foreground left, sweeping, the Office Worker sweeps the concrete driveway near the front lawn with a broom while sunbeams illuminate rising dust particles across the pavement. Details: Office Worker: 30-year-old male, white button-up shirt.',
+          },
+        ],
+      },
+      {
+        index: 15,
+        estimatedSeconds: 4,
+        narratorLine: 'I went to the store and bought premium sod.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'I had to go',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'home_office',
+            castIds: ['office_worker'],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Home Office under cool fluorescent light, midground left, facing forward, the Office Worker strides down the narrow aisle scanning the tall metal shelves for supplies under even indoor light. Details: Office Worker: 30-year-old male, white button-up shirt.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'to the store',
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            view: 'interior',
+            locationId: 'home_office',
+            castIds: ['office_worker'],
+            visibleIds: ['premium_sod'],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Close-Up, high-angle, Inside Home Office under cool fluorescent light, foreground left, looking down, the Office Worker hand reaches toward neatly stacked rolls of Premium Sod to pull them from the metal shelf under cool indoor light. Details: Office Worker: 30-year-old male, white button-up shirt. Premium Sod: Square green grass tiles, thick soil base.',
+          },
+        ],
+      },
+    ],
+    shadowBible,
+    'image'
+  );
+  assert(
+    !lawnmowerAudit.some((i) => i.code === 'body_too_short' && /(?:body\/hand pose|gaze\/facing direction)/i.test(i.message)) &&
+      !lawnmowerAudit.some((i) => i.code === 'missing_prop_setup' && /Premium Sod/i.test(i.message)),
+    lsSuite,
+    '54.5 Accepts pushes/sweeps for pose and gaze checks and exempts shelf-discovery debut of Premium Sod after scanning shelves'
+  );
+
+  // 54.6 Ungrounded whereabouts room ("Modern Corporate Office") snaps to declared interior location ("Home Office")
+  const snappedWhereaboutsBible: StoryBible = {
+    ...shadowBible,
+    whereabouts: [
+      {
+        sceneIndex: 7,
+        castId: 'office_worker',
+        castName: 'Office Worker',
+        place: 'Modern Corporate Office',
+        insideOutside: 'inside',
+        suited: 'suited',
+      },
+    ],
+  };
+  const enrichedShadow = compileStoryBeatLedger(
+    snappedWhereaboutsBible,
+    [
+      {
+        index: 7,
+        estimatedSeconds: 4,
+        narratorLine: 'It is a social status symbol to have a shadow that behaves at the office.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'It is a social status symbol',
+            estimatedSeconds: 4,
+          },
+        ],
+      },
+    ],
+    true
+  );
+  assert(
+    Boolean(
+      enrichedShadow.whereabouts?.some(
+        (w) => w.sceneIndex === 7 && w.locationId === 'home_office' && w.place === 'Home Office'
+      )
+    ),
+    lsSuite,
+    '54.6 Snaps ungrounded inside whereabouts entry "Modern Corporate Office" to declared interior location "Home Office"'
   );
 
   // ============================================================================

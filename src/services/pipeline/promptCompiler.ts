@@ -183,6 +183,10 @@ export const GENERIC_CAST_NAME_TOKENS = new Set([
   'brass',
   'golden',
   'silver',
+  'owner',
+  'former',
+  'previous',
+  'original',
   'glass',
   'marble',
   'ancient',
@@ -227,6 +231,11 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bthe\s+lack\s+of\s+a\s+second\s+signal(?:\s+alongside\s+the\s+first\s+one)?\b/gi, 'the lone isolated signal sitting against blank surrounding grid lines'],
   [/\bno\s+(?:satellites?|craft|ships?|objects?|vessels?)\s+remain(?:\s+in\s+this\s+(?:section|region|zone|band|layer)\s+of\s+[^.,;]{1,35})?\b/gi, 'the empty expanse stretches dark and open'],
   [/\bno\s+[a-z-]+\s+remain(?:\s+in\s+this\s+(?:section|region|zone|band|layer)\s+of\s+[^.,;]{1,35})?\b/gi, 'the empty expanse stands quiet and clear'],
+  [/\bwith\s+no\s+facial\s+features\b/gi, 'with a blank featureless face'],
+  [/\bno\s+facial\s+features\b/gi, 'blank featureless face'],
+  [/\bwith\s+no\s+signs?\s+of\s+life(?:\s+or\s+movement)?(?:\s+from\s+(?:the\s+)?[a-z]+)?\b/gi, 'remaining completely still and motionless'],
+  [/\bno\s+signs?\s+of\s+life(?:\s+or\s+movement)?\b/gi, 'completely still and motionless'],
+  [/\bcasting\s+no\s+(?:natural\s+)?shadows?\b/gi, 'appearing flat and self-contained'],
 ];
 
 /**
@@ -5252,10 +5261,12 @@ export function validateAndSanitizeBeat(
         nextLock = neutralizeForbiddenSceneHues(nextLock, beatSceneColor, entryProtectedAccentHues);
         nextLock = stripUndeclaredColorsInMonochrome(nextLock, bible);
         nextLock = collapseDoubleColorModifiers(
-          sanitizeMentalStatesToVisibleCues(
-            sanitizeSoundWordsForImagePrompt(nextLock, allowSpectralForBeat)
-              .replace(/\bgrinch[-\s]?like\b/gi, 'unsettling'),
-            isCartoonOrAnimatedStyle(bible.worldStyle)
+          rewriteNegativeEvidenceToPositive(
+            sanitizeMentalStatesToVisibleCues(
+              sanitizeSoundWordsForImagePrompt(nextLock, allowSpectralForBeat)
+                .replace(/\bgrinch[-\s]?like\b/gi, 'unsettling'),
+              isCartoonOrAnimatedStyle(bible.worldStyle)
+            )
           )
         );
         const isCastEntry = sortedCastMembers.some((m) => m.name.toLowerCase() === entry.label.toLowerCase());
@@ -5536,7 +5547,8 @@ export function validateAndSanitizeBeat(
         bible
       );
 
-      if (hasNegativeVisualPhrasing(imagePrompt)) {
+      const promptActionWithoutDetails = imagePrompt.replace(/\bDetails:\s*[\s\S]*$/i, '').trim();
+      if (hasNegativeVisualPhrasing(promptActionWithoutDetails)) {
         issues.push('Contains negative phrasing instead of positive visual description');
       }
       const isDiegeticScreenOrSignText =
@@ -5874,7 +5886,7 @@ export function enforcePerScenePrimaryLighting(scenes: Scene[], bible: StoryBibl
         const nextStartPrompt = b.startFramePrompt ? replaceHeaderLight(b.startFramePrompt) : b.startFramePrompt;
         let nextFlag = b.flaggedIssue;
         if (nextFlag && nextImagePrompt) {
-          const updatedStillCleanNeg = !hasNegativeVisualPhrasing(nextImagePrompt);
+          const updatedStillCleanNeg = !hasNegativeVisualPhrasing(nextImagePrompt.replace(/\bDetails:\s*[\s\S]*$/i, '').trim());
           const updatedHasHighlights = /\bhighlights\b/i.test(nextImagePrompt);
           const remainingFlags = nextFlag
             .split('; ')

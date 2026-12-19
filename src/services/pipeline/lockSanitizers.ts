@@ -3839,6 +3839,45 @@ export function ensureImpliedPropsAndLocationElements(
     }
   }
 
+  // Snap any whereabouts entry referencing a room missing from bible.locations to the best matching declared location (preserving inside/outside zone)
+  if (Array.isArray(whereabouts) && whereabouts.length > 0 && locations.length > 0) {
+    whereabouts = whereabouts.map((w) => {
+      const exactMatch = locations.find(
+        (l) =>
+          (w.locationId && l.id === w.locationId) ||
+          (w.place && l.name.toLowerCase() === w.place.toLowerCase())
+      );
+      if (exactMatch) {
+        return {
+          ...w,
+          locationId: exactMatch.id,
+          place: exactMatch.name,
+        };
+      }
+      const sameZonePool =
+        w.insideOutside === 'inside' || w.insideOutside === 'outside'
+          ? locations.filter((l) => inferLocationType(l, bible) === (w.insideOutside === 'inside' ? 'interior' : 'exterior'))
+          : [];
+      const candidatePool = sameZonePool.length > 0 ? sameZonePool : locations;
+      const hintText = `${w.place || ''} ${plannedScenes.find((s) => s.index === w.sceneIndex)?.narratorLine || ''}`;
+      let bestLoc = candidatePool[0];
+      let bestScore = -1;
+      for (const cand of candidatePool) {
+        const sc = scoreLocationForText(cand, hintText);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestLoc = cand;
+        }
+      }
+      if (!bestLoc) return w;
+      return {
+        ...w,
+        locationId: bestLoc.id,
+        place: bestLoc.name,
+      };
+    });
+  }
+
   // Part 15 Req 5: Concrete alternateLife when narration mentions life chosen not to live
   const alternateLife = isConcreteAlternateLife(bible.alternateLife)
     ? bible.alternateLife!.trim()
@@ -4257,6 +4296,14 @@ export function compileStoryBeatLedger(
           const currentIsInvalidOrbital = Boolean(
             currentLocObj && isOrbitalOrCosmicLocationName(currentLocObj.name) && !beatAllowsOrbital
           );
+          const beatContextText = beatSpanStr;
+          const currentIsInterior = Boolean(currentLocObj && inferLocationType(currentLocObj, enrichedBible) === 'interior');
+          const targetIsExterior = Boolean(bestBeatLoc && inferLocationType(bestBeatLoc, enrichedBible) === 'exterior');
+          const hasIndoorAnchorInBeat = /\b(?:table\s+edge|conference\s+table|meeting\s+room|office\s+(?:desk|floor|chair)|desk|keyboard|ballroom\s+floor|floorboards?|corridor\s+wall|balcony\s+door)\b/i.test(
+            beatContextText
+          );
+          const blocksIndoorToOutdoorCutaway =
+            currentIsInterior && targetIsExterior && hasIndoorAnchorInBeat && !hasExplicitBeatLocShift;
           const prevBeatSpan = bPos > 0 ? (ps.beats[bPos - 1]?.textSpan || '').trim() : '';
           const isMidSentenceContinuationHold =
             bPos > 0 &&
@@ -4273,17 +4320,20 @@ export function compileStoryBeatLedger(
             beatPlan?.pattern !== 'contrast_environment_cut' &&
             !currentIsInvalidOrbital &&
             bestScore < currentScore + 5;
+          const isCutawayRequest = Boolean(adaptation.allowsBeatLocationCutaways && beatPlan?.preferCutawayLocation);
           const cutawayImprovesMatch =
             Boolean(bestBeatLoc) &&
-            (bestScore >= 3 || currentScore === 0 || (adaptation.allowsBeatLocationCutaways && beatPlan?.preferCutawayLocation && bestScore >= currentScore));
+            bestScore >= 2 &&
+            (bestScore >= 3 || (isCutawayRequest && bestScore >= currentScore + 1));
           const shouldSwitchToBeatLoc =
             Boolean(bestBeatLoc) &&
             (currentIsInvalidOrbital ||
               (!isScene1HookHold &&
                 !isMidSentenceContinuationHold &&
+                !blocksIndoorToOutdoorCutaway &&
                 cutawayImprovesMatch &&
-                (adaptation.allowsBeatLocationCutaways && beatPlan?.preferCutawayLocation
-                  ? bestScore > 0 || currentScore === 0
+                (isCutawayRequest
+                  ? bestBeatLoc!.id !== locationId && bestScore >= Math.max(2, currentScore + 1)
                   : bestBeatLoc!.id !== locationId && bestScore >= Math.max(3, currentScore + 3))));
           if (shouldSwitchToBeatLoc && bestBeatLoc) {
             locationId = bestBeatLoc.id;

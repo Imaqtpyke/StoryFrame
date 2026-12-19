@@ -104,7 +104,7 @@ const LEASH_COMPANION_RE = /\b(dog|puppy|hound|pup|cat|kitten|pet|vacuum|cleaner
 
 const TRANSITION_CUE_RE = /\b(meanwhile|outside|inside|later|across|back at|runs? to|walks? to|enters?|exits?|steps? out|heads? to|arrives?|cut to|switches? to|inside the|out onto)\b/i;
 
-const GARMENT_COLOR_RE = /\b((?:dark|light|bright|pale|deep|faded|navy|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|tan|beige|olive|maroon|crimson|teal|gold|silver|mustard|burgundy|charcoal|cream|plaid)\s+(?:vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench))\b/gi;
+const GARMENT_COLOR_RE = /\b((?:dark|light|bright|pale|deep|faded|navy|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|tan|beige|olive|maroon|crimson|teal|gold|silver|mustard|burgundy|charcoal|cream|plaid)\s+(?:(?:button[- ]?up|button[- ]?down|collared|polo|flannel|cotton|wool|denim|leather|silk|linen|knitted|knit|long[- ]?sleeved?|short[- ]?sleeved?|sleeveless|zip[- ]?up|dress|work|casual|formal|plain|fitted|oversized)\s+){0,2}(?:vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench))\b/gi;
 const GARMENT_NOUN_RE = /\b(vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench)\b/i;
 
 const NOTE_CONTEXT_RE = /\b(note|notes|letter|sticky|card|message|text(?:ed|s)?|writes?|wrote|written|reads?|slip|paper|label|envelope|memo|post-?it)\b/i;
@@ -375,7 +375,7 @@ function parseGarmentParts(token: string): { color: string; noun: string } | nul
   const parts = token.trim().split(/\s+/);
   if (parts.length < 2) return null;
   const noun = parts[parts.length - 1];
-  const color = parts.slice(0, -1).join(' ');
+  const color = parts[0];
   if (!GARMENT_NOUN_RE.test(noun)) return null;
   return { color, noun };
 }
