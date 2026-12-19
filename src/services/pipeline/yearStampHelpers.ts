@@ -183,14 +183,15 @@ export function extractYearStampFromText(text: string): YearStampMatch | null {
     .replace(/\b(?:the\s+)?\d{2,4}s\b/gi, ' __DECADE__ ')
     .replace(/\b(?:the\s+)?(?:\d+(?:st|nd|rd|th)|[a-z-]+)\s+century\b/gi, ' __CENTURY__ ');
 
-  // 1. Month + 3- or 4-digit year (e.g. "October 1918" -> "OCT 1918")
+  // 1. Month + optional day + 3- or 4-digit year (e.g. "October 1918" -> "OCT 1918", "August 15, 1977" -> "AUG 15, 1977")
   const monthYearRx =
-    /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(\d{3,4})\b(?!s\b|\s*(?:st|nd|rd|th)\b)/i;
+    /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?(?:\s+(\d{1,2}),?)?\s+(\d{3,4})\b(?!s\b|\s*(?:st|nd|rd|th)\b)/i;
   const mm = masked.match(monthYearRx);
   if (mm) {
     const abbr = MONTH_ABBREV_MAP[mm[1].toLowerCase()] || mm[1].slice(0, 3).toUpperCase();
-    const yr = mm[2];
-    const display = `${abbr} ${yr}`.slice(0, 12).trim();
+    const day = mm[2];
+    const yr = mm[3];
+    const display = (day ? `${abbr} ${day}, ${yr}` : `${abbr} ${yr}`).slice(0, 12).trim();
     return { display, canonicalKey: display };
   }
 
@@ -213,9 +214,9 @@ export function extractYearStampFromText(text: string): YearStampMatch | null {
     return { display, canonicalKey: `${num} ${marker}` };
   }
 
-  // 3. 3- or 4-digit year preceded by in/by/since/until/of/on/during/from/around/circa OR at clause start
+  // 3. 3- or 4-digit year preceded by in/by/since/until/of/on/during/from/around/circa (with optional early/mid/late/season qualifier) OR at clause start
   const barePrepositionRx =
-    /(?:^|[.!?;:—–,\s])(?:in|by|since|until|of|on|during|from|around|circa)\s+(\d{3,4})\b(?!s\b|\s*(?:st|nd|rd|th)\b|\s+(?:centur|years?|months?|days?|hours?|minutes?|miles?|feet|meters?|kilometers?|rounds?|ships?|soldiers?|barons?|knights?|men|women|people|troops?|books?|scrolls?|pages?))/i;
+    /(?:^|[.!?;:—–,\s])(?:in|by|since|until|of|on|during|from|around|circa)\s+(?:(?:the\s+)?(?:early|mid|late|summer|winter|spring|autumn|fall)[-\s]+(?:(?:summer|winter|spring|autumn|fall)\s+)?(?:of\s+)?)?(\d{3,4})\b(?!s\b|\s*(?:st|nd|rd|th)\b|\s+(?:centur|years?|months?|days?|hours?|minutes?|miles?|feet|meters?|kilometers?|rounds?|ships?|soldiers?|barons?|knights?|men|women|people|troops?|books?|scrolls?|pages?))/i;
   const bp = masked.match(barePrepositionRx);
   if (bp) {
     const numVal = Number(bp[1]);

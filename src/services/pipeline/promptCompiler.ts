@@ -336,7 +336,10 @@ export function enforceInstrumentVerbAccuracy(
 }
 
 const PROP_OR_PLACE_HEAD_AFTER_CAST_TOKEN_RE =
-  /^(?:maneuver|strategy|intensity|concentration|focus|style|level|precision|calculation|move|moves|play|technique|posture|expression|key|keys|office|desk|station|building|room|hall|tower|facility|lab|laboratory|observatory|ridge|plaza|square|stage|wire|wires|wiring|line|lines|paper|tape|machine|apparatus|device|system|systems|signal|network|grid|core|sample|screen|pole|poles|cord|cords|cable|cables|house|street|alley|camp|mine|shaft|shop|store|cabin|deck|hold|ship|boat|room|floor|wall|door)\b/i;
+  /^(?:maneuver|strategy|intensity|concentration|focus|style|level|precision|calculation|move|moves|play|technique|posture|expression|key|keys|office|desk|station|building|room|hall|tower|facility|lab|laboratory|observatory|ridge|plaza|square|stage|wire|wires|wiring|line|lines|paper|tape|machine|apparatus|device|system|systems|signal|network|grid|core|sample|screen|pole|poles|cord|cords|cable|cables|house|street|alley|camp|mine|shaft|shop|store|cabin|deck|hold|ship|boat|floor|wall|door|war|conflict|campaign|caricatures?|silhouettes?|icons?|sketches?|drawings?|illustration|illustrations|plaque|inscription|folklore|government|outback|wheat|farm|farms|plains|sky|history|artillery|battery|forces?|population|flock)\b/i;
+
+const DEPICTED_OR_META_CAST_REF_RE =
+  /\b(?:the\s+)?great\s+emu\s+war\b|\bsatirical\s+caricatures?\s+of\s+[a-z\s]{2,25}|\bink\s+(?:sketches|illustrations?)\s+(?:on\s+[^.,;]{1,25}\s+)?(?:of|show(?:ing)?)\s+[a-z\s]{2,40}|\bstylized\s+[a-z-]+\s+(?:silhouettes?|icons?)\b|\b(?:book\s+title|commemorative\s+text|historical\s+inscription|metal\s+text\s+engraving)\b[^.,;]{0,60}/gi;
 
 export function isCastMemberMentionedInText(
   member: Pick<StoryBibleCastMember, 'id' | 'name'>,
@@ -345,12 +348,13 @@ export function isCastMemberMentionedInText(
   nonCastNames: string[] = []
 ): boolean {
   if (!text || !member.name) return false;
+  const textUnmasked = text.replace(DEPICTED_OR_META_CAST_REF_RE, ' ');
   const fullNameRx = new RegExp(`\\b${escapeRegExp(member.name)}(?:['’]s|s)?\\b`, 'i');
-  if (fullNameRx.test(text)) return true;
+  if (fullNameRx.test(textUnmasked)) return true;
 
   // Mask prop/location names before single-token matching so "Telegraph Key" / "Telegraph Office"
   // never falsely trigger "Telegraph Operator".
-  let textForPartial = text;
+  let textForPartial = textUnmasked;
   if (nonCastNames.length > 0) {
     const sortedNonCast = [...nonCastNames]
       .map((n) => (n || '').trim())
@@ -1607,9 +1611,9 @@ export function selectLocationLockForView(
   const EXTERIOR_FACADE_LOCK_RE =
     /\b(?:building\s+facade|exterior\s+facade|brick\s+facade|stone\s+facade|brick\s+building|wooden\s+roof\s+structure|steel\s+laboratory\s+building|reinforced\s+concrete\s+facility|hospital\s+wing\s+structure|building\s+entrance|masonry\s+exterior|full\s+uninhabited\s+exterior|exterior\s+view)\b/i;
   const EXPLICIT_EXTERIOR_BEAT_RE =
-    /\b(?:uninhabited\s+exterior|building\s+facade|exterior\s+view|exterior\s+walls?|metallic\s+siding|station\s+wall|outside\s+the\s+(?:building|station)|city\s+street|across\s+the\s+street|sidewalk|driveway|rooftop|sits?\s+alone\s+on\s+the\s+(?:flat\s+)?(?:field|ground|hill)|dusty\s+ground|parabolic\s+dish|telescope\s+dish|dish\s+center|dish\s+standing|energy\s+beam\s+striking|under\s+a\s+(?:deep\s+purple|black|night|starry|blue|cloudless)\s+sky|against\s+the\s+black\s+space)\b/i;
+    /\b(?:uninhabited\s+exterior|building\s+facade|exterior\s+view|exterior\s+walls?|metallic\s+siding|station\s+wall|outside\s+the\s+(?:building|station)|city\s+street|across\s+the\s+street|sidewalk|driveway|rooftop|sits?\s+alone\s+on\s+the\s+(?:flat\s+)?(?:field|ground|hill)|dusty\s+ground|parabolic\s+dish|telescope\s+dish|dish\s+center|dish\s+standing|energy\s+beam\s+striking|under\s+a\s+(?:deep\s+purple|black|night|starry|blue|cloudless)\s+sky|against\s+the\s+black\s+space|wheat\s+field|wheat\s+farm|wheat\s+rows?|arid\s+field|open\s+field|dry\s+golden\s+wheat|golden\s+wheat|truck\s+bed|flatbed|military\s+camp|scrubland|lewis\s+gun|broken\s+wooden\s+fence|wooden\s+fence\s+post)\b/i;
   const INTERIOR_ROOM_LOCK_RE =
-    /\b(?:small\s+cramped\s+room|cramped\s+room|beige\s+(?:painted\s+)?walls?|white\s+walls?|oscilloscopes?|data\s+printers?|tangled\s+cables?|desk\s+console|office\s+interior|swivel\s+chairs?|server\s+racks?|bed\s+frame|kitchen\s+counter|bookshelf|interior\s+room|wooden\s+floorboards?)\b/i;
+    /\b(?:small\s+cramped\s+room|cramped\s+room|small\s+wooden\s+shed|wooden\s+shed|simple\s+desk|wooden\s+chair|canvas\s+tent\s+interior|tent\s+interior|metal\s+storage\s+trunk|beige\s+(?:painted\s+)?walls?|white\s+walls?|oscilloscopes?|data\s+printers?|tangled\s+cables?|desk\s+console|office\s+interior|swivel\s+chairs?|server\s+racks?|bed\s+frame|kitchen\s+counter|bookshelf|interior\s+room|wooden\s+floorboards?)\b/i;
   const INDOOR_ACTION_CUE_RE =
     /\b(?:worktable|laboratory\s+table|wooden\s+table|desk|shelves?|beakers?|test\s+tube|microscope|hospital\s+ward|bed\s+frame|bed\s+sheet|museum\s+gallery|display\s+case|pedestal|stainless\s+steel\s+counters?|fermentation\s+vats?|production\s+vats?|notebook|sofa|couch|bookshelf|fireplace|kitchen\s+counter|stove|oven|fridge|dining\s+table|bathtub|shower|mattress|carpet|podium|velvet\s+curtains?|projection\s+screen|monitors?|console|freezer|ice\s+core|logbook|berth|bunk|casks?|barrels?|bulkhead|parchment|ticker\s+tape|wall-mounted|observatory\s+wall|wooden\s+room|in\s+the\s+lab|inside\s+the\s+lab|inside\s+the\s+observatory|inside\s+the\s+cabin)\b/i;
 
@@ -4930,10 +4934,21 @@ export function validateAndSanitizeBeat(
         ];
         const namedInAction = isCastMemberMentionedInText(member, actionWithoutLocHeader, bible.cast, nonCastNamesForFrame);
         if (namedInAction) return true;
-        if (hasCollectiveGroupWord) return true;
+        if (hasCollectiveGroupWord) {
+          const memberLow = `${member.name} ${member.role || ''}`.toLowerCase();
+          const isAnimalMember = isAnimalOrBirdEntity(member);
+          const groupMatchesMember =
+            (/\bsoldiers?|troops?\b/i.test(actionWithoutLocHeader) && /\bsoldiers?|troops?|military|personnel\b/.test(memberLow)) ||
+            (/\bcrew\b/i.test(actionWithoutLocHeader) && /\bcrew|sailors?\b/.test(memberLow)) ||
+            (/\bfamily|parents|children\b/i.test(actionWithoutLocHeader) && /\bfamily|parents|children|mother|father\b/.test(memberLow)) ||
+            (/\b(?:scholars?|researchers?|scientists?)\b/i.test(actionWithoutLocHeader) && /\b(?:scholar|researcher|scientist)\b/.test(memberLow)) ||
+            (/\b(?:flock|herd|swarm)\b/i.test(actionWithoutLocHeader) && isAnimalMember);
+          if (groupMatchesMember) return true;
+        }
         if (
           activeCastMembers.length === 1 &&
           hasHumanSubjectCue &&
+          !isAnimalOrBirdEntity(member) &&
           !(resolvedView === 'detail' && focusIsPropOnly)
         ) {
           return true;
@@ -5309,6 +5324,13 @@ export function validateAndSanitizeBeat(
       actionClean = actionClean
         .replace(/\bstands\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:street|road|alley|alleyway|square|plaza|cobblestone\s+street|ridge|field|deck))\b/gi, 'stands on the $1')
         .replace(/\brests\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:desk|table|counter|bench|shelf|berth|bunk|floor|ground))\b/gi, 'rests on the $1')
+        // Strip inline low-poly style-boilerplate echoes (canonical styleTag is appended once at end)
+        .replace(/(\.)\s*(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+graphics|geometric\s+3d|3d)\s+(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '$1')
+        .replace(/(?:,\s*|\s+in\s+a\s+)(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+graphics|geometric\s+3d|3d)\s+(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '')
+        .replace(/(?:\.\s*|\s+)Sharp\s+geometric\s+edges,\s*flat\s+shading\.?/gi, '.')
+        .replace(/\.{2,}/g, '.')
+        // Wood doesn't rust
+        .replace(/\brusted((?:,\s*[a-z-]+)*\s+(?:wooden\s+)?fence\s+post)\b/gi, 'weathered$1')
         .replace(/\b([a-z]{3,}\s+[a-z]{3,}),\s+\1\b/gi, '$1')
         .replace(/\b(a)\s+([aeiou][a-z]{2,})\b/gi, (full, art: string, word: string) => {
           if (/^(?:uni|use|usu|one|once|euro|ubi|uti|eu|ufo)/i.test(word)) return full;
@@ -6110,7 +6132,7 @@ export function extractPrimaryActionVerbLemma(actionBody: string): string {
 }
 
 export const PLACEHOLDER_WORDING_RE =
-  /\b(?:represents?|an\s+abandoned\s+object|an?\s+object\b|structure\s+that|unknown\s+object|placeholder|some\s+kind\s+of|unspecified)\b/i;
+  /\b(?:represents?\s+an?\s+abandoned|representing\s+(?:hope|discovery|fear|wonder|mystery|loss|freedom|power|fate|chaos|an?\s+abandoned)|an\s+abandoned\s+object|an?\s+object\b|(?:heavy|light|dark|bright|wooden|metal|metallic|plastic|large|small|strange|shiny|blurry|sharp|hard|soft|cold|warm|solid)\s+object\b|structure\s+that|unknown\s+object|placeholder|some\s+kind\s+of|unspecified)\b/i;
 
 export function stripStyleTagAndTailForChecks(promptText: string, styleTag?: string): string {
   let out = promptText || '';

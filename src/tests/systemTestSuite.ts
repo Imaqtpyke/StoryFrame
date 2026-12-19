@@ -91,9 +91,11 @@ import {
   enforceGarmentColorConsistency,
   enforceInstrumentVerbAccuracy,
   isCastMemberMentionedInText,
+  PLACEHOLDER_WORDING_RE,
   rewriteNegativeEvidenceToPositive,
   selectLocationLockForView,
 } from '../services/pipeline/promptCompiler';
+import { extractYearStampFromText } from '../services/pipeline/yearStampHelpers';
 import {
   clampStyleTag,
   stripBareTraitNounsFromLock,
@@ -7724,10 +7726,10 @@ async function runTests() {
       !eyeSanitized.includes('still and motionless eyes') &&
       collapsedLight === 'overcast, flat diffusion light' &&
       !Object.values(assembledWhatIf.locationSheet).some((v) => v.includes(', .')) &&
-      assembledWhatIf.yearStamp === false &&
+      assembledWhatIf.yearStamp === true &&
       assembledWhatIf.resolvedArchetype === 'what_if_speculative',
     adapterSuite,
-    'Fixes silent->unblinking eyes grammar, deduplicates lighting suffix, removes trailing comma-period in locationSheet, and disables Year Stamp when timeless'
+    'Fixes silent->unblinking eyes grammar, deduplicates lighting suffix, removes trailing comma-period in locationSheet, and keeps Year Stamp enabled by default'
   );
 
   // Indirect viral hook & hybrid archetype resolution
@@ -16110,6 +16112,207 @@ async function runTests() {
       isSentenceBrokenOrCutoff('Leaving behind only the scattered, unchanging.'),
     bigEarSuite,
     '48.6 Auditor labels indoor room mismatch accurately, flags sunny+night-sky conflict, and catches truncated adjective tails'
+  );
+
+  // ============================================================================
+  // TEST SUITE 49: YEAR STAMP DEFAULT-ON & EMU WAR SYSTEMIC FIXES
+  // ============================================================================
+  const emuSuite = '49. Year Stamp & Emu War Fixes';
+
+  // 49.1 extractYearStampFromText detects "In late 1932," and "On August 15, 1977,"
+  const stamp1932 = extractYearStampFromText('In late 1932, the Australian government faced a crisis.');
+  const stamp1977 = extractYearStampFromText('On August 15, 1977, the Big Ear radio telescope detected a signal.');
+  assert(
+    stamp1932?.display === '1932' && stamp1977?.display === 'AUG 15, 1977',
+    emuSuite,
+    '49.1 extractYearStampFromText extracts "1932" from "In late 1932," and "AUG 15, 1977" from "On August 15, 1977,"'
+  );
+
+  // 49.2 extractQuantityCuesAndAgents preserves comma-separated quantities like "20,000 emus"
+  const qtyRes = extractQuantityCuesAndAgents('Around 20,000 emus migrated across the wheat belt.');
+  assert(
+    qtyRes.quantityCues.some((q) => /20,000\s+emus/i.test(q)) &&
+      !qtyRes.quantityCues.some((q) => /^000\s+emus/i.test(q)),
+    emuSuite,
+    '49.2 extractQuantityCuesAndAgents keeps "20,000 emus" intact instead of clipping to "000 emus"'
+  );
+
+  // 49.3 isCastMemberMentionedInText masks depicted/meta cast references and place/folklore phrases
+  const emuCast: StoryBible['cast'][number] = {
+    id: 'emu_flock',
+    name: 'Emu',
+    role: 'Wild birds',
+    visualLock: 'tall flightless bird, shaggy brown feathers, long neck',
+    shortLock: 'shaggy brown feathers, long neck',
+    firstSceneIndex: 1,
+  };
+  const aussieCast: StoryBible['cast'][number] = {
+    id: 'australian_soldiers',
+    name: 'Australian Soldiers',
+    role: 'Military',
+    visualLock: '28-year-old male, khaki uniform, slouch hat',
+    shortLock: 'khaki uniform, slouch hat',
+    firstSceneIndex: 3,
+  };
+  const emuCastList = [emuCast, aussieCast];
+  assert(
+    !isCastMemberMentionedInText(emuCast, 'A book cover displays the title The Great Emu War.', emuCastList) &&
+      !isCastMemberMentionedInText(emuCast, 'Satirical caricatures of emus appear on aged newsprint.', emuCastList) &&
+      !isCastMemberMentionedInText(emuCast, 'Ink sketches of emus march across a parchment map.', emuCastList) &&
+      !isCastMemberMentionedInText(emuCast, 'Commemorative text about the emu conflict adorns a plaque.', emuCastList) &&
+      !isCastMemberMentionedInText(aussieCast, 'Wide dust plains stretch across the Australian Outback.', emuCastList) &&
+      !isCastMemberMentionedInText(aussieCast, 'The story entered Australian folklore.', emuCastList),
+    emuSuite,
+    '49.3 isCastMemberMentionedInText masks depicted/meta cast mentions and geographic/folklore compound nouns'
+  );
+
+  // 49.4 selectLocationLockForView blocks interior room/tent locks on outdoor field and camp beats
+  const shedLoc: StoryBible['locations'][number] = {
+    id: 'farm_base',
+    name: 'Campion Farm',
+    locationType: 'interior',
+    visualLock: 'small wooden shed, simple desk, wooden chair, dusty window',
+  };
+  const campLoc: StoryBible['locations'][number] = {
+    id: 'military_camp',
+    name: 'Outback Camp',
+    locationType: 'interior',
+    visualLock: 'canvas tent interior, metal storage trunk, folding cot',
+  };
+  const outdoorFieldLock = selectLocationLockForView(
+    shedLoc,
+    'exterior',
+    'harsh sunlight',
+    4,
+    1,
+    'Soldiers drive a flatbed truck across a dry golden wheat field bordered by a broken wooden fence.'
+  );
+  const outdoorCampLock = selectLocationLockForView(
+    campLoc,
+    'exterior',
+    'harsh sunlight',
+    6,
+    1,
+    'A dusty military camp sits beneath open arid scrubland sky.'
+  );
+  assert(
+    !/small wooden shed|simple desk|wooden chair/i.test(outdoorFieldLock) &&
+      !/canvas tent interior|metal storage trunk/i.test(outdoorCampLock),
+    emuSuite,
+    '49.4 selectLocationLockForView blocks interior shed and canvas tent locks on outdoor wheat-field and military-camp beats'
+  );
+
+  // 49.5 PLACEHOLDER_WORDING_RE flags vague object phrasing without false-positiving "to represent the vast quantity"
+  assert(
+    PLACEHOLDER_WORDING_RE.test('He tightens his grip on a heavy object.') &&
+      PLACEHOLDER_WORDING_RE.test('A glowing ember representing hope.') &&
+      PLACEHOLDER_WORDING_RE.test('The frame represents an abandoned object.') &&
+      !PLACEHOLDER_WORDING_RE.test('Shell casings pile up to represent the vast quantity of rounds expended.'),
+    emuSuite,
+    '49.5 PLACEHOLDER_WORDING_RE flags vague physical objects and preserves abstract-symbol rules without false-positiving "represent the vast quantity"'
+  );
+
+  // 49.6 Auditor palette grounding, aftermath rounds, depicted-artifact pose exemption, and inline style echo cleanup
+  const emuBible: StoryBible = {
+    worldStyle: 'Low-poly retro graphics, sharp geometric edges, flat shading.',
+    styleTag: 'Low-poly retro stylized 3d render.',
+    colorPalette: 'Dry golden yellow, dusty khaki, weathered brown, bright sky blue.',
+    lighting: 'Hard directional daylight',
+    styleFamily: 'stylized_3d',
+    era: '1932',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [emuCast, aussieCast],
+    props: [],
+    locations: [
+      {
+        id: 'wheat_belt',
+        name: 'Western Australia Wheat Belt',
+        locationType: 'exterior',
+        exteriorLock: 'flat arid plain with dry red earth, sparse scrubland, dry golden wheat rows',
+        fixedElements: ['dry red earth', 'broken wooden fence'],
+        visualLock: 'flat arid plain, dry golden wheat rows, sparse scrubland',
+      },
+    ],
+    whereabouts: [],
+  };
+  const emuAuditIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 2,
+        estimatedSeconds: 2,
+        narratorLine: 'The birds marched across the red earth.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The birds marched across the red earth.',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'wheat_belt',
+            castIds: [],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Wide Shot, eye-level, At Western Australia Wheat Belt under hard directional daylight, foreground center, An aged ink sketch shows emus marching across dry red earth. Low-poly retro stylized 3d render. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 12,
+        estimatedSeconds: 2,
+        narratorLine: 'After weeks, thousands of rounds of ammunition had been expended.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'thousands of rounds of ammunition expended.',
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            view: 'exterior',
+            locationId: 'wheat_belt',
+            castIds: [],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Close-Up, high-angle, At Western Australia Wheat Belt under hard directional daylight, foreground center, Spent brass casings lie scattered across dry red earth. Low-poly retro stylized 3d render. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    emuBible,
+    'image'
+  );
+  const redEarthFlag = emuAuditIssues.find((x) => /hue "red"/i.test(x.message) && x.code === 'palette_out_of_bounds');
+  const muzzleFlag = emuAuditIssues.find((x) => /muzzle flash|gunfire/i.test(x.message));
+  const poseFlag = emuAuditIssues.find((x) => x.sceneIndex === 2 && /pose|action/i.test(x.message) && /body|hand/i.test(x.message));
+  const cleanedInlineEcho = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'a broken fence post',
+      imagePrompt:
+        'Medium Shot, eye-level, At Western Australia Wheat Belt under hard directional daylight, foreground center, A rusted wooden fence post leans beside dry wheat. Low-poly retro graphics style. Sharp geometric edges, flat shading.',
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'wheat_belt',
+      castIds: [],
+      estimatedSeconds: 2,
+    },
+    { beatIndex: 1, textSpan: 'a broken fence post', estimatedSeconds: 2 },
+    emuBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 19 }
+  );
+  assert(
+    !redEarthFlag &&
+      !muzzleFlag &&
+      !poseFlag &&
+      !/rusted wooden fence post/i.test(cleanedInlineEcho.imagePrompt) &&
+      /weathered wooden fence post/i.test(cleanedInlineEcho.imagePrompt) &&
+      !/Low-poly retro graphics style\.|Sharp geometric edges, flat shading\./i.test(
+        cleanedInlineEcho.imagePrompt.replace(/Low-poly retro stylized 3d render\.[^$]*$/i, '')
+      ),
+    emuSuite,
+    '49.6 Auditor honors exteriorLock/fixedElements "red earth", skips muzzle-flash demand on expended rounds, exempts ink sketches from body pose checks, and cleans inline style echoes / rusted wood'
   );
 
   // ============================================================================

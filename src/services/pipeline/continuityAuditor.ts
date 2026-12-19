@@ -776,7 +776,15 @@ export function validateContinuityAndLedger(
         ...(bible.paletteAccents || []).map((a) => a.colors),
         ...(bible.cast || []).map((c) => `${c.visualLock || ''} ${c.shortLock || ''}`),
         ...(bible.props || []).map((p) => `${p.shortLock || ''} ${p.exteriorLock || ''} ${p.interiorLock || ''} ${p.detailLock || ''}`),
-        ...(bible.locations || []).map((l) => `${l.visualLock || ''}`),
+        ...(bible.locations || []).map((l) =>
+          [
+            l.visualLock || '',
+            l.exteriorLock || '',
+            l.interiorLock || '',
+            l.detailLock || '',
+            ...(Array.isArray(l.fixedElements) ? l.fixedElements : []),
+          ].join(' ')
+        ),
         sceneColor?.palette || '',
         sceneColor?.lightHue || '',
       ]
@@ -896,11 +904,16 @@ export function validateContinuityAndLedger(
       /\b(?:ooz(?:e|es|ed|ing)|harden(?:s|ed|ing)?|seep(?:s|ed|ing)?|leak(?:s|ed|ing)?|widens?|widening|react(?:s|ed|ing)?|puls(?:e|es|ed|ing)|glow(?:s|ed|ing)?|coil(?:s|ed|ing)?|wrap(?:s|ped|ping)?|weav(?:e|es|ing)|spread(?:s|ing)?)\b/i.test(
         pureActionBody
       );
+    const isDepictedArtifactOrStillGraphic =
+      /\b(?:ink\s+sketch(?:es)?|ink\s+illustrations?|parchment\s+drawing|caricature|sepia[-\s]?toned\s+photograph|photograph\s+(?:is\s+)?pinned|commemorative\s+text|metal\s+text\s+engraving|memorial\s+plaque|book\s+cover)\b/i.test(
+        pureActionBody
+      );
     const hasPose =
       !hasAnimatedSubject ||
       isFaceProfileDetailBeat ||
       isOrganicSurfaceDetailBeat ||
-      /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|tilt|tilts|tilting|tilted|pour|pours|pouring|step|steps|stepping|walk|walks|walking|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|hang|hangs|hanging|dangle|dangles|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|striding|charge|charges|charging|lunge|lunges|lunging|bound|bounds|bounding|trot|trots|trotting|gallop|gallops|galloping|nod|nods|nodding|pivot|pivots|pivoting|slide|slides|sliding|smooth|smooths|smoothing|fix|fixes|fixing|swat|swats|swatting|snatch|snatches|snatching|unclasp|unclasping|clasps?|hunch(?:es|ed)?|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|curled|retract(?:s|ed|ing)?|detach(?:es|ed|ing)?|motionless|orbit(?:s|ed|ing)?|drift(?:s|ed|ing)?|float(?:s|ed|ing)?|graz(?:e|es|ed|ing)|shriveled|compressed|collaps(?:e|es|ed|ing)|wraps?|wrapping|coils?|coiling|cushion(?:s|ing)?|absorb(?:s|ing)?|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|heads?|beaks?|tails?|paws?|snouts?|muzzles?|claws?|ears?|haunches)\b/i.test(
+      isDepictedArtifactOrStillGraphic ||
+      /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|tilt|tilts|tilting|tilted|pour|pours|pouring|step|steps|stepping|walk|walks|walking|march|marches|marching|migrat(?:e|es|ing)|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|hang|hangs|hanging|dangle|dangles|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|striding|charge|charges|charging|lunge|lunges|lunging|bound|bounds|bounding|trot|trots|trotting|gallop|gallops|galloping|nod|nods|nodding|pivot|pivots|pivoting|slide|slides|sliding|smooth|smooths|smoothing|fix|fixes|fixing|swat|swats|swatting|snatch|snatches|snatching|unclasp|unclasping|clasps?|hunch(?:es|ed)?|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|curled|retract(?:s|ed|ing)?|detach(?:es|ed|ing)?|motionless|orbit(?:s|ed|ing)?|drift(?:s|ed|ing)?|float(?:s|ed|ing)?|graz(?:e|es|ed|ing)|shriveled|compressed|collaps(?:e|es|ed|ing)|wraps?|wrapping|coils?|coiling|cushion(?:s|ing)?|absorb(?:s|ing)?|move|moves|moving|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|heads?|beaks?|tails?|paws?|snouts?|muzzles?|claws?|ears?|haunches)\b/i.test(
         pureActionBody
       );
     const hasLightDir = /\b(?:sunlight|daylight|starlight|torchlight|moonlight|needlelight|light|lighting|lamps?|lamplight|lanterns?|bulbs?|sconces?|chandeliers?|torches?|candles?|candlelight|firelight|floodlights?|spotlights?|fixtures?|skylights?|beam|glow(?:s|ed|ing)?|glare|flash(?:es|ing)?|rim[-\s]?lit|backlit|shadows?|overhead|upper\s+left|upper\s+right|top[-\s]?(?:left|right)|from\s+above|from\s+(?:the\s+)?(?:top|bottom|upper|lower|side)[-\s]?(?:left|right)|from\s+the\s+left|from\s+the\s+right|bioluminescen(?:t|ce)|luminescen(?:t|ce)|illuminat(?:e|es|ed|ing)|radiat(?:e|es|ed|ing)|puls(?:e|es|ing))\b/i.test(
@@ -3590,8 +3603,10 @@ export function validateContinuityAndLedger(
         message: `Beat "${beat.textSpan}" ("cull") must show soldiers aiming and firing toward emus`,
       });
     }
+    const isAftermathRoundsSpan = /\b(?:expended|spent|empty\s+casings?|after\s+weeks|remaining)\b/i.test(spanLow);
     if (
       /\bthousands?\s+of\s+rounds?\b/i.test(spanLow) &&
+      !isAftermathRoundsSpan &&
       (!/\b(?:muzzle\s+flash|flash(?:es)?|dust\s+(?:burst|plume|cloud)|tracers?|smoke|brass\s+cartridge|firing)\b/i.test(
         actLow
       ) ||

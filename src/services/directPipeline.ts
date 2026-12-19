@@ -1450,7 +1450,6 @@ export function assembleStoryResult(params: {
 
   const totalDurationSeconds =
     Math.round(finalVariedScenes.reduce((acc, sc) => acc + (sc.estimatedSeconds || 0), 0) * 10) / 10;
-  const anyYearStampedBeat = finalVariedScenes.some((sc) => (sc.beats || []).some((b) => Boolean(b.yearStamp)));
 
   return {
     totalDurationSeconds,
@@ -1462,7 +1461,7 @@ export function assembleStoryResult(params: {
     videoWorkflow: isVideo ? 'i2v' : undefined,
     videoVoiceoverAudio: isVideo ? Boolean(req.videoVoiceoverAudio) : undefined,
     targetVideoDuration: isVideo ? resolveTargetVideoDuration(req) : undefined,
-    yearStamp: isVideo ? undefined : (req.yearStamp !== false && (anyYearStampedBeat || Boolean(isPartial))),
+    yearStamp: isVideo ? undefined : req.yearStamp !== false,
     ...(req.storyMode ? { storyMode: req.storyMode } : {}),
     ...(activeBible.archetype ? { resolvedArchetype: activeBible.archetype } : {}),
     ...(req.loopEndingToHook ? { loopEndingToHook: true } : {}),
