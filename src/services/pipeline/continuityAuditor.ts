@@ -814,14 +814,19 @@ export function validateContinuityAndLedger(
         { rx: /\b(?:pink|rose)\b/i, key: 'pink' },
         { rx: /\b(?:green|emerald)\b/i, key: 'green' },
         { rx: /\b(?:red|crimson)\b/i, key: 'red' },
-        { rx: /\bblue\b/i, key: 'blue' },
+        { rx: /\bblues?\b/i, key: 'blue' },
         { rx: /\b(?:neon|cyan|teal)\b/i, key: 'neon' },
         { rx: /\bsunset\b/i, key: 'sunset' },
       ];
-      const actionWithoutNaturalOrganicHues = actionPartOnly.replace(
-        /\b(?:green\s+(?:lettuce|spinach|basil|herbs?|peas?|apples?|peppers?|cabbage|salad|grass|leaves?|foliage|vines?|moss|stems?|pickles?|olives?|tea)|red\s+(?:tomato(?:es)?|apples?|peppers?|berries|cherries|onion|cabbage|meat|sauce|wine)|orange\s+(?:carrots?|peels?|juice|slices?|squash|pumpkin)|purple\s+(?:grapes?|onions?|cabbage|berries|eggplant)|pink\s+(?:salmon|ham|meat|flesh|tongue))\b/gi,
-        ' '
-      );
+      const actionWithoutNaturalOrganicHues = actionPartOnly
+        .replace(
+          /\b(?:green\s+(?:lettuce|spinach|basil|herbs?|peas?|apples?|peppers?|cabbage|salad|grass|leaves?|foliage|vines?|moss|stems?|pickles?|olives?|tea)|red\s+(?:tomato(?:es)?|apples?|peppers?|berries|cherries|onion|cabbage|meat|sauce|wine)|orange\s+(?:carrots?|peels?|juice|slices?|squash|pumpkin)|purple\s+(?:grapes?|onions?|cabbage|berries|eggplant)|pink\s+(?:salmon|ham|meat|flesh|tongue))\b/gi,
+          ' '
+        )
+        .replace(
+          /\b(?:without\s+(?:any\s+)?(?:trace\s+of\s+)?|devoid\s+of\s+(?:any\s+)?|free\s+of\s+(?:any\s+)?|lacks?\s+(?:any\s+)?|missing\s+(?:any\s+)?|no\s+(?:trace\s+of\s+)?)(?:[a-z]+\s+){0,3}(?:orange|purple|violet|magenta|lavender|pink|rose|green|emerald|red|crimson|blue|neon|cyan|teal|sunset)(?:\s+(?:color|hue|tint|glow|gradient)s?)?/gi,
+          ' '
+        );
       for (const hc of hueChecks) {
         if (hc.rx.test(actionWithoutNaturalOrganicHues) && !hc.rx.test(allowedColorText)) {
           issues.push({
@@ -1891,8 +1896,8 @@ export function validateContinuityAndLedger(
         message: `Cabin or cockpit interior shot uses exterior location "${matchedLocLoop2.name}" instead of an interior cabin location`,
       });
     }
-    // 7b. Duplicate "light" word check ("moonlight light", "warning lights light")
-    if (/\b([a-z]*lights?)\s+light\b/i.test(body)) {
+    // 7b. Duplicate "light" word check ("moonlight light", "warning lights light"), exempting time-of-day "twilight light"
+    if (/\b([a-z]*lights?)\s+light\b/i.test(body.replace(/\btwilight\s+light\b/gi, 'twilight glow'))) {
       issues.push({
         sceneIndex: scene.index,
         beatIndex: beat.beatIndex,
@@ -3505,12 +3510,13 @@ export function validateContinuityAndLedger(
     }
 
     // 3. Repeated lighting phrase, "sun light", "firelight light", "lights light", midday consistency, and palette-as-scenery leaks
+    const bodyForRepeatedLight = body.replace(/\btwilight\s+light\b/gi, 'twilight glow');
     if (
-      /\bsun\s+light\b|\blighting\s+light\b|\b([a-z]*(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|lighting|lights?))\s+light\b/i.test(body) ||
+      /\bsun\s+light\b|\blighting\s+light\b|\b([a-z]*(?:firelight|daylight|sunlight|moonlight|candlelight|starlight|torchlight|lamplight|lighting|lights?))\s+light\b/i.test(bodyForRepeatedLight) ||
       /\b((?:[a-z-]+,\s+)?([a-z-]+\s+(?:lights?|lighting|sunlight|daylight|moonlight|firelight|candlelight|illumination|glow)))\s*,\s*\2\b/i.test(
-        body
+        bodyForRepeatedLight
       ) ||
-      /\b([^,.;]{6,45}\b(?:lights?|lighting|sunlight|daylight|moonlight|firelight))\s*,\s*\1\b/i.test(body)
+      /\b([^,.;]{6,45}\b(?:lights?|lighting|sunlight|daylight|moonlight|firelight))\s*,\s*\1\b/i.test(bodyForRepeatedLight)
     ) {
       issues.push({
         sceneIndex: scene.index,

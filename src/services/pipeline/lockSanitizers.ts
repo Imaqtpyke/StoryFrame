@@ -1553,6 +1553,8 @@ export function isSentenceBrokenOrCutoff(sent: string): boolean {
   if (/\b(?:occupies|fills|spans|anchors)\s+the\s+(?:of|with|in|at|on|under|from|by)\b/i.test(s)) return true;
   if (/\bcreating\s+a\s+(?:solid|dense|large|small|dark|bright|heavy|thin|thick|sharp|deep|wide|narrow)\s*[.!?]*$/i.test(s)) return true;
   if (/\b(?:in|into|through|across|amid|around)\s+the\s+(?:vast|dark|empty|deep|cold|wide|silent|dense)\s+(?:He|She|They|It|The|A|An)\b/.test(s)) return true;
+  if (/\b(?:in|into|through|across|amid|around|from|to)\s+the\s+[a-z]+\s+The\s+[a-z]/.test(s)) return true;
+  if (/\b(?:rigid|cozy|soft|warm|cold|dark|bright|smooth|sharp|dense|heavy|pale|hollow|blank|empty),\s+(?:of|with|in|on|at|to|from)\b/i.test(s)) return true;
   if (/\bpositioned\s+in\s+the\s+[A-Z]/.test(s)) return true;
   if (/\b(?:gazing\s+at|towards?|toward|background|foreground|midground)\s+The\s+[a-z]/.test(s)) return true;
   if (/\bmaintains?\s+(?:a|an)\s+[a-z]+-[a-z]+\s*[.!?]*$/i.test(s)) return true;
@@ -4304,6 +4306,18 @@ export function compileStoryBeatLedger(
           );
           const blocksIndoorToOutdoorCutaway =
             currentIsInterior && targetIsExterior && hasIndoorAnchorInBeat && !hasExplicitBeatLocShift;
+          const isTargetSkySurface = Boolean(
+            bestBeatLoc && /\b(?:cumulus|cloud\s+surface|sky\s+layer|upper\s+atmosphere)\b/i.test(bestBeatLoc.name)
+          );
+          const isCurrentGrounded = Boolean(
+            currentLocObj && !/\b(?:cumulus|cloud\s+surface|sky\s+layer|upper\s+atmosphere)\b/i.test(currentLocObj.name)
+          );
+          const beatEntersCloudSurface =
+            /\b(?:climb(?:s|ing)?|ascend(?:s|ing)?|step(?:s|ping)?\s+onto|lie(?:s|ing)?\s+down|nap(?:s|ping)?|sleep(?:s|ing)?|contour(?:s|ing)?|atop\s+the\s+cloud|on\s+the\s+cloud\s+surface|foam\s+surface)\b/i.test(
+              beatSpanStr
+            );
+          const blocksGlobalSkySurfaceHijack =
+            isCurrentGrounded && isTargetSkySurface && !beatEntersCloudSurface;
           const prevBeatSpan = bPos > 0 ? (ps.beats[bPos - 1]?.textSpan || '').trim() : '';
           const isMidSentenceContinuationHold =
             bPos > 0 &&
@@ -4331,6 +4345,7 @@ export function compileStoryBeatLedger(
               (!isScene1HookHold &&
                 !isMidSentenceContinuationHold &&
                 !blocksIndoorToOutdoorCutaway &&
+                !blocksGlobalSkySurfaceHijack &&
                 cutawayImprovesMatch &&
                 (isCutawayRequest
                   ? bestBeatLoc!.id !== locationId && bestScore >= Math.max(2, currentScore + 1)

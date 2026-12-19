@@ -115,6 +115,7 @@ import {
   hybridResolveArchetype,
   isConfinedSingleSettingStory,
   isCosmicOrPlanetaryBeatText,
+  scoreLocationForText,
 } from '../services/storyAdapter';
 import {
   assertSceneBeatsJoinToNarration,
@@ -17585,6 +17586,134 @@ async function runTests() {
     ),
     lsSuite,
     '54.6 Snaps ungrounded inside whereabouts entry "Modern Corporate Office" to declared interior location "Home Office"'
+  );
+
+  // ============================================================================
+  // SUITE 55: Living Room Cloud & Memory Foam Regressions
+  // ============================================================================
+  const cloudSuite = '55. Living Room Cloud & Memory Foam Regressions';
+
+  // 55.1 Multi-part prop lock ending in descriptive -ing adjective ("glowing") is valid & dangling hyphens are cleaned
+  assert(
+    !hasMalformedLockFragment('Fluffy, white, amorphous cumulus cloud shape, soft, glowing') &&
+      !hasMalformedLockFragment('Clear glass beaker, shimmering') &&
+      cleanCompleteLock('short tousled dark- hair, blue sweater') === 'short tousled dark hair, blue sweater',
+    cloudSuite,
+    '55.1 Accepts descriptive -ing lock adjectives like "glowing" and cleans dangling modifier hyphens like "dark- hair"'
+  );
+
+  // 55.2 "roll away." is valid phrasal verb ending while "rigid, of a dragon." / "cozy, with" / "into the glowing The" are caught
+  assert(
+    !isSentenceBrokenOrCutoff(
+      'The blue foam sphere compresses slightly against the rough asphalt surface as it bounces, revealing the uniform soft texture of the material before it begins to roll away.'
+    ) &&
+      isSentenceBrokenOrCutoff('The cloud floats at eye level, its white and soft grey vapor sculpted into the rigid, of a dragon.') &&
+      isSentenceBrokenOrCutoff('The surrounding room maintains a cozy, with warm beige tones.') &&
+      isSentenceBrokenOrCutoff('The straw disappearing into the glowing The entire broom head disappears into the heart of the cloud.'),
+    cloudSuite,
+    '55.2 Accepts valid "roll away." ending and catches "rigid, of a", "cozy, with", and "into the glowing The" splices'
+  );
+
+  // 55.3 Negated hues ("without any trace of sunset orange", "devoid of any warm sunset color gradients") do not trigger palette_out_of_bounds, and "twilight light" is not flagged as duplicate light
+  const cloudBible: StoryBible = {
+    storyGist: 'Clouds are made of sentient memory foam.',
+    styleTag: 'low poly retro ps1 medium.',
+    worldStyle: 'low poly retro ps1 aesthetic',
+    colorPalette: 'White, grey, charcoal, and soft muted blues',
+    lighting: 'Even flat diffuse lighting',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    paletteAccents: [
+      { element: 'clouds', colors: 'pure white and soft grey' },
+    ],
+    cast: [],
+    props: [],
+    locations: [
+      {
+        id: 'rooftop',
+        name: 'Elevated Rooftop',
+        locationType: 'exterior',
+        visualLock: 'Flat concrete roof, waist-high railing, panoramic city view',
+        fixedElements: ['railing', 'concrete roof'],
+      },
+      {
+        id: 'park',
+        name: 'City Park',
+        locationType: 'exterior',
+        visualLock: 'grass, wooden benches, manicured trees, paved walkways',
+        fixedElements: ['wooden benches', 'green grass'],
+      },
+      {
+        id: 'cumulus',
+        name: 'Cumulus Surface',
+        locationType: 'exterior',
+        visualLock: 'Dense white memory foam surface, soft contours, porous texture, edges',
+        fixedElements: ['foam plateau'],
+      },
+      {
+        id: 'intersection',
+        name: 'City Intersection',
+        locationType: 'exterior',
+        visualLock: 'Asphalt streets, concrete sidewalks, storm drains',
+        fixedElements: ['asphalt street', 'sidewalks'],
+      },
+    ],
+  };
+  const cloudAudit = validateContinuityAndLedger(
+    [
+      {
+        index: 9,
+        estimatedSeconds: 4,
+        narratorLine: 'By sunset, the sky is not a pretty orange gradient.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'By sunset, the sky',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'rooftop',
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Wide Shot, eye-level, At Elevated Rooftop under cold blue twilight light, midground center, The city skyline stretches out under a cold blue twilight while stark white clouds fill the sky without any trace of sunset orange over dark charcoal buildings. Details: Elevated Rooftop: Flat concrete roof, panoramic city view.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'gallery of your personal anxieties,',
+            shotType: 'Medium Shot',
+            cameraAngle: 'over-the-shoulder',
+            view: 'exterior',
+            locationId: 'rooftop',
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Medium Shot, over-the-shoulder, At Elevated Rooftop under cold blue twilight light, foreground right, facing city, Several rigid floating anxiety shapes loom in the cool darkening air, completely devoid of any warm sunset color gradients above the railing. Details: Elevated Rooftop: Flat concrete roof, panoramic city view.',
+          },
+        ],
+      },
+    ],
+    cloudBible,
+    'image'
+  );
+  assert(
+    !cloudAudit.some((i) => i.code === 'palette_out_of_bounds') &&
+      !cloudAudit.some((i) => i.code === 'duplicate_light_word') &&
+      !cloudAudit.some((i) => i.code === 'repeated_lighting_phrase'),
+    cloudSuite,
+    '55.3 Exempts negated sunset/orange hues from palette_out_of_bounds and allows "twilight light" in duplicate_light_word and repeated_lighting_phrase'
+  );
+
+  // 55.4 Plural stemming matches "sitting in parks" to City Park and down-weights generic "surface" so asphalt beats do not jump to Cumulus Surface
+  const parkScore = scoreLocationForText(cloudBible.locations[1], 'Everyone in town sits in parks trying to empty their minds.');
+  const rooftopScore = scoreLocationForText(cloudBible.locations[0], 'Everyone in town sits in parks trying to empty their minds.');
+  const cumulusAsphaltScore = scoreLocationForText(cloudBible.locations[2], 'The sphere compresses against the rough asphalt surface.');
+  const intersectionAsphaltScore = scoreLocationForText(cloudBible.locations[3], 'The sphere compresses against the rough asphalt surface.');
+  assert(
+    parkScore > rooftopScore && intersectionAsphaltScore > cumulusAsphaltScore,
+    cloudSuite,
+    '55.4 Matches plural "parks" to City Park and keeps "rough asphalt surface" scoring higher for City Intersection than Cumulus Surface'
   );
 
   // ============================================================================

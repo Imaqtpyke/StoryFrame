@@ -26,6 +26,7 @@ export function sanitizeCurvedPropShapeWords(text: string): string {
 export function cleanCompleteLock(rawText: string | undefined, maxWords = 12): string {
   const cleaned = normalizeUnicodeAndDashes(String(rawText || ''))
     .replace(/[()]/g, '')
+    .replace(/\b(dark|light|warm|cool|deep|pale|soft|mid|short|long)-\s+/gi, '$1 ')
     .replace(/\b(small|large|tiny|huge|red|blue|yellow|green|white|black|dark|light|bright|blocky|plastic|neutral|glossy|smooth|flat|rigid|wooden|clear)\s+\1\b/gi, '$1')
     .replace(/\s+(?:with|and|or|of|in|on|at|to|from)\s*,/gi, ',')
     .replace(/^(?:and|or|with|of)\s+/i, '')
@@ -231,6 +232,14 @@ export function isCutoffTailClause(clause: string): boolean {
   const lastTok = toks[toks.length - 1] || '';
   if (!CUTOFF_TAIL_WORDS_RE.test(lastTok)) return false;
   if (
+    /^(?:away|out|apart)$/i.test(lastTok) &&
+    /\b(?:roll|rolls|rolled|rolling|drift|drifts|drifted|drifting|walk|walks|walked|walking|fade|fades|faded|fading|pull|pulls|pulled|pulling|slip|slips|slipped|slipping|run|runs|ran|running|step|steps|stepped|stepping|move|moves|moved|moving|turn|turns|turned|turning|fall|falls|fell|falling|back|backs|backed|backing|float|floats|floated|floating|fly|flies|flew|flying|sweep|sweeps|swept|sweeping|wash|washes|washed|washing|melt|melts|melted|melting|burn|burns|burned|burning|peel|peels|peeled|peeling|break|breaks|broke|breaking|tear|tears|tore|tearing|drive|drives|drove|driving|carry|carries|carried|carrying|blow|blows|blew|blowing|push|pushes|pushed|pushing|shove|shoves|shoved|shoving|spread|spreads|spreading|stand|stands|stood|standing|stretch|stretches|stretched|stretching)\s+(?:away|out|apart)$/i.test(
+      sansPunct
+    )
+  ) {
+    return false;
+  }
+  if (
     PREDICATIVE_SAFE_ADJ_RE.test(lastTok) &&
     LINKING_VERB_CLAUSE_RE.test(sansPunct) &&
     !/\b(?:of|in|on|at|with|by|from|to|for|into|onto|under|over)\s+(?:the|a|an|his|her|their|its)?\s*$/i.test(
@@ -329,14 +338,26 @@ export function hasMalformedLockFragment(lock: string): boolean {
     }
     if (parts.length >= 2 && ENVIRONMENTAL_PLURAL_LOCK_NOUNS.has(pl)) return false;
     const isKnownDanglingSingle = DANGLING_SINGLE_WORD_LOCK_FRAGMENTS.has(pl);
+    const hasMultiWordAnchor = parts.length >= 2 && parts.some((pt) => pt.split(/\s+/).length >= 2);
+    const isStandaloneLockDescriptor =
+      /^(?:white|black|grey|gray|red|blue|green|yellow|orange|brown|purple|violet|pink|cyan|beige|tan|olive|khaki|navy|gold|golden|silver|soft|bright|muted|harsh|cold|warm|shiny|dull|glossy|matte|flat|round|square|smooth|rough|wooden|metallic|plastic|leather|glass|metal|stone|iron|brass|steel)$/i.test(
+        pl
+      );
+    if (hasMultiWordAnchor && isStandaloneLockDescriptor) {
+      return false;
+    }
     if (!isKnownDanglingSingle) {
-      // Single non-dangling word (e.g., "brim", "backyard", "clasp", "dock", "spires") is valid when part of a multi-part lock
-      if (parts.length >= 2 && /^[a-z][a-z-]{2,}$/.test(pl) && !/(?:ing|ly)$/i.test(pl)) {
+      // Single non-dangling word (e.g., "brim", "backyard", "clasp", "dock", "spires") or descriptive appearance participle ("glowing", "shimmering") is valid when part of a multi-part lock
+      const isDescriptiveLockParticiple =
+        /^(?:glowing|shimmering|gleaming|sparkling|flowing|swirling|floating|smiling|pulsing|steaming|smoking|dripping|billowing|rippling|glistening|hovering|flickering|radiating|fading|humming|crumbling|iridescent)$/i.test(
+          pl
+        );
+      if (parts.length >= 2 && (isDescriptiveLockParticiple || (/^[a-z][a-z-]{2,}$/.test(pl) && !/(?:ing|ly)$/i.test(pl)))) {
         return false;
       }
       if (idx < parts.length - 1) {
         const restPhrase = parts.slice(idx + 1).join(', ');
-        if (parts[parts.length - 1].split(/\s+/).length >= 2 && !/\b(?:a|an|the)\s+[a-z]+\s+object\b/i.test(restPhrase)) {
+        if (hasMultiWordAnchor && !/\b(?:a|an|the)\s+[a-z]+\s+object\b/i.test(restPhrase)) {
           return false;
         }
       }

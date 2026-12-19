@@ -648,6 +648,12 @@ const SEMANTIC_ENV_GROUPS: Array<{ textRx: RegExp; locRx: RegExp }> = [
   { textRx: /\b(?:squirrel|acorn|nuts?|oak|canopy|burying|inventory|spreadsheet|clipboard|branch)\b/i, locRx: /\b(?:park|forest|oak|canopy|woods|tree)\b/i },
 ];
 
+const GENERIC_LOCATION_SCORE_TOKENS = new Set([
+  'surface', 'surfaces', 'edge', 'edges', 'shape', 'shapes', 'white', 'black', 'grey', 'gray',
+  'soft', 'dense', 'open', 'space', 'ground', 'floor', 'floors', 'wall', 'walls', 'water',
+  'light', 'line', 'lines', 'texture', 'textures', 'small', 'large', 'flat', 'smooth', 'rough',
+]);
+
 export function scoreLocationForText(loc: StoryBibleLocation, text: string): number {
   const locText = `${loc.name} ${loc.visualLock} ${(loc.fixedElements || []).join(' ')}`.toLowerCase();
   const textLow = (text || '').toLowerCase();
@@ -659,8 +665,9 @@ export function scoreLocationForText(loc: StoryBibleLocation, text: string): num
 
   const textTokens = extractContentTokens(textLow);
   for (const tok of textTokens) {
-    if (locText.includes(tok)) {
-      score += 3;
+    const stem = tok.length >= 4 && !tok.endsWith('ss') ? tok.replace(/s$/, '') : tok;
+    if (locText.includes(tok) || (stem !== tok && new RegExp(`\\b${stem}\\b`, 'i').test(locText))) {
+      score += GENERIC_LOCATION_SCORE_TOKENS.has(tok) || GENERIC_LOCATION_SCORE_TOKENS.has(stem) ? 1 : 3;
     }
   }
 
