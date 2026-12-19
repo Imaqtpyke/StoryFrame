@@ -11,6 +11,8 @@ interface ResultsErrorViewProps {
   onRetry: () => void;
   onStartFresh?: () => void;
   onSwitchToFlashLiteRetry?: () => void;
+  onRetryQuotaSaver?: () => void;
+  quotaSaverMode?: boolean;
   modelQuality?: GeminiModelQuality;
   resumeProgress?: GroundedCheckpointProgress | null;
   onOpenModelOptions?: () => void;
@@ -22,6 +24,8 @@ export default function ResultsErrorView({
   onRetry,
   onStartFresh,
   onSwitchToFlashLiteRetry,
+  onRetryQuotaSaver,
+  quotaSaverMode = false,
   modelQuality,
   resumeProgress,
   onOpenModelOptions,
@@ -154,6 +158,18 @@ export default function ResultsErrorView({
             >
               <Zap size={13} className="mr-1.5 text-amber-400" />
               Switch To Flash Lite And Retry
+            </button>
+          )}
+
+          {onRetryQuotaSaver && !quotaSaverMode && isKeyError && (
+            <button
+              type="button"
+              id="retry-quota-saver-btn"
+              onClick={onRetryQuotaSaver}
+              className="inline-flex items-center px-4 py-2 bg-[#1A1A18] text-white border border-white/20 hover:border-white text-xs font-display rounded-[3px] transition-colors cursor-pointer"
+            >
+              <Zap size={13} className="mr-1.5 text-emerald-400" />
+              {hasSavedProgress ? 'Resume in Low-Call Mode' : 'Retry in Low-Call Mode'}
             </button>
           )}
 

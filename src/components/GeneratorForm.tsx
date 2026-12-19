@@ -150,6 +150,8 @@ export default function GeneratorForm({
     clearCustomApiKey,
     modelQuality,
     setModelQuality,
+    quotaSaverMode,
+    setQuotaSaverMode,
   } = useApiKey();
 
   const [generationMode, setGenerationMode] = useState<GenerationMode>(
@@ -615,6 +617,7 @@ export default function GeneratorForm({
       yearStamp: generationMode === 'video' ? undefined : true,
       storyMode: 'auto',
       loopEndingToHook: loopEndingToHook || undefined,
+      quotaSaverMode: quotaSaverMode || undefined,
     });
   };
 
@@ -1168,7 +1171,7 @@ export default function GeneratorForm({
                   Model &amp; API Settings
                 </div>
                 <div className="text-xs font-mono text-[#8C8C86] truncate">
-                  {activeModelSummary} {hasCustomKey ? '(Connected)' : '(No Key)'}
+                  {activeModelSummary} {hasCustomKey ? '(Connected)' : '(No Key)'}{quotaSaverMode ? ' · Low-Call' : ''}
                 </div>
               </div>
               {showAdvanced ? (
@@ -1196,6 +1199,29 @@ export default function GeneratorForm({
                           : 'SINGLE STANDARD'
                   }
                 />
+
+                <label
+                  htmlFor="quota-saver-mode-checkbox"
+                  title="Skips automatic extra Gemini repair passes to protect free-tier daily quota. Local continuity checks still flag beats offline for free."
+                  className="flex items-start justify-between gap-3 px-3 py-2.5 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <span className="block text-xs font-display font-medium text-white">
+                      Free-Tier Low-Call Mode
+                    </span>
+                    <span className="block text-[11px] text-[#8E8E88] leading-snug">
+                      Skips automatic extra repair calls to save daily Gemini quota. Offline checks still flag issues.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    id="quota-saver-mode-checkbox"
+                    checked={quotaSaverMode}
+                    onChange={(e) => setQuotaSaverMode(e.target.checked)}
+                    disabled={isLoading}
+                    className="editorial-checkbox shrink-0 mt-0.5"
+                  />
+                </label>
 
                 <div className="space-y-3 pt-3 border-t border-white/10">
                   <div className="flex items-center justify-between">

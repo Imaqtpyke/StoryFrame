@@ -112,13 +112,12 @@ import {
   TITLE_CARD_SENTENCE_RE,
 } from "./pipeline/promptCompiler";
 import {
-  isErrorSeverityIssue,
-  validateContinuityAndLedger,
-} from "./pipeline/continuityAuditor";
-import {
-  collectStateGraphErrorIssues,
   repairFlaggedStoryboardBeats,
 } from "./pipeline/repairEngine";
+import {
+  collectCombinedErrorIssues,
+  stampFlaggedIssuesOnScenes,
+} from "./pipeline/auditHelper";
 
 interface RawCastItem {
   id?: unknown;
@@ -1194,6 +1193,14 @@ ${missingBlock}`,
       for (const [repIdx, repeatReason] of repairTargets.entries()) {
         const prevBeat = beats[repIdx - 1];
         const currBeat = beats[repIdx];
+        if (req.quotaSaverMode) {
+          const existing = currBeat.flaggedIssue ? `${currBeat.flaggedIssue}; ` : '';
+          beats[repIdx] = {
+            ...currBeat,
+            flaggedIssue: `${existing}Repeats previous beat ${repeatReason}`,
+          };
+          continue;
+        }
         const plannedBeat = planned.beats[repIdx];
         const expectedYearStampForRepair =
           req.yearStamp !== false
@@ -1766,22 +1773,12 @@ export async function executeDirectPipeline(
           }))
         : completedScenes;
 
-      const inlineIssues = validateContinuityAndLedger(
-        scenesForInlineAudit,
-        bible,
-        'image',
-        validationOptions
-      ).filter((iss) => batchIndices.has(iss.sceneIndex) && isErrorSeverityIssue(iss));
-      const inlineSeen = new Set(inlineIssues.map((i) => `${i.sceneIndex}:${i.beatIndex}:${i.code}`));
-      for (const ge of collectStateGraphErrorIssues(scenesForInlineAudit, bible, 'image')) {
-        const key = `${ge.sceneIndex}:${ge.beatIndex}:${ge.code}`;
-        if (batchIndices.has(ge.sceneIndex) && !inlineSeen.has(key)) {
-          inlineSeen.add(key);
-          inlineIssues.push(ge);
-        }
-      }
+      const inlineIssues = collectCombinedErrorIssues(scenesForInlineAudit, bible, {
+        validationOptions,
+        scopeSceneIndices: batchIndices,
+      });
 
-      if (inlineIssues.length > 0) {
+      if (inlineIssues.length > 0 && !req.quotaSaverMode) {
         onStatusMessage?.(
           `Inline continuity gate (${inlineIssues.length} flagged in Scenes ${firstNum}-${lastNum})...`
         );
@@ -1846,68 +1843,43 @@ export async function executeDirectPipeline(
         }))
       : finalScenes;
 
-    const ledgerIssues = validateContinuityAndLedger(scenesForAudit, bible, 'image', validationOptions).filter(
-      isErrorSeverityIssue
-    );
-    const ledgerSeen = new Set(ledgerIssues.map((i) => `${i.sceneIndex}:${i.beatIndex}:${i.code}`));
-    for (const ge of collectStateGraphErrorIssues(scenesForAudit, bible, 'image')) {
-      const key = `${ge.sceneIndex}:${ge.beatIndex}:${ge.code}`;
-      if (!ledgerSeen.has(key)) {
-        ledgerSeen.add(key);
-        ledgerIssues.push(ge);
-      }
-    }
+    const ledgerIssues = collectCombinedErrorIssues(scenesForAudit, bible, {
+      validationOptions,
+    });
     if (ledgerIssues.length > 0) {
-      onStatusMessage?.(`Checking continuity ledger (${ledgerIssues.length} flagged items)...`);
-      finalScenes = await repairFlaggedStoryboardBeats(
-        finalScenes,
-        ledgerIssues,
-        bible,
-        req,
-        apiKey,
-        userSignal,
-        onStatusMessage,
-        { validationOptions, seenAttemptSignatures: sharedRepairSignatures }
-      );
-      if (!isVideo) {
-        finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
-      }
-      const postAuditScenes = isI2V
-        ? finalScenes.map((sc) => ({
-            ...sc,
-            beats: sc.beats.map((b) => ({
-              ...b,
-              imagePrompt: b.startFramePrompt || b.imagePrompt,
-            })),
-          }))
-        : finalScenes;
-      const remainingIssues = validateContinuityAndLedger(postAuditScenes, bible, 'image', validationOptions).filter(
-        isErrorSeverityIssue
-      );
-      const remainingSeen = new Set(remainingIssues.map((i) => `${i.sceneIndex}:${i.beatIndex}:${i.code}`));
-      for (const ge of collectStateGraphErrorIssues(postAuditScenes, bible, 'image')) {
-        const key = `${ge.sceneIndex}:${ge.beatIndex}:${ge.code}`;
-        if (!remainingSeen.has(key)) {
-          remainingSeen.add(key);
-          remainingIssues.push(ge);
+      if (req.quotaSaverMode) {
+        onStatusMessage?.(
+          `Offline continuity audit flagged ${ledgerIssues.length} ${ledgerIssues.length === 1 ? 'item' : 'items'} (Low-Call Mode skipped extra API repair).`
+        );
+        finalScenes = stampFlaggedIssuesOnScenes(finalScenes, ledgerIssues);
+      } else {
+        onStatusMessage?.(`Checking continuity ledger (${ledgerIssues.length} flagged items)...`);
+        finalScenes = await repairFlaggedStoryboardBeats(
+          finalScenes,
+          ledgerIssues,
+          bible,
+          req,
+          apiKey,
+          userSignal,
+          onStatusMessage,
+          { validationOptions, seenAttemptSignatures: sharedRepairSignatures }
+        );
+        if (!isVideo) {
+          finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
         }
-      }
-      if (remainingIssues.length > 0) {
-        finalScenes = finalScenes.map((sc) => ({
-          ...sc,
-          beats: sc.beats.map((b) => {
-            const matches = remainingIssues.filter(
-              (iss) => iss.sceneIndex === sc.index && iss.beatIndex === b.beatIndex
-            );
-            if (matches.length === 0) return b;
-            const baseFlag = (b.flaggedIssue || '').trim();
-            const additions = matches
-              .map((m) => m.message)
-              .filter((msg) => msg && !baseFlag.includes(msg));
-            const nextFlag = [baseFlag, ...additions].filter(Boolean).join('; ');
-            return { ...b, flaggedIssue: nextFlag };
-          }),
-        }));
+        const postAuditScenes = isI2V
+          ? finalScenes.map((sc) => ({
+              ...sc,
+              beats: sc.beats.map((b) => ({
+                ...b,
+                imagePrompt: b.startFramePrompt || b.imagePrompt,
+              })),
+            }))
+          : finalScenes;
+        const remainingIssues = collectCombinedErrorIssues(postAuditScenes, bible, {
+          validationOptions,
+        });
+        finalScenes = stampFlaggedIssuesOnScenes(finalScenes, remainingIssues);
       }
     }
   }

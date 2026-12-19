@@ -1,7 +1,126 @@
-import { Beat, Scene, StoryFormat, StoryGenerationResult } from '../types';
+import { Beat, GenerationMode, Scene, StoryFormat, StoryGenerationResult } from '../types';
 import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineExport';
 import { isConfinedSingleSettingStory } from './storyAdapter';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
+
+const DANGLING_SLUG_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'and',
+  'or',
+  'but',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'with',
+  'by',
+  'from',
+  'into',
+  'as',
+  'is',
+  'was',
+  'are',
+  'be',
+  'that',
+  'this',
+  'your',
+  'you',
+  'it',
+  'its',
+]);
+
+function slugifyWordsSafe(raw: string, maxLength: number): string {
+  const normalized = (raw || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’]+/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!normalized) return '';
+
+  const words = normalized.split(/\s+/).filter(Boolean);
+  const picked: string[] = [];
+  let currentLength = 0;
+
+  for (const word of words) {
+    const nextLength = picked.length === 0 ? word.length : currentLength + 1 + word.length;
+    if (nextLength > maxLength) {
+      if (picked.length === 0) {
+        picked.push(word.slice(0, maxLength));
+      }
+      break;
+    }
+    picked.push(word);
+    currentLength = nextLength;
+  }
+
+  while (picked.length > 1 && DANGLING_SLUG_WORDS.has(picked[picked.length - 1])) {
+    picked.pop();
+  }
+
+  return picked.join('-');
+}
+
+function normalizePlatformSlug(platform: string, format: StoryFormat): string {
+  const cleaned = (platform || '').trim();
+  if (!cleaned || /^general\s*\/?\s*any\b/i.test(cleaned)) {
+    return format === 'long' ? '16x9' : '9x16';
+  }
+  const slug = cleaned
+    .toLowerCase()
+    .replace(/\(?\s*9\s*:\s*16\s*\)?/g, '9x16')
+    .replace(/\(?\s*16\s*:\s*9\s*\)?/g, '16x9')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || (format === 'long' ? '16x9' : '9x16');
+}
+
+/**
+ * Sanitizes a user-provided filename into a safe, clean `.md` basename without
+ * path separators, reserved OS characters, or duplicate `.md` extensions.
+ */
+export function sanitizeMarkdownFilename(rawName: string, fallback = 'storyframe-storyboard'): string {
+  const withoutExt = (rawName || '')
+    .trim()
+    .replace(/(?:\.markdown|\.md)+$/i, '')
+    .trim();
+  const safe = withoutExt
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, '-')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 80)
+    .replace(/[._-]+$/g, '');
+  return `${safe || fallback}.md`;
+}
+
+/**
+ * Builds a readable, word-boundary-safe Markdown export filename that never cuts
+ * words in half and distinguishes image vs video storyboards.
+ */
+export function buildMarkdownExportFilename(options: {
+  title?: string;
+  fallbackText?: string;
+  format: StoryFormat;
+  platform: string;
+  generationMode?: GenerationMode;
+  customName?: string;
+}): string {
+  if (options.customName && options.customName.trim()) {
+    return sanitizeMarkdownFilename(options.customName);
+  }
+  const rawTitle = (options.title || options.fallbackText || 'storyboard').trim();
+  const titleSlug = slugifyWordsSafe(rawTitle, 48) || 'storyboard';
+  const platformSlug = normalizePlatformSlug(options.platform, options.format);
+  const modeSlug = options.generationMode === 'video' ? 'video' : 'image';
+  return `${titleSlug}-${platformSlug}-${modeSlug}-storyboard.md`;
+}
 
 export function resolveBeatClipSeconds(
   beat: Beat,

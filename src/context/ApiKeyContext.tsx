@@ -3,6 +3,7 @@ import { GeminiModelQuality } from '../types';
 
 const GEMINI_STORAGE_KEY = 'byok_gemini_key';
 const MODEL_QUALITY_STORAGE_KEY = 'storyframe_model_quality_tier';
+const QUOTA_SAVER_STORAGE_KEY = 'storyframe_quota_saver_mode';
 
 interface ApiKeyContextType {
   apiKey: string;
@@ -10,6 +11,8 @@ interface ApiKeyContextType {
   rememberInSession: boolean;
   modelQuality: GeminiModelQuality;
   setModelQuality: (quality: GeminiModelQuality) => void;
+  quotaSaverMode: boolean;
+  setQuotaSaverMode: (enabled: boolean) => void;
   setCustomApiKey: (key: string, remember: boolean) => void;
   clearCustomApiKey: () => void;
 }
@@ -20,6 +23,8 @@ const ApiKeyContext = createContext<ApiKeyContextType>({
   rememberInSession: false,
   modelQuality: 'standard',
   setModelQuality: () => {},
+  quotaSaverMode: false,
+  setQuotaSaverMode: () => {},
   setCustomApiKey: () => {},
   clearCustomApiKey: () => {},
 });
@@ -46,6 +51,7 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [apiKey, setApiKey] = useState<string>(envGeminiKey);
   const [rememberInSession, setRememberInSession] = useState<boolean>(false);
   const [modelQuality, setModelQualityState] = useState<GeminiModelQuality>('standard');
+  const [quotaSaverMode, setQuotaSaverModeState] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -67,6 +73,11 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else if (storedQuality && VALID_SINGLE_MODEL_TIERS.includes(storedQuality as GeminiModelQuality)) {
         setModelQualityState(storedQuality as GeminiModelQuality);
       }
+
+      const storedQuotaSaver = sessionStorage.getItem(QUOTA_SAVER_STORAGE_KEY);
+      if (storedQuotaSaver === '1') {
+        setQuotaSaverModeState(true);
+      }
     } catch {
       // Ignore sessionStorage access errors
     }
@@ -77,6 +88,19 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setModelQualityState(nextQuality);
     try {
       sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, nextQuality);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const setQuotaSaverMode = (enabled: boolean) => {
+    setQuotaSaverModeState(enabled);
+    try {
+      if (enabled) {
+        sessionStorage.setItem(QUOTA_SAVER_STORAGE_KEY, '1');
+      } else {
+        sessionStorage.removeItem(QUOTA_SAVER_STORAGE_KEY);
+      }
     } catch {
       // Ignore storage errors
     }
@@ -115,6 +139,8 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         rememberInSession,
         modelQuality,
         setModelQuality,
+        quotaSaverMode,
+        setQuotaSaverMode,
         setCustomApiKey,
         clearCustomApiKey,
       }}

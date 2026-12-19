@@ -48,7 +48,7 @@ function isForbiddenError(msg: string | null): boolean {
 }
 
 function StoryFrameMain() {
-  const { apiKey, modelQuality, setModelQuality } = useApiKey();
+  const { apiKey, modelQuality, setModelQuality, quotaSaverMode, setQuotaSaverMode } = useApiKey();
   const [activePage, setActivePage] = useState<ActivePage>('generator');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -426,6 +426,7 @@ function StoryFrameMain() {
               errorMessage={errorMessage}
               onBackToEdit={handleBackToEdit}
               modelQuality={lastRequest.modelQuality || modelQuality}
+              quotaSaverMode={Boolean(lastRequest.quotaSaverMode ?? quotaSaverMode)}
               resumeProgress={getGroundedProgressForRequest(lastRequest)}
               onRetry={() => {
                 if (lastRequest) handleGenerateStory(lastRequest);
@@ -434,6 +435,12 @@ function StoryFrameMain() {
                 setModelQuality('lite');
                 if (lastRequest) {
                   handleGenerateStory({ ...lastRequest, modelQuality: 'lite' });
+                }
+              }}
+              onRetryQuotaSaver={() => {
+                setQuotaSaverMode(true);
+                if (lastRequest) {
+                  handleGenerateStory({ ...lastRequest, quotaSaverMode: true });
                 }
               }}
               onStartFresh={() => {

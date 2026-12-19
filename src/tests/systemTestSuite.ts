@@ -146,10 +146,16 @@ import {
 } from '../services/assistantChatService';
 import {
   buildCopyAllPromptsText,
+  buildMarkdownExportFilename,
   generateProductionMarkdown,
   getDisplayPromptForBeat,
   resolveBeatClipSeconds,
+  sanitizeMarkdownFilename,
 } from '../services/markdownExport';
+import {
+  collectCombinedErrorIssues,
+  stampFlaggedIssuesOnScenes,
+} from '../services/pipeline/auditHelper';
 import {
   isProductionStoryboardMarkdown,
   parseMarkdownFileToHistoryItem,
@@ -15241,6 +15247,84 @@ async function runTests() {
       batchWordBudgetInfo.prompt.length < 18000,
     preVideoSuite,
     '44.2 Step 3 writer prompt stays concise and keeps rapid-cut variety guidance intact'
+  );
+
+  // ============================================================================
+  // SUITE 45: MARKDOWN FILENAME NAMING & OFFLINE AUDIT HELPER
+  // ============================================================================
+  const exportHelperSuite = '45. Markdown Filename & Offline Audit Helper';
+  const wordSafeFilename = buildMarkdownExportFilename({
+    title: 'A baker kneads nightmares into sourdough loaves at midnight',
+    format: 'short',
+    platform: 'TikTok',
+    generationMode: 'image',
+  });
+  assert(
+    wordSafeFilename === 'a-baker-kneads-nightmares-into-sourdough-loaves-tiktok-image-storyboard.md',
+    exportHelperSuite,
+    '45.1 buildMarkdownExportFilename truncates cleanly at word boundary without chopping words or leaving dangling connectors'
+  );
+
+  const generalFilename = buildMarkdownExportFilename({
+    fallbackText: 'In this town every time you buy something the price glows above your head',
+    format: 'long',
+    platform: 'General/Any (16:9)',
+    generationMode: 'video',
+  });
+  assert(
+    !generalFilename.includes('general-any') &&
+      generalFilename.endsWith('-16x9-video-storyboard.md') &&
+      !generalFilename.includes('-some-'),
+    exportHelperSuite,
+    '45.2 buildMarkdownExportFilename normalizes General/Any platform slugs and tags video vs image mode'
+  );
+
+  const sanitizedCustom = sanitizeMarkdownFilename('  My/Cool:Story?.md.md  ');
+  assert(
+    sanitizedCustom === 'My-Cool-Story.md',
+    exportHelperSuite,
+    '45.3 sanitizeMarkdownFilename strips reserved OS characters and prevents duplicate .md.md extensions'
+  );
+
+  const stamped = stampFlaggedIssuesOnScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'Test.',
+        estimatedSeconds: 2,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Test.',
+            imagePrompt: 'Medium Shot, eye-level, neutral light.',
+            estimatedSeconds: 2,
+            flaggedIssue: 'Existing note',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        sceneIndex: 1,
+        beatIndex: 1,
+        severity: 'error',
+        code: 'missing_location',
+        message: 'Location lock missing',
+      },
+      {
+        sceneIndex: 1,
+        beatIndex: 1,
+        severity: 'error',
+        code: 'missing_location',
+        message: 'Location lock missing',
+      },
+    ]
+  );
+  assert(
+    stamped[0].beats[0].flaggedIssue === 'Existing note; Location lock missing' &&
+      typeof collectCombinedErrorIssues === 'function',
+    exportHelperSuite,
+    '45.4 stampFlaggedIssuesOnScenes deduplicates messages and preserves existing beat notes offline'
   );
 
   // ============================================================================

@@ -369,6 +369,7 @@ export interface GenerateStoryRequest {
   yearStamp?: boolean;
   storyMode?: StoryAdaptationMode;
   loopEndingToHook?: boolean;
+  quotaSaverMode?: boolean;
 }
 
 export interface HistoryItem {

@@ -3,6 +3,7 @@ import { StoryGenerationResult, StoryFormat, Beat, Scene } from '../types';
 import BeatBottomSheet from './BeatBottomSheet';
 import {
   buildCopyAllPromptsText,
+  buildMarkdownExportFilename,
   generateProductionMarkdown,
   getDisplayPromptForBeat,
   resolveBeatClipSeconds,
@@ -120,7 +121,7 @@ export default function ResultsView({
   const rewriteAbortRef = useRef<AbortController | null>(null);
 
   // Beat filter state
-  const [beatFilter, setBeatFilter] = useState<'all' | 'uncopied'>('all');
+  const [beatFilter, setBeatFilter] = useState<'all' | 'uncopied' | 'flagged'>('all');
 
   // Mobile bottom sheet beat breakdown state (< lg)
   const [mobileActiveBeat, setMobileActiveBeat] = useState<{
@@ -336,6 +337,40 @@ export default function ResultsView({
 
 
   const uncopiedBeatsCount = Math.max(0, totalBeatsCount - copiedBeatsCount);
+
+  const isBeatFlagged = (scene: Scene, beat: Beat): boolean => {
+    if (beat.flaggedIssue && beat.flaggedIssue.trim()) return true;
+    if (!includeVoiceoverAudio) return false;
+    const clipSec = resolveBeatClipSeconds(beat, scene, result.targetVideoDuration);
+    return evaluateVideoClipVoiceoverPace(beat.textSpan || '', clipSec).isTight;
+  };
+
+  const flaggedBeatsCount = useMemo(
+    () => flatBeatRefs.filter(({ scene, beat }) => isBeatFlagged(scene, beat)).length,
+    [flatBeatRefs, includeVoiceoverAudio, result.targetVideoDuration]
+  );
+
+  const defaultMarkdownFilename = useMemo(
+    () =>
+      buildMarkdownExportFilename({
+        title: result.title,
+        fallbackText: scenesList[0]?.narratorLine,
+        format,
+        platform,
+        generationMode: result.generationMode,
+      }),
+    [result.title, result.generationMode, scenesList, format, platform]
+  );
+
+  const [customFilenameDraft, setCustomFilenameDraft] = useState<string>('');
+  const exportFilenameInput =
+    customFilenameDraft.length > 0
+      ? customFilenameDraft
+      : defaultMarkdownFilename.replace(/\.md$/i, '');
+
+  useEffect(() => {
+    setCustomFilenameDraft('');
+  }, [storyFingerprint, defaultMarkdownFilename]);
 
   const currentFlatIndex = flatBeatRefs.findIndex(
     (item) =>
@@ -645,18 +680,14 @@ export default function ResultsView({
   };
 
   const buildMarkdownFilename = (): string => {
-    const rawTitle = (result.title || scenesList[0]?.narratorLine || 'storyboard').trim();
-    const titleSlug = rawTitle
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 36)
-      .replace(/-+$/g, '');
-    const platformSlug = platform
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    return `${[titleSlug || 'storyboard', platformSlug || 'storyframe'].join('-')}-storyboard.md`;
+    return buildMarkdownExportFilename({
+      title: result.title,
+      fallbackText: scenesList[0]?.narratorLine,
+      format,
+      platform,
+      generationMode: result.generationMode,
+      customName: customFilenameDraft || undefined,
+    });
   };
 
   const downloadMarkdownExport = () => {
@@ -887,32 +918,68 @@ export default function ResultsView({
           {flatBeatRefs.length > 0 && (
             <div
               id="beat-progress-filter-bar"
-              className="flex items-center gap-1.5 flex-wrap px-3.5 py-2.5 bg-[#121211] border border-white/10 rounded-[3px]"
+              className="flex items-center justify-between gap-2 flex-wrap px-3.5 py-2.5 bg-[#121211] border border-white/10 rounded-[3px]"
             >
-              <button
-                type="button"
-                id="beat-filter-all-btn"
-                onClick={() => setBeatFilter('all')}
-                className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
-                  beatFilter === 'all'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
-                }`}
-              >
-                All ({totalBeatsCount})
-              </button>
-              <button
-                type="button"
-                id="beat-filter-uncopied-btn"
-                onClick={() => setBeatFilter('uncopied')}
-                className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
-                  beatFilter === 'uncopied'
-                    ? 'bg-white text-black font-semibold'
-                    : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
-                }`}
-              >
-                Uncopied ({uncopiedBeatsCount})
-              </button>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  id="beat-filter-all-btn"
+                  onClick={() => setBeatFilter('all')}
+                  className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                    beatFilter === 'all'
+                      ? 'bg-white text-black font-semibold'
+                      : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
+                  }`}
+                >
+                  All ({totalBeatsCount})
+                </button>
+                <button
+                  type="button"
+                  id="beat-filter-uncopied-btn"
+                  onClick={() => setBeatFilter('uncopied')}
+                  className={`px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                    beatFilter === 'uncopied'
+                      ? 'bg-white text-black font-semibold'
+                      : 'text-[#9C9C96] hover:text-white bg-[#171715] border border-white/10'
+                  }`}
+                >
+                  Uncopied ({uncopiedBeatsCount})
+                </button>
+                {flaggedBeatsCount > 0 && (
+                  <button
+                    type="button"
+                    id="beat-filter-flagged-btn"
+                    onClick={() => setBeatFilter('flagged')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-display rounded-[3px] transition-colors cursor-pointer ${
+                      beatFilter === 'flagged'
+                        ? 'bg-amber-400 text-black font-semibold'
+                        : 'text-amber-300 hover:text-amber-200 bg-amber-950/30 border border-amber-500/35'
+                    }`}
+                  >
+                    <AlertTriangle size={11} />
+                    <span>Flagged ({flaggedBeatsCount})</span>
+                  </button>
+                )}
+              </div>
+
+              {isStoryboardFinished && (
+                <span
+                  id="offline-prompt-health-status"
+                  className={`inline-flex items-center gap-1 text-[11px] font-mono ${
+                    flaggedBeatsCount > 0 ? 'text-amber-300' : 'text-emerald-400'
+                  }`}
+                  title="Checked locally with zero Gemini API calls"
+                >
+                  {flaggedBeatsCount > 0 ? (
+                    <span>Offline check: {flaggedBeatsCount} to review</span>
+                  ) : (
+                    <>
+                      <Check size={11} />
+                      <span>Offline check: All clear</span>
+                    </>
+                  )}
+                </span>
+              )}
             </div>
           )}
 
@@ -925,6 +992,9 @@ export default function ResultsView({
                     const p = promptByKey.get(key)?.primaryPrompt || '';
                     return !isBeatCopiedMatch(copiedBeatHashes, scene.index, beat.beatIndex, p);
                   }
+                  if (beatFilter === 'flagged') {
+                    return isBeatFlagged(scene, beat);
+                  }
                   return true;
                 });
                 return acc + matching.length;
@@ -934,7 +1004,9 @@ export default function ResultsView({
                 return (
                   <div className="bg-[#121211] border border-white/15 rounded-[3px] p-6 text-center space-y-3">
                     <p className="text-sm font-display text-white">
-                      All beats in this storyboard have been copied.
+                      {beatFilter === 'flagged'
+                        ? 'No flagged beats remain in this storyboard.'
+                        : 'All beats in this storyboard have been copied.'}
                     </p>
                     <button
                       type="button"
@@ -955,11 +1027,13 @@ export default function ResultsView({
               const beats =
                 beatFilter === 'all'
                   ? allSceneBeats
-                  : allSceneBeats.filter((beat) => {
-                      const key = buildBeatCopyKey(scene.index, beat.beatIndex);
-                      const p = promptByKey.get(key)?.primaryPrompt || '';
-                      return !isBeatCopiedMatch(copiedBeatHashes, scene.index, beat.beatIndex, p);
-                    });
+                  : beatFilter === 'flagged'
+                    ? allSceneBeats.filter((beat) => isBeatFlagged(scene, beat))
+                    : allSceneBeats.filter((beat) => {
+                        const key = buildBeatCopyKey(scene.index, beat.beatIndex);
+                        const p = promptByKey.get(key)?.primaryPrompt || '';
+                        return !isBeatCopiedMatch(copiedBeatHashes, scene.index, beat.beatIndex, p);
+                      });
               if (beatFilter !== 'all' && beats.length === 0) {
                 return null;
               }
@@ -1186,6 +1260,10 @@ export default function ResultsView({
             <ResultsExportStrip
               onOpenAssistant={onOpenAssistant}
               onDownloadMarkdown={downloadMarkdownExport}
+              exportFilename={exportFilenameInput}
+              defaultExportFilename={defaultMarkdownFilename}
+              onExportFilenameChange={(next) => setCustomFilenameDraft(next)}
+              onResetExportFilename={() => setCustomFilenameDraft('')}
             />
           )}
         </div>
