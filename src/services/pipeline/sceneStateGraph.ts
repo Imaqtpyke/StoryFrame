@@ -230,10 +230,13 @@ function resolveCast(
     }
   }
 
+  // Mask compound furniture nouns like "student desks" and non-cast Details entries so location locks never register cast members
+  const actionPartForCast = (prompt || '').split(/\bDetails:\s*/i)[0] || '';
+  const castMatchText = actionPartForCast.replace(/\bstudent\s+desks?\b/gi, 'wooden desks');
   for (const member of castMembers) {
     if (seenNames.has(member.name.toLowerCase())) continue;
     const nameRe = new RegExp(`\\b${escapeRegExp(member.name)}\\b`, 'i');
-    if (nameRe.test(prompt)) {
+    if (nameRe.test(castMatchText)) {
       castIds.push(member.id);
       castNames.push(member.name);
       seenNames.add(member.name.toLowerCase());
@@ -245,7 +248,7 @@ function resolveCast(
       const clean = sheetName.trim();
       if (clean.length < 2 || seenNames.has(clean.toLowerCase())) continue;
       const nameRe = new RegExp(`\\b${escapeRegExp(clean)}\\b`, 'i');
-      if (nameRe.test(prompt)) {
+      if (nameRe.test(castMatchText)) {
         castNames.push(clean);
         seenNames.add(clean.toLowerCase());
       }

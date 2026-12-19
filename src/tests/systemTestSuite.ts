@@ -88,12 +88,14 @@ import {
   validateContinuityAndLedger,
 } from '../services/directPipeline';
 import {
+  detectFramingContradiction,
   enforceGarmentColorConsistency,
   enforceInstrumentVerbAccuracy,
   inferLocationEnvironmentType,
   inferMaxSceneEffectLevel,
   isCastMemberMentionedInText,
   PLACEHOLDER_WORDING_RE,
+  resolveBeatLocationId,
   rewriteNegativeEvidenceToPositive,
   selectLocationLockForView,
 } from '../services/pipeline/promptCompiler';
@@ -16568,6 +16570,285 @@ async function runTests() {
       !falseGazeFlag,
     kesslerSuite,
     '50.5 Excludes speed units from quantity cues, scans Details blocks for wardrobe_drift, and accepts back-to-camera/observing as gaze direction'
+  );
+
+  // ============================================================================
+  // TEST SUITE 51: FICTIONAL CHARACTER NARRATIVE FIXES (DIGITAL WATCH & LIE WEIGHTS)
+  // ============================================================================
+  const fictionSuite = '51. Fictional Narrative Fixes';
+
+  const lieWeightsBible: StoryBible = {
+    worldStyle: 'Low poly, angular, retro PS1 aesthetic with flat textures.',
+    styleTag: 'low poly retro 3d models.',
+    colorPalette: 'Grey, olive green, red, brown, white.',
+    lighting: 'Harsh overhead fluorescent',
+    styleFamily: 'stylized_3d',
+    era: 'modern',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'narrator',
+        name: 'Narrator',
+        role: 'Protagonist',
+        visualLock: '16-year-old male, short brown hair, fair skin, green hoodie, blue jeans',
+        shortLock: '16-year-old male, short brown hair, fair skin, green hoodie, blue jeans',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'marcus',
+        name: 'Marcus',
+        role: 'Antagonist',
+        visualLock: '16-year-old male, spiky blonde hair, tan skin, grey hoodie, black pants',
+        shortLock: '16-year-old male, spiky blonde hair, tan skin, grey hoodie, black pants',
+        firstSceneIndex: 2,
+      },
+    ],
+    props: [
+      { id: 'iron_weight', name: 'Iron Weight', shortLock: 'heavy black spherical iron weight, rusted edges' },
+      { id: 'trophy_cake', name: 'Trophy Cake', shortLock: 'small chocolate cake, white gold trophy topper' },
+      { id: 'bricks', name: 'Bricks', shortLock: 'rectangular red clay brick, rough porous surface', firstSceneIndex: 10 },
+    ],
+    locations: [
+      {
+        id: 'town_square',
+        name: 'Town Square',
+        locationType: 'exterior',
+        fixedElements: ['cobblestone path', 'wooden benches', 'stone fountain'],
+        visualLock: 'cobblestone ground surface, brick building facades, simple wooden benches, central town fountain',
+      },
+      {
+        id: 'school_hallway',
+        name: 'School Hallway',
+        locationType: 'interior',
+        fixedElements: ['metal lockers', 'classroom doors', 'tiled flooring'],
+        visualLock: 'long corridor, grey metal lockers, linoleum tile floor',
+      },
+      {
+        id: 'principals_office',
+        name: "Principal's Office",
+        locationType: 'interior',
+        fixedElements: ['wooden desk', 'filing cabinets', 'office window'],
+        visualLock: 'wooden desk, leather chair, trophy cabinet',
+      },
+    ],
+    whereabouts: [],
+  };
+
+  // 51.1 resolveBeatLocationId overrides stale Town Square on hallway/locker/office scenes while keeping exterior window views outside
+  const hallwayRes = resolveBeatLocationId('town_square', lieWeightsBible, 'Marcus crawls down the corridor.', 'By Friday afternoon, he was practically crawling down the school hallway.');
+  const lockerRes = resolveBeatLocationId('town_square', lieWeightsBible, 'Marcus leans beside a metal locker.', 'I cornered him by his locker.');
+  const officeRes = resolveBeatLocationId('town_square', lieWeightsBible, 'Narrator enters the doorway.', 'I marched straight to the office.');
+  const exteriorWindowRes = resolveBeatLocationId('town_square', lieWeightsBible, 'Marcus strides past the office window exterior.', 'Marcus walked calmly past the office window.');
+  assert(
+    hallwayRes === 'school_hallway' &&
+      lockerRes === 'school_hallway' &&
+      officeRes === 'principals_office' &&
+      exteriorWindowRes === 'town_square',
+    fictionSuite,
+    '51.1 resolveBeatLocationId overrides stale exterior location on hallway/locker/office narration while keeping exterior window glances outside'
+  );
+
+  // 51.2 cleanCompleteLock strips orphan mid-lock prepositions like "with,"
+  assert(
+    cleanCompleteLock('Grey plastic rectangular with, rubber number buttons, monochrome display', 12) ===
+      'Grey plastic rectangular, rubber number buttons, monochrome display',
+    fictionSuite,
+    '51.2 cleanCompleteLock removes orphan mid-lock "with," before commas'
+  );
+
+  // 51.3 isSentenceBrokenOrCutoff catches all new fictional-narrative splice/truncation bugs
+  assert(
+    isSentenceBrokenOrCutoff('teacher faces left towards The student in his blue hoodie sits stiffly.') &&
+      isSentenceBrokenOrCutoff('background The wall-mounted analog clock second hand halts abruptly.') &&
+      isSentenceBrokenOrCutoff('while he maintains a wide-legged.') &&
+      isSentenceBrokenOrCutoff('the focusing on the rough red clay texture of the bricks.') &&
+      isSentenceBrokenOrCutoff('marks the twenty-first calendar square with a black ballpoint pen, visually.') &&
+      isSentenceBrokenOrCutoff('townspeople pass by behind him distance.'),
+    fictionSuite,
+    '51.3 isSentenceBrokenOrCutoff catches spliced capitals, cut-off compound adjectives, dangling ", visually.", and dropped prepositions'
+  );
+
+  // 51.4 Repairs glued words/broken fallback, omits vanished/eaten prop locks, and exempts diegetic watch text from verbatim copy flag
+  const watchBible: StoryBible = {
+    worldStyle: 'Low poly, retro, PlayStation 1 aesthetic.',
+    styleTag: 'Low poly retro 3d model aesthetic.',
+    colorPalette: 'Cool sterile greys, electric neon green, blue.',
+    lighting: 'Cool fluorescent light',
+    styleFamily: 'stylized_3d',
+    era: 'modern',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'student',
+        name: 'Student',
+        role: 'Protagonist',
+        visualLock: '19-year-old male, fair skin, messy dark-brown hair, heavy-rimmed glasses, blue hoodie',
+        shortLock: '19-year-old male, fair skin, messy dark-brown hair, heavy-rimmed glasses, blue hoodie',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [
+      { id: 'digital_watch', name: 'Digital Watch', shortLock: 'contoured black plastic case, silver side button, monochrome digital display' },
+    ],
+    locations: [
+      {
+        id: 'classroom',
+        name: 'Chemistry Classroom',
+        locationType: 'interior',
+        fixedElements: ['student desks', 'chalkboard', 'wall clock'],
+        visualLock: 'rows of student desks, front chalkboard, wall-mounted analog clock',
+      },
+    ],
+    whereabouts: [],
+  };
+  const screenBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 5,
+      textSpan: 'Time debt owed: 20 minutes.',
+      imagePrompt:
+        'Close-Up, overhead, Inside Chemistry Classroom under intense neon green light, foreground right, The digital watch face fills the deskdisplay numbers glow green. The watch screen clearly shows the legible green text: TIME DEBT OWED: 20 MINUTES. rendered with low-poly and capturing time.',
+      shotType: 'Close-Up',
+      cameraAngle: 'overhead',
+      view: 'detail',
+      locationId: 'classroom',
+      castIds: [],
+      visibleIds: ['digital_watch'],
+      estimatedSeconds: 2.1,
+    },
+    { beatIndex: 5, textSpan: 'Time debt owed: 20 minutes.', estimatedSeconds: 2.1 },
+    watchBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 9 }
+  );
+  const eatenCakeBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 5,
+      textSpan: 'for the cake',
+      imagePrompt:
+        'Wide Shot, low-angle, At Town Square under natural daylight, midground right, On a weather-beaten wooden bench, a small porcelain plate sits empty except for chocolate smudges.',
+      shotType: 'Wide Shot',
+      cameraAngle: 'low-angle',
+      view: 'exterior',
+      locationId: 'town_square',
+      castIds: [],
+      visibleIds: ['trophy_cake'],
+      estimatedSeconds: 1.5,
+    },
+    { beatIndex: 5, textSpan: 'for the cake', estimatedSeconds: 1.5 },
+    lieWeightsBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 10 }
+  );
+  const vanishedWeightBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 7,
+      textSpan: 'until you confess the truth.',
+      imagePrompt:
+        'Medium Shot, high-angle, At Town Square under soft white daylight, foreground left, Narrator stands upright with shoulders square, the iron weight completely gone from him.',
+      shotType: 'Medium Shot',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      locationId: 'town_square',
+      castIds: ['narrator'],
+      visibleIds: ['narrator', 'iron_weight'],
+      estimatedSeconds: 2.1,
+    },
+    { beatIndex: 7, textSpan: 'until you confess the truth.', estimatedSeconds: 2.1 },
+    lieWeightsBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 1 }
+  );
+  assert(
+    !/deskdisplay/i.test(screenBeat.imagePrompt) &&
+      !/rendered with low-poly and/i.test(screenBeat.imagePrompt) &&
+      !/copied verbatim/i.test(screenBeat.flaggedIssue || '') &&
+      !/Trophy Cake:/i.test(eatenCakeBeat.imagePrompt) &&
+      !/Iron Weight:/i.test(vanishedWeightBeat.imagePrompt),
+    fictionSuite,
+    '51.4 Repairs glued deskdisplay / inline low-poly text, exempts watch screen text from verbatim flag, and suppresses eaten/vanished prop Details locks'
+  );
+
+  // 51.5 ECU horizon gaze, Student-desk clock-only beat wardrobe_drift, bench<->benches, and cobblestone bricks vs prop Bricks
+  const horizonOk = detectFramingContradiction(
+    'Close-Up',
+    "The narrator's pupils dilate as he prepares to speak, casting a strained look toward the horizon."
+  );
+  const watchGraph = buildSceneStateGraph({
+    totalDurationSeconds: 3,
+    generationMode: 'image',
+    styleProfile: { artStyle: 'Low poly', colorPalette: 'Grey', lighting: 'Cool', eraAndSetting: 'Modern' },
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: watchBible,
+    scenes: [
+      {
+        index: 6,
+        estimatedSeconds: 3,
+        narratorLine: 'Everything froze—the clock stopped.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Everything in the room',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'classroom',
+            castIds: ['student'],
+            estimatedSeconds: 1.7,
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Chemistry Classroom under hard light, midground center, Student sits still wearing his blue hoodie. Details: Student: 19-year-old male, blue hoodie. Chemistry Classroom: Student desks, wall clock.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'the clock',
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            view: 'interior',
+            locationId: 'classroom',
+            castIds: [],
+            estimatedSeconds: 1.3,
+            imagePrompt:
+              'Medium Shot, high-angle, Inside Chemistry Classroom under hard light, midground left, The wall-mounted analog clock second hand halts abruptly. Details: Chemistry Classroom: Student desks, chalkboard, wall clock.',
+          },
+        ],
+      },
+    ],
+  });
+  const lieAudit = validateContinuityAndLedger(
+    [
+      {
+        index: 3,
+        estimatedSeconds: 2,
+        narratorLine: 'Whenever someone asked why his backpack looked so heavy.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Whenever someone asked',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'town_square',
+            castIds: ['marcus'],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Wide Shot, eye-level, At Town Square under natural daylight, midground center, Marcus stands on the cobblestone bricks looking toward a bystander as warm sunlight hits the wooden bench beside him. Details: Marcus: 16-year-old male, spiky blonde hair, tan skin, grey hoodie, black pants. Town Square: cobblestone path, wooden benches. low poly retro 3d models. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    lieWeightsBible,
+    'image'
+  );
+  assert(
+    horizonOk === null &&
+      watchGraph.anomalies.filter((a) => a.code === 'wardrobe_drift').length === 0 &&
+      !lieAudit.some((x) => x.code === 'unlisted_fixed_element') &&
+      !lieAudit.some((x) => x.code === 'premature_object_status' && /Bricks/i.test(x.message)),
+    fictionSuite,
+    '51.5 Allows Close-Up horizon gaze, skips Student-desk false wardrobe_drift, matches bench<->benches, and masks cobblestone bricks'
   );
 
   // ============================================================================

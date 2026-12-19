@@ -2218,7 +2218,9 @@ export function validateContinuityAndLedger(
         .toLowerCase();
       const fixedFixturesToCheck = ['stool', 'pillar', 'railing', 'bench', 'ladder', 'staircase'];
       for (const fixture of fixedFixturesToCheck) {
-        const fixRx = new RegExp(`\\b${fixture}s?\\b`, 'i');
+        const fixRx = /(?:ch|sh|s|x|z)$/i.test(fixture)
+          ? new RegExp(`\\b${fixture}(?:es)?\\b`, 'i')
+          : new RegExp(`\\b${fixture}s?\\b`, 'i');
         if (fixRx.test(pureActionBody) && !fixRx.test(approvedElementText)) {
           issues.push({
             sceneIndex: scene.index,
@@ -2311,7 +2313,10 @@ export function validateContinuityAndLedger(
       const phase = getObjectPhaseWindow(objectLedger, prop.id);
       if (!phase.soughtScene && !phase.foundScene && !phase.woundScene && !phase.openedScene) continue;
       const propRx = buildPropNameRegex(prop.name, props);
-      const hasPropMention = propRx.test(pureActionBody) || propRx.test(detailsSegment);
+      const maskedActionForProp = /^bricks?$/i.test(prop.name.trim())
+        ? pureActionBody.replace(/\b(?:cobblestone|paving|street|stone|sidewalk|courtyard)\s+bricks?\b/gi, 'paving stones')
+        : pureActionBody;
+      const hasPropMention = propRx.test(maskedActionForProp) || propRx.test(detailsSegment);
 
       if (phase.foundScene !== undefined && scene.index < phase.foundScene) {
         const hasPrematureHoldOrWind =

@@ -570,6 +570,40 @@ export function resolveBeatLocationId(
       ) {
         return shopInteriorLoc.id;
       }
+      // Rule 2b: Override stale exterior rawLocationId when narration/prompt explicitly places action inside a different interior location (e.g. hallway/locker/office)
+      const isExteriorWindowGlance = /\b(?:past\s+the\s+office\s+window|window\s+exterior|outside\s+the\s+(?:office|building|school|window))\b/i.test(promptText);
+      const exactNamedInPrompt = new RegExp(`\\b${escapeRegExp(exact.name)}\\b`, 'i').test(promptText);
+      const rule2bText = exactNamedInPrompt ? (sceneNarration || '') : combinedText;
+      if (inferLocationType(exact, bible) === 'exterior' && !isExteriorWindowGlance && rule2bText.trim()) {
+        const interiorLocMatch = sortedLocs.find(
+          (l) =>
+            l.id !== exact.id &&
+            inferLocationType(l, bible) === 'interior' &&
+            new RegExp(`\\b${escapeRegExp(l.name)}\\b`, 'i').test(rule2bText)
+        );
+        if (interiorLocMatch) {
+          return interiorLocMatch.id;
+        }
+        if (/\b(?:his|her|their|the|metal|school)\s+lockers?\b/i.test(rule2bText)) {
+          const hallwayLoc = bible.locations.find(
+            (l) =>
+              l.id !== exact.id &&
+              inferLocationType(l, bible) === 'interior' &&
+              (/\bhallway|corridor|locker\b/i.test(l.name) ||
+                (l.fixedElements || []).some((fe) => /\blockers?\b/i.test(fe)))
+          );
+          if (hallwayLoc) return hallwayLoc.id;
+        }
+        if (/\b(?:to\s+the|into\s+the|inside\s+the|principal'?s?)\s+office\b/i.test(rule2bText)) {
+          const officeLoc = bible.locations.find(
+            (l) =>
+              l.id !== exact.id &&
+              inferLocationType(l, bible) === 'interior' &&
+              /\boffice\b/i.test(l.name)
+          );
+          if (officeLoc) return officeLoc.id;
+        }
+      }
       return exact.id;
     }
   }
@@ -2100,7 +2134,8 @@ export function detectFramingContradiction(shotType: string, rawText: string, ca
   const textWithoutBlurredBg = (rawText || '')
     .replace(/\bin\s+(?:the\s+)?(?:blurred|soft|out-of-focus|defocused)\s+background\b[^.]*(?:\.|$)/gi, ' ')
     .replace(/\bblur(?:s|red|ring)?\s+into\s+motion\s+in\s+(?:the\s+)?(?:distant\s+)?background\b[^.]*(?:\.|$)/gi, ' ')
-    .replace(/\b(?:eyes?|gaze)\s+(?:fixed|locked|focused)\s+(?:on|toward|towards)\s+(?:the\s+)?distant\s+horizon\b/gi, ' ');
+    .replace(/\b(?:eyes?|gaze)\s+(?:fixed|locked|focused)\s+(?:on|toward|towards)\s+(?:the\s+)?distant\s+horizon\b/gi, ' ')
+    .replace(/\b(?:cast(?:s|ing)?\s+(?:a|an)\s+(?:[a-z-]+\s+){0,2}look|look(?:s|ing)?(?:\s+out)?)\s+(?:toward|towards)\s+(?:the\s+)?(?:distant\s+)?horizon\b/gi, ' ');
   if (
     /\bclose[-\s]?up\b/i.test(shotType) &&
     /(?:\b(?:wide\s+landscape|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart|stands?\s+firmly|standing\s+firmly|feet\s+planted\s+(?:deep|firmly)|heels\s+together|legs\s+braced\s+wide(?:\s+apart)?|while\s+(?:tourists|neighbors|people|bystanders|crowds?)\s+gather|background\s+center[^.]{0,30}\bstands\b|gazing\s+toward\s+the\s+distant|distant,\s+[a-z-]+\s+(?:pier|ruins|horizon|skyline))|(?<!\bevent\s+)\bhorizon)\b/i.test(
@@ -5074,16 +5109,22 @@ export function validateAndSanitizeBeat(
         const namePat = escapeRegExp(prop.name);
         if (!namePat) return false;
         const propAbsentRx = new RegExp(
-          `\\b(?:(?:no\\s+trace|no\\s+sign|absence|neither|without)\\s+(?:of\\s+)?(?:any\\s+|the\\s+)?(?:wider\\s+|remaining\\s+|other\\s+|missing\\s+)?${namePat}|(?:the\\s+)?${namePat}\\s+(?:is\\s+(?:now\\s+)?gone|has\\s+(?:vanished|disappeared)|(?:was|were)\\s+never\\s+found))\\b`,
+          `\\b(?:(?:no\\s+trace|no\\s+sign|absence|neither|without)\\s+(?:of\\s+)?(?:any\\s+|the\\s+)?(?:wider\\s+|remaining\\s+|other\\s+|missing\\s+)?${namePat}|(?:the\\s+)?${namePat}\\s+(?:is\\s+(?:now\\s+|completely\\s+|entirely\\s+)?gone|(?:completely|entirely)\\s+gone|has\\s+(?:vanished|disappeared)|(?:was|were)\\s+never\\s+found))\\b`,
           'i'
         );
+        const cakeIsEatenEmptyPlate =
+          /\bcake\b/i.test(prop.name) &&
+          /\b(?:plate\s+sits?\s+empty|empty\s+(?:porcelain\s+)?plate|only\s+(?:crumbs|chocolate\s+smudges)|empty\s+except\s+for\s+(?:chocolate\s+)?smudges)\b/i.test(
+            actionWithoutLocHeader
+          );
         const propPresentRx = new RegExp(
           `\\b(?:${namePat})\\s+(?:rests?|lies?|sits?|hangs?|opens?|spills?|slips?|slides?|drops?|falls?|clutched|held|strapped)\\b`,
           'i'
         );
         return (
-          (propAbsentRx.test(actionWithoutLocHeader) || propAbsentRx.test(plannedBeat.textSpan || '')) &&
-          !propPresentRx.test(actionWithoutLocHeader)
+          cakeIsEatenEmptyPlate ||
+          ((propAbsentRx.test(actionWithoutLocHeader) || propAbsentRx.test(plannedBeat.textSpan || '')) &&
+            !propPresentRx.test(actionWithoutLocHeader))
         );
       };
       const hasFocusedPropInBeat = Boolean(
@@ -5330,6 +5371,9 @@ export function validateAndSanitizeBeat(
         .replace(/(\.)\s*(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+(?:graphics|ps1)|geometric\s+3d|3d)\s+(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '$1')
         .replace(/(?:,\s*|\s+in\s+a\s+)(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+(?:graphics|ps1)|geometric\s+3d|3d)?\s*(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '')
         .replace(/\b(?:blocky\s+)?PS1[-\s]?style\s+geometry\b/gi, 'angular faceted geometry')
+        .replace(/\brendered\s+with\s+low[-\s]?poly\s+and\s+/gi, '')
+        .replace(/\bdeskdisplay\b/gi, 'desk. Display')
+        .replace(/\bstands,\s+of\s+/gi, 'stands in the middle of ')
         .replace(/(?:\.\s*|\s+)Sharp\s+geometric\s+edges,\s*flat\s+shading\.?/gi, '.')
         .replace(/\.{2,}/g, '.')
         // Wood doesn't rust
@@ -5444,7 +5488,13 @@ export function validateAndSanitizeBeat(
       if (hasNegativeVisualPhrasing(imagePrompt)) {
         issues.push('Contains negative phrasing instead of positive visual description');
       }
-      if (hasNarrationOverlap5Plus(actionClean, plannedBeat.textSpan)) {
+      const isDiegeticScreenOrSignText =
+        /\b(?:(?:watch\s+|digital\s+|phone\s+|computer\s+|monitor\s+)?screen|display|sign|plaque|letter|note|message|banner|headline|label|billboard|chalkboard)\b[^.]{0,40}\b(?:reads?|shows?|displays?)\b[^.]*:\s*[A-Z0-9"']/i.test(
+          actionClean
+        ) ||
+        (/\b(?:screen|display|sign|message|plaque)\b/i.test(actionClean) &&
+          /:\s*[A-Za-z0-9]/.test(plannedBeat.textSpan || ''));
+      if (!isDiegeticScreenOrSignText && hasNarrationOverlap5Plus(actionClean, plannedBeat.textSpan)) {
         issues.push('Narration phrase copied verbatim (5+ consecutive words)');
       }
       if (options.isFinalStoryBeat) {

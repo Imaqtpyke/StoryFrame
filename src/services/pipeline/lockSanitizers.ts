@@ -1547,7 +1547,11 @@ export function isSentenceBrokenOrCutoff(sent: string): boolean {
   if (/\bcreating\s+a\s+(?:solid|dense|large|small|dark|bright|heavy|thin|thick|sharp|deep|wide|narrow)\s*[.!?]*$/i.test(s)) return true;
   if (/\b(?:in|into|through|across|amid|around)\s+the\s+(?:vast|dark|empty|deep|cold|wide|silent|dense)\s+(?:He|She|They|It|The|A|An)\b/.test(s)) return true;
   if (/\bpositioned\s+in\s+the\s+[A-Z]/.test(s)) return true;
-  if (/\bgazing\s+at\s+The\s+[a-z]/.test(s)) return true;
+  if (/\b(?:gazing\s+at|towards?|toward|background|foreground|midground)\s+The\s+[a-z]/.test(s)) return true;
+  if (/\bmaintains?\s+(?:a|an)\s+[a-z]+-[a-z]+\s*[.!?]*$/i.test(s)) return true;
+  if (/\bthe\s+focusing\s+on\b/i.test(s)) return true;
+  if (/,\s*visually\s*[.!?]*$/i.test(s)) return true;
+  if (/\bbehind\s+(?:him|her|them)\s+distance\s*[.!?]*$/i.test(s)) return true;
   if (/\bwearing\s+(?:a|an|the)\s+(?:dark|light|pale|bright|deep|heavy|worn|old|red|blue|green|black|white|gray|grey|brown),\s/i.test(s)) return true;
   if (/\b([A-Z][a-z]{2,})\s+facing\s+the\s+\1\b/.test(s)) return true;
   // Detect bare lock-fragment sentence with no verb (e.g. "pale skin, salt-and-pepper hair, glasses, green vest, white shirt.")

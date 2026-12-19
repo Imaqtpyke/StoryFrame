@@ -27,6 +27,7 @@ export function cleanCompleteLock(rawText: string | undefined, maxWords = 12): s
   const cleaned = normalizeUnicodeAndDashes(String(rawText || ''))
     .replace(/[()]/g, '')
     .replace(/\b(small|large|tiny|huge|red|blue|yellow|green|white|black|dark|light|bright|blocky|plastic|neutral|glossy|smooth|flat|rigid|wooden|clear)\s+\1\b/gi, '$1')
+    .replace(/\s+(?:with|and|or|of|in|on|at|to|from)\s*,/gi, ',')
     .replace(/^(?:and|or|with|of)\s+/i, '')
     .replace(/[,;:.\s]+$/, '')
     .replace(/\s{2,}/g, ' ')
