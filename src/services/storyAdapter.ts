@@ -85,7 +85,7 @@ const ENVIRONMENT_CUE_RULES: Array<{ rx: RegExp; theme: string }> = [
   { rx: /\b(?:ice\s+age|glacier|glacial|freeze|frozen|frost|snow|arctic|blizzard)\b/i, theme: 'Frozen Glacial Horizon / Ice-Bound Valley' },
   { rx: /\b(?:world|earth|planet|globe|humanity|everywhere|cities|metropolis|skyline)\b/i, theme: 'Wide City Skyline / Public Crosswalk' },
   { rx: /\b(?:music|song|sing|guitar|piano|concert|band|orchestra|radio|speaker|instrument|melody|rhythm)\b/i, theme: 'Concert Stage / Recording Studio / Street Busker Corner' },
-  { rx: /\b(?:speak|speaking|talking|voice|shout|scream|crowd|panic|streets?|traffic|commute|subway|train)\b/i, theme: 'Busy Subway Platform / City Intersection' },
+  { rx: /\b(?:crowd|panic|streets?|traffic|commute|subway|train|crosswalk|intersection)\b/i, theme: 'Busy Subway Platform / City Intersection' },
   { rx: /\b(?:trees?|forest|leaves|wind|breeze|park|woods|nature|branch|seasons?)\b/i, theme: 'Wind-Swept City Park / Temperate Forest Avenue' },
   { rx: /\b(?:rain|storm|window|glass|droplets?|home|apartment|room|house|indoors)\b/i, theme: 'Rain-Streaked Apartment Window / Cozy Interior' },
   { rx: /\b(?:diplomac[a-z]*|hierarch[a-z]*|government|civic|institution|treaty|senate|court|authority|reorganize|structure\s+of\s+society|geopolitic[a-z]*|nation(?:s|al)?|energy[-\s]?dependent)\b/i, theme: 'Civic Plaza / Public Monument Steps / Diplomatic Summit Hall' },
@@ -408,17 +408,30 @@ export function analyzeStoryAdaptation(
   const archetype = classifyStoryArchetype(fullNarration, req?.storyMode);
   const archetypeLabel = ARCHETYPE_LABELS[archetype];
   const confinedSingleSetting = isConfinedSingleSettingStory(fullNarration);
-  const usesZackDPatterns = isDynamicMultiLocationArchetype(archetype) && !confinedSingleSetting;
+  const domesticCueMatches =
+    fullNarration.match(
+      /\b(?:wake\s+up|bedroom|kitchen|driveway|office|cubicle|desk|chair|couch|sofa|bed|alarm\s+clock|coffee|mug|sandwich|lunch|garage|shirt|shower|spoon|nightstand|study|hallway|apartment|fridge|microwave|toast|breakfast|dinner)\b/gi
+    ) || [];
+  const hasGlobalOrCosmicScale =
+    /\b(?:across\s+the\s+world|around\s+the\s+globe|humanity|civilization|every\s+city|every\s+human|millions\s+of\s+people|the\s+entire\s+planet|earth'?s?\s+(?:axis|orbit|surface|atmosphere)|orbit|asteroid|black\s+hole|solar|galaxy|ocean|glacier|desert|extinction)\b/i.test(
+      fullNarration
+    );
+  const isGroundedDomesticScenario =
+    new Set(domesticCueMatches.map((m) => m.toLowerCase())).size >= 3 && !hasGlobalOrCosmicScale;
+  const usesZackDPatterns =
+    isDynamicMultiLocationArchetype(archetype) && !confinedSingleSetting && !isGroundedDomesticScenario;
 
   const isMultiLocationDynamic =
     !confinedSingleSetting &&
+    !isGroundedDomesticScenario &&
     (usesZackDPatterns ||
       (/\b(?:across\s+the\s+world|around\s+the\s+globe|humanity|every\s+city|different\s+places)\b/i.test(
         fullNarration
       ) &&
         plannedScenes.length >= 4));
 
-  const allowsBeatLocationCutaways = usesZackDPatterns && !confinedSingleSetting;
+  const allowsBeatLocationCutaways =
+    usesZackDPatterns && !confinedSingleSetting && !isGroundedDomesticScenario;
   const loopEndingToHook = Boolean(req?.loopEndingToHook);
 
   const targetMinDistinctLocations = isMultiLocationDynamic

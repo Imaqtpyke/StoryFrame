@@ -2368,12 +2368,13 @@ const FORBIDDEN_HUE_SAFE_REPLACEMENTS: Record<string, string[]> = {
 
 export function neutralizeForbiddenSceneHues(
   text: string,
-  sceneColor?: StoryBibleColorScriptEntry
+  sceneColor?: StoryBibleColorScriptEntry,
+  protectedHues?: string[]
 ): string {
   if (!text || !sceneColor || !Array.isArray(sceneColor.forbiddenHues) || sceneColor.forbiddenHues.length === 0) {
     return text || '';
   }
-  const sceneAllowedLow = `${sceneColor.palette || ''} ${sceneColor.lightHue || ''}`.toLowerCase();
+  const sceneAllowedLow = `${sceneColor.palette || ''} ${sceneColor.lightHue || ''} ${(protectedHues || []).join(' ')}`.toLowerCase();
   const bannedLow = sceneColor.forbiddenHues
     .map((h) => String(h || '').trim().toLowerCase())
     .filter((h) => Boolean(h) && !new RegExp(`\\b${escapeRegExp(h)}\\b`, 'i').test(sceneAllowedLow));

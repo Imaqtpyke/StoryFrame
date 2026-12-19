@@ -810,8 +810,12 @@ export function validateContinuityAndLedger(
         { rx: /\b(?:neon|cyan|teal)\b/i, key: 'neon' },
         { rx: /\bsunset\b/i, key: 'sunset' },
       ];
+      const actionWithoutNaturalOrganicHues = actionPartOnly.replace(
+        /\b(?:green\s+(?:lettuce|spinach|basil|herbs?|peas?|apples?|peppers?|cabbage|salad|grass|leaves?|foliage|vines?|moss|stems?|pickles?|olives?|tea)|red\s+(?:tomato(?:es)?|apples?|peppers?|berries|cherries|onion|cabbage|meat|sauce|wine)|orange\s+(?:carrots?|peels?|juice|slices?|squash|pumpkin)|purple\s+(?:grapes?|onions?|cabbage|berries|eggplant)|pink\s+(?:salmon|ham|meat|flesh|tongue))\b/gi,
+        ' '
+      );
       for (const hc of hueChecks) {
-        if (hc.rx.test(actionPartOnly) && !hc.rx.test(allowedColorText)) {
+        if (hc.rx.test(actionWithoutNaturalOrganicHues) && !hc.rx.test(allowedColorText)) {
           issues.push({
             sceneIndex: scene.index,
             beatIndex: beat.beatIndex,
@@ -2294,7 +2298,12 @@ export function validateContinuityAndLedger(
     }
 
     // 7. Sensory lines need concrete physical carrier objects
-    const spanForSense = `${beat.textSpan || ''} ${scene.beats.length === 1 ? scene.narratorLine || '' : ''}`.toLowerCase();
+    const spanForSense = `${beat.textSpan || ''} ${scene.beats.length === 1 ? scene.narratorLine || '' : ''}`
+      .toLowerCase()
+      .replace(
+        /\b(?:cold\s+(?:cuts?|shoulder|turkey|brew|sweat|pizza|feet|case|war|storage|medicine|sore|drink|coffee|tea|soup|food|sandwiches?|plate|lunch|dinner|breakfast|meat|water))\b/g,
+        ' '
+      );
     const isSensoryBeat =
       /\b(?:smell(?:ed|s|ing)?|scent|odor|stench|aroma|silence|groan(?:ed|ing)?|thunder|roar(?:ed|ing)?|screech|cold(?:ness)?|freezing|frigid|icy|chilled?)\b/i.test(
         spanForSense
@@ -4072,7 +4081,7 @@ export function validateContinuityAndLedger(
 
       // PART 21 Rule 6b & 6c checks per beat
       const actRawForBeat = (beat.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
-      if (/\b(left|center|right)-(?:left|center|right)\b/i.test(actRawForBeat)) {
+      if (/\b(left|center|right)-\1\b/i.test(actRawForBeat)) {
         issues.push({
           sceneIndex: scene.index,
           beatIndex: beat.beatIndex,

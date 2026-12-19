@@ -17150,6 +17150,172 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 53: Tuesday Reverse-Time & Office Chair Storyboard Regressions
+  // ============================================================================
+  const tuesdaySuite = '53. Tuesday & Office Chair Regressions';
+
+  // 53.1 Grounded domestic What-If disables Zack D. multi-location cutaways and Subway Platform hallucinations
+  const tuesdayScenes = [
+    { index: 1, estimatedSeconds: 4, narratorLine: 'Imagine if every Tuesday, inanimate objects decided to exist in reverse while you stayed in the present.', beats: [{ beatIndex: 1, textSpan: 'Imagine if every Tuesday', estimatedSeconds: 4 }] },
+    { index: 2, estimatedSeconds: 4, narratorLine: 'You wake up on Tuesday morning, and your alarm clock does not ring.', beats: [{ beatIndex: 1, textSpan: 'You wake up', estimatedSeconds: 4 }] },
+    { index: 3, estimatedSeconds: 4, narratorLine: 'You walk into the kitchen, and your coffee un-brews from your mug.', beats: [{ beatIndex: 1, textSpan: 'You walk into the kitchen', estimatedSeconds: 4 }] },
+    { index: 4, estimatedSeconds: 4, narratorLine: 'You try to eat a sandwich at lunch, then sit in a chair and stare at a wall.', beats: [{ beatIndex: 1, textSpan: 'You try to eat a sandwich', estimatedSeconds: 4 }] },
+  ];
+  const tuesdayAdapt = analyzeStoryAdaptation(tuesdayScenes);
+  assert(
+    tuesdayAdapt.archetype === 'what_if_speculative' &&
+      !tuesdayAdapt.isMultiLocationDynamic &&
+      !tuesdayAdapt.allowsBeatLocationCutaways &&
+      !tuesdayAdapt.usesZackDPatterns &&
+      !tuesdayAdapt.scenePlans.some((p) => /subway/i.test(p.suggestedSettingTheme)),
+    tuesdaySuite,
+    '53.1 Keeps grounded domestic What-If stories out of multi-location cutaway mode and avoids Subway Platform themes'
+  );
+
+  // 53.2 Protected declared prop accents keep "glowing red numbers" instead of turning into "glowing dark numbers"
+  const protectedRedResult = neutralizeForbiddenSceneHues(
+    'Digital square black plastic alarm clock with glowing red numbers on front',
+    { sceneIndex: 2, palette: 'soft blue and beige', lightHue: 'cool dawn', forbiddenHues: ['red'] },
+    ['red and black']
+  );
+  const unprotectedRedResult = neutralizeForbiddenSceneHues(
+    'glowing red banner',
+    { sceneIndex: 2, palette: 'soft blue and beige', lightHue: 'cool dawn', forbiddenHues: ['red'] }
+  );
+  assert(
+    /glowing red numbers/i.test(protectedRedResult) && !/glowing red/i.test(unprotectedRedResult),
+    tuesdaySuite,
+    '53.2 Preserves declared element accent hues (Alarm Clock red) while still neutralizing undeclared forbidden hues'
+  );
+
+  // 53.3 Sound & mental sanitizer fixes: realization double-eyes/dawning, signaling->marking, sound of own voice, ring tone
+  const doubleEyesFixed = sanitizeMentalStatesToVisibleCues('His eyes snapping open in realization.');
+  const dawningFixed = sanitizeMentalStatesToVisibleCues('Protagonist stares ahead with realization dawning on his expression.');
+  const signalingFixed = sanitizeMentalStatesToVisibleCues('Dark numbers vanish, signaling the start of the reversal.');
+  const voiceSoundFixed = sanitizeSoundWordsForImagePrompt('He hears the faint sound of his own voice returning.');
+  const ringToneFixed = sanitizeSoundWordsForImagePrompt('A speakerphone sits on the cushion, emitting a rhythmic digital ring tone.');
+  assert(
+    !/eyes\s+[^.]*\bwidened\s+eyes\b/i.test(doubleEyesFixed) &&
+      !/widened\s+eyes\s+and\s+lowered\s+brow\s+dawning/i.test(dawningFixed) &&
+      !/gesturing/i.test(signalingFixed) &&
+      /marking/i.test(signalingFixed) &&
+      !/visible movement\s+of\s+his\s+own\s+voice/i.test(voiceSoundFixed) &&
+      !/ring\s+tone/i.test(ringToneFixed),
+    tuesdaySuite,
+    '53.3 Prevents double-eyes/dawning realization glitches, replaces signaling with marking, and translates voice/ring tone cleanly'
+  );
+
+  // 53.4 SceneStateGraph fixes: Inside Home Office Study with stale view='exterior' is interior; navy<->blue is not wardrobe_drift
+  const chairBible: StoryBible = {
+    storyGist: 'An office chair rebels in a home office study.',
+    styleTag: 'Low poly retro 3D model.',
+    worldStyle: 'Low poly retro PS1 aesthetic',
+    colorPalette: 'navy blue, grey, tan, white, metallic silver',
+    lighting: 'sharp directional desk lamp',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    cast: [
+      { id: 'narrator', name: 'The Narrator', role: 'protagonist', visualLock: '30-year-old male, navy blue sweater, rectangular glasses' },
+    ],
+    props: [
+      { id: 'chair', name: 'Office Chair', shortLock: 'Low-poly black mesh office chair, silver casters' },
+    ],
+    locations: [
+      { id: 'study', name: 'Home Office Study', visualLock: 'Small room with wooden desk, carpeted floor, window' },
+    ],
+    paletteAccents: [
+      { element: 'Alarm Clock', colors: 'red and black' },
+    ],
+    colorScript: [
+      { sceneIndex: 2, palette: 'grey and beige', lightHue: 'cool dawn', forbiddenHues: ['red'] },
+    ],
+  };
+  const chairGraph = buildSceneStateGraph({
+    totalDurationSeconds: 5,
+    generationMode: 'image',
+    styleProfile: { artStyle: 'Low poly', colorPalette: 'navy blue, grey', lighting: 'desk lamp', eraAndSetting: 'Modern' },
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: chairBible,
+    scenes: [
+      {
+        index: 8,
+        estimatedSeconds: 5,
+        narratorLine: 'It was a fight about jurisdiction.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'I walked across the carpet',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'study',
+            castIds: ['narrator'],
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Home Office Study under desk lamp, midground center, The Narrator stands near the desk wearing his navy blue sweater beside Office Chair.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'fight about jurisdiction',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'study',
+            castIds: ['narrator'],
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Home Office Study under desk lamp, midground right, facing center-left toward the desk, The Narrator wears his navy sweater beside Office Chair.',
+          },
+        ],
+      },
+    ],
+  });
+  assert(
+    !chairGraph.nodes.some((n) => n.anomalies.some((a) => a.code === 'zone_conflict')) &&
+      !chairGraph.nodes.some((n) => n.anomalies.some((a) => a.code === 'wardrobe_drift')),
+    tuesdaySuite,
+    '53.4 Resolves Inside Home Office Study as interior despite stale view=exterior and treats navy/blue sweaters as the same family'
+  );
+
+  // 53.5 Auditor fixes: center-left not flagged as duplicate side, "cold cuts" not cold sensory, "green lettuce" not palette violation
+  const falseFlagAudit = validateContinuityAndLedger(
+    [
+      {
+        index: 11,
+        estimatedSeconds: 4,
+        narratorLine: 'You eat a sandwich with fresh bread and cold cuts.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'and cold cuts.',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'study',
+            castIds: ['narrator'],
+            estimatedSeconds: 4,
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Home Office Study under neutral light, foreground right, facing center-left, The Narrator holds a sandwich with green lettuce and cold cuts resting on a wooden desk. Details: The Narrator: 30-year-old male, navy blue sweater, rectangular glasses. Home Office Study: Small room with wooden desk, carpeted floor, window.',
+          },
+        ],
+      },
+    ],
+    chairBible,
+    'image'
+  );
+  assert(
+    !falseFlagAudit.some((i) => i.code === 'broken_field_order') &&
+      !falseFlagAudit.some((i) => i.code === 'missing_sensory_carrier') &&
+      !falseFlagAudit.some((i) => i.code === 'palette_out_of_bounds' && /green/i.test(i.message)),
+    tuesdaySuite,
+    '53.5 Allows center-left gaze, exempts "cold cuts" from cold-weather sensory check, and exempts "green lettuce" from palette violations'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

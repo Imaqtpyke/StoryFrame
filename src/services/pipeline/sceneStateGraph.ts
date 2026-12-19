@@ -189,15 +189,18 @@ function inferZone(
   if (DIAGRAM_RE.test(prompt) || DIAGRAM_RE.test(locationName)) {
     return 'diagram';
   }
-  if (beat.view === 'interior') return 'interior';
-  if (beat.view === 'exterior') return 'exterior';
-  if (locationType === 'interior') return 'interior';
-  if (locationType === 'exterior') return 'exterior';
-
+  const hasExplicitInsideHeader = /\b(?:Inside|In)\s+(?:the\s+)?[A-Z][A-Za-z0-9' -]{1,36}\b/.test(
+    prompt.slice(0, 120)
+  );
   const locInterior = INTERIOR_CUE_RE.test(locationName);
   const locExterior = EXTERIOR_CUE_RE.test(locationName);
+  if (locationType === 'interior') return 'interior';
+  if (locationType === 'exterior') return 'exterior';
+  if (hasExplicitInsideHeader && locInterior && !locExterior) return 'interior';
   if (locInterior && !locExterior) return 'interior';
   if (locExterior && !locInterior) return 'exterior';
+  if (beat.view === 'interior') return 'interior';
+  if (beat.view === 'exterior') return 'exterior';
 
   const promptInterior = INTERIOR_CUE_RE.test(prompt);
   const promptExterior = EXTERIOR_CUE_RE.test(prompt);
@@ -205,6 +208,16 @@ function inferZone(
   if (promptExterior && !promptInterior) return 'exterior';
 
   return 'unknown';
+}
+
+function normalizeGarmentColorFamily(color: string): string {
+  const c = (color || '').toLowerCase().trim();
+  if (/^(?:navy|cobalt|azure|royal|sky|midnight|slate|denim)$/.test(c)) return 'blue';
+  if (/^(?:crimson|maroon|burgundy|scarlet)$/.test(c)) return 'red';
+  if (/^(?:charcoal|gray)$/.test(c)) return 'grey';
+  if (/^(?:cream|ivory|off-white)$/.test(c)) return 'white';
+  if (/^(?:tan|khaki)$/.test(c)) return 'beige';
+  return c;
 }
 
 function resolveCast(
@@ -604,7 +617,10 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
               const parsed = parseGarmentParts(token);
               if (!parsed) continue;
               const priorColor = prevByNoun.get(parsed.noun);
-              if (priorColor && priorColor !== parsed.color) {
+              if (
+                priorColor &&
+                normalizeGarmentColorFamily(priorColor) !== normalizeGarmentColorFamily(parsed.color)
+              ) {
                 pushAnomaly(node, {
                   code: 'wardrobe_drift',
                   severity: 'warning',

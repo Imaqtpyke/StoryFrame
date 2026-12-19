@@ -40,7 +40,7 @@ export function detectSoundWordsInImagePrompt(promptText: string, allowSpectral 
   if (/\btick(?:s|ed|ing)\b/i.test(masked)) hits.push('tick');
   if (!allowSpectral && /\bspectral\b/i.test(masked)) hits.push('spectral');
   if (
-    /\b(?:chime|bell|clapper|phone)\b[^.,;]{0,30}\b(?:rings?|ringing|rang)\b|\b(?:rings?|ringing|rang)\s+(?:once|loudly|softly|out|through)\b|\b(?:softly|loudly)\s+ring\b/i.test(
+    /\b(?:chime|bell|clapper|phone|speakerphone)\b[^.,;]{0,30}\b(?:rings?|ringing|rang)\b|\b(?:rings?|ringing|rang)\s+(?:once|loudly|softly|out|through)\b|\b(?:softly|loudly)\s+ring\b|\bring\s+tones?\b/i.test(
       masked
     )
   ) {
@@ -158,6 +158,8 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
     .replace(/\bhum\b/gi, 'vibration')
     .replace(/\b(?:mock\s+)?battle\s+noise\b/gi, 'swirling battle chaos')
     .replace(/\bnoises?\b/gi, 'commotion')
+    .replace(/\bemit(?:s|ted|ting)\s+(?:a|an|the)\s+(?:rhythmic\s+|loud\s+|faint\s+|soft\s+|digital\s+)*ring\s+tones?\b/gi, 'blinking with a steady indicator light')
+    .replace(/\bring\s+tones?\b/gi, 'indicator pulse')
     .replace(/\bcrunches\b/gi, 'shifts and scatters')
     .replace(/\bcrunched\b/gi, 'shifted under weight')
     .replace(/\bcrunching\b/gi, 'shifting visibly')
@@ -233,6 +235,14 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
       }
       return isPlural ? 'open mouths wide with raised arms' : 'opens mouth wide';
     })
+    .replace(
+      /\bhears?\s+(?:the\s+|a\s+)?(?:faint\s+|soft\s+|distant\s+|low\s+)?sounds?\s+of\s+(?:his|her|their|its)\s+(?:own\s+)?voice(?:\s+returning)?\b/gi,
+      'pauses in taut, breathless stillness'
+    )
+    .replace(
+      /\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*(?:faint|soft|distant|low)?\s*sounds?\s+of\s+(?:his|her|their|its)\s+(?:own\s+)?voice(?:\s+returning)?\b/gi,
+      'a taut, breathless stillness'
+    )
     .replace(
       /,?\s*\b(?:with|from|carrying|amid)?\s*(?:the|a|an)?\s*(?:[a-z-]+,\s*)*(?:metallic|cracking|loud|faint|distant|soft|low|muffled|snapping|spectral|haunting)+\s+sounds?(?:\s+of\s+[a-z-]+(?:\s+[a-z-]+){0,2})?/gi,
       ''
@@ -432,7 +442,19 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
     .replace(/\bin\s+(?:sudden\s+|quiet\s+|slow\s+)?realization\b/gi, 'with brow furrowed and gaze locked')
     .replace(/\brealization\s+of\b/gi, 'fixed gaze on')
     .replace(/\brealization\s+(?:that|about)\b/gi, 'widened eyes at')
-    .replace(/\b(?:a\s+(?:moment\s+of\s+)?(?:sudden|quiet|slow|bizarre|sharp|dawning)\s+)?realization\b/gi, 'widened eyes and lowered brow')
+    .replace(
+      /\b(?:a\s+(?:moment\s+of\s+)?(?:sudden|quiet|slow|bizarre|sharp|dawning)\s+)?realization(?:\s+dawning\s+on\s+(?:his|her|their)\s+(?:face|expression))?\b/gi,
+      (_m, offset: number, full: string) => {
+        const before = full.slice(Math.max(0, offset - 35), offset);
+        if (/\bdawning\s+on\b/i.test(_m)) {
+          return 'tensed brow and parted lips';
+        }
+        if (/\beyes\b/i.test(before)) {
+          return 'furrowed brow and parted lips';
+        }
+        return 'widened eyes and lowered brow';
+      }
+    )
     .replace(/\b(realizes?|realized|realizing)\b/gi, (m, _verb: string, offset: number, full: string) => {
       const after = full.slice(offset + m.length);
       if (/^\s+(?:that|the|a|an|his|her|their|its|what|how|why)\b/i.test(after)) {
@@ -476,7 +498,17 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
     .replace(/\bunderstood|understands?|understanding\b/gi, 'steadies gaze')
     .replace(/\bprofound,?\s*/gi, 'deep-set ')
     .replace(/\bhypnotic,?\s*/gi, 'steady, ')
-    .replace(/\bsignaling\b/gi, 'gesturing')
+    .replace(/\bsignaling\b/gi, (_m, offset: number, full: string) => {
+      const after = full.slice(offset + _m.length);
+      const before = full.slice(Math.max(0, offset - 40), offset);
+      if (
+        /^\s+(?:the\s+)?(?:start|beginning|end|arrival|return|reset|shift|turn|change|opening|closing|reversal|transition)\b/i.test(after) ||
+        /\b(?:clock|numbers?|light|screen|dial|alarm|vanish|fade|blink|glow|indicator)\b/i.test(before)
+      ) {
+        return 'marking';
+      }
+      return 'gesturing';
+    })
     .replace(/\bemphasizing\b/gi, 'framing')
     .replace(/\bpermanence\b/gi, 'heavy weathered bulk')
     .replace(/\btransience\b/gi, 'tiny delicate gears')

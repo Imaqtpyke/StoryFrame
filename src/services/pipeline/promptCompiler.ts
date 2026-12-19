@@ -4370,7 +4370,14 @@ export function validateAndSanitizeBeat(
       const beatSceneColor = bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex);
       body = scrubBannedStyleVocabulary(body, bible);
       body = stripNonAllowedLightWords(body, bible, beatSceneColor, options.sceneNarration || '');
-      body = neutralizeForbiddenSceneHues(body, beatSceneColor);
+      const beatProtectedAccentHues = (bible.paletteAccents || [])
+        .filter((acc) => {
+          const el = (acc.element || '').replace(/_/g, ' ').trim();
+          return el && new RegExp(`\\b${escapeRegExp(el)}\\b`, 'i').test(body);
+        })
+        .map((acc) => acc.colors || '')
+        .filter(Boolean);
+      body = neutralizeForbiddenSceneHues(body, beatSceneColor, beatProtectedAccentHues);
       const effectiveBeatLighting = neutralizeForbiddenSceneHues(resolvedLightingSynced, beatSceneColor) || resolvedLightingSynced;
       body = rewriteWrongLocationPrepositionAndLight(
         body,
@@ -4647,7 +4654,14 @@ export function validateAndSanitizeBeat(
       actionClean = repairBrokenPeriodPunctuation(
         neutralizeForbiddenSceneHues(
           restoreLocationPlaceNames(stripTrailingCutoffFragment(actionClean), bible),
-          beatSceneColor
+          beatSceneColor,
+          (bible.paletteAccents || [])
+            .filter((acc) => {
+              const el = (acc.element || '').replace(/_/g, ' ').trim();
+              return el && new RegExp(`\\b${escapeRegExp(el)}\\b`, 'i').test(actionClean);
+            })
+            .map((acc) => acc.colors || '')
+            .filter(Boolean)
         )
       );
       if (!isOpeningPlaceStampBeat && /^Extreme Close-Up$/i.test(shotType)) {
@@ -5227,7 +5241,15 @@ export function validateAndSanitizeBeat(
           beatSceneColor,
           options.sceneNarration || ''
         );
-        nextLock = neutralizeForbiddenSceneHues(nextLock, beatSceneColor);
+        const entryProtectedAccentHues = (bible.paletteAccents || [])
+          .filter((acc) => {
+            const el = (acc.element || '').replace(/_/g, ' ').trim().toLowerCase();
+            const labelLow = entry.label.toLowerCase();
+            return el && (labelLow.includes(el) || el.includes(labelLow));
+          })
+          .map((acc) => acc.colors || '')
+          .filter(Boolean);
+        nextLock = neutralizeForbiddenSceneHues(nextLock, beatSceneColor, entryProtectedAccentHues);
         nextLock = stripUndeclaredColorsInMonochrome(nextLock, bible);
         nextLock = collapseDoubleColorModifiers(
           sanitizeMentalStatesToVisibleCues(
