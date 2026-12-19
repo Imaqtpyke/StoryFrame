@@ -3,6 +3,7 @@ import {
   GenerateStoryRequest,
   Scene,
   StoryBible,
+  StoryGenerationResult,
 } from "../../types";
 import { executeGeminiSchemaCall } from "../geminiApi";
 import {
@@ -13,6 +14,7 @@ import { resolveYearStampTargets } from "./lockSanitizers";
 import {
   compileBeatFromSlots,
   enforcePerScenePrimaryLighting,
+  inferMaxSceneEffectLevel,
   normalizeConsecutiveGroupCounts,
 } from "./promptCompiler";
 import {
@@ -24,6 +26,53 @@ import {
   buildBeatRepairPrompt,
   SCENE_BATCH_SCHEMA,
 } from "./schemasAndPrompts";
+import { RawSceneBatchResponseSchema } from "./boundarySchemas";
+import { buildSceneStateGraph, SceneStateAnomaly } from "./sceneStateGraph";
+import type { z } from "zod";
+
+type RawSceneBatch = z.infer<typeof RawSceneBatchResponseSchema>;
+
+export function collectStateGraphErrorIssues(
+  scenes: Scene[],
+  bible: StoryBible,
+  generationMode: 'image' | 'video' = 'image'
+): ContinuityIssueRecord[] {
+  const synthResult: StoryGenerationResult = {
+    totalDurationSeconds: scenes.reduce((sum, s) => sum + (s.estimatedSeconds || 0), 0),
+    generationMode,
+    styleProfile: {
+      artStyle: bible.worldStyle,
+      colorPalette: bible.colorPalette,
+      lighting: bible.lighting,
+      eraAndSetting: bible.era || '',
+    },
+    characterSheet: Object.fromEntries(bible.cast.map((c) => [c.name, c.visualLock])),
+    locationSheet: Object.fromEntries(bible.locations.map((l) => [l.name, l.visualLock])),
+    storyBible: bible,
+    scenes,
+  };
+
+  const graph = buildSceneStateGraph(synthResult);
+  const codeMap: Record<SceneStateAnomaly['code'], ContinuityIssueRecord['code']> = {
+    zone_conflict: 'wrong_view_lock',
+    camera_contradiction: 'state_ledger_violation',
+    location_whiplash: 'missing_location',
+    lighting_flip: 'scene_lighting_flip',
+    wardrobe_drift: 'cast_trait_contradiction',
+    companion_prop_missing: 'missing_prop_setup',
+    unquoted_overlay_hint: 'text_or_argument_leak',
+  };
+
+  return graph.anomalies
+    .filter((a) => a.severity === 'error')
+    .map((a) => ({
+      sceneIndex: a.sceneIndex,
+      beatIndex: a.beatIndex,
+      severity: 'error',
+      code: codeMap[a.code],
+      message: a.message,
+    }));
+}
 
 export async function repairFlaggedStoryboardBeats(
   scenes: Scene[],
@@ -36,11 +85,12 @@ export async function repairFlaggedStoryboardBeats(
   repairOptions?: {
     validationOptions?: Parameters<typeof validateContinuityAndLedger>[3];
     scopeSceneIndices?: Set<number>;
+    includeStateGraph?: boolean;
   }
 ): Promise<Scene[]> {
   const initialErrors = issues.filter(isErrorSeverityIssue);
   if (initialErrors.length === 0) return scenes;
-  const isI2VStartFrameRepair = req.generationMode === 'video' && req.videoWorkflow === 'i2v';
+  const isI2VStartFrameRepair = req.generationMode === 'video';
   if (req.generationMode === 'video' && !isI2VStartFrameRepair) return scenes;
 
   const castSummary = bible.cast
@@ -99,6 +149,17 @@ export async function repairFlaggedStoryboardBeats(
       'image',
       repairOptions?.validationOptions
     ).filter(isErrorSeverityIssue);
+    if (repairOptions?.includeStateGraph !== false) {
+      const seen = new Set(allFound.map((i) => `${i.sceneIndex}:${i.beatIndex}:${i.code}`));
+      const graphErrors = collectStateGraphErrorIssues(auditInput, bible, 'image');
+      for (const ge of graphErrors) {
+        const key = `${ge.sceneIndex}:${ge.beatIndex}:${ge.code}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          allFound.push(ge);
+        }
+      }
+    }
     return repairOptions?.scopeSceneIndices
       ? allFound.filter((iss) => repairOptions.scopeSceneIndices!.has(iss.sceneIndex))
       : allFound;
@@ -107,10 +168,22 @@ export async function repairFlaggedStoryboardBeats(
   const countBeatErrors = (errs: ContinuityIssueRecord[], sceneIndex: number, beatIndex: number): number =>
     errs.filter((e) => e.sceneIndex === sceneIndex && e.beatIndex === beatIndex).length;
 
+  // Deterministic pre-pass: clamp scene.effectLevel to allowed ceiling without spending an LLM repair call
+  let clampedAnyEffect = false;
+  workingScenes = workingScenes.map((sc) => {
+    const maxLvl = inferMaxSceneEffectLevel(sc, bible);
+    if (typeof sc.effectLevel === 'number' && sc.effectLevel > maxLvl) {
+      clampedAnyEffect = true;
+      return { ...sc, effectLevel: maxLvl };
+    }
+    return sc;
+  });
+
   const MAX_REPAIR_PASSES = 2;
+  const seenAttemptSignatures = new Set<string>();
   let currentErrors = evaluateErrorIssues(workingScenes);
   if (currentErrors.length === 0) {
-    currentErrors = initialErrors;
+    currentErrors = clampedAnyEffect ? [] : initialErrors;
   }
 
   for (let pass = 1; pass <= MAX_REPAIR_PASSES; pass++) {
@@ -146,6 +219,12 @@ export async function repairFlaggedStoryboardBeats(
 
       const preBeatErrors = countBeatErrors(currentErrors, target.sceneIndex, target.beatIndex);
       if (preBeatErrors === 0) continue;
+      const attemptSig = `${target.sceneIndex}:${target.beatIndex}:${Array.from(target.codes).sort().join('|')}`;
+      if (seenAttemptSignatures.has(attemptSig)) {
+        // Oscillation guard: skip repeating the exact same failing issue set on the same beat
+        continue;
+      }
+      seenAttemptSignatures.add(attemptSig);
       const preTotalErrors = currentErrors.length;
 
       const flatRefs: Array<{ scene: Scene; beat: Beat }> = [];
@@ -176,11 +255,12 @@ export async function repairFlaggedStoryboardBeats(
         isDynamicRepairStory,
       });
       try {
-        const raw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
+        const raw = await executeGeminiSchemaCall<RawSceneBatch>({
           apiKey,
           prompt: repairPrompt,
           modelQuality: req.modelQuality || 'standard',
           responseSchema: SCENE_BATCH_SCHEMA,
+          zodSchema: RawSceneBatchResponseSchema,
           temperature: 0.25,
           thinkingLevel: 'low',
           errorContext: `Continuity ledger repair (S${target.sceneIndex}B${target.beatIndex})`,
@@ -190,16 +270,16 @@ export async function repairFlaggedStoryboardBeats(
         });
 
         const repairedScenesList = Array.isArray(raw?.scenes) ? raw.scenes : [];
-        const repScene = repairedScenesList.find((rs: any) => Number(rs?.sceneIndex) === target.sceneIndex);
+        const repScene = repairedScenesList.find((rs) => Number(rs?.sceneIndex) === target.sceneIndex);
         const repBeats = Array.isArray(repScene?.beats) ? repScene.beats : [];
-        const rb = repBeats.find((item: any) => Number(item?.beatIndex) === target.beatIndex);
+        const rb = repBeats.find((item) => Number(item?.beatIndex) === target.beatIndex);
         const hasRepContent = Boolean(
           rb &&
             ((typeof rb.imagePrompt === 'string' && rb.imagePrompt.trim()) ||
               (typeof rb.physicalAction === 'string' && rb.physicalAction.trim()) ||
               (typeof rb.subjectPlacement === 'string' && rb.subjectPlacement.trim()))
         );
-        if (!hasRepContent) continue;
+        if (!hasRepContent || !rb) continue;
 
         const ledgerEntry = (bible.beatLedger || []).find(
           (e) => e.sceneIndex === target.sceneIndex && e.beatIndex === target.beatIndex
@@ -220,8 +300,9 @@ export async function repairFlaggedStoryboardBeats(
         const repairedStill = compileBeatFromSlots(
           {
             ...rb,
-            shotType: rb.shotType || currRef.beat.shotType,
-            cameraAngle: rb.cameraAngle || currRef.beat.cameraAngle,
+            beatIndex: currRef.beat.beatIndex,
+            shotType: typeof rb.shotType === 'string' && rb.shotType ? rb.shotType : currRef.beat.shotType,
+            cameraAngle: typeof rb.cameraAngle === 'string' && rb.cameraAngle ? rb.cameraAngle : currRef.beat.cameraAngle,
           },
           {
             beatIndex: currRef.beat.beatIndex,
@@ -289,8 +370,11 @@ export async function repairFlaggedStoryboardBeats(
           workingScenes = candidateScenes;
           currentErrors = candidateErrors;
         }
-      } catch {
-        // Keep original beat if individual repair call fails
+      } catch (err: unknown) {
+        if (userSignal?.aborted) break;
+        const message = err instanceof Error ? err.message : String(err ?? '');
+        const reason = message ? message.slice(0, 120) : 'request failed';
+        onStatusMessage?.(`Skipped repair on S${target.sceneIndex}B${target.beatIndex}: ${reason}`);
       }
     }
 

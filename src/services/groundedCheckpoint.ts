@@ -71,7 +71,7 @@ export function buildCheckpointKey(
   modelQuality: string,
   characterStyle?: string,
   targetVideoDuration?: number,
-  videoWorkflow?: string,
+  _videoWorkflow?: string,
   videoVoiceoverAudio?: boolean,
   options?: {
     beatMode?: string;
@@ -79,6 +79,10 @@ export function buildCheckpointKey(
     yearStamp?: boolean;
     storyMode?: string;
     loopEndingToHook?: boolean;
+    platform?: string;
+    durationMode?: string;
+    durationSeconds?: number;
+    styleImageKey?: string;
   }
 ): string {
   const baseHash = hashText(`${cleanNarration}::${authorNotes || ''}::${characterStyle || ''}`);
@@ -90,9 +94,15 @@ export function buildCheckpointKey(
   const yearTag = generationMode !== 'video' && options?.yearStamp === false ? '_noYear' : '';
   const modeTag = options?.storyMode && options.storyMode !== 'auto' ? `_mode_${options.storyMode}` : '';
   const loopTag = options?.loopEndingToHook ? '_loop' : '';
-  const workflowTag = generationMode === 'video' && videoWorkflow === 'i2v' ? '_i2v' : '';
+  const platformTag = options?.platform ? `_plat_${options.platform.toLowerCase().replace(/[^a-z0-9]+/g, '')}` : '';
+  const durTag =
+    options?.durationMode === 'custom' && typeof options?.durationSeconds === 'number'
+      ? `_dur${options.durationSeconds}s`
+      : '';
+  const imgTag = options?.styleImageKey ? `_img_${hashText(options.styleImageKey)}` : '';
+  const workflowTag = generationMode === 'video' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${yearTag}${modeTag}${loopTag}${workflowTag}${voiceoverTag}`;
+  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${yearTag}${modeTag}${loopTag}${platformTag}${durTag}${imgTag}${workflowTag}${voiceoverTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {

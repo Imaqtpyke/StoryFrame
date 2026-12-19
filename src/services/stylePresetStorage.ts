@@ -184,7 +184,7 @@ export function saveStylePreset(input: SaveStylePresetInput): {
       ? {
           format: input.format,
           generationMode: input.generationMode,
-          videoWorkflow: input.generationMode === 'video' ? input.videoWorkflow : undefined,
+          videoWorkflow: input.generationMode === 'video' ? 'i2v' : undefined,
           targetVideoDuration: input.targetVideoDuration,
         }
       : {}),
@@ -297,7 +297,7 @@ export function applyStylePresetToState(preset: StylePreset): {
     characterStyle: preset.characterStyle,
     format: preset.format,
     generationMode: preset.generationMode,
-    videoWorkflow: preset.videoWorkflow,
+    videoWorkflow: preset.generationMode === 'video' ? 'i2v' : undefined,
     targetVideoDuration: preset.targetVideoDuration,
   };
 }

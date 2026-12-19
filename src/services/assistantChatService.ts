@@ -99,7 +99,7 @@ const SYSTEM_INSTRUCTION = `You are the StoryFrame Project Assistant.
 2. WHAT STORYFRAME DOES:
 - StoryFrame turns any story or script into scene-by-scene, copy-paste-ready prompts powered by Google Gemini.
 - Text to Image Mode creates frozen still-frame prompts ending with --ar 9:16 or --ar 16:9.
-- Text to Video Mode creates timed video prompts (for example 3s, 4s, or 5s Google Flow clips) or Start Frame + Motion pairs for Image-to-Video.
+- Text to Video Mode creates Google Flow Start Frame + Motion pairs for Image-to-Video (3s to 15s clips).
 
 3. CLEAR & DIRECT ANSWERS:
 - Answer directly using simple, clear everyday words and complete sentences.
@@ -337,7 +337,7 @@ export function buildStoryContextSummary(result: StoryGenerationResult, format?:
   parts.push(`Format: ${format === 'long' ? '16:9 Landscape/Widescreen' : '9:16 Vertical Portrait'}`);
   parts.push(
     result.generationMode === 'video'
-      ? `Modality: video (${result.videoWorkflow === 'i2v' ? 'Google Flow I2V' : 'Text-to-Video'}, ~${result.targetVideoDuration || 5}s clip duration)`
+      ? `Modality: video (Google Flow I2V Start Frame + Motion, ~${result.targetVideoDuration || 5}s clip duration)`
       : `Modality: image (Text-to-Image)`
   );
   if (result.resolvedArchetype || result.storyMode) {
@@ -457,7 +457,7 @@ export async function sendChatMessage(
     return parts;
   };
 
-  const contents: any[] = [];
+  const contents: Array<{ role: 'user' | 'model'; parts: ReturnType<typeof buildGeminiUserParts> }> = [];
   for (const msg of recentHistory) {
     contents.push({
       role: msg.role === 'user' ? 'user' : 'model',
@@ -506,11 +506,12 @@ export async function sendChatMessage(
     }
 
     return cleanAssistantText(content);
-  } catch (err: any) {
-    if (err?.name === 'AbortError' || userSignal?.aborted) {
+  } catch (err: unknown) {
+    const errName = err instanceof Error ? err.name : '';
+    const errMsg = err instanceof Error ? err.message : String(err ?? '');
+    if (errName === 'AbortError' || userSignal?.aborted) {
       throw err;
     }
-    const msg = String(err?.message || '');
-    throw new Error(sanitizeGeminiErrorMessage(msg || 'Assistant error. Please try again.', trimmedKey, targetModel));
+    throw new Error(sanitizeGeminiErrorMessage(errMsg || 'Assistant error. Please try again.', trimmedKey, targetModel));
   }
 }

@@ -1,6 +1,6 @@
 export type StoryFormat = 'short' | 'long';
 export type GenerationMode = 'image' | 'video';
-export type VideoWorkflowMode = 'standard' | 'i2v';
+export type VideoWorkflowMode = 'i2v';
 export type StoryArchetype =
   | 'what_if_speculative'
   | 'science_anatomy_explainer'
@@ -346,8 +346,8 @@ export interface CustomSceneDefinition {
 export type GeminiModelQuality =
   | 'lite'
   | 'flash35lite'
-  | 'flash36'
   | 'flash38'
+  | 'hydrogen'
   | 'standard'
   | 'high';
 
@@ -427,5 +427,4 @@ export type ActivePage =
   | 'terms'
   | 'privacy'
   | 'guide'
-  | 'byok-security'
-  | 'error-403';
+  | 'byok-security';

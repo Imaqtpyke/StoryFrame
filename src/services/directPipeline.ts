@@ -52,6 +52,7 @@ import {
   SCENE_BATCH_SCHEMA,
   STORY_BIBLE_SCHEMA,
 } from "./pipeline/schemasAndPrompts";
+import { RawStoryBibleResponseSchema } from "./pipeline/boundarySchemas";
 import {
   attachBeatNotesToPlannedScenes,
   clampStyleTag,
@@ -101,6 +102,7 @@ import {
   formatBeatLedgerSummary,
   normalizeConsecutiveGroupCounts,
   pruneUnusedBibleLocations,
+  type RawSlotBeatInput,
   sanitizeMentalStatesToVisibleCues,
   TITLE_CARD_SENTENCE_RE,
 } from "./pipeline/promptCompiler";
@@ -108,7 +110,173 @@ import {
   isErrorSeverityIssue,
   validateContinuityAndLedger,
 } from "./pipeline/continuityAuditor";
-import { repairFlaggedStoryboardBeats } from "./pipeline/repairEngine";
+import {
+  collectStateGraphErrorIssues,
+  repairFlaggedStoryboardBeats,
+} from "./pipeline/repairEngine";
+
+interface RawCastItem {
+  id?: unknown;
+  name?: unknown;
+  role?: unknown;
+  visualLock?: unknown;
+  shortLock?: unknown;
+  signature?: unknown;
+  exteriorLock?: unknown;
+  interiorLock?: unknown;
+  detailLock?: unknown;
+  faceLock?: unknown;
+  handsLock?: unknown;
+  bootsLock?: unknown;
+  firstSceneIndex?: unknown;
+}
+
+interface RawPropStateVariantItem {
+  state?: unknown;
+  lock?: unknown;
+}
+
+interface RawPropItem {
+  id?: unknown;
+  name?: unknown;
+  shortLock?: unknown;
+  exteriorLock?: unknown;
+  interiorLock?: unknown;
+  detailLock?: unknown;
+  stateVariants?: unknown;
+  firstSceneIndex?: unknown;
+}
+
+interface RawLocationLightingVariantItem {
+  lighting?: unknown;
+  lock?: unknown;
+}
+
+interface RawLocationItem {
+  id?: unknown;
+  name?: unknown;
+  locationType?: unknown;
+  visualLock?: unknown;
+  exteriorLock?: unknown;
+  interiorLock?: unknown;
+  detailLock?: unknown;
+  intactLock?: unknown;
+  devastatedLock?: unknown;
+  damageSceneIndex?: unknown;
+  damageBeatIndex?: unknown;
+  moodTag?: unknown;
+  fixedElements?: unknown;
+  lightingVariants?: unknown;
+}
+
+interface RawStateTimelineItem {
+  castId?: unknown;
+  fromSceneIndex?: unknown;
+  fromBeatIndex?: unknown;
+  untilSceneIndex?: unknown;
+  condition?: unknown;
+  visibleMarkers?: unknown;
+}
+
+interface RawHeroObjectItem {
+  id?: unknown;
+  name?: unknown;
+  sceneIndex?: unknown;
+  requiredFeatures?: unknown;
+  shadowProxyRequired?: unknown;
+}
+
+interface RawWhereaboutsItem {
+  sceneIndex?: unknown;
+  castId?: unknown;
+  castName?: unknown;
+  locationId?: unknown;
+  place?: unknown;
+  insideOutside?: unknown;
+  suited?: unknown;
+}
+
+interface RawPaletteAccentItem {
+  element?: unknown;
+  colors?: unknown;
+}
+
+interface RawEffectLevelItem {
+  level?: unknown;
+  description?: unknown;
+}
+
+interface RawSceneEffectLevelItem {
+  sceneIndex?: unknown;
+  maxLevel?: unknown;
+}
+
+interface RawColorScriptItem {
+  sceneIndex?: unknown;
+  palette?: unknown;
+  lightHue?: unknown;
+  forbiddenHues?: unknown;
+}
+
+interface RawBeatNoteItem {
+  sceneIndex?: unknown;
+  beatIndex?: unknown;
+  note?: unknown;
+}
+
+interface RawSceneEnvironmentItem {
+  sceneIndex?: unknown;
+  locationId?: unknown;
+  suggestedLocationName?: unknown;
+  scaleTier?: unknown;
+}
+
+interface RawStoryBiblePayload {
+  title?: unknown;
+  archetype?: string;
+  styleFamily?: unknown;
+  styleTag?: string;
+  worldStyle?: unknown;
+  colorPalette?: unknown;
+  lighting?: unknown;
+  era?: unknown;
+  threat?: unknown;
+  spatialMap?: unknown;
+  payoffImage?: unknown;
+  alternateLife?: unknown;
+  storyGist?: unknown;
+  cast?: RawCastItem[];
+  props?: RawPropItem[];
+  locations?: RawLocationItem[];
+  stateTimeline?: RawStateTimelineItem[];
+  heroObjects?: RawHeroObjectItem[];
+  styleVocabulary?: { allowed?: unknown; banned?: unknown };
+  motifs?: unknown;
+  whereabouts?: RawWhereaboutsItem[];
+  paletteAccents?: RawPaletteAccentItem[];
+  effectLadder?: RawEffectLevelItem[];
+  sceneEffectLevels?: RawSceneEffectLevelItem[];
+  colorScript?: RawColorScriptItem[];
+  beatNotes?: RawBeatNoteItem[];
+  events?: unknown;
+  withheld?: unknown;
+  forbidden?: unknown;
+  sceneEnvironments?: RawSceneEnvironmentItem[];
+  assumptions?: unknown;
+  openingPlace?: { name?: unknown; visualLock?: unknown; locationId?: unknown };
+  beatLedger?: StoryBible['beatLedger'];
+  [key: string]: unknown;
+}
+
+interface RawSceneBatchItem {
+  sceneIndex?: unknown;
+  effectLevel?: unknown;
+  timeOfDay?: unknown;
+  lightingState?: unknown;
+  timeFrame?: unknown;
+  eraOfPeople?: unknown;
+  beats?: RawSlotBeatInput[];
+}
 
 // Full re-export barrel for backward compatibility across App.tsx, beatRewriteService.ts, and systemTestSuite.ts
 export * from "./pipeline/schemasAndPrompts";
@@ -136,11 +304,12 @@ async function generateStoryBible(
     adaptation,
   });
 
-  const raw = await executeGeminiSchemaCall<any>({
+  const raw = await executeGeminiSchemaCall<RawStoryBiblePayload>({
     apiKey,
     prompt,
     modelQuality: req.modelQuality || 'standard',
     responseSchema: STORY_BIBLE_SCHEMA,
+    zodSchema: RawStoryBibleResponseSchema,
     temperature: 0.2,
     thinkingLevel: 'low',
     errorContext: 'Story Bible generation',
@@ -148,7 +317,12 @@ async function generateStoryBible(
     onStatusMessage,
   });
 
-  const resolvedArchetype = hybridResolveArchetype(adaptation.archetype, raw?.archetype, req.storyMode);
+  const resolvedArchetype = hybridResolveArchetype(
+    adaptation.archetype,
+    raw?.archetype,
+    req.storyMode,
+    plannedScenes.map((s) => s.narratorLine || '').join(' ')
+  );
   const effectiveAdaptation =
     resolvedArchetype !== adaptation.archetype
       ? analyzeStoryAdaptation(plannedScenes, { ...req, storyMode: resolvedArchetype })
@@ -162,8 +336,8 @@ async function generateStoryBible(
 
   const cast: StoryBibleCastMember[] = Array.isArray(raw?.cast)
     ? raw.cast
-        .filter((c: any) => c && (c.name || c.id) && c.visualLock)
-        .map((c: any, idx: number) => {
+        .filter((c: RawCastItem) => Boolean(c && (c.name || c.id) && c.visualLock))
+        .map((c: RawCastItem, idx: number) => {
           const name = formatEntityDisplayName(String(c.name || c.id || `Character ${idx + 1}`));
           const visualLock = sanitizeMentalStatesToVisibleCues(
             normalizeUnicodeAndDashes(String(c.visualLock)).replace(/[()]/g, '').replace(/,+\s*$/, '.'),
@@ -176,7 +350,7 @@ async function generateStoryBible(
           const shortLock = sanitizePoseNeutralLock(rawShort, 12) || cleanCompleteLock(rawShort, 12);
           const rawSig = Array.isArray(c.signature)
             ? c.signature
-                .map((s: any) => sanitizePoseNeutralLock(sanitizeMentalStatesToVisibleCues(String(s), false), 6))
+                .map((s: unknown) => sanitizePoseNeutralLock(sanitizeMentalStatesToVisibleCues(String(s), false), 6))
                 .filter(Boolean)
                 .slice(0, 3)
             : [];
@@ -221,10 +395,10 @@ async function generateStoryBible(
 
   const props: StoryBibleProp[] = Array.isArray(raw?.props)
     ? raw.props
-        .filter((p: any) => p && (p.name || p.id) && p.shortLock)
-        .map((p: any, idx: number) => {
+        .filter((p: RawPropItem) => Boolean(p && (p.name || p.id) && p.shortLock))
+        .map((p: RawPropItem, idx: number) => {
           const propName = formatEntityDisplayName(String(p.name || p.id || `Prop ${idx + 1}`));
-          const cleanLock = (txt: any, cap = 12): string | undefined => {
+          const cleanLock = (txt: unknown, cap = 12): string | undefined => {
             const noPlaceholder = sanitizePlaceholderLockValue(txt ? String(txt) : undefined);
             if (!noPlaceholder) return undefined;
             let locked = sanitizePoseNeutralLock(noPlaceholder, cap);
@@ -238,9 +412,9 @@ async function generateStoryBible(
           const interiorLock = sanitizeInteriorLockText(cleanLock(p.interiorLock, 12));
           const detailLock = cleanLock(p.detailLock, 12);
           const stateVariants: StoryBiblePropStateVariant[] = Array.isArray(p.stateVariants)
-            ? p.stateVariants
-                .filter((sv: any) => sv && sv.state && sv.lock)
-                .map((sv: any) => ({
+            ? (p.stateVariants as RawPropStateVariantItem[])
+                .filter((sv) => Boolean(sv && sv.state && sv.lock))
+                .map((sv) => ({
                   state: normalizeUnicodeAndDashes(String(sv.state)).trim().toLowerCase(),
                   lock: cleanLock(sv.lock, 12) || '',
                 }))
@@ -264,12 +438,12 @@ async function generateStoryBible(
 
   const locations: StoryBibleLocation[] = Array.isArray(raw?.locations)
     ? raw.locations
-        .filter((l: any) => l && (l.name || l.id) && l.visualLock)
-        .map((l: any, idx: number) => {
+        .filter((l: RawLocationItem) => Boolean(l && (l.name || l.id) && l.visualLock))
+        .map((l: RawLocationItem, idx: number) => {
           const lightingVariants: StoryBibleLocationLightingVariant[] = Array.isArray(l.lightingVariants)
-            ? l.lightingVariants
-                .filter((lv: any) => lv && lv.lighting && lv.lock)
-                .map((lv: any) => ({
+            ? (l.lightingVariants as RawLocationLightingVariantItem[])
+                .filter((lv) => Boolean(lv && lv.lighting && lv.lock))
+                .map((lv) => ({
                   lighting: normalizeUnicodeAndDashes(String(lv.lighting)).trim().toLowerCase(),
                   lock: stripLightingFromLocationLock(String(lv.lock), 12),
                 }))
@@ -281,7 +455,7 @@ async function generateStoryBible(
           const intactLock = l.intactLock ? stripLightingFromLocationLock(String(l.intactLock), 12) : undefined;
           const devastatedLock = l.devastatedLock ? stripLightingFromLocationLock(String(l.devastatedLock), 12) : undefined;
           const fixedElements = Array.isArray(l.fixedElements)
-            ? l.fixedElements.map((f: any) => normalizeUnicodeAndDashes(String(f)).trim().toLowerCase()).filter(Boolean)
+            ? l.fixedElements.map((f: unknown) => normalizeUnicodeAndDashes(String(f)).trim().toLowerCase()).filter(Boolean)
             : [];
           const cleanVisual = stripLightingFromLocationLock(String(l.visualLock), 25) || sanitizePlaceholderLockValue(String(l.visualLock));
           const moodTag = l.moodTag ? sanitizePlaceholderLockValue(String(l.moodTag)) : undefined;
@@ -308,14 +482,16 @@ async function generateStoryBible(
 
   const stateTimeline: StoryBibleCharacterStateChange[] = Array.isArray(raw?.stateTimeline)
     ? raw.stateTimeline
-        .filter((st: any) => st && st.castId && typeof st.fromSceneIndex === 'number' && Array.isArray(st.visibleMarkers))
-        .map((st: any) => ({
+        .filter((st: RawStateTimelineItem): st is RawStateTimelineItem & { castId: unknown; fromSceneIndex: number; visibleMarkers: unknown[] } =>
+          Boolean(st && st.castId && typeof st.fromSceneIndex === 'number' && Array.isArray(st.visibleMarkers))
+        )
+        .map((st) => ({
           castId: String(st.castId).trim(),
           fromSceneIndex: Math.max(1, Math.floor(st.fromSceneIndex)),
           ...(typeof st.fromBeatIndex === 'number' ? { fromBeatIndex: Math.max(1, Math.floor(st.fromBeatIndex)) } : {}),
           ...(typeof st.untilSceneIndex === 'number' ? { untilSceneIndex: Math.max(1, Math.floor(st.untilSceneIndex)) } : {}),
           condition: normalizeUnicodeAndDashes(String(st.condition || '')).trim(),
-          visibleMarkers: st.visibleMarkers.map((m: any) => sanitizePoseNeutralLock(String(m), 6)).filter(Boolean),
+          visibleMarkers: st.visibleMarkers.map((m: unknown) => sanitizePoseNeutralLock(String(m), 6)).filter(Boolean),
         }))
         .filter((st: StoryBibleCharacterStateChange) => !isInvalidStateTimelineEntry(st.condition, st.visibleMarkers))
     : [];
@@ -323,13 +499,15 @@ async function generateStoryBible(
   const fullNarrationForHeroCheck = plannedScenes.map((s) => s.narratorLine || '').join(' ');
   const heroObjects: StoryBibleHeroObject[] = Array.isArray(raw?.heroObjects)
     ? raw.heroObjects
-        .filter((h: any) => h && h.name && typeof h.sceneIndex === 'number')
-        .map((h: any) => ({
+        .filter((h: RawHeroObjectItem): h is RawHeroObjectItem & { name: unknown; sceneIndex: number } =>
+          Boolean(h && h.name && typeof h.sceneIndex === 'number')
+        )
+        .map((h) => ({
           ...(h.id ? { id: String(h.id).trim() } : {}),
           name: formatEntityDisplayName(String(h.name)),
           sceneIndex: Math.max(1, Math.floor(h.sceneIndex)),
           requiredFeatures: Array.isArray(h.requiredFeatures)
-            ? h.requiredFeatures.map((f: any) => normalizeUnicodeAndDashes(String(f)).trim()).filter(Boolean)
+            ? h.requiredFeatures.map((f: unknown) => normalizeUnicodeAndDashes(String(f)).trim()).filter(Boolean)
             : [],
           ...(typeof h.shadowProxyRequired === 'boolean' ? { shadowProxyRequired: h.shadowProxyRequired } : {}),
         }))
@@ -340,22 +518,24 @@ async function generateStoryBible(
     raw?.styleVocabulary && (Array.isArray(raw.styleVocabulary.allowed) || Array.isArray(raw.styleVocabulary.banned))
       ? {
           allowed: Array.isArray(raw.styleVocabulary.allowed)
-            ? raw.styleVocabulary.allowed.map((s: any) => normalizeUnicodeAndDashes(String(s)).trim()).filter(Boolean)
+            ? raw.styleVocabulary.allowed.map((s: unknown) => normalizeUnicodeAndDashes(String(s)).trim()).filter(Boolean)
             : [],
           banned: Array.isArray(raw.styleVocabulary.banned)
-            ? raw.styleVocabulary.banned.map((s: any) => normalizeUnicodeAndDashes(String(s)).trim()).filter(Boolean)
+            ? raw.styleVocabulary.banned.map((s: unknown) => normalizeUnicodeAndDashes(String(s)).trim()).filter(Boolean)
             : [],
         }
       : undefined;
 
   const motifs: string[] = Array.isArray(raw?.motifs)
-    ? raw.motifs.map((m: any) => normalizeUnicodeAndDashes(String(m)).trim()).filter(Boolean)
+    ? raw.motifs.map((m: unknown) => normalizeUnicodeAndDashes(String(m)).trim()).filter(Boolean)
     : [];
 
   const whereabouts: StoryBibleWhereaboutsEntry[] = Array.isArray(raw?.whereabouts)
     ? raw.whereabouts
-        .filter((w: any) => w && typeof w.sceneIndex === 'number' && (w.castId || w.castName) && w.place)
-        .map((w: any) => ({
+        .filter((w: RawWhereaboutsItem): w is RawWhereaboutsItem & { sceneIndex: number } =>
+          Boolean(w && typeof w.sceneIndex === 'number' && (w.castId || w.castName) && w.place)
+        )
+        .map((w) => ({
           sceneIndex: Math.floor(w.sceneIndex),
           castId: String(w.castId || w.castName),
           ...(w.castName ? { castName: formatEntityDisplayName(String(w.castName)) } : {}),
@@ -368,8 +548,8 @@ async function generateStoryBible(
 
   const paletteAccents: StoryBiblePaletteAccent[] = Array.isArray(raw?.paletteAccents)
     ? raw.paletteAccents
-        .filter((a: any) => a && a.element && a.colors)
-        .map((a: any) => ({
+        .filter((a: RawPaletteAccentItem) => Boolean(a && a.element && a.colors))
+        .map((a: RawPaletteAccentItem) => ({
           element: normalizeUnicodeAndDashes(String(a.element).replace(/_/g, ' ')).replace(/\s{2,}/g, ' ').trim(),
           colors: normalizeUnicodeAndDashes(String(a.colors)).trim(),
         }))
@@ -377,8 +557,10 @@ async function generateStoryBible(
 
   const effectLadder: StoryBibleEffectLevel[] = Array.isArray(raw?.effectLadder)
     ? raw.effectLadder
-        .filter((e: any) => e && typeof e.level === 'number' && e.description)
-        .map((e: any) => ({
+        .filter((e: RawEffectLevelItem): e is RawEffectLevelItem & { level: number } =>
+          Boolean(e && typeof e.level === 'number' && e.description)
+        )
+        .map((e) => ({
           level: Math.max(1, Math.min(5, Math.floor(e.level))),
           description: normalizeUnicodeAndDashes(String(e.description)),
         }))
@@ -386,8 +568,10 @@ async function generateStoryBible(
 
   const sceneEffectLevels: StoryBibleSceneEffectCeiling[] = Array.isArray(raw?.sceneEffectLevels)
     ? raw.sceneEffectLevels
-        .filter((s: any) => s && typeof s.sceneIndex === 'number' && typeof s.maxLevel === 'number')
-        .map((s: any) => ({
+        .filter((s: RawSceneEffectLevelItem): s is RawSceneEffectLevelItem & { sceneIndex: number; maxLevel: number } =>
+          Boolean(s && typeof s.sceneIndex === 'number' && typeof s.maxLevel === 'number')
+        )
+        .map((s) => ({
           sceneIndex: Math.floor(s.sceneIndex),
           maxLevel: Math.max(1, Math.min(5, Math.floor(s.maxLevel))),
         }))
@@ -395,13 +579,15 @@ async function generateStoryBible(
 
   const colorScript: StoryBibleColorScriptEntry[] = Array.isArray(raw?.colorScript)
     ? raw.colorScript
-        .filter((cs: any) => cs && typeof cs.sceneIndex === 'number' && cs.palette)
-        .map((cs: any) => ({
+        .filter((cs: RawColorScriptItem): cs is RawColorScriptItem & { sceneIndex: number } =>
+          Boolean(cs && typeof cs.sceneIndex === 'number' && cs.palette)
+        )
+        .map((cs) => ({
           sceneIndex: Math.floor(cs.sceneIndex),
           palette: normalizeUnicodeAndDashes(String(cs.palette)),
           lightHue: cs.lightHue ? normalizeUnicodeAndDashes(String(cs.lightHue)) : undefined,
           forbiddenHues: Array.isArray(cs.forbiddenHues)
-            ? cs.forbiddenHues.map((h: any) => normalizeUnicodeAndDashes(String(h))).filter(Boolean)
+            ? cs.forbiddenHues.map((h: unknown) => normalizeUnicodeAndDashes(String(h))).filter(Boolean)
             : [],
         }))
     : [];
@@ -429,8 +615,10 @@ async function generateStoryBible(
 
   const beatNotes: StoryBibleBeatNote[] = Array.isArray(raw?.beatNotes)
     ? raw.beatNotes
-        .filter((bn: any) => bn && typeof bn.sceneIndex === 'number' && typeof bn.beatIndex === 'number' && bn.note)
-        .map((bn: any) => ({
+        .filter((bn: RawBeatNoteItem): bn is RawBeatNoteItem & { sceneIndex: number; beatIndex: number } =>
+          Boolean(bn && typeof bn.sceneIndex === 'number' && typeof bn.beatIndex === 'number' && bn.note)
+        )
+        .map((bn) => ({
           sceneIndex: Math.max(1, Math.floor(bn.sceneIndex)),
           beatIndex: Math.max(1, Math.floor(bn.beatIndex)),
           note: normalizeUnicodeAndDashes(String(bn.note)).trim(),
@@ -537,7 +725,7 @@ async function generateStoryBible(
     `${openingPlaceName} architecture, surrounding terrain, stone pathways, and period-accurate banners without text`;
   let openingLocMatch =
     (raw?.openingPlace?.locationId
-      ? cleanedLocations.find((l) => l.id === String(raw.openingPlace.locationId))
+      ? cleanedLocations.find((l) => l.id === String(raw.openingPlace?.locationId))
       : undefined) ||
     cleanedLocations.find(
       (l) => inferLocationType(l) === 'exterior' && locationMatchesPlaceName(l.name, openingPlaceName)
@@ -590,9 +778,9 @@ async function generateStoryBible(
     ...(effectLadder.length > 0 ? { effectLadder } : {}),
     ...(sceneEffectLevels.length > 0 ? { sceneEffectLevels } : {}),
     ...(colorScript.length > 0 ? { colorScript } : {}),
-    events: Array.isArray(raw?.events) ? raw.events.map((e: any) => normalizeUnicodeAndDashes(String(e))) : [],
-    withheld: Array.isArray(raw?.withheld) ? raw.withheld.map((w: any) => normalizeUnicodeAndDashes(String(w))) : [],
-    forbidden: Array.isArray(raw?.forbidden) ? raw.forbidden.map((f: any) => normalizeUnicodeAndDashes(String(f))) : [],
+    events: Array.isArray(raw?.events) ? raw.events.map((e: unknown) => normalizeUnicodeAndDashes(String(e))) : [],
+    withheld: Array.isArray(raw?.withheld) ? raw.withheld.map((w: unknown) => normalizeUnicodeAndDashes(String(w))) : [],
+    forbidden: Array.isArray(raw?.forbidden) ? raw.forbidden.map((f: unknown) => normalizeUnicodeAndDashes(String(f))) : [],
     worldStyle,
     styleTag,
     colorPalette,
@@ -616,8 +804,10 @@ async function generateStoryBible(
     ...(Array.isArray(raw?.sceneEnvironments)
       ? {
           sceneEnvironments: raw.sceneEnvironments
-            .filter((se: any) => se && typeof se.sceneIndex === 'number' && se.locationId)
-            .map((se: any) => ({
+            .filter((se: RawSceneEnvironmentItem): se is RawSceneEnvironmentItem & { sceneIndex: number } =>
+              Boolean(se && typeof se.sceneIndex === 'number' && se.locationId)
+            )
+            .map((se) => ({
               sceneIndex: Math.max(1, Math.floor(se.sceneIndex)),
               locationId: String(se.locationId).trim(),
               ...(se.suggestedLocationName ? { suggestedLocationName: String(se.suggestedLocationName).trim() } : {}),
@@ -625,7 +815,7 @@ async function generateStoryBible(
             })),
         }
       : {}),
-    assumptions: Array.isArray(raw?.assumptions) ? raw.assumptions.map((a: any) => normalizeUnicodeAndDashes(String(a))) : [],
+    assumptions: Array.isArray(raw?.assumptions) ? raw.assumptions.map((a: unknown) => normalizeUnicodeAndDashes(String(a))) : [],
     ...(Array.isArray(raw?.beatLedger) ? { beatLedger: raw.beatLedger } : {}),
   };
 
@@ -653,7 +843,7 @@ export async function ensureMissingBibleLocations(
   let generated: StoryBibleLocation[] = [];
   if (apiKey && !userSignal?.aborted) {
     try {
-      const resp = await executeGeminiSchemaCall<{ locations?: any[] }>({
+      const resp = await executeGeminiSchemaCall<{ locations?: RawLocationItem[] }>({
         apiKey,
         prompt: buildMissingLocationsPrompt({ bible, missing }),
         modelQuality: req.modelQuality || 'standard',
@@ -667,8 +857,8 @@ export async function ensureMissingBibleLocations(
       });
       if (Array.isArray(resp?.locations)) {
         generated = resp.locations
-          .filter((l: any) => l && l.name && l.visualLock)
-          .map((l: any, idx: number) => {
+          .filter((l: RawLocationItem) => Boolean(l && l.name && l.visualLock))
+          .map((l: RawLocationItem, idx: number) => {
             const ext = l.exteriorLock ? stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.exteriorLock), 15), bible) : undefined;
             const int = l.interiorLock ? stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.interiorLock), 15), bible) : undefined;
             const det = l.detailLock ? stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.detailLock), 15), bible) : undefined;
@@ -747,7 +937,7 @@ async function generateSceneBatch(
   const format = req.format || "short";
   const generationMode = req.generationMode || "image";
   const isVideo = generationMode === "video";
-  const isI2V = isVideo && req.videoWorkflow === "i2v";
+  const isI2V = isVideo;
   const {
     prompt,
     fullNarrationForSlots,
@@ -772,7 +962,7 @@ async function generateSceneBatch(
     prevBatchLastLocationId,
   });
 
-  const raw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
+  const raw = await executeGeminiSchemaCall<{ scenes?: RawSceneBatchItem[] }>({
     apiKey,
     prompt,
     modelQuality: req.modelQuality || 'standard',
@@ -785,9 +975,9 @@ async function generateSceneBatch(
     timeoutMs: 90000,
   });
 
-  const returnedScenes = Array.isArray(raw?.scenes) ? [...raw.scenes] : [];
+  const returnedScenes: RawSceneBatchItem[] = Array.isArray(raw?.scenes) ? [...raw.scenes] : [];
 
-  const hasRawBeatContent = (rb: any): boolean =>
+  const hasRawBeatContent = (rb: RawSlotBeatInput | undefined): boolean =>
     Boolean(
       rb &&
         ((typeof rb.imagePrompt === 'string' && rb.imagePrompt.trim()) ||
@@ -797,10 +987,13 @@ async function generateSceneBatch(
           (typeof rb.startFramePrompt === 'string' && rb.startFramePrompt.trim()))
     );
 
-  const findExactRawBeat = (sceneIdx: number, beatIdx: number): { matchedScene: any; rawBeat: any } => {
-    const matchedScene = returnedScenes.find((rs: any) => Number(rs?.sceneIndex) === sceneIdx);
+  const findExactRawBeat = (
+    sceneIdx: number,
+    beatIdx: number
+  ): { matchedScene: RawSceneBatchItem | undefined; rawBeat: RawSlotBeatInput | undefined } => {
+    const matchedScene = returnedScenes.find((rs) => Number(rs?.sceneIndex) === sceneIdx);
     const rawBeats = Array.isArray(matchedScene?.beats) ? matchedScene.beats : [];
-    const rawBeat = rawBeats.find((item: any) => Number(item?.beatIndex) === beatIdx);
+    const rawBeat = rawBeats.find((item) => Number(item?.beatIndex) === beatIdx);
     return { matchedScene, rawBeat };
   };
 
@@ -827,7 +1020,7 @@ async function generateSceneBatch(
             `- Scene ${m.sceneIndex}, Beat ${m.beatIndex} (Scene narration: "${m.narratorLine}", Moment: "${m.textSpan}")`
         )
         .join('\n');
-      const retryRaw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
+      const retryRaw = await executeGeminiSchemaCall<{ scenes?: RawSceneBatchItem[] }>({
         apiKey,
         prompt: `Write ONLY the missing storyboard beats listed below. Match every sceneIndex and beatIndex strictly.
 ${bible.storyGist ? `\nStory Gist: ${bible.storyGist}` : ''}
@@ -855,12 +1048,12 @@ ${missingBlock}`,
         const sIdx = Number(rec?.sceneIndex);
         if (!sIdx) continue;
         const recBeats = Array.isArray(rec?.beats) ? rec.beats : [];
-        const existingScene = returnedScenes.find((rs: any) => Number(rs?.sceneIndex) === sIdx);
+        const existingScene = returnedScenes.find((rs) => Number(rs?.sceneIndex) === sIdx);
         if (existingScene) {
           existingScene.beats = Array.isArray(existingScene.beats) ? existingScene.beats : [];
           for (const rb of recBeats) {
             const bIdx = Number(rb?.beatIndex);
-            if (!existingScene.beats.some((eb: any) => Number(eb?.beatIndex) === bIdx && hasRawBeatContent(eb))) {
+            if (!existingScene.beats.some((eb) => Number(eb?.beatIndex) === bIdx && hasRawBeatContent(eb))) {
               existingScene.beats.push(rb);
             }
           }
@@ -876,13 +1069,13 @@ ${missingBlock}`,
   const scenesOut: Scene[] = [];
 
   for (const planned of batchScenes) {
-    const matched = returnedScenes.find((rs: any) => Number(rs?.sceneIndex) === planned.index);
+    const matched = returnedScenes.find((rs) => Number(rs?.sceneIndex) === planned.index);
     const rawBeats = Array.isArray(matched?.beats) ? matched.beats : [];
 
     const beats: Beat[] = [];
     for (let bIdx = 0; bIdx < planned.beats.length; bIdx++) {
       const pb = planned.beats[bIdx];
-      const rb = rawBeats.find((item: any) => Number(item?.beatIndex) === pb.beatIndex) || {};
+      const rb: RawSlotBeatInput = rawBeats.find((item) => Number(item?.beatIndex) === pb.beatIndex) || {};
       const hasRawPrompt = hasRawBeatContent(rb);
       const ledgerEntry = (bible.beatLedger || []).find(
         (e) => e.sceneIndex === planned.index && e.beatIndex === pb.beatIndex
@@ -999,7 +1192,7 @@ ${missingBlock}`,
             ? batchStampMap.get(`${planned.index}:${plannedBeat.beatIndex}`)
             : undefined;
         try {
-          const repairRaw = await executeGeminiSchemaCall<{ scenes?: any[] }>({
+          const repairRaw = await executeGeminiSchemaCall<{ scenes?: RawSceneBatchItem[] }>({
             apiKey,
             prompt: `Rewrite ONLY Scene ${planned.index} Beat ${currBeat.beatIndex} because it repeats the previous beat's ${repeatReason} (${prevBeat.shotType}, ${prevBeat.cameraAngle}). Advance the physical action stage and use a clearly different shotType, cameraAngle, and concrete action verb.
 ${bible.storyGist ? `\nStory Gist: ${bible.storyGist}` : ''}
@@ -1022,7 +1215,7 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
             timeoutMs: 45000,
           });
           const repairedBeatRaw = repairRaw?.scenes?.[0]?.beats?.[0];
-          if (hasRawBeatContent(repairedBeatRaw)) {
+          if (repairedBeatRaw && hasRawBeatContent(repairedBeatRaw)) {
             const prevRepairLoc = prevBeat?.locationId
               ? bible.locations.find((l) => l.id === prevBeat.locationId)
               : undefined;
@@ -1093,7 +1286,10 @@ Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${
       lightingState: matched?.lightingState
         ? sanitizeMotionForStillFrame(String(matched.lightingState))
         : undefined,
-      ...(planned.timeFrame || matched?.timeFrame ? { timeFrame: planned.timeFrame || matched?.timeFrame } : {}),
+      ...(() => {
+        const tf = planned.timeFrame || matched?.timeFrame;
+        return tf === 'event time' || tf === 'later time' || tf === 'timeless' ? { timeFrame: tf } : {};
+      })(),
       ...(planned.eraOfPeople || matched?.eraOfPeople
         ? { eraOfPeople: normalizeUnicodeAndDashes(String(planned.eraOfPeople || matched?.eraOfPeople)) }
         : {}),
@@ -1245,7 +1441,7 @@ export function assembleStoryResult(params: {
     locationSheet,
     scenes: finalVariedScenes,
     generationMode: req.generationMode,
-    videoWorkflow: isVideo ? req.videoWorkflow || 'standard' : undefined,
+    videoWorkflow: isVideo ? 'i2v' : undefined,
     videoVoiceoverAudio: isVideo ? Boolean(req.videoVoiceoverAudio) : undefined,
     targetVideoDuration: isVideo ? resolveTargetVideoDuration(req) : undefined,
     yearStamp: isVideo ? undefined : (req.yearStamp !== false && (anyYearStampedBeat || Boolean(isPartial))),
@@ -1286,7 +1482,7 @@ export function getGroundedProgressForRequest(
     req.modelQuality || 'standard',
     req.characterStyle,
     resolveTargetVideoDuration(req),
-    isVideo ? req.videoWorkflow : undefined,
+    isVideo ? 'i2v' : undefined,
     isVideo ? req.videoVoiceoverAudio : undefined,
     {
       beatMode: req.beatMode,
@@ -1294,6 +1490,9 @@ export function getGroundedProgressForRequest(
       yearStamp: req.yearStamp,
       storyMode: req.storyMode,
       loopEndingToHook: req.loopEndingToHook,
+      platform: req.platform,
+      durationMode: req.durationMode,
+      durationSeconds: req.durationSeconds,
     }
   );
   return summarizeGroundedCheckpoint(key);
@@ -1315,7 +1514,7 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
     req.modelQuality || 'standard',
     req.characterStyle,
     resolveTargetVideoDuration(req),
-    isVideo ? req.videoWorkflow : undefined,
+    isVideo ? 'i2v' : undefined,
     isVideo ? req.videoVoiceoverAudio : undefined,
     {
       beatMode: req.beatMode,
@@ -1323,6 +1522,9 @@ export function clearGroundedProgressForRequest(req: GenerateStoryRequest | null
       yearStamp: req.yearStamp,
       storyMode: req.storyMode,
       loopEndingToHook: req.loopEndingToHook,
+      platform: req.platform,
+      durationMode: req.durationMode,
+      durationSeconds: req.durationSeconds,
     }
   );
   clearGroundedCheckpoint(key);
@@ -1432,7 +1634,7 @@ export async function executeDirectPipeline(
   }
 
   const isVideo = req.generationMode === 'video';
-  const isI2V = isVideo && req.videoWorkflow === 'i2v';
+  const isI2V = isVideo;
   const checkpointKey = buildCheckpointKey(
     plan.cleanNarration,
     plan.authorNotes,
@@ -1441,7 +1643,7 @@ export async function executeDirectPipeline(
     req.modelQuality || 'standard',
     req.characterStyle,
     resolveTargetVideoDuration(req),
-    isVideo ? req.videoWorkflow : undefined,
+    isVideo ? 'i2v' : undefined,
     isVideo ? req.videoVoiceoverAudio : undefined,
     {
       beatMode: req.beatMode,
@@ -1449,6 +1651,9 @@ export async function executeDirectPipeline(
       yearStamp: req.yearStamp,
       storyMode: req.storyMode,
       loopEndingToHook: req.loopEndingToHook,
+      platform: req.platform,
+      durationMode: req.durationMode,
+      durationSeconds: req.durationSeconds,
     }
   );
 
@@ -1623,6 +1828,14 @@ export async function executeDirectPipeline(
         'image',
         validationOptions
       ).filter((iss) => batchIndices.has(iss.sceneIndex) && isErrorSeverityIssue(iss));
+      const inlineSeen = new Set(inlineIssues.map((i) => `${i.sceneIndex}:${i.beatIndex}:${i.code}`));
+      for (const ge of collectStateGraphErrorIssues(scenesForInlineAudit, bible, 'image')) {
+        const key = `${ge.sceneIndex}:${ge.beatIndex}:${ge.code}`;
+        if (batchIndices.has(ge.sceneIndex) && !inlineSeen.has(key)) {
+          inlineSeen.add(key);
+          inlineIssues.push(ge);
+        }
+      }
 
       if (inlineIssues.length > 0) {
         onStatusMessage?.(
@@ -1688,6 +1901,14 @@ export async function executeDirectPipeline(
     const ledgerIssues = validateContinuityAndLedger(scenesForAudit, bible, 'image', validationOptions).filter(
       isErrorSeverityIssue
     );
+    const ledgerSeen = new Set(ledgerIssues.map((i) => `${i.sceneIndex}:${i.beatIndex}:${i.code}`));
+    for (const ge of collectStateGraphErrorIssues(scenesForAudit, bible, 'image')) {
+      const key = `${ge.sceneIndex}:${ge.beatIndex}:${ge.code}`;
+      if (!ledgerSeen.has(key)) {
+        ledgerSeen.add(key);
+        ledgerIssues.push(ge);
+      }
+    }
     if (ledgerIssues.length > 0) {
       onStatusMessage?.(`Checking continuity ledger (${ledgerIssues.length} flagged items)...`);
       finalScenes = await repairFlaggedStoryboardBeats(

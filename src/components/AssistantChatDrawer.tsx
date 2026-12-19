@@ -343,9 +343,11 @@ export default function AssistantChatDrawer({
       if (skippedNotice) {
         setErrorMessage(skippedNotice);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      const errMsg = err instanceof Error ? err.message : '';
       if (
-        err?.name === 'AbortError' ||
+        errName === 'AbortError' ||
         controller.signal.aborted ||
         fileProcessAbortRef.current !== controller
       ) {
@@ -357,7 +359,7 @@ export default function AssistantChatDrawer({
         );
       }
       setErrorMessage(
-        err?.message || 'Could not process the selected image or video. Please try another file.'
+        errMsg || 'Could not process the selected image or video. Please try another file.'
       );
     } finally {
       if (fileProcessAbortRef.current === controller) {
@@ -462,7 +464,9 @@ export default function AssistantChatDrawer({
         timestamp: Date.now(),
       };
       setMessages([...nextHistoryWithUser, assistantMessage]);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      const errMsg = err instanceof Error ? err.message : '';
       const wasClearedOrSuperseded =
         clearNonceAtStart !== clearedNonceRef.current || sendId !== activeSendNonceRef.current;
       if (!wasClearedOrSuperseded) {
@@ -471,9 +475,9 @@ export default function AssistantChatDrawer({
           setInputText(rawText);
           setPendingAttachments(attachmentsToSend);
         }
-        if (err?.name !== 'AbortError') {
+        if (errName !== 'AbortError') {
           setErrorMessage(
-            err?.message || 'An error occurred while connecting to the assistant. Please try again.'
+            errMsg || 'An error occurred while connecting to the assistant. Please try again.'
           );
         }
       }

@@ -137,10 +137,10 @@ export default function HistoryModal({
         type: 'success',
         message: outcome.message,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       setBackupFeedback({
         type: 'error',
-        message: err?.message || 'Could not import the selected file.',
+        message: err instanceof Error ? err.message : 'Could not import the selected file.',
       });
     } finally {
       setIsImportingBackup(false);

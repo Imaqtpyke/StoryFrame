@@ -192,7 +192,7 @@ function writeHistoryWithQuotaEviction(items: HistoryItem[], protectedId?: strin
 function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest): boolean {
   const incomingStory = (request.story || '').trim();
   const incomingMode = request.generationMode || 'image';
-  const incomingWorkflow = incomingMode === 'video' ? request.videoWorkflow || 'standard' : 'image';
+  const incomingWorkflow = incomingMode === 'video' ? 'i2v' : 'image';
   const incomingStyle = (request.characterStyle || '').trim();
   const incomingPlatform = (request.platform || '').trim();
   const incomingVideoDuration = incomingMode === 'video' ? request.targetVideoDuration || 5 : undefined;
@@ -207,7 +207,7 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
 
   const itemStory = (item.request?.story || '').trim();
   const itemMode = item.request?.generationMode || 'image';
-  const itemWorkflow = itemMode === 'video' ? item.request?.videoWorkflow || 'standard' : 'image';
+  const itemWorkflow = itemMode === 'video' ? 'i2v' : 'image';
   const itemStyle = (item.request?.characterStyle || '').trim();
   const itemPlatform = (item.request?.platform || '').trim();
   const itemVideoDuration = itemMode === 'video' ? item.request?.targetVideoDuration || 5 : undefined;

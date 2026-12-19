@@ -764,7 +764,7 @@ export function buildSceneBatchPrompt(params: {
   const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
   const generationMode = req.generationMode || 'image';
   const isVideo = generationMode === 'video';
-  const isI2V = isVideo && req.videoWorkflow === 'i2v';
+  const isI2V = isVideo;
   const targetClipSec = resolveTargetVideoDuration(req) || 5;
   const includeVoiceover = isVideo && Boolean(req.videoVoiceoverAudio);
   const craftCue = getStyleNativeRenderCue(bible.styleFamily, bible.worldStyle);
@@ -1012,10 +1012,7 @@ export function buildSceneBatchPrompt(params: {
 For EVERY beat fill BOTH creative slots (subjectPlacement, physicalAction, beatCue) OR startFramePrompt, PLUS motionAction & ambientAudio (or i2vMotionPrompt):
 - startFrame / slots: ONE 100% frozen still opening keyframe ready for image generation. ZERO camera movement words (no pan, zoom, push-in, tilt, blur, cut to) and ZERO audio/SFX words.${dynamicVideoCue}
 - i2vMotionPrompt / motionAction: Start with "(~${targetClipSec}s clip) " and describe continuous physical action, facial expression shifts, smooth camera move fitting ${targetClipSec} seconds, and lighting consistency. NEVER include ${arFlag}. End with "Audio: ..." (${includeVoiceover ? `spoken voiceover line + concrete ambient sound` : `concrete ambient sound effects only, no spoken dialogue`}). NEVER use square brackets around SFX labels.`
-    : isVideo
-      ? `MODE: Text to Video (Standard Clip), exact clip length: ${targetClipSec}s, ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
-For EVERY beat fill motionAction + ambientAudio (or imagePrompt starting with "(~${targetClipSec}s clip) ") describing subject, continuous physical action, camera motion, lighting, and style ("${bible.worldStyle}"), ending with "Audio: ..." (${includeVoiceover ? `spoken voiceover + concrete ambient SFX` : `concrete ambient SFX only, no dialogue`}).${dynamicVideoCue} NEVER include ${arFlag} and NEVER use square brackets around SFX labels.`
-      : `MODE: Text to Image (Slot-Compiled Still Frames), ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
+    : `MODE: Text to Image (Slot-Compiled Still Frames), ${format === 'long' ? '16:9 widescreen' : '9:16 vertical'}.
 For EVERY beat fill creative slots (subjectPlacement, physicalAction, beatCue) cleanly so the TypeScript Slot Compiler attaches locked Cast/Location Details and styleTag automatically:
 - subjectPlacement: exact frame position (foreground/midground/background, left/right) and gaze or facing direction.
 - physicalAction: 26 to 38 words of concrete visual action, posture, locked outfit/hair/skin specifics, exact prop/counter state, and hand/body engagement tied to this beat; when a recurring character appears in body, keep their concrete identity traits (age/gender, hair, key outfit) consistent across every beat.
@@ -1044,7 +1041,7 @@ ${bible.payoffImage ? `- Climax Payoff Target (for the final beat of the story):
 ${bible.styleFamily === 'minimalist_flat' || bible.styleFamily === 'illustration_2d' ? '- IMPORTANT: Never inject photoreal camera jargon (no 24mm, 85mm, bokeh, shallow depth of field, skin pores, or Kelvin numbers).' : ''}
 ${batchAdaptation.usesZackDPatterns ? '- OPENING HOOK PRIORITY: Scene 1 Beat 1 must deliver the boldest, highest-curiosity visual frame of the entire batch.' : ''}
 ${batchAdaptation.usesZackDPatterns ? `- ZACK D. FILMS & FACELESS SHORTS DIRECTION (${batchAdaptation.archetypeLabel}):
-  * DYNAMIC MULTI-LOCATION PROGRESSION: Follow the Locked Beat State Ledger locations so scenes travel across distinct environments rather than camping in 1-2 spots (applies to Still Images, Text to Video, and Flow I2V alike).
+  * DYNAMIC MULTI-LOCATION PROGRESSION: Follow the Locked Beat State Ledger locations so scenes travel across distinct environments rather than camping in 1-2 spots (applies to Still Images and Flow I2V alike).
   * CONSTANT SCALE & PERSPECTIVE SHIFTS: Alternate Wide/Establishing global or city vistas, Medium everyman reactions, and Extreme Close-Up macro/cross-section mechanism cutaways across consecutive beats.
   * VISUALIZE THE INVISIBLE: Turn abstract ideas (silence, music vanishing, listening, panic, communication, biology, physics) into bold, immediate visual proof (frozen instruments, suspended dust motes, ripples on glass, expressive hands/eyes, physical cross-sections).${req.loopEndingToHook ? `\n  * LOOP ENDING TO HOOK: On the final beat of the story, compose a visual callback to Scene 1 Beat 1 ("${openingHookReference.slice(0, 80)}") so playback loops cleanly.` : ''}` : req.loopEndingToHook ? `- LOOP ENDING TO HOOK: On the final beat of the story, echo the opening Scene 1 Beat 1 visual motif and composition.` : ''}
 

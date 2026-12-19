@@ -115,7 +115,7 @@ export function buildSingleBeatRewritePrompt(params: {
 }): string {
   const { result, scene, beat, prevBeat, nextBeat, format, instruction } = params;
   const isVideoMode = result.generationMode === 'video';
-  const isI2V = isVideoMode && result.videoWorkflow === 'i2v';
+  const isI2V = isVideoMode;
   const targetClipSec = result.targetVideoDuration || beat.estimatedSeconds || 5;
   const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
   const bible = buildFallbackBibleFromResult(result);
@@ -162,9 +162,7 @@ export function buildSingleBeatRewritePrompt(params: {
 
   const modeRules = isI2V
     ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (100% frozen still opening keyframe ending with ${arFlag}, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", continuous motion + smooth camera vector, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}, zero --ar flags). Also set imagePrompt equal to i2vMotionPrompt.`
-    : isVideoMode
-      ? `- TEXT-TO-VIDEO RULES (~${targetClipSec}s clip): Start with "(~${targetClipSec}s clip) ", describe continuous action and one smooth camera vector, ${result.videoVoiceoverAudio ? 'end with brief ambient foley + voiceover cue' : 'end with "Audio: [concrete ambient foley], no dialogue."'}, and NEVER include --ar flags.`
-      : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
+    : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
 
   const isCartoonStyle = isCartoonOrAnimatedStyle(result.styleProfile?.artStyle || bible.worldStyle);
   const yearStampRule =
@@ -249,7 +247,7 @@ export function normalizeRewrittenBeat(params: {
   } = params;
   const generationMode: GenerationMode = result.generationMode || 'image';
   const isVideoMode = generationMode === 'video';
-  const isI2V = isVideoMode && result.videoWorkflow === 'i2v';
+  const isI2V = isVideoMode;
   const bible = buildFallbackBibleFromResult(result);
 
   const sanitized = validateAndSanitizeBeat(
@@ -347,7 +345,14 @@ export async function rewriteSingleBeatPrompt(
   } | null = null;
 
   try {
-    parsed = await executeGeminiSchemaCall<any>({
+    parsed = await executeGeminiSchemaCall<{
+      imagePrompt?: string;
+      startFramePrompt?: string;
+      i2vMotionPrompt?: string;
+      shotType?: string;
+      cameraAngle?: string;
+      cameraMovement?: string;
+    }>({
       apiKey,
       prompt,
       modelQuality,
@@ -357,8 +362,8 @@ export async function rewriteSingleBeatPrompt(
       errorContext: `Scene ${scene.index} Beat ${beat.beatIndex} rewrite`,
       userSignal,
     });
-  } catch (err: any) {
-    if (err?.name === 'AbortError') {
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
       throw err;
     }
     throw new Error(

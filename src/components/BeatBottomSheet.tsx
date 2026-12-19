@@ -80,7 +80,7 @@ export default function BeatBottomSheet({
   onCopy,
   onCopyBeatPrompt,
   generationMode = 'image',
-  videoWorkflow = 'standard',
+  videoWorkflow = 'i2v',
   videoVoiceoverAudio = false,
   targetVideoDuration,
   onRewriteBeat,
@@ -160,7 +160,7 @@ export default function BeatBottomSheet({
       estimatedSeconds: beat.estimatedSeconds || 5,
       beats: allBeatsInScene,
     };
-    const isI2VWorkflow = isVideoMode && videoWorkflow === 'i2v';
+    const isI2VWorkflow = isVideoMode;
     const displayPrompts = getDisplayPromptForBeat(beat, {
       generationMode,
       videoWorkflow,

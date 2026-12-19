@@ -1,0 +1,667 @@
+import { Beat, StoryBibleCastMember, StoryBibleLocation, StoryBibleProp, StoryGenerationResult } from '../../types';
+
+export type BeatZone = 'interior' | 'exterior' | 'diagram' | 'unknown';
+export type LightingTemp = 'warm' | 'cool' | 'neutral' | 'unknown';
+export type OverlayCueKind = 'quote' | 'note' | 'sign';
+
+export type SceneStateAnomalyCode =
+  | 'location_whiplash'
+  | 'zone_conflict'
+  | 'lighting_flip'
+  | 'wardrobe_drift'
+  | 'camera_contradiction'
+  | 'companion_prop_missing'
+  | 'unquoted_overlay_hint';
+
+export interface SceneStateAnomaly {
+  code: SceneStateAnomalyCode;
+  severity: 'warning' | 'error';
+  message: string;
+  sceneIndex: number;
+  beatIndex: number;
+}
+
+export interface OverlayTextCue {
+  sceneIndex: number;
+  beatIndex: number;
+  key: string;
+  text: string;
+  startSec: number;
+  endSec: number;
+  kind: OverlayCueKind;
+  shotType?: string;
+}
+
+export interface BeatStateNode {
+  sceneIndex: number;
+  beatIndex: number;
+  key: string;
+  locationId?: string;
+  locationName: string;
+  zone: BeatZone;
+  lighting: string;
+  lightingTemp: LightingTemp;
+  shotType?: string;
+  cameraAngle?: string;
+  castIds: string[];
+  castNames: string[];
+  propIds: string[];
+  propNames: string[];
+  wardrobeHints: Record<string, string[]>;
+  overlayTexts: OverlayTextCue[];
+  startSec: number;
+  endSec: number;
+  anomalies: SceneStateAnomaly[];
+}
+
+export interface SceneStateGraphSummary {
+  totalBeats: number;
+  totalScenes: number;
+  locationSwitches: number;
+  interiorCount: number;
+  exteriorCount: number;
+  diagramCount: number;
+  anomalyCount: number;
+  errorCount: number;
+  warningCount: number;
+  overlayCount: number;
+}
+
+export interface SceneStateGraph {
+  nodes: BeatStateNode[];
+  byKey: Record<string, BeatStateNode>;
+  anomalies: SceneStateAnomaly[];
+  overlayCues: OverlayTextCue[];
+  summary: SceneStateGraphSummary;
+}
+
+const DIAGRAM_RE = /\b(cross[- ]section|diagram|cutaway|infographic|anatomical|schematic|labelled\s+chart|labeled\s+chart|blueprint)\b/i;
+const INTERIOR_CUE_RE = /\b(living room|kitchen|bedroom|bathroom|hallway|foyer|parlor|office|basement|attic|garage|closet|corridor|lobby|studio|interior|inside the|indoor|dining room|stairwell)\b/i;
+const EXTERIOR_CUE_RE = /\b(street|sidewalk|driveway|lawn|yard|porch|intersection|crossroads|park|alley|rooftop|curb|highway|road|field|forest|woods|beach|desert|plaza|courtyard|outside|exterior|open sky|suburban street)\b/i;
+
+const INDOOR_ONLY_ANCHOR_RE = /\b(office chair|sofa|couch|bookshelf|bookcase|fireplace|kitchen counter|stove|oven|refrigerator|fridge|dining table|bathtub|shower stall|bedside|mattress|carpet)\b/i;
+const WINDOW_OR_DISCARD_EXEMPT_RE = /\b(window|doorway|porch|curb|dumped|carried|dragged|discarded|thrown|left outside|yard sale|moving|looking out|through the glass)\b/i;
+const EXTERIOR_ACTION_IN_INTERIOR_RE = /\b(suburban street|open sky|across the street|intersection|crossroads|down the sidewalk|middle of the road|on the driveway|wide exterior)\b/i;
+const LOOKING_OUT_EXEMPT_RE = /\b(through the window|out the window|outside the window|window pane|windowpane|framed by the window|beyond the glass|viewed from inside)\b/i;
+
+const WARM_LIGHT_RE = /\b(warm|golden|amber|sunset|sunrise|dusk|candle(?:light)?|lamplight|orange|tungsten|firelight|cozy|sunny|incandescent|ochre)\b/i;
+const COOL_LIGHT_RE = /\b(cool|cold|blue|cyan|fluorescent|overcast|moonlight|neon|slate|clinical|storm(?:y)?|grey|gray|teal|icy|midnight)\b/i;
+const NEUTRAL_LIGHT_RE = /\b(neutral|daylight|balanced|natural light|even light|soft white|diffuse)\b/i;
+const LIGHTING_EVENT_EXEMPT_RE = /\b(lightning|flash|explosion|power outage|blackout|screen glow|headlight|siren|burst|flicker|emergenc(?:y|ies)|ignite|torch)\b/i;
+
+const LOW_ANGLE_RE = /\b(low[- ]angle|worm'?s[- ]eye|looking up from below|shot from below)\b/i;
+const HIGH_OVERHEAD_RE = /\b(overhead perspective|overhead shot|top[- ]down|bird'?s[- ]eye|directly overhead|from directly above|high[- ]angle overhead)\b/i;
+const CLOSE_SHOT_RE = /\b(extreme close[- ]up|macro close[- ]up|close[- ]up)\b/i;
+const WIDE_EST_RE = /\b(wide establishing|panoramic establishing|establishing wide)\b/i;
+
+const LEASH_RE = /\bleash(?:ed|es)?\b/i;
+const NO_LEASH_RE = /\b(unleashed|off[- ]leash|no leash|without a leash)\b/i;
+const LEASH_COMPANION_RE = /\b(dog|puppy|hound|pup|cat|kitten|pet|vacuum|cleaner|creature|animal|beast|mummy|dracula|monster|wolf|fox|bear|goat|pig|robot)\b/i;
+
+const TRANSITION_CUE_RE = /\b(meanwhile|outside|inside|later|across|back at|runs? to|walks? to|enters?|exits?|steps? out|heads? to|arrives?|cut to|switches? to|inside the|out onto)\b/i;
+
+const GARMENT_COLOR_RE = /\b((?:dark|light|bright|pale|deep|faded|navy|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|tan|beige|olive|maroon|crimson|teal|gold|silver|mustard|burgundy|charcoal|cream|plaid)\s+(?:vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench))\b/gi;
+const GARMENT_NOUN_RE = /\b(vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench)\b/i;
+
+const NOTE_CONTEXT_RE = /\b(note|notes|letter|sticky|card|message|text(?:ed|s)?|writes?|wrote|written|reads?|slip|paper|label|envelope|memo|post-?it)\b/i;
+const SIGN_CONTEXT_RE = /\b(sign|signs|banner|poster|plaque|headline|billboard|screen|chalkboard|marquee|board|labeled|labelled|neon)\b/i;
+const QUOTED_TEXT_RE = /["“]([^"”\n]{2,90})["”]/g;
+
+function normalizeKey(sceneIndex: number, beatIndex: number): string {
+  return `S${sceneIndex}B${beatIndex}`;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function inferLightingTemp(lightingText: string): LightingTemp {
+  const text = lightingText.trim();
+  if (!text) return 'unknown';
+  const hasWarm = WARM_LIGHT_RE.test(text);
+  const hasCool = COOL_LIGHT_RE.test(text);
+  if (hasWarm && !hasCool) return 'warm';
+  if (hasCool && !hasWarm) return 'cool';
+  if (NEUTRAL_LIGHT_RE.test(text)) return 'neutral';
+  if (hasWarm && hasCool) return 'neutral';
+  return 'unknown';
+}
+
+function resolveLocation(
+  beat: Beat,
+  prompt: string,
+  locations: StoryBibleLocation[],
+  locationSheet: Record<string, string>
+): { locationId?: string; locationName: string; locationType?: 'interior' | 'exterior' } {
+  if (beat.locationId) {
+    const found = locations.find((loc) => loc.id === beat.locationId);
+    if (found) {
+      return {
+        locationId: found.id,
+        locationName: found.name,
+        locationType: found.locationType,
+      };
+    }
+  }
+
+  const lowerPrompt = prompt.toLowerCase();
+  for (const loc of locations) {
+    const name = loc.name.trim();
+    if (name.length >= 3 && lowerPrompt.includes(name.toLowerCase())) {
+      return {
+        locationId: loc.id,
+        locationName: name,
+        locationType: loc.locationType,
+      };
+    }
+  }
+
+  for (const sheetName of Object.keys(locationSheet)) {
+    const clean = sheetName.trim();
+    if (clean.length >= 3 && lowerPrompt.includes(clean.toLowerCase())) {
+      return {
+        locationName: clean,
+      };
+    }
+  }
+
+  const atMatch = prompt.match(/\b(?:at|inside|in)\s+(?:the\s+)?([A-Z][A-Za-z0-9' -]{2,36}?)(?:,|\.|;|\s+with\b|\s+under\b|\s+during\b)/);
+  if (atMatch?.[1]) {
+    const candidate = atMatch[1].trim();
+    if (!/^(Wide|Medium|Close|Extreme|Soft|Warm|Cool|Low|High|Day|Night|Morning|Evening|Overcast)/i.test(candidate)) {
+      return { locationName: candidate };
+    }
+  }
+
+  return { locationName: 'Unspecified' };
+}
+
+function inferZone(
+  beat: Beat,
+  locationName: string,
+  locationType: 'interior' | 'exterior' | undefined,
+  prompt: string
+): BeatZone {
+  if (DIAGRAM_RE.test(prompt) || DIAGRAM_RE.test(locationName)) {
+    return 'diagram';
+  }
+  if (beat.view === 'interior') return 'interior';
+  if (beat.view === 'exterior') return 'exterior';
+  if (locationType === 'interior') return 'interior';
+  if (locationType === 'exterior') return 'exterior';
+
+  const locInterior = INTERIOR_CUE_RE.test(locationName);
+  const locExterior = EXTERIOR_CUE_RE.test(locationName);
+  if (locInterior && !locExterior) return 'interior';
+  if (locExterior && !locInterior) return 'exterior';
+
+  const promptInterior = INTERIOR_CUE_RE.test(prompt);
+  const promptExterior = EXTERIOR_CUE_RE.test(prompt);
+  if (promptInterior && !promptExterior) return 'interior';
+  if (promptExterior && !promptInterior) return 'exterior';
+
+  return 'unknown';
+}
+
+function resolveCast(
+  beat: Beat,
+  prompt: string,
+  castMembers: StoryBibleCastMember[],
+  characterSheet: Record<string, string>
+): { castIds: string[]; castNames: string[] } {
+  const castIds: string[] = [];
+  const castNames: string[] = [];
+  const seenNames = new Set<string>();
+
+  if (Array.isArray(beat.castIds) && beat.castIds.length > 0) {
+    for (const id of beat.castIds) {
+      const member = castMembers.find((c) => c.id === id);
+      if (member) {
+        castIds.push(member.id);
+        if (!seenNames.has(member.name.toLowerCase())) {
+          castNames.push(member.name);
+          seenNames.add(member.name.toLowerCase());
+        }
+      }
+    }
+  }
+
+  for (const member of castMembers) {
+    if (seenNames.has(member.name.toLowerCase())) continue;
+    const nameRe = new RegExp(`\\b${escapeRegExp(member.name)}\\b`, 'i');
+    if (nameRe.test(prompt)) {
+      castIds.push(member.id);
+      castNames.push(member.name);
+      seenNames.add(member.name.toLowerCase());
+    }
+  }
+
+  if (castNames.length === 0) {
+    for (const sheetName of Object.keys(characterSheet)) {
+      const clean = sheetName.trim();
+      if (clean.length < 2 || seenNames.has(clean.toLowerCase())) continue;
+      const nameRe = new RegExp(`\\b${escapeRegExp(clean)}\\b`, 'i');
+      if (nameRe.test(prompt)) {
+        castNames.push(clean);
+        seenNames.add(clean.toLowerCase());
+      }
+    }
+  }
+
+  return { castIds, castNames };
+}
+
+function resolveProps(
+  beat: Beat,
+  prompt: string,
+  props: StoryBibleProp[]
+): { propIds: string[]; propNames: string[] } {
+  const propIds: string[] = [];
+  const propNames: string[] = [];
+  const seenIds = new Set<string>();
+  const visible = new Set(beat.visibleIds || []);
+
+  for (const prop of props) {
+    const matchedById = visible.has(prop.id);
+    const nameRe = prop.name.trim().length >= 3
+      ? new RegExp(`\\b${escapeRegExp(prop.name.trim())}\\b`, 'i')
+      : null;
+    const matchedByName = nameRe ? nameRe.test(prompt) : false;
+
+    if ((matchedById || matchedByName) && !seenIds.has(prop.id)) {
+      seenIds.add(prop.id);
+      propIds.push(prop.id);
+      propNames.push(prop.name);
+    }
+  }
+
+  return { propIds, propNames };
+}
+
+function extractWardrobeHints(prompt: string, castNames: string[]): Record<string, string[]> {
+  const hints: Record<string, string[]> = {};
+  for (const castName of castNames) {
+    const re = new RegExp(`\\b${escapeRegExp(castName)}\\b`, 'i');
+    const match = re.exec(prompt);
+    if (!match) continue;
+    const windowText = prompt.slice(match.index, Math.min(prompt.length, match.index + castName.length + 140));
+    const found: string[] = [];
+    const seen = new Set<string>();
+    GARMENT_COLOR_RE.lastIndex = 0;
+    let gm: RegExpExecArray | null;
+    while ((gm = GARMENT_COLOR_RE.exec(windowText)) !== null) {
+      const token = gm[1].toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!seen.has(token)) {
+        seen.add(token);
+        found.push(token);
+      }
+    }
+    if (found.length > 0) {
+      hints[castName] = found;
+    }
+  }
+  return hints;
+}
+
+function extractOverlaysFromText(
+  sourceText: string,
+  sceneIndex: number,
+  beatIndex: number,
+  startSec: number,
+  endSec: number,
+  shotType?: string
+): OverlayTextCue[] {
+  const cues: OverlayTextCue[] = [];
+  const seen = new Set<string>();
+  const key = normalizeKey(sceneIndex, beatIndex);
+
+  QUOTED_TEXT_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = QUOTED_TEXT_RE.exec(sourceText)) !== null) {
+    const raw = (match[1] || '').trim();
+    if (raw.length < 2) continue;
+    const lower = raw.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+
+    const ctxStart = Math.max(0, match.index - 45);
+    const ctxEnd = Math.min(sourceText.length, match.index + match[0].length + 45);
+    const context = sourceText.slice(ctxStart, ctxEnd);
+
+    let kind: OverlayCueKind = 'quote';
+    if (NOTE_CONTEXT_RE.test(context)) {
+      kind = 'note';
+    } else if (SIGN_CONTEXT_RE.test(context)) {
+      kind = 'sign';
+    }
+
+    cues.push({
+      sceneIndex,
+      beatIndex,
+      key,
+      text: raw,
+      startSec,
+      endSec,
+      kind,
+      shotType,
+    });
+  }
+
+  return cues;
+}
+
+function parseGarmentParts(token: string): { color: string; noun: string } | null {
+  const parts = token.trim().split(/\s+/);
+  if (parts.length < 2) return null;
+  const noun = parts[parts.length - 1];
+  const color = parts.slice(0, -1).join(' ');
+  if (!GARMENT_NOUN_RE.test(noun)) return null;
+  return { color, noun };
+}
+
+function isWideShot(shotType?: string): boolean {
+  if (!shotType) return false;
+  return /\bwide\b/i.test(shotType);
+}
+
+function isCloseShot(shotType?: string): boolean {
+  if (!shotType) return false;
+  return /\b(close[- ]up|extreme close[- ]up|macro)\b/i.test(shotType);
+}
+
+export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateGraph {
+  const isVideo = result.generationMode === 'video';
+  const castMembers = result.storyBible?.cast || [];
+  const locations = result.storyBible?.locations || [];
+  const props = result.storyBible?.props || [];
+  const characterSheet = result.characterSheet || {};
+  const locationSheet = result.locationSheet || {};
+
+  const nodes: BeatStateNode[] = [];
+  const byKey: Record<string, BeatStateNode> = {};
+  const anomalies: SceneStateAnomaly[] = [];
+  const overlayCues: OverlayTextCue[] = [];
+
+  let cursorSec = 0;
+  let locationSwitches = 0;
+  let interiorCount = 0;
+  let exteriorCount = 0;
+  let diagramCount = 0;
+
+  const pushAnomaly = (node: BeatStateNode, anomaly: SceneStateAnomaly) => {
+    node.anomalies.push(anomaly);
+    anomalies.push(anomaly);
+  };
+
+  for (const scene of result.scenes || []) {
+    const beats: Beat[] =
+      Array.isArray(scene.beats) && scene.beats.length > 0
+        ? scene.beats
+        : [
+            {
+              beatIndex: 1,
+              textSpan: scene.narratorLine || '',
+              imagePrompt: '',
+              estimatedSeconds: scene.estimatedSeconds || 2,
+            },
+          ];
+
+    const sceneNodes: BeatStateNode[] = [];
+    const seenLocationsInScene: string[] = [];
+
+    for (const beat of beats) {
+      const prompt = (beat.imagePrompt || '').trim();
+      const textSpan = (beat.textSpan || '').trim();
+      const rawDuration = isVideo
+        ? result.targetVideoDuration || scene.estimatedSeconds || beat.estimatedSeconds || 5
+        : beat.estimatedSeconds || 1.5;
+      const duration = Math.max(0.2, Number(rawDuration) || 1.5);
+      const startSec = Math.round(cursorSec * 1000) / 1000;
+      const endSec = Math.round((cursorSec + duration) * 1000) / 1000;
+      cursorSec = endSec;
+
+      const key = normalizeKey(scene.index, beat.beatIndex);
+      const { locationId, locationName, locationType } = resolveLocation(beat, prompt, locations, locationSheet);
+      const zone = inferZone(beat, locationName, locationType, prompt);
+      const lighting = (beat.lighting || scene.lightingState || '').trim();
+      const lightingTemp = inferLightingTemp(lighting || prompt);
+      const { castIds, castNames } = resolveCast(beat, prompt, castMembers, characterSheet);
+      const { propIds, propNames } = resolveProps(beat, prompt, props);
+      const wardrobeHints = extractWardrobeHints(prompt, castNames);
+
+      const overlaySource = textSpan || (beats.length === 1 ? scene.narratorLine || '' : '');
+      const beatOverlays = extractOverlaysFromText(
+        overlaySource,
+        scene.index,
+        beat.beatIndex,
+        startSec,
+        endSec,
+        beat.shotType
+      );
+
+      if (zone === 'interior') interiorCount++;
+      else if (zone === 'exterior') exteriorCount++;
+      else if (zone === 'diagram') diagramCount++;
+
+      const node: BeatStateNode = {
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        key,
+        locationId,
+        locationName,
+        zone,
+        lighting,
+        lightingTemp,
+        shotType: beat.shotType,
+        cameraAngle: beat.cameraAngle,
+        castIds,
+        castNames,
+        propIds,
+        propNames,
+        wardrobeHints,
+        overlayTexts: beatOverlays,
+        startSec,
+        endSec,
+        anomalies: [],
+      };
+
+      // Single-beat anomaly checks
+      if (zone === 'exterior' && INDOOR_ONLY_ANCHOR_RE.test(prompt) && !WINDOW_OR_DISCARD_EXEMPT_RE.test(prompt)) {
+        pushAnomaly(node, {
+          code: 'zone_conflict',
+          severity: 'error',
+          message: `Indoor prop/furniture placed in exterior location (${locationName}).`,
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+        });
+      } else if (
+        zone === 'interior' &&
+        EXTERIOR_ACTION_IN_INTERIOR_RE.test(prompt) &&
+        !LOOKING_OUT_EXEMPT_RE.test(prompt)
+      ) {
+        pushAnomaly(node, {
+          code: 'zone_conflict',
+          severity: 'error',
+          message: `Exterior framing described while beat is tagged interior (${locationName}).`,
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+        });
+      }
+
+      const cameraCombined = `${beat.cameraAngle || ''} ${prompt}`;
+      if (LOW_ANGLE_RE.test(cameraCombined) && HIGH_OVERHEAD_RE.test(cameraCombined)) {
+        pushAnomaly(node, {
+          code: 'camera_contradiction',
+          severity: 'error',
+          message: 'Conflicting low-angle and overhead camera instructions in the same beat.',
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+        });
+      } else if (
+        beat.shotType &&
+        CLOSE_SHOT_RE.test(beat.shotType) &&
+        WIDE_EST_RE.test(prompt)
+      ) {
+        pushAnomaly(node, {
+          code: 'camera_contradiction',
+          severity: 'warning',
+          message: `Shot type "${beat.shotType}" conflicts with wide establishing framing in prompt.`,
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+        });
+      }
+
+      if (LEASH_RE.test(prompt) && !NO_LEASH_RE.test(prompt) && !LEASH_COMPANION_RE.test(prompt)) {
+        pushAnomaly(node, {
+          code: 'companion_prop_missing',
+          severity: 'warning',
+          message: 'Leash appears in frame without a clear pulled subject (pet, creature, or object).',
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+        });
+      }
+
+      for (const cue of beatOverlays) {
+        overlayCues.push(cue);
+        if ((cue.kind === 'note' || cue.kind === 'sign') && isWideShot(beat.shotType)) {
+          pushAnomaly(node, {
+            code: 'unquoted_overlay_hint',
+            severity: 'warning',
+            message: `Quoted ${cue.kind} "${cue.text}" on a wide shot — use the overlay export track for crisp text.`,
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+          });
+        }
+      }
+
+      // Track cross-beat transitions inside the same scene
+      const locToken = locationId || (locationName !== 'Unspecified' ? locationName.toLowerCase() : '');
+      const prevNode = sceneNodes[sceneNodes.length - 1];
+      if (prevNode) {
+        const prevLocToken =
+          prevNode.locationId || (prevNode.locationName !== 'Unspecified' ? prevNode.locationName.toLowerCase() : '');
+        if (locToken && prevLocToken && locToken !== prevLocToken) {
+          locationSwitches++;
+          const isPingPong = seenLocationsInScene.includes(locToken);
+          const hasTransition = TRANSITION_CUE_RE.test(`${scene.narratorLine || ''} ${textSpan}`);
+          if (isPingPong || !hasTransition) {
+            pushAnomaly(node, {
+              code: 'location_whiplash',
+              severity: isPingPong ? 'error' : 'warning',
+              message: isPingPong
+                ? `Location whiplash: jumped from ${prevNode.locationName} back to ${locationName} inside Scene ${scene.index}.`
+                : `Mid-scene location shift from ${prevNode.locationName} to ${locationName} without a transition cue.`,
+              sceneIndex: scene.index,
+              beatIndex: beat.beatIndex,
+            });
+          }
+        }
+
+        if (
+          locToken &&
+          prevLocToken &&
+          locToken === prevLocToken &&
+          node.lightingTemp !== 'unknown' &&
+          prevNode.lightingTemp !== 'unknown' &&
+          node.lightingTemp !== 'neutral' &&
+          prevNode.lightingTemp !== 'neutral' &&
+          node.lightingTemp !== prevNode.lightingTemp &&
+          !LIGHTING_EVENT_EXEMPT_RE.test(`${prompt} ${textSpan}`)
+        ) {
+          pushAnomaly(node, {
+            code: 'lighting_flip',
+            severity: 'warning',
+            message: `Lighting flipped from ${prevNode.lightingTemp} to ${node.lightingTemp} in the same location.`,
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+          });
+        }
+
+        // Wardrobe drift inside the same scene
+        if (!isCloseShot(node.shotType) && !isCloseShot(prevNode.shotType)) {
+          for (const castName of node.castNames) {
+            const prevHints = prevNode.wardrobeHints[castName];
+            const currHints = node.wardrobeHints[castName];
+            if (!prevHints || !currHints || prevHints.length === 0 || currHints.length === 0) continue;
+
+            const prevByNoun = new Map<string, string>();
+            for (const token of prevHints) {
+              const parsed = parseGarmentParts(token);
+              if (parsed) prevByNoun.set(parsed.noun, parsed.color);
+            }
+
+            for (const token of currHints) {
+              const parsed = parseGarmentParts(token);
+              if (!parsed) continue;
+              const priorColor = prevByNoun.get(parsed.noun);
+              if (priorColor && priorColor !== parsed.color) {
+                pushAnomaly(node, {
+                  code: 'wardrobe_drift',
+                  severity: 'warning',
+                  message: `${castName}'s ${parsed.noun} shifted from ${priorColor} to ${parsed.color}.`,
+                  sceneIndex: scene.index,
+                  beatIndex: beat.beatIndex,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (locToken && (seenLocationsInScene.length === 0 || seenLocationsInScene[seenLocationsInScene.length - 1] !== locToken)) {
+        seenLocationsInScene.push(locToken);
+      }
+
+      sceneNodes.push(node);
+      nodes.push(node);
+      byKey[key] = node;
+    }
+
+    // Detect garment disappearance across consecutive beats when a cast member reappears with a different garment
+    for (let i = 1; i < sceneNodes.length; i++) {
+      const prev = sceneNodes[i - 1];
+      const curr = sceneNodes[i];
+      if (isCloseShot(prev.shotType) || isCloseShot(curr.shotType)) continue;
+      for (const castName of curr.castNames) {
+        const prevHints = prev.wardrobeHints[castName] || [];
+        const currHints = curr.wardrobeHints[castName] || [];
+        if (prevHints.length > 0 && currHints.length === 0) {
+          const castIdx = curr.castNames.indexOf(castName);
+          const alreadyFlagged = curr.anomalies.some((a) => a.code === 'wardrobe_drift' && a.message.includes(castName));
+          if (!alreadyFlagged && castIdx !== -1 && (curr.shotType === 'Medium Shot' || curr.shotType === 'Wide Shot')) {
+            const firstGarment = prevHints[0];
+            pushAnomaly(curr, {
+              code: 'wardrobe_drift',
+              severity: 'warning',
+              message: `${castName}'s "${firstGarment}" from Beat ${prev.beatIndex} is omitted in Beat ${curr.beatIndex}.`,
+              sceneIndex: curr.sceneIndex,
+              beatIndex: curr.beatIndex,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const errorCount = anomalies.filter((a) => a.severity === 'error').length;
+  const warningCount = anomalies.length - errorCount;
+
+  return {
+    nodes,
+    byKey,
+    anomalies,
+    overlayCues,
+    summary: {
+      totalBeats: nodes.length,
+      totalScenes: (result.scenes || []).length,
+      locationSwitches,
+      interiorCount,
+      exteriorCount,
+      diagramCount,
+      anomalyCount: anomalies.length,
+      errorCount,
+      warningCount,
+      overlayCount: overlayCues.length,
+    },
+  };
+}

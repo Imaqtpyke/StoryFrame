@@ -54,14 +54,24 @@ export function extractAuthorNotes(input: string): { cleanStory: string; notes?:
  */
 export function stripInlineBeatMarkers(input: string, stripNumericMarkers = false): string {
   if (!input) return '';
-  let cleaned = input.replace(/\(\s*beat\s*\d+\s*\)|\[\s*beat\s*\d+\s*\]/gi, ' ');
+  let cleaned = input
+    // Strip markdown blockquote prefixes (e.g. "> You just want...") and standalone ">" lines
+    .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
+    .replace(/\s+>\s+/g, ' ')
+    .replace(/\s+>\s*$/gm, '')
+    .replace(/\(\s*beat\s*\d+\s*\)|\[\s*beat\s*\d+\s*\]/gi, ' ');
   if (stripNumericMarkers) {
     cleaned = cleaned.replace(/\(\s*\d+\s*\)|\[\s*\d+\s*\]/g, ' ');
   }
   return cleaned
+    .split('\n')
+    .map((line) => line.trim())
+    // Drop lines containing only punctuation/markers (e.g. orphan ">", "-", "*")
+    .filter((line) => line.length === 0 || /[A-Za-z0-9]/.test(line))
+    .join('\n')
     .replace(/\s+([.,;!?])/g, '$1')
     .replace(/[ \t]{2,}/g, ' ')
-    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -142,7 +152,8 @@ export function parseJsonWordTiming(jsonContent: string): TimingSpan[] {
     if (!wordsList) return [];
 
     return wordsList
-      .map((item: any) => {
+      .map((rawItem: unknown) => {
+        const item = rawItem && typeof rawItem === 'object' ? (rawItem as Record<string, unknown>) : {};
         const text = item.word || item.text || '';
         const startSec = typeof item.start === 'number' ? item.start : typeof item.startSec === 'number' ? item.startSec : 0;
         const endSec = typeof item.end === 'number' ? item.end : typeof item.endSec === 'number' ? item.endSec : startSec + 0.5;

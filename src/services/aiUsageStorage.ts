@@ -61,23 +61,24 @@ let memorySnapshot: AiUsageSnapshot = {
 
 const listeners = new Set<(snapshot: AiUsageSnapshot) => void>();
 
-function sanitizeBucket(raw: any): AiUsageBucket {
+function sanitizeBucket(raw: unknown): AiUsageBucket {
   if (!raw || typeof raw !== 'object') return emptyBucket();
+  const obj = raw as Record<string, unknown>;
   return {
-    requests: Number.isFinite(Number(raw.requests)) ? Math.max(0, Math.round(Number(raw.requests))) : 0,
-    inputTokens: Number.isFinite(Number(raw.inputTokens)) ? Math.max(0, Math.round(Number(raw.inputTokens))) : 0,
-    outputTokens: Number.isFinite(Number(raw.outputTokens)) ? Math.max(0, Math.round(Number(raw.outputTokens))) : 0,
-    thoughtTokens: Number.isFinite(Number(raw.thoughtTokens)) ? Math.max(0, Math.round(Number(raw.thoughtTokens))) : 0,
-    totalTokens: Number.isFinite(Number(raw.totalTokens)) ? Math.max(0, Math.round(Number(raw.totalTokens))) : 0,
+    requests: Number.isFinite(Number(obj.requests)) ? Math.max(0, Math.round(Number(obj.requests))) : 0,
+    inputTokens: Number.isFinite(Number(obj.inputTokens)) ? Math.max(0, Math.round(Number(obj.inputTokens))) : 0,
+    outputTokens: Number.isFinite(Number(obj.outputTokens)) ? Math.max(0, Math.round(Number(obj.outputTokens))) : 0,
+    thoughtTokens: Number.isFinite(Number(obj.thoughtTokens)) ? Math.max(0, Math.round(Number(obj.thoughtTokens))) : 0,
+    totalTokens: Number.isFinite(Number(obj.totalTokens)) ? Math.max(0, Math.round(Number(obj.totalTokens))) : 0,
   };
 }
 
-function sanitizeByModel(raw: any): Record<string, ModelUsageEntry> {
+function sanitizeByModel(raw: unknown): Record<string, ModelUsageEntry> {
   if (!raw || typeof raw !== 'object') return {};
   const result: Record<string, ModelUsageEntry> = {};
   for (const [key, val] of Object.entries(raw)) {
     if (!val || typeof val !== 'object') continue;
-    const item = val as Record<string, any>;
+    const item = val as Record<string, unknown>;
     if (item.provider === 'groq') continue;
     const modelName = typeof item.model === 'string' && item.model.trim() ? item.model.trim() : key;
     const bucket = sanitizeBucket(item);
@@ -118,8 +119,8 @@ function loadSnapshotFromStorage(): AiUsageSnapshot {
     };
   }
 
-  const storedLocal = readJsonStorage<any>(LOCAL_USAGE_KEY, null);
-  let storedSession: any = null;
+  const storedLocal = readJsonStorage<Record<string, unknown> | null>(LOCAL_USAGE_KEY, null);
+  let storedSession: unknown = null;
   if (typeof window !== 'undefined') {
     try {
       const rawSession = window.sessionStorage.getItem(SESSION_USAGE_KEY);
@@ -245,16 +246,17 @@ export function recordAiUsage(entry: {
   return next;
 }
 
-export function extractAndRecordGeminiUsage(resJson: any, model: string): AiUsageSnapshot | null {
+export function extractAndRecordGeminiUsage(resJson: unknown, model: string): AiUsageSnapshot | null {
   if (!resJson || typeof resJson !== 'object') return null;
-  const meta = resJson.usageMetadata;
+  const meta = (resJson as Record<string, unknown>).usageMetadata;
   if (!meta || typeof meta !== 'object') {
     return recordAiUsage({ model });
   }
-  const inputTokens = Number(meta.promptTokenCount) || 0;
-  const outputTokens = Number(meta.candidatesTokenCount) || 0;
-  const thoughtTokens = Number(meta.thoughtsTokenCount) || 0;
-  const totalTokens = Number(meta.totalTokenCount) || inputTokens + outputTokens + thoughtTokens;
+  const m = meta as Record<string, unknown>;
+  const inputTokens = Number(m.promptTokenCount) || 0;
+  const outputTokens = Number(m.candidatesTokenCount) || 0;
+  const thoughtTokens = Number(m.thoughtsTokenCount) || 0;
+  const totalTokens = Number(m.totalTokenCount) || inputTokens + outputTokens + thoughtTokens;
   return recordAiUsage({
     model,
     inputTokens,

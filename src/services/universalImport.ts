@@ -5,6 +5,8 @@ import {
   Scene,
   StoryFormat,
   StoryGenerationResult,
+  StyleProfile,
+  VisualStyleFamily,
 } from '../types';
 import { extractStoryTitle, importHistoryItems } from './historyStorage';
 import { markIndexedDbHydrated } from './indexedDbStore';
@@ -44,28 +46,32 @@ function inferFormatAndPlatformFromPrompts(
   return { format, platform };
 }
 
-function normalizeSingleStoryboardJson(rawObj: Record<string, unknown>): HistoryItem {
+export function normalizeSingleStoryboardJson(rawObj: Record<string, unknown>): HistoryItem {
   const rawScenes = Array.isArray(rawObj.scenes) ? rawObj.scenes : [];
   if (rawScenes.length === 0) {
     throw new Error('This JSON file does not contain any StoryFrame scenes.');
   }
 
   const normalizedScenes: Scene[] = rawScenes
-    .map((s: any, idx: number): Scene | null => {
-      if (!s || typeof s !== 'object') return null;
+    .map((rawScene: unknown, idx: number): Scene | null => {
+      if (!rawScene || typeof rawScene !== 'object') return null;
+      const s = rawScene as Record<string, unknown>;
       const beatsRaw = Array.isArray(s.beats) ? s.beats : [];
-      const beats: Beat[] = beatsRaw.map((b: any, bIdx: number) => ({
-        beatIndex: typeof b?.beatIndex === 'number' ? b.beatIndex : bIdx + 1,
-        textSpan: String(b?.textSpan ?? ''),
-        imagePrompt: String(b?.imagePrompt ?? b?.i2vMotionPrompt ?? b?.startFramePrompt ?? ''),
-        estimatedSeconds: typeof b?.estimatedSeconds === 'number' && b.estimatedSeconds > 0 ? b.estimatedSeconds : 3,
-        ...(b?.shotType ? { shotType: String(b.shotType) } : {}),
-        ...(b?.cameraAngle ? { cameraAngle: String(b.cameraAngle) } : {}),
-        ...(b?.cameraMovement ? { cameraMovement: String(b.cameraMovement) } : {}),
-        ...(b?.soundCue ? { soundCue: String(b.soundCue) } : {}),
-        ...(b?.startFramePrompt ? { startFramePrompt: String(b.startFramePrompt) } : {}),
-        ...(b?.i2vMotionPrompt ? { i2vMotionPrompt: String(b.i2vMotionPrompt) } : {}),
-      }));
+      const beats: Beat[] = beatsRaw.map((rawBeat: unknown, bIdx: number) => {
+        const b = rawBeat && typeof rawBeat === 'object' ? (rawBeat as Record<string, unknown>) : {};
+        return {
+          beatIndex: typeof b.beatIndex === 'number' ? b.beatIndex : bIdx + 1,
+          textSpan: String(b.textSpan ?? ''),
+          imagePrompt: String(b.imagePrompt ?? b.i2vMotionPrompt ?? b.startFramePrompt ?? ''),
+          estimatedSeconds: typeof b.estimatedSeconds === 'number' && b.estimatedSeconds > 0 ? b.estimatedSeconds : 3,
+          ...(b.shotType ? { shotType: String(b.shotType) } : {}),
+          ...(b.cameraAngle ? { cameraAngle: String(b.cameraAngle) } : {}),
+          ...(b.cameraMovement ? { cameraMovement: String(b.cameraMovement) } : {}),
+          ...(b.soundCue ? { soundCue: String(b.soundCue) } : {}),
+          ...(b.startFramePrompt ? { startFramePrompt: String(b.startFramePrompt) } : {}),
+          ...(b.i2vMotionPrompt ? { i2vMotionPrompt: String(b.i2vMotionPrompt) } : {}),
+        };
+      });
 
       const narratorLine = String(s.narratorLine ?? beats.map((b) => b.textSpan).filter(Boolean).join(' '));
       const beatSum = beats.reduce((acc, b) => acc + b.estimatedSeconds, 0);
@@ -115,8 +121,22 @@ function normalizeSingleStoryboardJson(rawObj: Record<string, unknown>): History
   const titleFromPayload = typeof rawObj.title === 'string' && rawObj.title.trim() ? rawObj.title.trim() : '';
   const storyTitle = titleFromPayload || extractStoryTitle(fullStory || 'Imported Storyboard');
 
-  const rawStyle = rawObj.styleProfile && typeof rawObj.styleProfile === 'object' ? (rawObj.styleProfile as any) : {};
-  const styleProfile = {
+  const rawStyle =
+    rawObj.styleProfile && typeof rawObj.styleProfile === 'object'
+      ? (rawObj.styleProfile as Record<string, unknown>)
+      : {};
+  const VALID_STYLE_FAMILIES: ReadonlySet<string> = new Set<VisualStyleFamily>([
+    'photoreal',
+    'stylized_3d',
+    'stop_motion',
+    'illustration_2d',
+    'minimalist_flat',
+  ]);
+  const parsedStyleFamily =
+    typeof rawStyle.styleFamily === 'string' && VALID_STYLE_FAMILIES.has(rawStyle.styleFamily)
+      ? (rawStyle.styleFamily as VisualStyleFamily)
+      : undefined;
+  const styleProfile: StyleProfile = {
     artStyle: String(rawStyle.artStyle || 'Cinematic storyboard visual style'),
     colorPalette: String(rawStyle.colorPalette || 'Balanced cinematic contrast'),
     lighting: String(rawStyle.lighting || 'Atmospheric directional lighting'),
@@ -127,7 +147,7 @@ function normalizeSingleStoryboardJson(rawObj: Record<string, unknown>): History
         [rawStyle.era, rawStyle.setting].filter(Boolean).join('; ') ||
         'Grounded narrative setting'
     ),
-    ...(rawStyle.styleFamily ? { styleFamily: rawStyle.styleFamily } : {}),
+    ...(parsedStyleFamily ? { styleFamily: parsedStyleFamily } : {}),
   };
 
   const totalDuration =
@@ -136,10 +156,7 @@ function normalizeSingleStoryboardJson(rawObj: Record<string, unknown>): History
       : Math.round(normalizedScenes.reduce((sum, s) => sum + s.estimatedSeconds, 0) * 10) / 10;
 
   const generationMode = rawObj.generationMode === 'video' ? 'video' : 'image';
-  const videoWorkflow =
-    generationMode === 'video' && (rawObj.videoWorkflow === 'i2v' || rawObj.videoWorkflow === 'standard')
-      ? rawObj.videoWorkflow
-      : undefined;
+  const videoWorkflow: 'i2v' | undefined = generationMode === 'video' ? 'i2v' : undefined;
 
   const result: StoryGenerationResult = {
     title: storyTitle,

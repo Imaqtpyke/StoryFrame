@@ -10,7 +10,7 @@ export interface RetryOptions {
   maxRateLimitWaitMs?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
-  onRetry?: (attempt: number, maxAttempts: number, delayMs: number, error: any) => void;
+  onRetry?: (attempt: number, maxAttempts: number, delayMs: number, error: unknown) => void;
 }
 
 /**
@@ -212,7 +212,7 @@ export async function fetchWithExponentialBackoff(
       }
 
       return response;
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
         timeoutId = undefined;
@@ -222,7 +222,8 @@ export async function fetchWithExponentialBackoff(
       }
 
       // Never retry user-cancelled requests
-      if (options.signal?.aborted || (!timedOut && err?.name === 'AbortError')) {
+      const errName = err instanceof Error ? err.name : '';
+      if (options.signal?.aborted || (!timedOut && errName === 'AbortError')) {
         throw err;
       }
       if (attempt < maxAttempts) {

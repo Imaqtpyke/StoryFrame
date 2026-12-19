@@ -113,7 +113,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
   let platform = 'TikTok';
   let format: StoryFormat = 'short';
   let generationMode: 'image' | 'video' = 'image';
-  let videoWorkflow: 'standard' | 'i2v' | undefined;
+  let videoWorkflow: 'i2v' | undefined;
   let targetVideoDuration: number | undefined;
   let estimatedTotalDuration = 0;
   let yearStampSetting: boolean | undefined;
@@ -224,7 +224,7 @@ export function parseProductionStoryboardMarkdown(rawMarkdown: string): HistoryI
         const modeVal = modeMatch[1];
         if (/text to video/i.test(modeVal)) {
           generationMode = 'video';
-          videoWorkflow = /flow i2v|start frame \+ motion/i.test(modeVal) ? 'i2v' : 'standard';
+          videoWorkflow = 'i2v';
           const clipSecMatch = modeVal.match(/~?(\d+)\s*s\s*clips?/i);
           if (clipSecMatch) {
             targetVideoDuration = parseInt(clipSecMatch[1], 10);

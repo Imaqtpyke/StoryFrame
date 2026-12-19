@@ -15,6 +15,7 @@ import {
   buildObjectStatusLedger,
   buildSceneBatchPrompt,
   cleanCompleteLock,
+  collectStateGraphErrorIssues,
   compileBeatFromSlots,
   compileStoryBeatLedger,
   type ContinuityIssueRecord,
@@ -150,6 +151,7 @@ import {
 import {
   ALLOWED_STORYFRAME_EXPORT_EXTENSIONS,
   importAnyStoryFrameFile,
+  normalizeSingleStoryboardJson,
 } from '../services/universalImport';
 import {
   generateCharacterReferencePacket,
@@ -178,9 +180,13 @@ import {
 import {
   calculatePacing,
   evaluateVideoClipVoiceoverPace,
+  extractOverlayCues,
   formatSrtTimestamp,
+  generateOverlayJson,
+  generateOverlaySrt,
   generateSrtCaptions,
 } from '../services/timelineExport';
+import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import {
   applyStylePresetToState,
   clearAllStylePresets,
@@ -634,16 +640,16 @@ async function runTests() {
 
   assert(resolveGeminiModelId('lite') === 'gemini-3.1-flash-lite', 'Gemini API', 'Maps lite tier to Gemini 3.1 Flash Lite');
   assert(resolveGeminiModelId('flash35lite') === 'gemini-3.5-flash-lite', 'Gemini API', 'Maps flash35lite tier to Gemini 3.5 Flash Lite');
-  assert(resolveGeminiModelId('flash36') === 'gemini-3.6-flash', 'Gemini API', 'Maps flash36 tier to Gemini 3.6 Flash');
   assert(resolveGeminiModelId('flash38') === 'gemini-3.8-flash', 'Gemini API', 'Maps flash38 tier to Gemini 3.8 Flash');
-  assert(resolveGeminiModelId('standard') === 'gemini-4-hydrogen', 'Gemini API', 'Maps standard tier to Gemini 4 Hydrogen');
+  assert(resolveGeminiModelId('hydrogen') === 'gemini-4-hydrogen', 'Gemini API', 'Maps hydrogen tier to Gemini 4 Hydrogen');
+  assert(resolveGeminiModelId('standard') === 'gemini-helium', 'Gemini API', 'Maps standard tier to Gemini Helium');
   assert(resolveGeminiModelId('high') === 'gemini-3.1-pro-preview', 'Gemini API', 'Maps high tier to Gemini 3.1 Pro Preview');
 
   const chain = getGeminiExecutionChain('standard');
   const liteChain = getGeminiExecutionChain('flash35lite');
   assert(
     chain.length === 1 &&
-      chain[0] === 'gemini-4-hydrogen' &&
+      chain[0] === 'gemini-helium' &&
       liteChain.length === 1 &&
       liteChain[0] === 'gemini-3.5-flash-lite',
     'Gemini API',
@@ -3092,9 +3098,9 @@ async function runTests() {
 
       const firstBeat = i2vResult.scenes[0]?.beats[0];
       assert(
-        i2vRepairModelHit === 'gemini-4-hydrogen' &&
+        i2vRepairModelHit === 'gemini-helium' &&
           i2vModelsHit.length > 0 &&
-          i2vModelsHit.every((m) => m === 'gemini-4-hydrogen') &&
+          i2vModelsHit.every((m) => m === 'gemini-helium') &&
           Boolean(firstBeat?.startFramePrompt) &&
           !/representing discovery|mysterious object/i.test(firstBeat?.startFramePrompt || '') &&
           /olive canvas jacket/i.test(firstBeat?.startFramePrompt || '') &&
@@ -3548,8 +3554,8 @@ async function runTests() {
         'AIzaSyTestInlineGateKey123'
       );
 
-      const firstRepairIdx = inlineTaskSequence.indexOf('continuity_repair:gemini-4-hydrogen');
-      const secondWriterIdx = inlineTaskSequence.lastIndexOf('scene_writer:gemini-4-hydrogen');
+      const firstRepairIdx = inlineTaskSequence.indexOf('continuity_repair:gemini-helium');
+      const secondWriterIdx = inlineTaskSequence.lastIndexOf('scene_writer:gemini-helium');
       const repairedScene2Prompt = inlineGateResult.scenes.find((s) => s.index === 2)?.beats[0]?.imagePrompt || '';
 
       assert(
@@ -13116,12 +13122,12 @@ async function runTests() {
     assert(
       advisoryCalls === 0 &&
         warningOnlyOut[0].beats[0].imagePrompt === cleanRepairTestScene.beats[0].imagePrompt &&
-        rollbackCalls === 2 &&
+        rollbackCalls === 1 &&
         rolledBackOut[0].beats[0].imagePrompt === brokenShortScene.beats[0].imagePrompt &&
         improveCalls === 1 &&
         postImprovedErrors.length === 0,
       phase4EdgeSuite,
-      '31.7 Skips advisory warnings, rolls back non-improving repairs across max 2 passes, and keeps strict error-reducing repairs',
+      '31.7 Skips advisory warnings, rolls back non-improving repairs with oscillation guard, and keeps strict error-reducing repairs',
       `advCalls=${advisoryCalls}, rollbackCalls=${rollbackCalls}, improveCalls=${improveCalls}, postErrs=${postImprovedErrors.length}`
     );
   } finally {
@@ -14304,6 +14310,341 @@ async function runTests() {
     docSuite,
     '35.1-35.5 Suppresses Heavy leather winter boots on sock-only beats, repairs mitten/sock oxymorons and dangling weathered noun stubs, strips inline close-up/geometric leaks, clears false missing_sensory_carrier and missing_prop_setup, and flips Medium Shot low-angle downward beats to high-angle without stale flags',
     `socks="${socksNoBootsBeat.imagePrompt}", geiger="${geigerCleanedBeat.imagePrompt}", issues=${JSON.stringify(docAuditIssues.map((x) => `${x.sceneIndex}.${x.beatIndex}:${x.code}`))}, angle="${repairedMedWideAngles[0].beats[0].cameraAngle}", flag="${repairedMedWideAngles[0].beats[0].flaggedIssue || ''}"`
+  );
+
+  // ============================================================================
+  // SUITE 36: SCENE STATE GRAPH & OVERLAY EXPORT TRACK
+  // ============================================================================
+  const graphSuite = 'Suite 36: Scene State Graph & Overlay Export';
+
+  const whiplashStory: StoryGenerationResult = {
+    title: 'Arthur and Dale Continuity Check',
+    totalDurationSeconds: 12,
+    generationMode: 'image',
+    styleProfile: {
+      artStyle: 'Editorial ink illustration',
+      colorPalette: 'Warm amber and slate',
+      lighting: 'Warm dusk',
+      eraAndSetting: 'Suburban street',
+    },
+    characterSheet: {
+      Arthur: 'Arthur, tired suburban man wearing a yellow vest',
+      Dale: 'Dale, stern neighbor wearing a charcoal coat',
+    },
+    locationSheet: {
+      'Suburban Street': 'Suburban Street lined with mailboxes',
+      'Front Porch': 'Front Porch with wooden steps',
+    },
+    storyBible: {
+      cast: [
+        { id: 'c_arthur', name: 'Arthur', role: 'Lead', visualLock: 'Arthur wearing a yellow vest' },
+        { id: 'c_dale', name: 'Dale', role: 'Neighbor', visualLock: 'Dale wearing a charcoal coat' },
+      ],
+      locations: [
+        { id: 'loc_street', name: 'Suburban Street', visualLock: 'Suburban Street', locationType: 'exterior' },
+        { id: 'loc_porch', name: 'Front Porch', visualLock: 'Front Porch', locationType: 'exterior' },
+      ],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      worldStyle: 'Editorial ink',
+      colorPalette: 'Warm amber and slate',
+      lighting: 'Warm dusk',
+      styleFamily: 'illustration_2d',
+      assumptions: [],
+    },
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'Dale leaves a sticky note "Made too much." and glares at the empty leash.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Dale stands on the porch leaving a note "Made too much."',
+            imagePrompt: 'Medium Shot at Front Porch under warm sunset lighting. Arthur wearing a yellow vest stands near the railing.',
+            estimatedSeconds: 2,
+            locationId: 'loc_porch',
+            view: 'exterior',
+            shotType: 'Wide Shot',
+            lighting: 'warm sunset',
+            castIds: ['c_arthur'],
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'An office chair sits on the curb in harsh blue glare.',
+            imagePrompt: 'Medium Shot at Suburban Street under cool blue lighting. Arthur sits on an office chair beside a hanging leash.',
+            estimatedSeconds: 2,
+            locationId: 'loc_street',
+            view: 'exterior',
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            lighting: 'cool blue',
+            castIds: ['c_arthur'],
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'He says "I\'m not flattered." back on the porch.',
+            imagePrompt: 'Medium Shot at Front Porch with overhead perspective and low-angle framing under cool fluorescent light. Arthur waves.',
+            estimatedSeconds: 2,
+            locationId: 'loc_porch',
+            view: 'exterior',
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            lighting: 'cool fluorescent',
+            castIds: ['c_arthur'],
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'Flip back to warm light at the same porch.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Arthur breathes under warm lamplight.',
+            imagePrompt: 'Medium Shot at Front Porch under warm lamplight. Arthur holds a mug.',
+            estimatedSeconds: 2,
+            locationId: 'loc_porch',
+            view: 'exterior',
+            shotType: 'Medium Shot',
+            lighting: 'warm lamplight',
+            castIds: ['c_arthur'],
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'Cold moonlight suddenly coats the porch.',
+            imagePrompt: 'Medium Shot at Front Porch under cold moonlight. Arthur blinks at the porch rail.',
+            estimatedSeconds: 2,
+            locationId: 'loc_porch',
+            view: 'exterior',
+            shotType: 'Medium Shot',
+            lighting: 'cold moonlight',
+            castIds: ['c_arthur'],
+          },
+        ],
+      },
+    ],
+  };
+
+  const stateGraph = buildSceneStateGraph(whiplashStory);
+  const anomalyCodes = new Set(stateGraph.anomalies.map((a) => a.code));
+
+  assert(
+    anomalyCodes.has('location_whiplash') &&
+      anomalyCodes.has('zone_conflict') &&
+      anomalyCodes.has('camera_contradiction') &&
+      anomalyCodes.has('companion_prop_missing') &&
+      anomalyCodes.has('lighting_flip') &&
+      anomalyCodes.has('wardrobe_drift') &&
+      anomalyCodes.has('unquoted_overlay_hint'),
+    graphSuite,
+    '36.1 Detects location whiplash, zone conflict, camera contradiction, empty leash, lighting flip, wardrobe drift, and wide-shot overlay hints',
+    `codes=${JSON.stringify([...anomalyCodes])}`
+  );
+
+  const overlays = extractOverlayCues(whiplashStory);
+  const overlaySrt = generateOverlaySrt(whiplashStory);
+  const overlayJson = JSON.parse(generateOverlayJson(whiplashStory)) as {
+    totalOverlays: number;
+    overlays: Array<{ kind: string; text: string; beatKey: string }>;
+  };
+
+  assert(
+    overlays.length === 2 &&
+      overlays[0].kind === 'note' &&
+      overlays[0].text === 'Made too much.' &&
+      overlays[1].text === "I'm not flattered." &&
+      overlaySrt.includes('[NOTE] Made too much.') &&
+      overlaySrt.includes("I'm not flattered.") &&
+      overlayJson.totalOverlays === 2 &&
+      overlayJson.overlays[0].beatKey === 'S1B1' &&
+      overlayJson.overlays[1].beatKey === 'S1B3',
+    graphSuite,
+    '36.2 Extracts diegetic note/quote overlay cues and exports valid SRT and JSON editor manifests without mutating prompts',
+    `overlays=${JSON.stringify(overlays.map((o) => ({ key: o.key, kind: o.kind, text: o.text })))}`
+  );
+
+  const whiplashMd = generateProductionMarkdown(whiplashStory, 'short', 'TikTok');
+  assert(
+    whiplashMd.includes('## Overlay & Text-Card Notes') &&
+      whiplashMd.includes('**Overlay Note (NOTE):** "Made too much."') &&
+      whiplashMd.includes('**Overlay Note (QUOTE):** "I\'m not flattered."') &&
+      whiplashMd.includes('### Continuity Check Notes') &&
+      whiplashMd.includes('location_whiplash') &&
+      whiplashMd.includes('Overlay Text-Card Notes:** 2'),
+    graphSuite,
+    '36.3 Embeds overlay text-card notes and continuity check notes directly inside exported Production Markdown (.md)',
+    `hasOverlays=${whiplashMd.includes('## Overlay & Text-Card Notes')}, hasContinuityNotes=${whiplashMd.includes('### Continuity Check Notes')}`
+  );
+
+  // ============================================================================
+  // SUITE 37: Markdown Continuity Round-Trip & State Graph Error Bridge
+  // ============================================================================
+  const exportRoundTripSuite = 'Suite 37: Export Round-Trip & State Graph Repair Bridge';
+  const richExportStory: StoryGenerationResult = {
+    ...whiplashStory,
+    storyBible: {
+      ...whiplashStory.storyBible!,
+      props: [
+        {
+          id: 'p_note',
+          name: 'Sticky Note',
+          shortLock: 'Yellow square paper note with dark ink',
+          detailLock: 'Slightly curled corner, matte paper texture',
+        },
+      ],
+      whereabouts: [
+        {
+          sceneIndex: 1,
+          castId: 'c_arthur',
+          castName: 'Arthur',
+          locationId: 'loc_porch',
+          place: 'Front Porch',
+          insideOutside: 'outside',
+          suited: 'unsuited',
+        },
+      ],
+      stateTimeline: [
+        {
+          castId: 'c_arthur',
+          fromSceneIndex: 1,
+          condition: 'dry overcoat',
+          visibleMarkers: ['crisp shoulders'],
+        },
+      ],
+      colorScript: [
+        {
+          sceneIndex: 1,
+          palette: 'Warm amber porch light against cool slate street',
+          lightHue: 'amber',
+          forbiddenHues: ['magenta'],
+        },
+      ],
+    },
+  };
+
+  const richMd = generateProductionMarkdown(richExportStory, 'short', 'TikTok');
+  assert(
+    richMd.includes('## Prop Continuity Sheet') &&
+      richMd.includes('Sticky Note') &&
+      richMd.includes('## Continuity & State Reference') &&
+      richMd.includes('### Character Whereabouts') &&
+      richMd.includes('### Character State Timeline') &&
+      richMd.includes('### Color Script') &&
+      richMd.includes('## Overlay & Text-Card Notes') &&
+      richMd.includes('### Continuity Check Notes'),
+    exportRoundTripSuite,
+    '37.1 Exported Markdown (.md) embeds Prop Sheet, Whereabouts, State Timeline, Color Script, Overlay Notes, and Continuity Check Notes',
+    `sections=[props:${richMd.includes('## Prop Continuity Sheet')}, ref:${richMd.includes('## Continuity & State Reference')}, where:${richMd.includes('### Character Whereabouts')}, state:${richMd.includes('### Character State Timeline')}, color:${richMd.includes('### Color Script')}]`
+  );
+
+  const bridgedIssues = collectStateGraphErrorIssues(
+    whiplashStory.scenes,
+    whiplashStory.storyBible!,
+    'image'
+  );
+  const bridgedCodes = new Set(bridgedIssues.map((i) => i.code));
+  assert(
+    bridgedIssues.length >= 2 &&
+      bridgedIssues.every((i) => i.severity === 'error') &&
+      bridgedCodes.has('missing_location') &&
+      bridgedCodes.has('state_ledger_violation'),
+    exportRoundTripSuite,
+    '37.2 collectStateGraphErrorIssues maps state-graph error anomalies into error-severity ContinuityIssueRecord entries',
+    `codes=${JSON.stringify([...bridgedCodes])}, count=${bridgedIssues.length}`
+  );
+
+  // ============================================================================
+  // SUITE 38: Flow I2V-Only Standardization & Legacy Migration
+  // ============================================================================
+  const flowOnlySuite = 'Suite 38: Flow I2V-Only Standardization';
+  const legacyVideoStory: StoryGenerationResult = {
+    title: 'Legacy Video Migration Check',
+    totalDurationSeconds: 5,
+    generationMode: 'video',
+    styleProfile: {
+      artStyle: 'Cinematic 3D realism',
+      colorPalette: 'Cool twilight blue and warm sodium amber',
+      lighting: 'Single streetlamp key light',
+      eraAndSetting: 'Modern rainy alley',
+    },
+    characterSheet: { c_mira: 'Mira, teal raincoat, dark bob hair' },
+    locationSheet: { loc_alley: 'Wet cobblestone alley, brick wall, warm lamp' },
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'Mira paused beneath the lamp.',
+        estimatedSeconds: 5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Mira paused beneath the lamp.',
+            estimatedSeconds: 5,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'loc_alley',
+            castIds: ['c_mira'],
+            imagePrompt: 'Medium shot. Mira stands beneath the warm streetlamp in rain. --ar 9:16',
+            startFramePrompt: 'Medium shot. Mira stands beneath the warm streetlamp in rain. --ar 9:16',
+            i2vMotionPrompt: '(~5s clip) Slow camera push-in as rain drips from her hood.',
+          },
+        ],
+      },
+    ],
+  };
+
+  const flowOnlyMd = generateProductionMarkdown(legacyVideoStory, 'short', 'TikTok');
+  const flowDisplayPrompt = getDisplayPromptForBeat(
+    legacyVideoStory.scenes[0].beats[0],
+    legacyVideoStory
+  );
+  assert(
+    flowOnlyMd.includes('Text to Video (Google Flow Start Frame + Motion)') &&
+      !flowOnlyMd.includes('Standard Clip') &&
+      Boolean(flowDisplayPrompt.startFramePrompt?.includes('streetlamp')) &&
+      flowDisplayPrompt.primaryPrompt.includes('Slow camera push-in'),
+    flowOnlySuite,
+    '38.1 Video exports and beat prompt display always use Flow I2V Start Frame + Motion format'
+  );
+
+  const legacyMd = flowOnlyMd.replace(
+    'Text to Video (Google Flow Start Frame + Motion)',
+    'Text to Video (Standard Clip)'
+  );
+  const parsedLegacyMd = parseProductionStoryboardMarkdown(legacyMd);
+  const parsedLegacyJson = normalizeSingleStoryboardJson({
+    title: 'Legacy JSON Video',
+    generationMode: 'video',
+    videoWorkflow: 'standard',
+    totalDurationSeconds: 4,
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'A lantern flickers.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'A lantern flickers.',
+            estimatedSeconds: 4,
+            imagePrompt: 'Close-up of brass lantern. --ar 9:16',
+          },
+        ],
+      },
+    ],
+  });
+  assert(
+    parsedLegacyMd.result.generationMode === 'video' &&
+      parsedLegacyMd.result.videoWorkflow === 'i2v' &&
+      parsedLegacyJson.result.generationMode === 'video' &&
+      parsedLegacyJson.result.videoWorkflow === 'i2v' &&
+      parsedLegacyJson.request.videoWorkflow === 'i2v',
+    flowOnlySuite,
+    '38.2 Legacy standard video Markdown and JSON imports migrate cleanly to videoWorkflow i2v',
+    `md=${parsedLegacyMd.result.videoWorkflow}, json=${parsedLegacyJson.result.videoWorkflow}`
   );
 
   // ============================================================================

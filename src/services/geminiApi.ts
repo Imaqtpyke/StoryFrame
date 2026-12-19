@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { GeminiModelQuality } from '../types';
 import {
   abortableSleep,
@@ -5,6 +6,7 @@ import {
   parseRetryAfterMs,
 } from '../utils/retryFetch';
 import { extractAndRecordGeminiUsage } from './aiUsageStorage';
+import { validateGeminiBoundary } from './pipeline/boundarySchemas';
 
 export interface SingleModelInfo {
   displayName: string;
@@ -13,6 +15,11 @@ export interface SingleModelInfo {
 }
 
 const SINGLE_MODEL_INFO: Record<string, SingleModelInfo> = {
+  'gemini-helium': {
+    displayName: 'Gemini Helium',
+    supportsThinking: true,
+    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
+  },
   'gemini-4-hydrogen': {
     displayName: 'Gemini 4 Hydrogen',
     supportsThinking: true,
@@ -20,11 +27,6 @@ const SINGLE_MODEL_INFO: Record<string, SingleModelInfo> = {
   },
   'gemini-3.8-flash': {
     displayName: 'Gemini 3.8 Flash',
-    supportsThinking: true,
-    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
-  },
-  'gemini-3.6-flash': {
-    displayName: 'Gemini 3.6 Flash',
     supportsThinking: true,
     allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
   },
@@ -47,11 +49,11 @@ const SINGLE_MODEL_INFO: Record<string, SingleModelInfo> = {
 
 export function resolveGeminiModelId(modelQuality?: GeminiModelQuality): string {
   if (modelQuality === 'high') return 'gemini-3.1-pro-preview';
+  if (modelQuality === 'hydrogen') return 'gemini-4-hydrogen';
   if (modelQuality === 'lite') return 'gemini-3.1-flash-lite';
   if (modelQuality === 'flash35lite') return 'gemini-3.5-flash-lite';
-  if (modelQuality === 'flash36') return 'gemini-3.6-flash';
   if (modelQuality === 'flash38') return 'gemini-3.8-flash';
-  return 'gemini-4-hydrogen';
+  return 'gemini-helium';
 }
 
 export function resolveThinkingLevelForModel(
@@ -91,18 +93,51 @@ export function getGeminiExecutionChain(
   return [resolveGeminiModelId(modelQuality)];
 }
 
+export interface GeminiContentItem {
+  role?: string;
+  parts: Array<Record<string, unknown>>;
+}
+
+interface GeminiResponsePart {
+  thought?: boolean;
+  text?: string;
+}
+
+interface GeminiResponsePayload {
+  candidates?: Array<{
+    content?: {
+      parts?: GeminiResponsePart[];
+    };
+  }>;
+}
+
+interface GeminiErrorViolation {
+  quotaId?: string;
+  quotaMetric?: string;
+  quotaValue?: string | number;
+}
+
+interface GeminiErrorJson {
+  error?: {
+    message?: string;
+    details?: Array<{
+      violations?: GeminiErrorViolation[];
+    }>;
+  };
+}
+
 function buildGeminiGeneratePayload(opts: {
   modelId: string;
   promptText?: string;
-  contents?: any[];
+  contents?: GeminiContentItem[];
   systemInstruction?: string;
   thinkingLevel: 'minimal' | 'low' | 'medium' | 'high' | 'none';
   responseMimeType?: string;
-  responseSchema?: Record<string, any>;
+  responseSchema?: Record<string, unknown>;
   temperature?: number;
   topP?: number;
   maxTokens?: number;
-}): Record<string, any> {
+}): Record<string, unknown> {
   const {
     modelId,
     promptText,
@@ -115,7 +150,7 @@ function buildGeminiGeneratePayload(opts: {
     topP,
     maxTokens,
   } = opts;
-  const generationConfig: Record<string, any> = {};
+  const generationConfig: Record<string, unknown> = {};
   if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
   if (responseSchema) generationConfig.responseSchema = responseSchema;
 
@@ -133,7 +168,7 @@ function buildGeminiGeneratePayload(opts: {
     generationConfig.maxOutputTokens = maxTokens;
   }
 
-  const payload: Record<string, any> = {
+  const payload: Record<string, unknown> = {
     contents:
       Array.isArray(contents) && contents.length > 0
         ? contents
@@ -155,11 +190,11 @@ export async function fetchGeminiWithThinkingFallback(opts: {
   apiKey?: string;
   modelId: string;
   promptText?: string;
-  contents?: any[];
+  contents?: GeminiContentItem[];
   systemInstruction?: string;
   requestedLevel: 'minimal' | 'low' | 'medium' | 'high';
   responseMimeType?: string;
-  responseSchema?: Record<string, any>;
+  responseSchema?: Record<string, unknown>;
   temperature?: number;
   topP?: number;
   maxTokens?: number;
@@ -167,7 +202,7 @@ export async function fetchGeminiWithThinkingFallback(opts: {
   hasFallbackNext: boolean;
   maxAttempts?: number;
   timeoutMs?: number;
-  onRetry?: (attempt: number, maxAttempts: number, delayMs: number, error: any) => void;
+  onRetry?: (attempt: number, maxAttempts: number, delayMs: number, error: unknown) => void;
   formatBadRequestError?: (status: number, bodyText: string) => string;
 }): Promise<Response> {
   const {
@@ -285,18 +320,18 @@ export async function paceGeminiStep(params: {
 
 export function formatGemini429Error(cleanedText: string, modelId?: string): string {
   const modelLabel = getGeminiModelDisplayName(modelId);
-  let extractedJson: any = null;
+  let extractedJson: GeminiErrorJson | null = null;
   const jsonStart = cleanedText.indexOf('{');
   if (jsonStart !== -1) {
     try {
-      extractedJson = JSON.parse(cleanedText.slice(jsonStart));
+      extractedJson = JSON.parse(cleanedText.slice(jsonStart)) as GeminiErrorJson;
     } catch {
       extractedJson = null;
     }
   }
 
   const rawMessage: string = String(extractedJson?.error?.message || cleanedText || '');
-  const details: any[] = Array.isArray(extractedJson?.error?.details) ? extractedJson.error.details : [];
+  const details = Array.isArray(extractedJson?.error?.details) ? extractedJson.error.details : [];
 
   let quotaId = '';
   let quotaMetric = '';
@@ -324,7 +359,7 @@ export function formatGemini429Error(cleanedText: string, modelId?: string): str
   const isTokenLimit = /(?:TokensPerMinute|TPM|input_token|token_count)/i.test(combinedQuotaMeta);
 
   if (isZeroLimit) {
-    return `Gemini quota is 0 for ${modelLabel} (429). This model does not have active Free Tier quota on your project. Switch Gemini Model to Gemini 3.1 Flash Lite or Gemini 4 Hydrogen in Settings, or check billing at https://aistudio.google.com/usage.`;
+    return `Gemini quota is 0 for ${modelLabel} (429). This model does not have active Free Tier quota on your project. Switch Gemini Model to Gemini 3.1 Flash Lite or Gemini Helium in Settings, or check billing at https://aistudio.google.com/usage.`;
   }
   if (isDailyLimit) {
     return `Gemini daily quota exhausted for ${modelLabel} (429). Daily quotas reset at midnight Pacific Time. Switch to Gemini 3.1 Flash Lite in Settings or check usage at https://aistudio.google.com/usage.`;
@@ -368,23 +403,23 @@ export function sanitizeGeminiErrorMessage(
   return cleaned;
 }
 
-export function extractGeminiResponseText(resJson: any): string {
+export function extractGeminiResponseText(resJson: GeminiResponsePayload | null | undefined): string {
   const parts = resJson?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return '';
   const nonThoughtText = parts
-    .filter((p: any) => p && !p.thought && typeof p.text === 'string')
-    .map((p: any) => p.text)
+    .filter((p): p is GeminiResponsePart & { text: string } => Boolean(p && !p.thought && typeof p.text === 'string'))
+    .map((p) => p.text)
     .join('')
     .trim();
   if (nonThoughtText) return nonThoughtText;
   return parts
-    .filter((p: any) => p && typeof p.text === 'string')
-    .map((p: any) => p.text)
+    .filter((p): p is GeminiResponsePart & { text: string } => Boolean(p && typeof p.text === 'string'))
+    .map((p) => p.text)
     .join('')
     .trim();
 }
 
-export function robustJsonParse<T = any>(rawText: string): T {
+export function robustJsonParse<T = unknown>(rawText: string): T {
   const cleaned = (rawText || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/```json\s*/gi, '')
@@ -412,13 +447,14 @@ export function robustJsonParse<T = any>(rawText: string): T {
   }
 }
 
-export async function executeGeminiSchemaCall<T = any>(params: {
+export async function executeGeminiSchemaCall<T = unknown>(params: {
   apiKey: string;
   prompt: string;
   systemInstruction?: string;
   modelQuality?: GeminiModelQuality;
   modelOverride?: string;
-  responseSchema?: Record<string, any>;
+  responseSchema?: Record<string, unknown>;
+  zodSchema?: z.ZodType<T>;
   responseMimeType?: string;
   temperature?: number;
   thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
@@ -435,6 +471,7 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     modelQuality = 'standard',
     modelOverride,
     responseSchema,
+    zodSchema,
     responseMimeType = 'application/json',
     temperature = 0.2,
     thinkingLevel = 'minimal',
@@ -472,7 +509,8 @@ export async function executeGeminiSchemaCall<T = any>(params: {
       onRetry: (attempt, maxAttemptsCount, delayMs, err) => {
         if (onStatusMessage) {
           const sec = Math.ceil(delayMs / 1000);
-          const reason = String(err?.message || '').includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
+          const errMsg = err instanceof Error ? err.message : String(err ?? '');
+          const reason = errMsg.includes('429') ? 'Gemini rate limit (429)' : 'Gemini busy (503)';
           onStatusMessage(`${reason} on ${getGeminiModelDisplayName(modelName)}. Retrying in ${sec}s (${attempt}/${maxAttemptsCount})...`);
         }
       },
@@ -495,15 +533,18 @@ export async function executeGeminiSchemaCall<T = any>(params: {
     }
 
     if (responseMimeType === 'application/json') {
-      return robustJsonParse<T>(rawText);
+      const parsed = robustJsonParse<T>(rawText);
+      return zodSchema ? validateGeminiBoundary(parsed, zodSchema, errorContext) : parsed;
     }
     return rawText as unknown as T;
-  } catch (err: any) {
-    if (userSignal?.aborted || err?.name === 'AbortError') {
+  } catch (err: unknown) {
+    const errName = err instanceof Error ? err.name : '';
+    const errMessage = err instanceof Error ? err.message : String(err ?? '');
+    if (userSignal?.aborted || errName === 'AbortError') {
       throw new DOMException('Generation request was cancelled by user.', 'AbortError');
     }
     throw new Error(
-      sanitizeGeminiErrorMessage(err?.message || `${errorContext} failed`, trimmedKey, modelName)
+      sanitizeGeminiErrorMessage(errMessage || `${errorContext} failed`, trimmedKey, modelName)
     );
   }
 }

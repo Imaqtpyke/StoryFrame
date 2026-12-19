@@ -5,7 +5,6 @@ import {
   StoryFormat,
   GenerateStoryRequest,
   GenerationMode,
-  VideoWorkflowMode,
   CustomSceneDefinition,
   ActivePage,
   GeminiModelQuality,
@@ -96,20 +95,21 @@ const VIDEO_DURATIONS: DropdownOption[] = [
 const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
   {
     value: 'standard',
-    label: 'Gemini 4 Hydrogen',
-    sublabel: 'Balanced single model',
+    label: 'Gemini Helium',
+    sublabel: 'Fast balanced workhorse',
     badge: 'Recommended',
     badgeColor: 'emerald',
   },
   {
-    value: 'flash38',
-    label: 'Gemini 3.8 Flash',
-    badge: 'Single Flash',
+    value: 'hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    sublabel: 'Previous balanced tier',
+    badge: 'Gemini 4',
     badgeColor: 'default',
   },
   {
-    value: 'flash36',
-    label: 'Gemini 3.6 Flash',
+    value: 'flash38',
+    label: 'Gemini 3.8 Flash',
     badge: 'Single Flash',
     badgeColor: 'default',
   },
@@ -154,9 +154,6 @@ export default function GeneratorForm({
 
   const [generationMode, setGenerationMode] = useState<GenerationMode>(
     initialValues?.generationMode || 'image'
-  );
-  const [videoWorkflow, setVideoWorkflow] = useState<VideoWorkflowMode>(
-    initialValues?.videoWorkflow || 'standard'
   );
   const [beatMode, setBeatMode] = useState<'automatic' | 'custom'>(
     initialValues?.beatMode || 'automatic'
@@ -236,7 +233,6 @@ export default function GeneratorForm({
       setFormat(initialValues.format ?? 'short');
       setPlatform(initialValues.platform ?? 'TikTok');
       setGenerationMode(initialValues.generationMode ?? 'image');
-      setVideoWorkflow(initialValues.videoWorkflow ?? 'standard');
       setBeatMode(initialValues.beatMode ?? 'automatic');
       if (initialValues.targetVideoDuration !== undefined) {
         const strVal = String(initialValues.targetVideoDuration);
@@ -253,9 +249,11 @@ export default function GeneratorForm({
       }
       const loadedQuality = initialValues.modelQuality as string | undefined;
       setModelQuality(
-        loadedQuality && loadedQuality !== 'auto'
-          ? (loadedQuality as GeminiModelQuality)
-          : 'standard'
+        loadedQuality === 'flash36'
+          ? 'flash38'
+          : loadedQuality && loadedQuality !== 'auto' && loadedQuality !== 'neon' && loadedQuality !== 'carbon'
+            ? (loadedQuality as GeminiModelQuality)
+            : 'standard'
       );
       setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
       setLoopEndingToHook(Boolean(initialValues.loopEndingToHook));
@@ -364,7 +362,7 @@ export default function GeneratorForm({
 
     const parsedVideoDuration =
       videoDurationValue === 'custom'
-        ? Math.max(1, Math.min(60, Number(customVideoSeconds) || 5))
+        ? Math.max(3, Math.min(15, Number(customVideoSeconds) || 5))
         : Number(videoDurationValue) || 5;
 
     try {
@@ -374,7 +372,7 @@ export default function GeneratorForm({
         includeFormatAndDuration: presetIncludeFormat,
         format,
         generationMode,
-        videoWorkflow: generationMode === 'video' ? videoWorkflow : undefined,
+        videoWorkflow: generationMode === 'video' ? 'i2v' : undefined,
         targetVideoDuration: generationMode === 'video' ? parsedVideoDuration : undefined,
       });
       setStylePresets(presets);
@@ -385,10 +383,10 @@ export default function GeneratorForm({
         type: 'success',
         message: overwritten ? 'Style preset updated.' : 'Style preset saved.',
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       setPresetFeedback({
         type: 'error',
-        message: err?.message || 'Unable to save preset. Try again.',
+        message: err instanceof Error ? err.message : 'Unable to save preset. Try again.',
       });
     }
   };
@@ -401,9 +399,6 @@ export default function GeneratorForm({
     }
     if (applied.generationMode) {
       setGenerationMode(applied.generationMode);
-    }
-    if (applied.videoWorkflow) {
-      setVideoWorkflow(applied.videoWorkflow);
     }
     if (typeof applied.targetVideoDuration === 'number' && applied.targetVideoDuration > 0) {
       const strVal = String(applied.targetVideoDuration);
@@ -489,15 +484,10 @@ export default function GeneratorForm({
     if (generationMode === 'video') {
       if (videoDurationValue === 'custom') {
         const num = parseFloat(customVideoSeconds);
-        if (videoWorkflow === 'i2v') {
-          if (!num || isNaN(num) || num < 3 || num > 15) {
-            setFormValidationNotice(
-              'Flow I2V clip duration must be between 3 and 15 seconds for Google Flow.'
-            );
-            return;
-          }
-        } else if (!num || isNaN(num) || num < 1 || num > 60) {
-          setFormValidationNotice('Please enter a custom clip duration between 1 and 60 seconds.');
+        if (!num || isNaN(num) || num < 3 || num > 15) {
+          setFormValidationNotice(
+            'Flow I2V clip duration must be between 3 and 15 seconds for Google Flow.'
+          );
           return;
         }
         targetVideoDuration = Math.round(num);
@@ -617,7 +607,7 @@ export default function GeneratorForm({
       durationSeconds,
       modelQuality,
       generationMode,
-      videoWorkflow: generationMode === 'video' ? videoWorkflow : undefined,
+      videoWorkflow: generationMode === 'video' ? 'i2v' : undefined,
       videoVoiceoverAudio: generationMode === 'video' ? videoVoiceoverAudio : undefined,
       targetVideoDuration,
       beatMode: effectiveBeatMode,
@@ -636,20 +626,20 @@ export default function GeneratorForm({
       : Number(videoDurationValue) || 5;
   const directorControlsSummary =
     generationMode === 'video'
-      ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s ${videoWorkflow === 'i2v' ? 'Flow I2V' : 'Standard'}`
+      ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s Flow I2V`
       : `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
   const activeModelSummary =
     modelQuality === 'high'
       ? 'Gemini 3.1 Pro Preview'
-      : modelQuality === 'flash38'
-        ? 'Gemini 3.8 Flash'
-        : modelQuality === 'flash36'
-          ? 'Gemini 3.6 Flash'
+      : modelQuality === 'hydrogen'
+        ? 'Gemini 4 Hydrogen'
+        : modelQuality === 'flash38'
+          ? 'Gemini 3.8 Flash'
           : modelQuality === 'flash35lite'
             ? 'Gemini 3.5 Flash Lite'
             : modelQuality === 'lite'
               ? 'Gemini 3.1 Flash Lite'
-              : 'Gemini 4 Hydrogen';
+              : 'Gemini Helium';
 
   return (
     <div className="w-full space-y-5 lg:space-y-6">
@@ -1084,19 +1074,17 @@ export default function GeneratorForm({
                               htmlFor="custom-video-numeric-input"
                               className="block font-editorial-meta text-[10px] text-[#9C9C96]"
                             >
-                              {videoWorkflow === 'i2v'
-                                ? 'CUSTOM CLIP DURATION (3 - 15 SECONDS FOR FLOW I2V)'
-                                : 'CUSTOM CLIP DURATION (1 - 60 SECONDS)'}
+                              CUSTOM CLIP DURATION (3 - 15 SECONDS FOR FLOW I2V)
                             </label>
                             <input
                               type="number"
-                              min={videoWorkflow === 'i2v' ? 3 : 1}
-                              max={videoWorkflow === 'i2v' ? 15 : 60}
+                              min={3}
+                              max={15}
                               id="custom-video-numeric-input"
                               value={customVideoSeconds}
                               onChange={(e) => setCustomVideoSeconds(e.target.value)}
                               disabled={isLoading}
-                              placeholder={videoWorkflow === 'i2v' ? 'e.g. 3' : 'e.g. 4'}
+                              placeholder="e.g. 3"
                               className="w-full px-3.5 h-[40px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
                               required
                             />
@@ -1109,39 +1097,10 @@ export default function GeneratorForm({
                           VIDEO WORKFLOW
                         </label>
                         <div
-                          id="video-workflow-toggle-group"
-                          className="w-full flex p-1 bg-[#0C0C0B] border border-white/15 h-[40px] items-center rounded-[3px]"
-                          role="group"
-                          aria-label="Video prompt workflow selection"
+                          id="video-workflow-i2v-badge"
+                          className="w-full flex items-center justify-center px-3 h-[40px] bg-amber-400/15 border border-amber-400/40 rounded-[3px] text-xs font-display font-semibold text-amber-300"
                         >
-                          <button
-                            type="button"
-                            id="video-workflow-standard-btn"
-                            disabled={isLoading}
-                            onClick={() => setVideoWorkflow('standard')}
-                            title="Standalone single-prompt video beats"
-                            className={`flex-1 h-full px-3 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                              videoWorkflow === 'standard'
-                                ? 'bg-white text-black font-semibold'
-                                : 'text-[#9C9C96] hover:text-white'
-                            }`}
-                          >
-                            Standard Video
-                          </button>
-                          <button
-                            type="button"
-                            id="video-workflow-i2v-btn"
-                            disabled={isLoading}
-                            onClick={() => setVideoWorkflow('i2v')}
-                            title="Pairs a frozen Start Frame prompt with a Flow Motion prompt"
-                            className={`flex-1 h-full px-3 text-xs transition-colors font-display text-center whitespace-nowrap flex items-center justify-center rounded-[2px] cursor-pointer ${
-                              videoWorkflow === 'i2v'
-                                ? 'bg-amber-400 text-black font-semibold'
-                                : 'text-[#9C9C96] hover:text-white'
-                            }`}
-                          >
-                            Flow I2V (Start + Motion)
-                          </button>
+                          Flow I2V (Start + Motion)
                         </div>
                       </div>
                     </div>
@@ -1232,7 +1191,7 @@ export default function GeneratorForm({
                       ? 'PRO REASONING'
                       : modelQuality === 'lite' || modelQuality === 'flash35lite'
                         ? 'SINGLE LITE'
-                        : modelQuality === 'flash38' || modelQuality === 'flash36'
+                        : modelQuality === 'flash38'
                           ? 'SINGLE FLASH'
                           : 'SINGLE STANDARD'
                   }

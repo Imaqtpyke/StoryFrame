@@ -26,19 +26,21 @@ const ApiKeyContext = createContext<ApiKeyContextType>({
 
 const VALID_SINGLE_MODEL_TIERS: GeminiModelQuality[] = [
   'standard',
+  'hydrogen',
   'flash38',
-  'flash36',
   'flash35lite',
   'lite',
   'high',
 ];
 
 export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const viteEnv =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: Record<string, unknown> }).env
+      : undefined;
   const envGeminiKey =
-    typeof import.meta !== 'undefined' &&
-    Boolean((import.meta as any).env?.DEV) &&
-    (import.meta as any).env?.VITE_GEMINI_API_KEY
-      ? String((import.meta as any).env.VITE_GEMINI_API_KEY).trim()
+    Boolean(viteEnv?.DEV) && typeof viteEnv?.VITE_GEMINI_API_KEY === 'string'
+      ? viteEnv.VITE_GEMINI_API_KEY.trim()
       : '';
 
   const [apiKey, setApiKey] = useState<string>(envGeminiKey);
@@ -56,7 +58,13 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       const storedQuality = sessionStorage.getItem(MODEL_QUALITY_STORAGE_KEY);
-      if (storedQuality && VALID_SINGLE_MODEL_TIERS.includes(storedQuality as GeminiModelQuality)) {
+      if (storedQuality === 'flash36') {
+        setModelQualityState('flash38');
+        sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, 'flash38');
+      } else if (storedQuality === 'neon' || storedQuality === 'carbon') {
+        setModelQualityState('standard');
+        sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, 'standard');
+      } else if (storedQuality && VALID_SINGLE_MODEL_TIERS.includes(storedQuality as GeminiModelQuality)) {
         setModelQualityState(storedQuality as GeminiModelQuality);
       }
     } catch {

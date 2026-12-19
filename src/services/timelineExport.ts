@@ -1,4 +1,5 @@
 import { StoryGenerationResult } from '../types';
+import { buildSceneStateGraph, OverlayTextCue } from './pipeline/sceneStateGraph';
 
 export interface PacingMetrics {
   wordCount: number;
@@ -115,3 +116,45 @@ export function generateSrtCaptions(result: StoryGenerationResult): string {
 
   return blocks.length > 0 ? `${blocks.join('\n\n')}\n` : '';
 }
+
+export type { OverlayTextCue };
+
+export function extractOverlayCues(result: StoryGenerationResult): OverlayTextCue[] {
+  return buildSceneStateGraph(result).overlayCues;
+}
+
+export function generateOverlaySrt(result: StoryGenerationResult): string {
+  const cues = extractOverlayCues(result);
+  if (cues.length === 0) return '';
+
+  const blocks = cues.map((cue, idx) => {
+    const tag = cue.kind === 'note' ? '[NOTE] ' : cue.kind === 'sign' ? '[SIGN] ' : '';
+    return `${idx + 1}\n${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(cue.endSec)}\n${tag}${cue.text}`;
+  });
+
+  return `${blocks.join('\n\n')}\n`;
+}
+
+export function generateOverlayJson(result: StoryGenerationResult): string {
+  const cues = extractOverlayCues(result);
+  const payload = {
+    title: result.title || 'Untitled Storyboard',
+    totalOverlays: cues.length,
+    overlays: cues.map((cue, idx) => ({
+      id: idx + 1,
+      beatKey: cue.key,
+      sceneIndex: cue.sceneIndex,
+      beatIndex: cue.beatIndex,
+      kind: cue.kind,
+      text: cue.text,
+      startSec: cue.startSec,
+      endSec: cue.endSec,
+      durationSec: Math.round((cue.endSec - cue.startSec) * 1000) / 1000,
+      startTimecode: formatSrtTimestamp(cue.startSec),
+      endTimecode: formatSrtTimestamp(cue.endSec),
+      shotType: cue.shotType || null,
+    })),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+

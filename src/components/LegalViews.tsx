@@ -254,6 +254,7 @@ export default function LegalView({
               {pageMeta.title}
             </h1>
             <p className="text-sm text-[#A0A09A] leading-relaxed">{pageMeta.subtitle}</p>
+            <p className="text-[11px] font-mono text-[#787872]">Last updated: December 18, 2026</p>
           </div>
 
           <div className="bg-[#121211] border border-white/15 rounded-[3px] p-5 sm:p-7 space-y-6 text-[#D4D4D0] text-sm sm:text-base leading-relaxed font-narrative">
@@ -336,6 +337,15 @@ export default function LegalView({
                       <span>Google AI Studio Keys</span>
                       <ExternalLink size={12} className="ml-1" />
                     </a>
+                    <a
+                      href="https://aistudio.google.com/usage"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                    >
+                      <span>Quota &amp; Usage Dashboard</span>
+                      <ExternalLink size={12} className="ml-1" />
+                    </a>
                   </div>
                 </section>
               </>
@@ -357,17 +367,17 @@ export default function LegalView({
                       {
                         num: '03',
                         title: 'Select Gemini Model',
-                        body: 'Pick one Gemini model under Model & API Settings (such as Gemini 4 Hydrogen, Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash Lite, Gemini 3.1 Flash Lite, or Gemini 3.1 Pro Preview) to run your full breakdown consistently.',
+                        body: 'Pick one active Gemini model under Model & API Settings (Gemini Helium, Gemini 4 Hydrogen, Gemini 3.8 Flash, Gemini 3.5 Flash Lite, Gemini 3.1 Flash Lite, or Gemini 3.1 Pro Preview) to run your full breakdown consistently.',
                       },
                       {
                         num: '04',
                         title: 'Character & Location Continuity',
-                        body: 'StoryFrame locks a Story Bible with cast, locations, and your exact requested visual style once and carries those details across every beat.',
+                        body: 'StoryFrame locks a Story Bible with cast, locations, props, state timeline, and your exact requested visual style once and carries those references across every beat.',
                       },
                       {
                         num: '05',
                         title: 'Copy Beats, Download Markdown, or Ask Assistant',
-                        body: 'Click any beat to copy or rewrite it, download the full Markdown storyboard (.md), or open the AI Assistant for one-click Cover Thumbnail and CTA Outro prompts.',
+                        body: 'Click any beat to copy or rewrite it, download the full Markdown storyboard (.md) including continuity sheets, overlay text-card notes, and beat issue notes, or open the AI Assistant for one-click Cover Thumbnail and CTA Outro prompts.',
                       },
                     ].map((step, idx) => (
                       <div key={step.num}>
@@ -413,7 +423,7 @@ export default function LegalView({
                         3. Direct Shot Prompts
                       </span>
                       <p className="text-xs sm:text-sm text-[#B0B0A8] leading-relaxed">
-                        Writes clean, copy-ready Text to Image, Standard Video, or Google Flow Start Frame + Motion prompts directly from the Story Bible.
+                        Writes clean, copy-ready Text to Image or Google Flow Start Frame + Motion prompts directly from the Story Bible.
                       </p>
                     </div>
 
@@ -497,11 +507,16 @@ export default function LegalView({
                   },
                   {
                     num: '03',
+                    title: 'BYOK Costs, Quotas & Model Availability',
+                    body: 'Because you supply your own Google Gemini API key, any API billing, rate limits, and quota enforcement are between you and Google. Available model options may change over time as Google deprecates or updates endpoints.',
+                  },
+                  {
+                    num: '04',
                     title: 'Acceptable Use',
                     body: 'You agree not to generate unlawful, abusive, non-consensual, or deceptive material, or to misuse Google Gemini APIs.',
                   },
                   {
-                    num: '04',
+                    num: '05',
                     title: 'As-Is Service & Liability',
                     body: 'StoryFrame is provided as-is. You are responsible for reviewing generated prompts, dialogue, and timings before publishing. Third-party AI requests are governed by Google Gemini terms.',
                   },
@@ -526,22 +541,22 @@ export default function LegalView({
                   {
                     num: '01',
                     title: 'Zero Server Storage',
-                    body: 'StoryFrame does not store your scripts, prompts, history, or API keys on external servers. Everything runs locally in your browser.',
+                    body: 'StoryFrame does not store your scripts, prompts, history, or API keys on StoryFrame servers. Everything runs locally in your browser.',
                   },
                   {
                     num: '02',
-                    title: 'Local Browser Storage (IndexedDB & Session Keys)',
-                    body: 'Saved storyboards, style presets, and checkpoints live in IndexedDB inside your browser, while API keys stay in memory or session storage until cleared.',
+                    title: 'Local Browser Storage (IndexedDB, localStorage & Session Keys)',
+                    body: 'Saved storyboards, style presets, and checkpoints live in IndexedDB. Local token usage counters and copied-beat progress are stored in localStorage. If you choose to remember your API key for the tab, it and your selected model tier stay in sessionStorage until cleared or closed.',
                   },
                   {
                     num: '03',
-                    title: 'Direct Gemini API Requests',
-                    body: 'When you generate a storyboard or open the Assistant, your browser sends requests directly to Google Gemini with no intermediary relay.',
+                    title: 'Direct Gemini API Requests & Third-Party Processing',
+                    body: 'When you generate a storyboard, rewrite a beat, or attach reference images/video frames in the Assistant, your browser sends those inputs directly to Google Gemini over HTTPS with no intermediary relay. Google’s Gemini API terms and privacy policy govern how those requests are processed (note that Free Tier vs. Paid Tier API usage rules differ).',
                   },
                   {
                     num: '04',
                     title: 'No Tracking or Ad Cookies',
-                    body: 'StoryFrame does not embed third-party advertising trackers, behavioral fingerprinting scripts, or social tracking pixels.',
+                    body: 'StoryFrame does not embed third-party advertising trackers, behavioral fingerprinting scripts, or social tracking pixels. You can remove all saved data at any time by clearing site data in your browser or resetting usage counters.',
                   },
                 ].map((sec, idx) => (
                   <section key={sec.num}>

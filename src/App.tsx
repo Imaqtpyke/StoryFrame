@@ -41,11 +41,10 @@ function isForbiddenError(msg: string | null): boolean {
   if (!msg) return false;
   const lower = msg.toLowerCase();
   return (
-    /\b403\b/.test(lower) ||
-    lower.includes('permission denied') ||
+    /\(\s*403\s*\)|\bhttp\s+403\b|\bstatus\s*[:=]?\s*403\b|\berror\s+403\b/.test(lower) ||
+    lower.includes('permission_denied') ||
     lower.includes('caller does not have permission') ||
-    lower.includes('generative language api') ||
-    lower.includes('forbidden')
+    (lower.includes('generative language api') && (lower.includes('disabled') || lower.includes('not been used')))
   );
 }
 
@@ -162,8 +161,10 @@ function StoryFrameMain() {
       setHistoryItems(updatedHistory);
 
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch (err: any) {
-      if (err?.name === 'AbortError' || err?.message?.includes('cancelled') || controller.signal.aborted) {
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      const errMessage = err instanceof Error ? err.message : '';
+      if (errName === 'AbortError' || errMessage.includes('cancelled') || controller.signal.aborted) {
         if (activeAbortControllerRef.current === controller) {
           setIsLoading(false);
         }
@@ -173,7 +174,7 @@ function StoryFrameMain() {
         return;
       }
       const errorMsg =
-        err?.message || 'An unexpected failure occurred while connecting to Google Gemini.';
+        errMessage || 'An unexpected failure occurred while connecting to Google Gemini.';
       const safeErrorMsg =
         apiKey && apiKey.length > 6 ? errorMsg.replaceAll(apiKey, '[REDACTED]') : errorMsg;
       setErrorMessage(safeErrorMsg);
@@ -311,7 +312,7 @@ function StoryFrameMain() {
 
     const isLongForm = lastRequest?.format === 'long';
     const isVideoMode = current.generationMode === 'video';
-    const isI2V = isVideoMode && current.videoWorkflow === 'i2v';
+    const isI2V = isVideoMode;
     const arFlag = isLongForm ? '--ar 16:9' : '--ar 9:16';
 
     let cleanPrompt = normalizeUnicodeAndDashes(newPrompt || '').trim();
@@ -361,8 +362,7 @@ function StoryFrameMain() {
   };
 
   const isForbidden =
-    activePage === 'error-403' ||
-    (activePage === 'generator' && errorMessage && isForbiddenError(errorMessage));
+    activePage === 'generator' && Boolean(errorMessage && isForbiddenError(errorMessage));
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0C0C0B] text-[#F5F5F0] selection:bg-white selection:text-black relative font-narrative">
@@ -512,6 +512,7 @@ function StoryFrameMain() {
             setResultAndSync(null);
             activeHistoryIdRef.current = null;
             setLastRequest((prev) => ({
+              ...(prev || {}),
               story: idea,
               characterStyle: assistantCharacterStyleOverride?.style ?? prev?.characterStyle ?? '',
               format: prev?.format || 'short',
@@ -519,7 +520,7 @@ function StoryFrameMain() {
               durationMode: prev?.durationMode || 'automatic',
               modelQuality: prev?.modelQuality || modelQuality,
               generationMode: prev?.generationMode || 'image',
-              videoWorkflow: prev?.generationMode === 'video' ? prev.videoWorkflow : undefined,
+              videoWorkflow: prev?.generationMode === 'video' ? 'i2v' : undefined,
               videoVoiceoverAudio: prev?.generationMode === 'video' ? prev.videoVoiceoverAudio : undefined,
               targetVideoDuration: prev?.generationMode === 'video' ? prev.targetVideoDuration : undefined,
             }));

@@ -1,6 +1,7 @@
 import { Beat, Scene, StoryFormat, StoryGenerationResult } from '../types';
-import { evaluateVideoClipVoiceoverPace } from './timelineExport';
+import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineExport';
 import { isConfinedSingleSettingStory } from './storyAdapter';
+import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
 
 export function resolveBeatClipSeconds(
   beat: Beat,
@@ -19,7 +20,7 @@ export function getDisplayPromptForBeat(
   beat: Beat,
   result: StoryGenerationResult
 ): { primaryPrompt: string; startFramePrompt?: string } {
-  const isI2V = result.generationMode === 'video' && result.videoWorkflow === 'i2v';
+  const isI2V = result.generationMode === 'video';
   if (isI2V) {
     const startFramePrompt = beat.startFramePrompt || '';
     const primaryPrompt = beat.i2vMotionPrompt || beat.imagePrompt || '';
@@ -93,13 +94,14 @@ export function generateProductionMarkdown(
   platform: string
 ): string {
   const isVideo = result.generationMode === 'video';
-  const isI2V = isVideo && result.videoWorkflow === 'i2v';
+  const isI2V = isVideo;
   const scenes = result.scenes || [];
   const fullStory = scenes
     .map((s) => (s.narratorLine || '').trim())
     .filter(Boolean)
     .join(' ');
   const { issueEntries, notesByBeatKey } = collectBeatIssueEntries(result);
+  const stateGraph = buildSceneStateGraph(result);
   const lines: string[] = [];
 
   lines.push('# Production Storyboard & Shot List');
@@ -109,7 +111,7 @@ export function generateProductionMarkdown(
   }
   lines.push(`- **Platform:** ${platform} (${format === 'long' ? '16:9 Widescreen' : '9:16 Vertical'})`);
   lines.push(
-    `- **Mode:** ${isVideo ? (isI2V ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Video') : 'Text to Image'}`
+    `- **Mode:** ${isVideo ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Image'}`
   );
   if (result.resolvedArchetype) {
     const isConfinedWhatIf =
@@ -136,6 +138,9 @@ export function generateProductionMarkdown(
   }
   lines.push(`- **Total Duration:** ${result.totalDurationSeconds}s across ${scenes.length} scenes`);
   lines.push(`- **Flagged Beats:** ${issueEntries.length}`);
+  if (stateGraph.overlayCues.length > 0) {
+    lines.push(`- **Overlay Text-Card Notes:** ${stateGraph.overlayCues.length}`);
+  }
   lines.push('');
 
   lines.push('## Story');
@@ -192,6 +197,51 @@ export function generateProductionMarkdown(
     lines.push('');
   }
 
+  const bibleProps = result.storyBible?.props || [];
+  if (bibleProps.length > 0) {
+    lines.push('## Prop Continuity Sheet');
+    for (const prop of bibleProps) {
+      const variants =
+        prop.stateVariants && prop.stateVariants.length > 0
+          ? ` _(states: ${prop.stateVariants.map((v) => v.state).join(', ')})_`
+          : '';
+      lines.push(`- **${prop.name}:** ${prop.shortLock}${variants}`);
+    }
+    lines.push('');
+  }
+
+  const bibleWhereabouts = result.storyBible?.whereabouts || [];
+  const bibleStateTimeline = result.storyBible?.stateTimeline || [];
+  const bibleColorScript = result.storyBible?.colorScript || [];
+  if (bibleWhereabouts.length > 0 || bibleStateTimeline.length > 0 || bibleColorScript.length > 0) {
+    lines.push('## Continuity & State Reference');
+    if (bibleWhereabouts.length > 0) {
+      lines.push('### Character Whereabouts');
+      for (const entry of bibleWhereabouts) {
+        const who = entry.castName || entry.castId;
+        lines.push(`- **Scene ${entry.sceneIndex} · ${who}:** ${entry.place} (${entry.insideOutside}, ${entry.suited})`);
+      }
+      lines.push('');
+    }
+    if (bibleStateTimeline.length > 0) {
+      lines.push('### Character State Timeline');
+      for (const st of bibleStateTimeline) {
+        const range = st.untilSceneIndex ? `Scenes ${st.fromSceneIndex}–${st.untilSceneIndex}` : `From Scene ${st.fromSceneIndex}`;
+        const markers = st.visibleMarkers.length > 0 ? ` — ${st.visibleMarkers.join(', ')}` : '';
+        lines.push(`- **${st.castId} (${range}):** ${st.condition}${markers}`);
+      }
+      lines.push('');
+    }
+    if (bibleColorScript.length > 0) {
+      lines.push('### Color Script');
+      for (const cs of bibleColorScript) {
+        const light = cs.lightHue ? ` · light: ${cs.lightHue}` : '';
+        lines.push(`- **Scene ${cs.sceneIndex}:** ${cs.palette}${light}`);
+      }
+      lines.push('');
+    }
+  }
+
   lines.push('## Director Shot List Breakdown');
   lines.push('');
 
@@ -221,6 +271,15 @@ export function generateProductionMarkdown(
       for (const note of beatNotes) {
         lines.push(`- **Issue Note:** ${note}`);
       }
+      const beatNode = stateGraph.byKey[`S${scene.index}B${beat.beatIndex}`];
+      if (beatNode && beatNode.overlayTexts.length > 0) {
+        for (const cue of beatNode.overlayTexts) {
+          const kindLabel = cue.kind === 'note' ? 'NOTE' : cue.kind === 'sign' ? 'SIGN' : 'QUOTE';
+          lines.push(
+            `- **Overlay Note (${kindLabel}):** "${cue.text}" (${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(cue.endSec)})`
+          );
+        }
+      }
       if (isI2V && startFramePrompt) {
         lines.push(`- **Start Frame (Still):** \`${startFramePrompt}\``);
         lines.push(`- **Flow Motion Prompt:** \`${primaryPrompt}\``);
@@ -229,6 +288,22 @@ export function generateProductionMarkdown(
       }
       lines.push('');
     }
+  }
+
+  lines.push('## Overlay & Text-Card Notes');
+  lines.push('');
+  if (stateGraph.overlayCues.length === 0) {
+    lines.push('No quoted notes, signs, or editor text-card overlays were detected in this storyboard.');
+    lines.push('');
+  } else {
+    for (const cue of stateGraph.overlayCues) {
+      const kindLabel = cue.kind === 'note' ? 'NOTE' : cue.kind === 'sign' ? 'SIGN' : 'QUOTE';
+      const shot = cue.shotType ? ` · ${cue.shotType}` : '';
+      lines.push(
+        `- **Scene ${cue.sceneIndex} · Beat ${cue.beatIndex} [${kindLabel}]** (${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(cue.endSec)}${shot}): "${cue.text}"`
+      );
+    }
+    lines.push('');
   }
 
   lines.push('## Beat Issue Notes');
@@ -258,6 +333,16 @@ export function generateProductionMarkdown(
     }
   }
 
+  if (stateGraph.anomalies.length > 0) {
+    lines.push('### Continuity Check Notes');
+    lines.push('');
+    for (const item of stateGraph.anomalies) {
+      const level = item.severity === 'error' ? 'ERROR' : 'WARN';
+      lines.push(`- **[${level}] Scene ${item.sceneIndex} · Beat ${item.beatIndex} (${item.code}):** ${item.message}`);
+    }
+    lines.push('');
+  }
+
   return lines.join('\n').trim() + '\n';
 }
 
@@ -267,7 +352,7 @@ export function generateStoryAndIssuesMarkdown(
   platform: string
 ): string {
   const isVideo = result.generationMode === 'video';
-  const isI2V = isVideo && result.videoWorkflow === 'i2v';
+  const isI2V = isVideo;
   const scenes = result.scenes || [];
   const fullStory = scenes
     .map((s) => (s.narratorLine || '').trim())
@@ -283,7 +368,7 @@ export function generateStoryAndIssuesMarkdown(
   }
   lines.push(`- **Platform:** ${platform} (${format === 'long' ? '16:9 Widescreen' : '9:16 Vertical'})`);
   lines.push(
-    `- **Mode:** ${isVideo ? (isI2V ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Video') : 'Text to Image'}`
+    `- **Mode:** ${isVideo ? 'Text to Video (Google Flow Start Frame + Motion)' : 'Text to Image'}`
   );
   lines.push(`- **Total Duration:** ${result.totalDurationSeconds}s across ${scenes.length} scenes`);
   lines.push(`- **Flagged Beats:** ${issueEntries.length}`);
@@ -338,7 +423,7 @@ export function generateStoryAndIssuesMarkdown(
 
 export function buildCopyAllPromptsText(result: StoryGenerationResult): string {
   const isVideo = result.generationMode === 'video';
-  const isI2V = isVideo && result.videoWorkflow === 'i2v';
+  const isI2V = isVideo;
   const blocks: string[] = [];
 
   for (const scene of result.scenes) {

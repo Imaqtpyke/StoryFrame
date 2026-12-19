@@ -330,7 +330,8 @@ export function classifyStoryArchetype(
 export function hybridResolveArchetype(
   deterministicArchetype: StoryArchetype,
   llmArchetypeRaw: unknown,
-  requestedMode?: StoryAdaptationMode
+  requestedMode?: StoryAdaptationMode,
+  fullNarration?: string
 ): StoryArchetype {
   if (requestedMode && requestedMode !== 'auto') {
     return requestedMode;
@@ -341,9 +342,18 @@ export function hybridResolveArchetype(
     return deterministicArchetype;
   }
   // Never let an LLM override hard-matched historical or mystery heuristics into generic modes,
-  // but DO allow Gemini's story comprehension to upgrade fallback 'character_narrative' or differentiate
-  // between Zack D. science vs what-if vs listicle when heuristics were uncertain.
+  // and guard personal/absurdist character stories from upgrading to science_anatomy_explainer
+  // unless the narration genuinely contains science/anatomy explainer terms.
   if (deterministicArchetype === 'character_narrative') {
+    if (llmCandidate === 'science_anatomy_explainer' && fullNarration) {
+      const hasRealScienceExplainer =
+        /\b(?:inside\s+(?:your|the)\s+(?:body|stomach|heart|lungs?|brain)|eardrum|vocal\s+cords?|esophagus|arter(?:y|ies)|bloodstream|neurons?|nervous\s+system|cells?|bacteria|microbe|acidic|ph\s+level|moisture\s+content|digest(?:ion|ive)|ribcage|oxygen\s+levels?|g-force|atmospheric\s+pressure|thermal\s+expansion|kinetic\s+energy|electron\s+configuration|atoms?|molecules?|particles?|chemical(?:ly)?\s+inert|cryptobiosis|waggle\s+dance|sensory\s+hairs?|how\s+(?:it|your\s+body|this)\s+works|happens\s+to\s+your\s+(?:body|brain|eyes|heart|lungs)|photosynthe[a-z]+|anatomy|cross[-\s]?section|mechanism)\b/i.test(
+          fullNarration
+        );
+      if (!hasRealScienceExplainer) {
+        return 'character_narrative';
+      }
+    }
     return llmCandidate;
   }
   if (

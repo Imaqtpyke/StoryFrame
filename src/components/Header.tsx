@@ -16,8 +16,7 @@ const PAGE_BREADCRUMB: Record<Exclude<ActivePage, 'generator'>, string> = {
   'byok-security': 'BYOK Security',
   guide: 'Help & Guide',
   terms: 'Terms & Conditions',
-  privacy: 'Privacy Policy',
-  'error-403': 'Access Restricted',
+  'privacy': 'Privacy Policy',
 };
 
 export default function Header({

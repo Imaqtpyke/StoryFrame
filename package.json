@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "tsx src/tests/systemTestSuite.ts"
+    "test": "tsx src/tests/systemTestSuite.ts",
+    "eval:corpus": "tsx scripts/evalCorpus.ts",
+    "eval:corpus:strict": "tsx scripts/evalCorpus.ts --strict"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",
@@ -24,7 +26,6 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.21",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.23.16",
     "typescript": "~5.8.2"

@@ -20,13 +20,11 @@ import {
   ChevronUp,
   ChevronLeft,
   ChevronRight,
-  Download,
   AlertTriangle,
   Square,
   RefreshCw,
   RotateCcw,
   AlertCircle,
-  MessageSquare,
 } from 'lucide-react';
 import { useApiKey } from '../context/ApiKeyContext';
 import {
@@ -40,6 +38,9 @@ import {
 import { rewriteSingleBeatPrompt } from '../services/beatRewriteService';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
+import { ResultsExportStrip } from './results/ResultsExportStrip';
+import { ResultsScriptPanel } from './results/ResultsScriptPanel';
+import { ResultsSceneJumpStrip } from './results/ResultsSceneJumpStrip';
 
 interface ResultsViewProps {
   result: StoryGenerationResult;
@@ -318,7 +319,7 @@ export default function ResultsView({
 
   const characterEntries = Object.entries<string>(cleanedCharacterSheet);
   const isVideoMode = result.generationMode === 'video';
-  const isI2VWorkflow = isVideoMode && result.videoWorkflow === 'i2v';
+  const isI2VWorkflow = isVideoMode;
   const includeVoiceoverAudio = isVideoMode && Boolean(result.videoVoiceoverAudio);
   const isStoryboardFinished = !isGeneratingMore && scenesList.length > 0;
 
@@ -625,15 +626,17 @@ export default function ResultsView({
         setRewriteSuccess((curr) => (curr?.beatKey === bKey ? null : curr));
       }, 3500);
       return true;
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      const errMsg = err instanceof Error ? err.message : '';
       if (
-        err?.name === 'AbortError' ||
+        errName === 'AbortError' ||
         controller.signal.aborted ||
         rewriteAbortRef.current !== controller
       ) {
         return false;
       }
-      setRewriteError(err?.message || 'Unable to rewrite this beat right now. Try again.');
+      setRewriteError(errMsg || 'Unable to rewrite this beat right now. Try again.');
       return false;
     } finally {
       if (rewriteAbortRef.current === controller) {
@@ -841,24 +844,12 @@ export default function ResultsView({
       )}
 
       {/* Quiet Scene Jump Strip */}
-      {sceneTimelineRanges.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
-          {sceneTimelineRanges.map((range) => {
-            const roman = toRomanNumeral(range.sceneIndex);
-            return (
-              <button
-                key={range.sceneIndex}
-                type="button"
-                onClick={() => scrollToScene(range.sceneIndex)}
-                className="px-2.5 py-1 bg-transparent hover:bg-[#171715] border border-white/10 hover:border-white/25 rounded-[3px] transition-colors text-xs font-mono text-[#A8A8A2] hover:text-white whitespace-nowrap shrink-0 tabular-nums cursor-pointer"
-                title={`Jump to Scene ${roman} (${formatTimecode(range.startSec)} - ${formatTimecode(range.endSec)})`}
-              >
-                Scene {roman} (~{range.estimatedSeconds}s)
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <ResultsSceneJumpStrip
+        ranges={sceneTimelineRanges}
+        toRomanNumeral={toRomanNumeral}
+        formatTimecode={formatTimecode}
+        onJumpToScene={scrollToScene}
+      />
 
       {/* Main 2-Column Workspace on Desktop: Left Scenes (7/12) + Right Sticky Beat Inspector (5/12) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1226,86 +1217,21 @@ export default function ResultsView({
 
           {/* Complete Narrator Script Panel */}
           {isStoryboardFinished && (
-            <div
-              id="full-script-panel"
-              className="bg-[#121211] border border-white/15 rounded-[3px] p-4 sm:p-5 space-y-3.5"
-            >
-              <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
-                <h3 className="text-base sm:text-lg font-medium font-display text-white">
-                  Complete Narrator Script
-                </h3>
-                <button
-                  type="button"
-                  id="copy-clean-script-btn"
-                  onClick={handleCopyCleanScript}
-                  className="inline-flex items-center px-3 py-1.5 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {copiedIndex === 'clean-script' ? (
-                    <>
-                      <Check size={12} className="mr-1.5 text-black" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} className="mr-1.5 text-black" />
-                      <span>Copy Script</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <div className="bg-[#0C0C0B] p-4 border border-white/10 rounded-[3px]">
-                <p className="text-sm sm:text-base text-[#F5F5F0] leading-relaxed font-narrative whitespace-pre-wrap selection:bg-white selection:text-black">
-                  {fullScript}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-[#8C8C86] tabular-nums">
-                <span>{fullScript.trim().split(/\s+/).filter(Boolean).length} Words</span>
-                <span>Estimated Pacing: ~{formatSecondsToMinutes(effectiveTotalDuration)}</span>
-              </div>
-            </div>
+            <ResultsScriptPanel
+              fullScript={fullScript}
+              effectiveTotalDuration={effectiveTotalDuration}
+              isCopied={copiedIndex === 'clean-script'}
+              onCopyScript={handleCopyCleanScript}
+              formatSecondsToMinutes={formatSecondsToMinutes}
+            />
           )}
 
           {/* Bottom Clean Markdown Export + Assistant Thumbnail/CTA Strip */}
           {isStoryboardFinished && (
-            <div
-              id="production-export-strip"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 sm:p-5 bg-[#121211] border border-white/15 rounded-[3px]"
-            >
-              <div className="space-y-0.5">
-                <span className="text-sm font-medium font-display text-white block">
-                  Production Export &amp; Outro Prompts
-                </span>
-                <p className="text-xs text-[#9C9C96]">
-                  Save a complete Markdown storyboard with story, continuity sheets, shot list, and beat issue notes, or ask Assistant for Thumbnail &amp; CTA prompts.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                {onOpenAssistant && (
-                  <button
-                    type="button"
-                    id="open-assistant-outro-btn"
-                    onClick={onOpenAssistant}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#1C1C1A] hover:bg-[#262624] text-[#E5E5DF] hover:text-white border border-white/15 text-xs font-display font-medium transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <MessageSquare size={13} className="text-amber-300 shrink-0" />
-                    <span>Thumbnail &amp; CTA</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  id="download-markdown-btn"
-                  onClick={downloadMarkdownExport}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-black hover:bg-[#EAEAE5] text-xs font-display font-semibold transition-colors rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Download size={13} className="text-black shrink-0" />
-                  <span>Download Markdown (.md)</span>
-                </button>
-              </div>
-            </div>
+            <ResultsExportStrip
+              onOpenAssistant={onOpenAssistant}
+              onDownloadMarkdown={downloadMarkdownExport}
+            />
           )}
         </div>
 
@@ -1824,7 +1750,7 @@ export default function ResultsView({
               handleCopyBeatPrompt(promptText, sIdx, bIdx, advanceNext, true)
             }
             generationMode={result.generationMode || 'image'}
-            videoWorkflow={result.videoWorkflow || 'standard'}
+            videoWorkflow="i2v"
             videoVoiceoverAudio={includeVoiceoverAudio}
             targetVideoDuration={result.targetVideoDuration}
             onRewriteBeat={handleRewriteBeat}
