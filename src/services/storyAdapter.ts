@@ -754,15 +754,16 @@ export function selectSmartDynamicLocation(params: {
     }
     if (preferFreshLocation) {
       const strongTextMatchExists = maxRawScore >= 6;
+      const anyTextMatchExists = maxRawScore >= 3;
       if (!allUsedLocationIds.has(loc.id) && (!isOrbitalLoc || textAllowsOrbital)) {
-        score += rawScore > 0 || !strongTextMatchExists ? 8 : 2;
+        score += rawScore > 0 ? 8 : !anyTextMatchExists ? 8 : strongTextMatchExists ? 0 : 2;
       } else if (allUsedLocationIds.has(loc.id) && effectivePool.length > 2) {
-        score -= rawScore >= 6 ? 1 : 3;
+        score -= rawScore >= 3 ? 1 : 3;
       }
       if (loc.id === lastLocId && effectivePool.length > 1) {
-        score -= rawScore >= 6 ? 2 : 7;
+        score -= rawScore >= 3 ? 2 : 7;
       } else if (recentlyUsedLocationIds.slice(-2).includes(loc.id) && effectivePool.length > 2) {
-        score -= rawScore >= 6 ? 1 : 4;
+        score -= rawScore >= 3 ? 1 : 4;
       }
     }
     return { loc, score, idx };

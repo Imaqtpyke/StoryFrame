@@ -4098,8 +4098,13 @@ export function compileStoryBeatLedger(
       /\b(?:vacuum|dirty\s+dishes|fitted\s+sheets|household\s+chores|living\s+room|kitchen|bedroom|sofa|couch|sink)\b/i.test(
         sceneLine
       );
+    const hasExplicitSceneExitOutside =
+      /\b(?:steps?|stepped|walks?|walked|runs?|ran|exits?|exited|heads?|headed|goes|went)\s+out(?:side)?(?:\s+(?:onto|into|to))?\b/i.test(
+        sceneLine
+      );
     const explicitlyOutside =
       isArrivalExterior ||
+      hasExplicitSceneExitOutside ||
       /\boutside,/i.test(sceneLine) ||
       /\b(?:against\s+the\s+stone\s+tower|atlantic\s+threw|sea\s+cliffs|waiting\s+for\s+him\s+to\s+signal\s+back|splashdown|splashed\s+down|pacific\s+ocean|ceremony\s+courtyard|memory\s+of\s+a\s+garden|garden\s+she\s+had\s+not\s+visited|leaving\s+the\s+shop\s+behind|walk(?:ed|ing)?\s+back\s+into\s+the\s+fog|stood\s+on\s+the\s+platform|tracks\s+hummed)\b/i.test(sceneLine) ||
       (!hasExitClauseAtTail && !hasHouseholdIndoorCues && sceneWhereabouts.length > 0 && sceneWhereabouts.every((w) => w.insideOutside === 'outside'));
@@ -4193,10 +4198,22 @@ export function compileStoryBeatLedger(
       scenePrimaryLocationId =
         pickedDynamic?.id || candidatePreferredId || sideFallbackLoc?.id || primaryLocPool[0]?.id || enrichedBible.locations[0]?.id;
     } else {
+      const sidePoolLocs = enrichedBible.locations.filter((l) => locMatchesSceneSide(l));
+      let bestSideScoredLoc: StoryBibleLocation | undefined;
+      let bestSideScoredVal = 0;
+      for (const candidate of sidePoolLocs) {
+        const sc = scoreLocationForText(candidate, ps.narratorLine || '');
+        if (sc > bestSideScoredVal) {
+          bestSideScoredVal = sc;
+          bestSideScoredLoc = candidate;
+        }
+      }
       scenePrimaryLocationId =
         (matchedSceneLoc ? matchedSceneLoc.id : undefined) ||
         (wbPrimaryLocObj && locMatchesSceneSide(wbPrimaryLocObj) ? wbPrimaryLocObj.id : undefined) ||
+        (bestSideScoredVal >= 2 && bestSideScoredLoc ? bestSideScoredLoc.id : undefined) ||
         (entryPrimaryLocObj && locMatchesSceneSide(entryPrimaryLocObj) ? entryPrimaryLocObj.id : undefined) ||
+        (prevEventLocObj && locMatchesSceneSide(prevEventLocObj) ? prevEventLocObj.id : undefined) ||
         sideFallbackLoc?.id ||
         enrichedBible.locations[0]?.id;
     }
@@ -4301,9 +4318,15 @@ export function compileStoryBeatLedger(
           const beatContextText = beatSpanStr;
           const currentIsInterior = Boolean(currentLocObj && inferLocationType(currentLocObj, enrichedBible) === 'interior');
           const targetIsExterior = Boolean(bestBeatLoc && inferLocationType(bestBeatLoc, enrichedBible) === 'exterior');
-          const hasIndoorAnchorInBeat = /\b(?:table\s+edge|conference\s+table|meeting\s+room|office\s+(?:desk|floor|chair)|desk|keyboard|ballroom\s+floor|floorboards?|corridor\s+wall|balcony\s+door)\b/i.test(
-            beatContextText
-          );
+          const hasExplicitOutdoorExit =
+            /\b(?:steps?\s+out(?:side)?|walks?\s+out(?:side)?|runs?\s+out(?:side)?|exits?\s+(?:onto|into)|leaves?\s+the\s+(?:house|room|building|studio|apartment|office|store))\b/i.test(
+              beatContextText
+            );
+          const hasIndoorAnchorInBeat =
+            !hasExplicitOutdoorExit &&
+            /\b(?:table\s+edge|conference\s+table|meeting\s+room|office\s+(?:desk|floor|chair)|desk|keyboard|ballroom\s+floor|floorboards?|corridor\s+wall|balcony\s+door|sofa|couch|window\s*(?:pane|glass|sill)?|blank\s+wall|mirror|closet|counter(?:top)?|sink|bed\s+frame|nightstand|bookshelf)\b/i.test(
+              beatContextText
+            );
           const blocksIndoorToOutdoorCutaway =
             currentIsInterior && targetIsExterior && hasIndoorAnchorInBeat && !hasExplicitBeatLocShift;
           const isTargetSkySurface = Boolean(

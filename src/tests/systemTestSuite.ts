@@ -17717,6 +17717,254 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 56: Mirror Alternate-Life & Neon Orange Sneakers Regressions
+  // ============================================================================
+  const mirrorSneakersSuite = '56. Mirror Alternate-Life & Neon Orange Sneakers Regressions';
+
+  // 56.1 Bare modifier tokens ("track") must not match compound cast name "Track Coach"
+  const trackCoachMember: StoryBible['cast'][number] = {
+    id: 'track_coach',
+    name: 'Track Coach',
+    role: 'Supporting',
+    visualLock: '50-year-old male, fair skin, grey crew-cut, navy windbreaker',
+    shortLock: '50-year-old male, grey crew-cut, navy windbreaker',
+    signature: ['grey crew-cut', 'navy windbreaker'],
+  };
+  const narratorSneakerMember: StoryBible['cast'][number] = {
+    id: 'narrator',
+    name: 'Narrator',
+    role: 'Protagonist',
+    visualLock: '30-year-old male, olive skin, brown hair, grey t-shirt',
+    shortLock: '30-year-old male, olive skin, brown hair, grey t-shirt',
+    bootsLock: 'Brown leather sandals',
+    signature: ['brown hair', 'grey t-shirt'],
+  };
+  assert(
+    !isCastMemberMentionedInText(
+      trackCoachMember,
+      'The narrator runs forward across the red surface of the track, holding a newspaper reading Local Track Stars.',
+      [narratorSneakerMember, trackCoachMember],
+      ['High School Track']
+    ) &&
+      isCastMemberMentionedInText(
+        trackCoachMember,
+        'The track coach kneels beside the lane lines.',
+        [narratorSneakerMember, trackCoachMember],
+        ['High School Track']
+      ) &&
+      isCastMemberMentionedInText(
+        trackCoachMember,
+        'The coach lowers the sneakers into the shoebox.',
+        [narratorSneakerMember, trackCoachMember],
+        ['High School Track']
+      ),
+    mirrorSneakersSuite,
+    '56.1 Prevents bare "track" from triggering phantom Track Coach matches while still matching "track coach" and "coach"'
+  );
+
+  // 56.2 deduplicatePromptSentences preserves real action sentences echoing canonical framing header
+  const headerPlusAction =
+    'Extreme Close-Up, eye-level, Inside Bathroom under neon cyan pulse, foreground center, mirror glass filling frame. The glass surface of the bathroom mirror ripples with neon cyan pulses, distorting Imaqtpyke\'s gaze into an uncanny glowing stare that frames the jagged geometry of his face and the cold metallic edges.';
+  const headerDeduped = deduplicatePromptSentences(headerPlusAction);
+  assert(
+    /ripples with neon cyan pulses/i.test(headerDeduped) && headerDeduped.length === headerPlusAction.length,
+    mirrorSneakersSuite,
+    '56.2 Keeps distinct action sentences that echo location/lighting/prop nouns from the canonical framing header'
+  );
+
+  // 56.3 pickBodyPartDetailLock skips conflicting static bootsLock ("Brown leather sandals") on sneaker beats
+  const sneakerBeatLock = pickBodyPartDetailLock(
+    narratorSneakerMember,
+    'Extreme Close-Up, foreground left, the neon orange sneakers pounding against the tile floor, laces blurred by speed.',
+    'Extreme Close-Up'
+  );
+  const sandalBeatLock = pickBodyPartDetailLock(
+    narratorSneakerMember,
+    'Close-Up, foreground center, the brown leather sandals strapped securely around the feet.',
+    'Close-Up'
+  );
+  assert(
+    !/sandals/i.test(sneakerBeatLock) && /sandals/i.test(sandalBeatLock),
+    mirrorSneakersSuite,
+    '56.3 Prevents static Brown leather sandals bootsLock from bleeding onto neon orange sneaker beats while keeping it on sandal beats'
+  );
+
+  // 56.4 Auditor accepts reaching directions, bent/retreats/stares poses, year-stamp cards, and distance marker signs
+  const msBible: StoryBible = {
+    worldStyle: 'Low poly 3d retro digital art.',
+    colorPalette: 'Grey, dark blue, neon cyan, electric purple, beige, opaque white, neon orange',
+    lighting: 'Flat uniform overhead light',
+    styleFamily: 'stylized_3d',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [narratorSneakerMember],
+    props: [],
+    locations: [
+      {
+        id: 'bathroom',
+        name: 'Bathroom',
+        locationType: 'interior',
+        visualLock: 'White ceramic tiled walls, rectangular sink basin, wall-mounted mirror',
+        fixedElements: ['sink', 'wall mirror'],
+      },
+      {
+        id: 'studio',
+        name: 'Modern Studio Apartment',
+        locationType: 'interior',
+        visualLock: 'Minimalist studio with square sofa, desk, large square window',
+        fixedElements: ['sofa', 'desk', 'window'],
+      },
+      {
+        id: 'retail',
+        name: 'Retail Store',
+        locationType: 'interior',
+        visualLock: 'Clean tile floor with rows of metal shelves',
+        fixedElements: ['shelves', 'tile floor'],
+      },
+      {
+        id: 'street',
+        name: 'Public Street',
+        locationType: 'exterior',
+        visualLock: 'Straight concrete road flanked by apartment blocks',
+        fixedElements: ['street lamps', 'crosswalk'],
+      },
+    ],
+  };
+  const msAudit = validateContinuityAndLedger(
+    [
+      {
+        index: 3,
+        estimatedSeconds: 5,
+        narratorLine: 'You chose that internship ten years ago.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'You chose that internship',
+            shotType: 'Wide Shot',
+            cameraAngle: 'low-angle',
+            view: 'interior',
+            locationId: 'studio',
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Wide Shot, low-angle, Inside Modern Studio Apartment under neutral white light, background center, reaching upward, Two workers in plain grey uniforms mount a white translucent panel across the studio wall in soft overhead light while the narrator stares intently at the blank wall. Details: Modern Studio Apartment: Minimalist studio with square sofa. Low poly 3d retro digital art. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'ten years ago.',
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            view: 'exterior',
+            locationId: 'street',
+            yearStamp: '10 YEARS AGO',
+            estimatedSeconds: 2.5,
+            imagePrompt:
+              'Wide Establishing, eye-level, At Public Street under cool blue twilight light, background left, facing the concrete corridor under cool blue twilight light with zero figures present. An upper-third title card reads "10 YEARS AGO" in blocky pixel lettering. Details: Public Street: Straight concrete road. Low poly 3d retro digital art. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 5,
+        estimatedSeconds: 4,
+        narratorLine: 'I ended up at a bus stop five miles away.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'ended up at a bus stop five miles away.',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'retail',
+            estimatedSeconds: 4,
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Retail Store under bright retail light, background center, facing forward, The narrator retreats slightly in silence beside a floor-standing distance sign clearly displaying \'5 Miles\' across the wide clean tile floor beneath bright overhead light. Details: Narrator: 30-year-old male, olive skin, brown hair, grey t-shirt. Retail Store: Clean tile floor with rows of metal shelves. Low poly 3d retro digital art. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    msBible,
+    'image'
+  );
+  assert(
+    !msAudit.some((i) => i.code === 'missing_quantity_proxy') &&
+      !msAudit.some((i) => i.code === 'body_too_short'),
+    mirrorSneakersSuite,
+    '56.4 Accepts reaching directions, retreats/stares poses, "10 YEARS AGO" stamp cards, and "5 Miles" distance sign proxies'
+  );
+
+  // 56.5 Interior window/sofa beats stay anchored inside Modern Studio Apartment instead of jumping to Public Street
+  const studioWhereaboutsBible: StoryBible = {
+    ...msBible,
+    whereabouts: [
+      {
+        sceneIndex: 1,
+        castId: 'narrator',
+        castName: 'Narrator',
+        locationId: 'studio',
+        place: 'Modern Studio Apartment',
+        insideOutside: 'inside',
+        suited: 'unsuited',
+      },
+    ],
+  };
+  const windowLedger = compileStoryBeatLedger(studioWhereaboutsBible, [
+    {
+      index: 1,
+      estimatedSeconds: 3,
+      narratorLine: 'You sit on the square sofa inside the studio.',
+      beats: [{ beatIndex: 1, textSpan: 'You sit on the square sofa inside the studio.', shotType: 'Wide Shot', estimatedSeconds: 3 }],
+    },
+    {
+      index: 2,
+      estimatedSeconds: 6,
+      narratorLine: 'You stand up from the sofa and look out the large square window toward Public Street.',
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'You stand up from the sofa',
+          shotType: 'Wide Shot',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'and look out the large square window toward Public Street.',
+          shotType: 'Close-Up',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+  ]);
+  const windowBeatEntry = (windowLedger.beatLedger || []).find((e) => e.sceneIndex === 2 && e.beatIndex === 2);
+  const exitLedger = compileStoryBeatLedger(studioWhereaboutsBible, [
+    {
+      index: 1,
+      estimatedSeconds: 3,
+      narratorLine: 'You sit on the square sofa inside the studio.',
+      beats: [{ beatIndex: 1, textSpan: 'You sit on the square sofa inside the studio.', shotType: 'Wide Shot', estimatedSeconds: 3 }],
+    },
+    {
+      index: 2,
+      estimatedSeconds: 3,
+      narratorLine: 'You step outside onto Public Street.',
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'You step outside onto Public Street.',
+          shotType: 'Wide Shot',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+  ]);
+  const exitBeatEntry = (exitLedger.beatLedger || []).find((e) => e.sceneIndex === 2 && e.beatIndex === 1);
+  assert(
+    windowBeatEntry?.locationId === 'studio' && exitBeatEntry?.locationId === 'street',
+    mirrorSneakersSuite,
+    '56.5 Keeps interior window/sofa beats anchored inside Modern Studio Apartment while allowing explicit outdoor exits to Public Street'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

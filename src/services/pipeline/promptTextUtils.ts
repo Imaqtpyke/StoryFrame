@@ -275,11 +275,19 @@ export function deduplicatePromptSentences(text: string): string {
         .map(stemToken)
     );
     let isDupSentence = false;
-    for (const prevTokens of seenSentenceTokens) {
+    for (let prevIdx = 0; prevIdx < seenSentenceTokens.length; prevIdx++) {
+      const prevTokens = seenSentenceTokens[prevIdx];
       if (sentTokens.length >= 3 && prevTokens.length >= 3 && computeTokenOverlapRatio(prevTokens, sentTokens) > 0.7) {
         isDupSentence = true;
         break;
       }
+      const prevIsCanonicalHeader =
+        prevIdx === 0 &&
+        keptSentences.length > 0 &&
+        /^(?:wide\s+establishing|wide\s+shot|medium\s+shot|close[-\s]?up|extreme\s+close[-\s]?up|establishing\s+shot)\b/i.test(
+          keptSentences[0]
+        );
+      if (prevIsCanonicalHeader) continue;
       if (sentTokens.length >= 5 && prevTokens.length >= 5) {
         const prevStems = new Set(
           prevTokens

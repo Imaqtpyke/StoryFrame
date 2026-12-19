@@ -165,6 +165,41 @@ export const GENERIC_CAST_NAME_TOKENS = new Set([
   'store',
   'shop',
   'rooftop',
+  'track',
+  'school',
+  'field',
+  'court',
+  'stage',
+  'office',
+  'hall',
+  'room',
+  'house',
+  'closet',
+  'kitchen',
+  'bedroom',
+  'bathroom',
+  'apartment',
+  'studio',
+  'beach',
+  'trail',
+  'road',
+  'lane',
+  'locker',
+  'high',
+  'middle',
+  'college',
+  'clinic',
+  'hospital',
+  'garage',
+  'attic',
+  'basement',
+  'warehouse',
+  'factory',
+  'library',
+  'museum',
+  'airport',
+  'harbor',
+  'hotel',
   'entity',
   'entities',
   'being',
@@ -1136,11 +1171,22 @@ export function pickBodyPartDetailLock(
     return deduplicateLockClauses(cleanCompleteLock(nonHuman.join(', ') || member.shortLock || fullSource, 12));
   }
 
-  // Rule 7: Boots / foot crops strictly use bootsLock (never fingers/ring/face)
+  // Rule 7: Boots / foot crops strictly use bootsLock (never fingers/ring/face),
+  // unless the beat explicitly shows a conflicting footwear type (e.g., sneakers vs static sandals lock)
   if (isBootsOnlyCrop(actionText)) {
     if (member.bootsLock) {
       const sanitizedBoots = deduplicateLockClauses(sanitizePoseNeutralLock(member.bootsLock, 12));
-      if (sanitizedBoots) return sanitizedBoots;
+      const lockLow = sanitizedBoots.toLowerCase();
+      const actionLow = (actionText || '').toLowerCase();
+      const footwearFamilies = ['sneaker', 'boot', 'sandal', 'heel', 'loafer', 'slipper', 'cleat', 'moccasin'];
+      const lockFamilies = footwearFamilies.filter((f) => new RegExp(`\\b${f}s?\\b`, 'i').test(lockLow));
+      const actionFamilies = footwearFamilies.filter((f) => new RegExp(`\\b${f}s?\\b`, 'i').test(actionLow));
+      const hasConflictingFootwear =
+        lockFamilies.length > 0 &&
+        actionFamilies.length > 0 &&
+        !actionFamilies.some((af) => lockFamilies.includes(af));
+      if (sanitizedBoots && !hasConflictingFootwear) return sanitizedBoots;
+      if (hasConflictingFootwear) return '';
     }
     const allBootClauses = [
       member.detailLock || '',
@@ -5429,9 +5475,11 @@ export function validateAndSanitizeBeat(
       actionClean = actionClean
         .replace(/\bstands\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:street|road|alley|alleyway|square|plaza|cobblestone\s+street|ridge|field|deck))\b/gi, 'stands on the $1')
         .replace(/\brests\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:desk|table|counter|bench|shelf|berth|bunk|floor|ground))\b/gi, 'rests on the $1')
+        // Strip placeholder "no gaze." emitted on object/detail beats
+        .replace(/,\s*no\s+gaze(?:\s+directed)?(?=[.,]|$)/gi, '')
         // Strip inline low-poly style-boilerplate echoes (canonical styleTag is appended once at end)
-        .replace(/(\.)\s*(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+(?:graphics|ps1)|geometric\s+3d|3d)\s+(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '$1')
-        .replace(/(?:,\s*|\s+in\s+a\s+)(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+(?:graphics|ps1)|geometric\s+3d|3d)?\s*(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '')
+        .replace(/(\.)\s*(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+(?:graphics|ps1|3d)|geometric\s+3d|3d)(?:\s+blocky)?\s+(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '$1')
+        .replace(/(?:,\s*|\s+in\s+a\s+)(?:stylized\s+3d\s+)?low[-\s]?poly\s+(?:retro\s+(?:graphics|ps1|3d)|geometric\s+3d|3d)?(?:\s+blocky)?\s*(?:style|aesthetic)(?:,\s*sharp\s+geometric\s+textures)?(?:,\s*[a-z\s]+color\s+palette)?\.?/gi, '')
         .replace(/\b(?:blocky\s+)?PS1[-\s]?style\s+geometry\b/gi, 'angular faceted geometry')
         .replace(/\brendered\s+with\s+low[-\s]?poly\s+and\s+/gi, '')
         .replace(/\bdeskdisplay\b/gi, 'desk. Display')
