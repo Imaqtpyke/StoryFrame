@@ -73,6 +73,19 @@ export const STORY_BIBLE_SCHEMA = {
           id: { type: 'STRING', description: 'Short identifier.' },
           name: { type: 'STRING', description: 'Plain readable display name, e.g. <Character Name>.' },
           role: { type: 'STRING', description: 'Role in the story.' },
+          traits: {
+            type: 'OBJECT',
+            description: 'Single-source-of-truth structured traits used to synthesize consistent locks across all views.',
+            properties: {
+              age: { type: 'STRING', description: 'e.g. 33-year-old' },
+              gender: { type: 'STRING', description: 'e.g. male, female, or group' },
+              skin: { type: 'STRING', description: 'e.g. fair skin' },
+              hair: { type: 'STRING', description: 'e.g. neatly combed brown hair' },
+              facialHair: { type: 'STRING', description: 'Exact facial hair if any (e.g. sideburns, thin mustache, shaggy dark beard), or empty if clean-shaven.' },
+              outfit: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Exact colored garments (e.g. ["blue lab coat", "charcoal grey shirt"]).' },
+              accessories: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Declared accessories only (e.g. ["rectangular glasses"]).' },
+            },
+          },
           visualLock: {
             type: 'STRING',
             description: 'Complete physical and outfit description strictly matching the requested visual style (30 to 55 words, complete sentences, zero parentheses).',
@@ -153,6 +166,16 @@ export const STORY_BIBLE_SCHEMA = {
               },
               required: ['state', 'lock'],
             },
+          },
+          actionVerbs: {
+            type: 'ARRAY',
+            items: { type: 'STRING' },
+            description: 'Physical verbs valid for this prop (e.g. ["pluck", "strum"] for a lute).',
+          },
+          forbiddenVerbs: {
+            type: 'ARRAY',
+            items: { type: 'STRING' },
+            description: 'Physically wrong verbs for this prop (e.g. ["bow"] for a lute).',
           },
           firstSceneIndex: {
             type: 'INTEGER',
@@ -452,6 +475,25 @@ export const STORY_BIBLE_SCHEMA = {
         required: ['sceneIndex', 'locationId'],
       },
     },
+    sceneContracts: {
+      type: 'ARRAY',
+      description: 'Hard per-scene contract locking era, locationId, allowed castIds, allowed propIds, and sceneMode so Step 3 cannot mix eras or teleport wrong actors.',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          sceneIndex: { type: 'INTEGER' },
+          eraGroup: { type: 'STRING', description: 'e.g. "1859" or "modern_day"' },
+          locationId: { type: 'STRING' },
+          allowedCastIds: { type: 'ARRAY', items: { type: 'STRING' } },
+          allowedPropIds: { type: 'ARRAY', items: { type: 'STRING' } },
+          sceneMode: {
+            type: 'STRING',
+            enum: ['inhabited', 'absence_mystery', 'abstract_concept'],
+          },
+        },
+        required: ['sceneIndex', 'locationId', 'allowedCastIds', 'allowedPropIds'],
+      },
+    },
   },
   required: [
     'storyGist',
@@ -608,6 +650,91 @@ export const SCENE_BATCH_SCHEMA = {
   required: ['scenes'],
 };
 
+/**
+ * Builds a dynamic copy of SCENE_BATCH_SCHEMA constrained to only the exact
+ * locationId, castIds, and visibleIds allowed for a batch by sceneContracts
+ * (falling back cleanly to valid Story Bible IDs when contracts are absent).
+ * Never emits empty `enum: []` arrays because Gemini rejects them.
+ */
+export function buildScopedSceneBatchSchema(
+  bible: StoryBible,
+  batchScenes: Array<{ index: number }>
+): Record<string, unknown> {
+  const cloned = JSON.parse(JSON.stringify(SCENE_BATCH_SCHEMA)) as any;
+  const beatProps = cloned?.properties?.scenes?.items?.properties?.beats?.items?.properties;
+  if (!beatProps) return cloned;
+
+  const sceneIdxSet = new Set(batchScenes.map((s) => s.index));
+  const contracts = (bible.sceneContracts || []).filter((c) => sceneIdxSet.has(c.sceneIndex));
+
+  const validLocationIds = new Set((bible.locations || []).map((l) => l.id).filter(Boolean));
+  const validCastIds = new Set((bible.cast || []).map((c) => c.id).filter(Boolean));
+  const validPropIds = new Set((bible.props || []).map((p) => p.id).filter(Boolean));
+
+  const hasFullContracts =
+    contracts.length > 0 && contracts.length === batchScenes.length;
+
+  const allowedLocs = Array.from(
+    new Set(
+      (hasFullContracts
+        ? contracts.map((c) => c.locationId).filter((id) => validLocationIds.has(id))
+        : Array.from(validLocationIds)
+      ).filter(Boolean)
+    )
+  );
+  const allowedCast = Array.from(
+    new Set(
+      (hasFullContracts
+        ? contracts.flatMap((c) => c.allowedCastIds || []).filter((id) => validCastIds.has(id))
+        : Array.from(validCastIds)
+      ).filter(Boolean)
+    )
+  );
+  const allowedProps = Array.from(
+    new Set(
+      (hasFullContracts
+        ? contracts.flatMap((c) => c.allowedPropIds || []).filter((id) => validPropIds.has(id))
+        : Array.from(validPropIds)
+      ).filter(Boolean)
+    )
+  );
+  const allowedVisible = Array.from(new Set([...allowedCast, ...allowedProps]));
+
+  if (allowedLocs.length > 0 && allowedLocs.length <= 64) {
+    beatProps.locationId = {
+      ...beatProps.locationId,
+      enum: allowedLocs,
+    };
+  }
+  if (allowedCast.length > 0 && allowedCast.length <= 64) {
+    beatProps.castIds = {
+      ...beatProps.castIds,
+      items: { type: 'STRING', enum: allowedCast },
+    };
+  } else if (hasFullContracts && contracts.every((c) => (c.allowedCastIds || []).length === 0)) {
+    beatProps.castIds = {
+      ...beatProps.castIds,
+      maxItems: 0,
+      description: 'No cast allowed in this batch (absence_mystery / uninhabited scenes): MUST be [].',
+    };
+  }
+  if (allowedVisible.length > 0 && allowedVisible.length <= 100) {
+    beatProps.visibleIds = {
+      ...beatProps.visibleIds,
+      items: { type: 'STRING', enum: allowedVisible },
+    };
+  }
+  // Prevent blank/skeleton action beats like Dancing Plague S6 B1 (13 words total)
+  if (beatProps.physicalAction) {
+    beatProps.physicalAction = {
+      ...beatProps.physicalAction,
+      minLength: 40,
+    };
+  }
+
+  return cloned;
+}
+
 export const MISSING_LOCATIONS_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -673,9 +800,9 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - FIXED ELEMENTS & REAL-WORLD POSTURES (locations[].fixedElements[]): List EVERY fixed room, structural, or natural element beats may use here (e.g. restraint harnesses, control console, columns, shelves) and keep furniture colors/materials consistent between visualLock and fixedElements (never switch sofa color across scenes). Writers may NOT introduce unlisted fixtures or contradict them (e.g., if restraint harnesses exist without seats, crew stand or are strapped in — NEVER seated).
 - SEPARATE MECHANISM PROPS & CHRONOLOGICAL CAUSALITY: Keep distinct controls or mechanisms separate in props[] (<Object A> and <Object B>, such as Iron Lever, Iron Gears, and Hidden Wall Compartment, MUST remain separate props when distinct with firstSceneIndex allowing prior-beat setup). Enforce strict cause-and-effect order (lever pulled to its locked stop BEFORE internal gears grind/rotate) and keep the active protagonist's hands/figure anchored across mechanism beats unless an explicit detail crop isolates hardware or an internal anatomy cutaway drops exterior cast.
 - SIGNATURE FEATURES (cast[].signature[]): Give EVERY cast member 2 to 3 identity markers strictly from the cast design (<feature 1>, <feature 2>, <expression>). NEVER invent unlisted clothing or accessories (gloves, watches, hats) not stated in narration/cast design. Keep hand/sleeve traits separate from face/chest traits. NEVER put action poses in handsLock.
-- GROUP ACTORS, IMPLIED AGENTS & ERA ISOLATION: Whenever narration names a group or role, include a group entity in cast[] with clear visual traits and exact firstSceneIndex matching its narrated arrival (a later-arriving force NEVER gets firstSceneIndex earlier than its arrival — use neutral local guards before arrival). For 'later time' scenes (modern analysis/researchers/searchers discovering an abandoned site), include separate later-era or searcher cast entries so eras and victims/discoverers never mix in one frame — NEVER depict a deceased historical victim standing alive in an aftermath/ending scene investigating their own fate. Whenever narration implies an agent (deployed -> arriving soldiers; firing -> gunners; rescued -> rescuers; message arrived -> receiving officer; medal awarded -> presenting officer), list them in cast[] so scenes can depict them directly.
+- GROUP ACTORS, IMPLIED AGENTS & ERA ISOLATION: Whenever narration names a group or role, include a group entity in cast[] with clear visual traits and exact firstSceneIndex matching its narrated arrival (a later-arriving force NEVER gets firstSceneIndex earlier than its arrival — use neutral local guards before arrival). For 'later time' scenes (modern analysis/researchers/searchers discovering an abandoned site), include separate later-era or searcher cast entries so eras and victims/discoverers never mix in one frame — NEVER depict a deceased historical victim standing alive in an aftermath/ending scene investigating their own fate. Whenever narration implies an agent (deployed -> arriving soldiers; firing -> gunners; rescued -> rescuers; message arrived -> receiving officer; medal awarded -> presenting officer), list them in cast[] so scenes can depict them directly. Keep every character's facial hair and outfit colors 100% IDENTICAL between visualLock, exteriorLock, interiorLock, and detailLock (never put "sideburns" in one lock and "mustache" in another, or "blue lab coat" in one and "white lab coat" in another).
 - PERSISTENT CHARACTER STATE (stateTimeline[]): When a character suffers an injury, persistent change, or changing numeric counter (<injury, lost gear, or floating digit value>), record castId, fromSceneIndex, fromBeatIndex, condition, and visibleMarkers[] so EVERY beat in that state carries that exact marker (and never injects a later red number onto an earlier clean zero beat).
-- MISSING LOCATIONS RULE: Create a separate locations[] entry for EVERY distinct physical setting, opposing-side position (when narration places rival groups on opposite sides before meeting), AND vehicle interior needed by ANY scene. Never reuse the nearest existing location for a distinct interior or exterior zone.
+- MISSING LOCATIONS RULE & NO DUPLICATE PROP/LOCATION: Create a separate locations[] entry for EVERY distinct physical setting, opposing-side position (when narration places rival groups on opposite sides before meeting), ship cargo hold vs cabin, AND vehicle interior needed by ANY scene. Never reuse the nearest existing location for a distinct interior or exterior zone (e.g., never put a telegraph desk on a mountain ridge, cargo barrels inside a small desk cabin, or modern satellites on an 1859 brick observatory). NEVER duplicate a built structure or stage name (such as "Wooden Stage") in both locations[] and props[] — put it in locations[] OR props[], never both.
 - LIGHTING VARIANTS (locations[].lightingVariants[]): Provide pose-neutral locks per lighting state only when needed, without sky/lighting clichés.
 - PROP STATE VARIANTS (props[].stateVariants[]): Provide pose-neutral locks per state whenever an object has before/after states (such as intact vs decayed, or open vs closed). Match prop state to its narrated action (a kicked ball is inflated, never deflated; a burning lamp/candle is lit).
 - PROP ACCURACY, IMPLIED IDIOMATIC PROPS & CHRONOLOGICAL REVEAL (props[]): Match props accurately to the narration and historical era (e.g. machine guns eject small brass cartridge cases, never artillery shells; add transport vehicles such as a military truck from deployment/arrival forward). Whenever narration implies a physical object without naming it literally ("call the police" -> Telephone; "steal your belongings" -> Household Valuables/Open Bag; "zoning laws" -> Zoning Map/Notice), register that concrete prop in props[] with firstSceneIndex matching its beat. NEVER literalize idioms, figures of speech, or metaphors into physical props (e.g. "butterfly effect" must NOT spawn a real butterfly). Set each prop's firstSceneIndex strictly to the scene where that specific item is introduced (if Scene 2 only mentions "chores" and Scene 3 names "vacuum", "dishes", and "fitted sheets", keep those items' firstSceneIndex = 3 so Scene 2 does not spoil them early). Give each named real-world prop ONE complete appearance-only lock listing its real distinguishing parts (e.g. pan magazine, perforated barrel jacket, wooden stock, bipod — NO orientation phrases like "barrel forward"), and reuse that exact lock everywhere (except distinct stateVariants). NEVER describe projected light as solid material, and never use blocky/rectangular/prismatic/jagged for curved objects.
@@ -695,7 +822,8 @@ CRITICAL STYLE RULE: Honor the requested style 100%.
 - Write a compact neutral "styleTag" (5 to 10 words) containing ONLY medium and rendering/surface feel with ZERO location-specific lighting words (no firelight/daylight), ZERO cast species phrases, and ZERO scene-specific props.
 - Write a concrete "payoffImage" for the story's climax/ending whose physical scale matches all earlier scenes cleanly and shows the final outcome directly.
 - "era": Put ONLY time period / visual era (never location names).
-- OPENING PLACE (openingPlace): Identify the story's main place (kingdom, country, city, castle, battlefield, building, or region) in openingPlace.name and list 3 to 4 recognizable exterior features (architecture, terrain, water, vegetation, banners or flags without text) in openingPlace.visualLock, plus a matching exterior locations[] entry.
+- OPENING PLACE (openingPlace): Identify the story's main place (kingdom, country, city, castle, battlefield, building, or region) in openingPlace.name and list 3 to 4 recognizable exterior features (architecture, terrain, water, vegetation, textless banners or flags) in openingPlace.visualLock, plus a matching exterior locations[] entry.
+- STRUCTURED TRAITS & SCENE CONTRACTS (traits, sceneContracts[]): For every human cast member, populate traits { age, gender, skin, hair, facialHair, outfit[], accessories[] } so all view locks synthesize consistently from one source of truth. Populate sceneContracts[] for EVERY scene (1..${plannedScenes.length}) with exact eraGroup, locationId, allowedCastIds[], allowedPropIds[], and sceneMode ("inhabited" | "absence_mystery" | "abstract_concept") — e.g., mark abandoned/ghost-ship scenes as "absence_mystery" with allowedCastIds: [], keep 1859 scenes separate from modern scenes, and assign only the matching era's cast/location.
 
 ${authorNotes ? `AUTHOR NOTES:\n${authorNotes}\n` : ''}STORY NARRATION SCENES & PROPOSED BEAT CUTS:
 ${sceneOutline}
@@ -1020,12 +1148,13 @@ For EVERY beat fill creative slots (subjectPlacement, physicalAction, beatCue) c
 - shotType MUST be one of: Wide Establishing, Wide Shot, Medium Shot, Close-Up, Extreme Close-Up. Put angle ONLY in cameraAngle (lowercase).
 - Set view to "exterior", "interior", or "detail", set focusId, and set lighting in plain natural English (e.g. "overcast daylight", "cool fluorescent", "warm golden", "dim ambient" — NEVER snake_case or "beat-specific").
 - DO NOT write framing prose (e.g. "Low-angle Wide Shot"), art-style adjectives (e.g. "low-poly", "stylized 3D"), lighting labels inside physicalAction, Details: blocks, or styleTag inside slots.
-- ABSENT / EMPTY BEATS: If a beat shows an empty search area or absence of a person or object, set castIds: [] / propIds: [] for those absent entities and depict only the visible place/evidence.
+- ABSENT / EMPTY BEATS: If a beat shows an empty search area or absence of a person or object, set castIds: [] / propIds: [] for those absent entities and depict only the visible positive physical evidence (e.g., "untouched" -> "neatly folded wool coat and smoothly stretched bunk blankets"; "without any mention of trouble" -> "clean, evenly spaced cursive ink lines ending calmly"; "no dancers remain" -> "empty weathered timber stage under quiet dusk light").
 - VERB PAYOFF, ACTORS & CAUSE BEFORE EFFECT: Depict keyAction (showsKeyAction=true), keyActors (showsActors=true), named groups/forces (show multiple members or gear, never empty scenery or unrelated animals), and causal agents BEFORE effects.
-- PERSISTENT STATE, CHRONOLOGY & NO UNLISTED ITEMS: Advance actions strictly forward across beats (never jump back to preparing an action already executed in an earlier beat, and keep worn/strapped gear such as a parachute visible once equipped); reflect active stateTimeline markers; NEVER invent unlisted <object> props, glowing fantasy effects, or character items (such as unlisted gloves or watches) absent from the Story Bible or narration.
+- PERSISTENT STATE, CHRONOLOGY & NO UNLISTED ITEMS: Advance actions strictly forward across beats (never jump back to preparing an action already executed in an earlier beat, and keep worn/strapped gear such as a parachute visible once equipped); reflect active stateTimeline markers; NEVER invent unlisted <object> props, glowing fantasy effects, or character items (such as unlisted gloves or watches) absent from the Story Bible or narration. Keep instrument verbs accurate to the locked prop (e.g., a lute is plucked/strummed, NEVER bowed).
+- STRICT ERA & LOCATION BINDING: Match every beat's locationId, castIds, and propIds strictly to THAT scene's narration, era, and setting — NEVER drop an earlier-era protagonist or prop into a modern lab/ice-core scene (unless explicitly framed as an archival photo/projection), NEVER place an office desk operator outdoors on a mountain ridge, and keep indoor close-ups/interiors strictly "Inside <Location>" using interior materials only.
 - QUANTITY PROXY: On scenes with Required Quantity Proxy, tag one beat showsQuantityProxy=true depicting a concrete visual count, distance, or dispersion proxy.
 - SETUP BEFORE PAYOFF: When Beat N spotlights an <object>, introduce that <object> inside Beat N-1's visible space (visibleIds) first!
-- Positive visuals only: NEVER write negative phrasing ("no <object>", "without <subject>", "absence of", "no trace of", "nothing", or "not visible").`;
+- Positive visuals only: NEVER write negative phrasing ("no <object>", "without <subject>", "absence of", "no trace of", "nothing", "no signs of", "no splatters", or "not visible"). Always translate negative narration into positive visible proof.`;
 
   const prompt = `Write complete visual beat slots for these scenes while matching every beat's own voiceover words, preserving strict continuity, whereabouts accuracy, and chronology.
 ${bible.storyGist ? `\nSTORY GIST (Internal writer context):\n${bible.storyGist}\n` : ''}

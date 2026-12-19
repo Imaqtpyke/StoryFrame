@@ -370,7 +370,11 @@ export function generateProductionMarkdown(
     lines.push('');
   }
 
-  const bibleProps = result.storyBible?.props || [];
+  const locationKeySet = new Set(locEntries.map(([name]) => normalizeLookupKey(name)).filter(Boolean));
+  const bibleProps = (result.storyBible?.props || []).filter((prop) => {
+    const key = normalizeLookupKey(prop.name || '');
+    return !key || !locationKeySet.has(key);
+  });
   if (bibleProps.length > 0) {
     lines.push('## Prop Continuity Sheet');
     for (const prop of bibleProps) {
@@ -412,14 +416,17 @@ export function generateProductionMarkdown(
     lines.push('');
   }
 
-  const bibleWhereabouts = result.storyBible?.whereabouts || [];
+  const validWhereabouts = (result.storyBible?.whereabouts || []).filter((entry) => {
+    const who = (entry.castName || entry.castId || '').trim();
+    return Boolean(who) && !/^(?:none|n\/?a|unknown|empty|no\s+one|nobody|null|undefined)$/i.test(who);
+  });
   const bibleStateTimeline = result.storyBible?.stateTimeline || [];
   const bibleColorScript = result.storyBible?.colorScript || [];
-  if (bibleWhereabouts.length > 0 || bibleStateTimeline.length > 0 || bibleColorScript.length > 0) {
+  if (validWhereabouts.length > 0 || bibleStateTimeline.length > 0 || bibleColorScript.length > 0) {
     lines.push('## Continuity & State Reference');
-    if (bibleWhereabouts.length > 0) {
+    if (validWhereabouts.length > 0) {
       lines.push('### Character Whereabouts');
-      for (const entry of bibleWhereabouts) {
+      for (const entry of validWhereabouts) {
         const who = entry.castName || entry.castId;
         lines.push(`- **Scene ${entry.sceneIndex} · ${who}:** ${entry.place} (${entry.insideOutside}, ${entry.suited})`);
       }

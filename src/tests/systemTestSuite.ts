@@ -88,10 +88,18 @@ import {
   validateContinuityAndLedger,
 } from '../services/directPipeline';
 import {
+  enforceGarmentColorConsistency,
+  enforceInstrumentVerbAccuracy,
   isCastMemberMentionedInText,
+  rewriteNegativeEvidenceToPositive,
   selectLocationLockForView,
 } from '../services/pipeline/promptCompiler';
-import { clampStyleTag, stripBareTraitNounsFromLock } from '../services/pipeline/lockSanitizers';
+import {
+  clampStyleTag,
+  stripBareTraitNounsFromLock,
+  synthesizeLocksFromTraits,
+} from '../services/pipeline/lockSanitizers';
+import { buildScopedSceneBatchSchema } from '../services/pipeline/schemasAndPrompts';
 import { splitDetailEntriesPreservingAbbreviations } from '../services/pipeline/promptTextUtils';
 import {
   analyzeStoryAdaptation,
@@ -15325,6 +15333,529 @@ async function runTests() {
       typeof collectCombinedErrorIssues === 'function',
     exportHelperSuite,
     '45.4 stampFlaggedIssuesOnScenes deduplicates messages and preserves existing beat notes offline'
+  );
+
+  // ============================================================================
+  // SUITE 46: DEEP-AUDIT STORYBOARD CONTINUITY, FALLBACK & STYLE FIXES
+  // ============================================================================
+  const deepAuditSuite = '46. Deep-Audit Storyboard Fixes';
+
+  // 46.1 Telegraph Operator must not falsely match "Telegraph Key" / "Telegraph Office"
+  const carringtonCastStub = [
+    { id: 'carrington', name: 'Richard Carrington' },
+    { id: 'operator', name: 'Telegraph Operator' },
+  ];
+  assert(
+    !isCastMemberMentionedInText(
+      carringtonCastStub[1],
+      'Richard Carrington shifts weight near Telegraph Key inside Telegraph Office.',
+      carringtonCastStub,
+      ['Telegraph Key', 'Telegraph Office']
+    ) &&
+      !isCastMemberMentionedInText(
+        carringtonCastStub[1],
+        'Sparks arc across the telegraph key on the desk.',
+        carringtonCastStub
+      ) &&
+      isCastMemberMentionedInText(
+        carringtonCastStub[1],
+        'The Telegraph Operator recoils from the sparking brass lever.',
+        carringtonCastStub
+      ),
+    deepAuditSuite,
+    '46.1 isCastMemberMentionedInText prevents Telegraph Key / Telegraph Office from falsely matching Telegraph Operator'
+  );
+
+  // 46.2 clampStyleTag preserves PlayStation 1 & retro low-poly descriptors
+  const ps1Tag = clampStyleTag(
+    'Low poly retro PlayStation 1 aesthetic, flat vertex coloring, jagged geometry',
+    'Low poly retro PlayStation 1 aesthetic'
+  );
+  assert(
+    /PlayStation\s*1/i.test(ps1Tag) && !/\bPlayStation\s+aesthetic\b/i.test(ps1Tag),
+    deepAuditSuite,
+    '46.2 clampStyleTag preserves PlayStation 1 version token instead of dropping "1"'
+  );
+
+  // 46.3 Verbless fallback never teleports cast[0] / props[0] into unrelated unpeopled beats
+  const carringtonBibleStub: StoryBible = {
+    cast: [
+      {
+        id: 'carrington',
+        name: 'Richard Carrington',
+        role: 'Astronomer',
+        visualLock: '33-year-old male, fair skin, neatly combed brown hair, sideburns, black frock coat, crisp white vest',
+        exteriorLock: '33-year-old male, brown hair, mustache, black frock coat, dark trousers',
+        interiorLock: '33-year-old male, brown hair, mustache, black frock coat, dark trousers',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'operator',
+        name: 'Telegraph Operator',
+        role: 'Worker',
+        visualLock: '25-year-old male, pale skin, short dark hair, drab brown vest, white rolled-sleeve shirt',
+        firstSceneIndex: 8,
+      },
+    ],
+    props: [
+      {
+        id: 'telegraph_key',
+        name: 'Telegraph Key',
+        shortLock: 'brass base, hinged metal lever, wooden knob',
+        firstSceneIndex: 7,
+      },
+      {
+        id: 'wooden_stage',
+        name: 'Wooden Stage',
+        shortLock: 'rough hewn wooden planks, sturdy posts',
+        firstSceneIndex: 11,
+      },
+    ],
+    locations: [
+      {
+        id: 'orbital_vista',
+        name: 'Orbital Vista',
+        locationType: 'exterior',
+        visualLock: 'spherical planet Earth, deep void, distant sun',
+        fixedElements: ['planetary sphere'],
+      },
+      {
+        id: 'wooden_stage_loc',
+        name: 'Wooden Stage',
+        locationType: 'exterior',
+        visualLock: 'raised wooden platform, rough timber planks',
+        fixedElements: ['wooden platform'],
+      },
+      {
+        id: 'solar_observatory',
+        name: 'Solar Observatory',
+        locationType: 'interior',
+        visualLock: 'wooden room, brass telescope, white projection screen',
+        exteriorLock: 'brick building, wooden roof structure',
+        interiorLock: 'wooden room, brass telescope, projection screen',
+        fixedElements: ['telescope', 'projection screen'],
+      },
+    ],
+    whereabouts: [
+      {
+        sceneIndex: 2,
+        castId: 'carrington',
+        castName: 'Richard Carrington',
+        locationId: 'solar_observatory',
+        place: 'Solar Observatory',
+        insideOutside: 'inside',
+        suited: 'unsuited',
+      },
+      {
+        sceneIndex: 8,
+        castId: 'operator',
+        castName: 'Telegraph Operator',
+        locationId: 'solar_observatory',
+        place: 'Solar Observatory',
+        insideOutside: 'inside',
+        suited: 'unsuited',
+      },
+      {
+        sceneIndex: 1,
+        castId: 'none',
+        castName: 'none',
+        locationId: 'orbital_vista',
+        place: 'Orbital Vista',
+        insideOutside: 'outside',
+        suited: 'unsuited',
+      },
+    ],
+    events: ['solar flare erupts'],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'Low poly retro PlayStation 1 aesthetic',
+    colorPalette: 'sepia, blue, white',
+    lighting: 'warm geometric sunlight',
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+  };
+  const orbitalFallbackBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 7,
+      textSpan: 'a solar flare erupted.',
+      imagePrompt: 'Close-Up, over-the-shoulder, At Orbital Vista under bright yellow glare, foreground right.',
+      shotType: 'Close-Up',
+      cameraAngle: 'over-the-shoulder',
+      view: 'exterior',
+      locationId: 'orbital_vista',
+      castIds: [],
+      estimatedSeconds: 1.7,
+    },
+    {
+      beatIndex: 7,
+      textSpan: 'a solar flare erupted.',
+      estimatedSeconds: 1.7,
+    },
+    carringtonBibleStub,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 2 }
+  );
+  assert(
+    !/Richard Carrington/i.test(orbitalFallbackBeat.imagePrompt) &&
+      !/Telegraph Key/i.test(orbitalFallbackBeat.imagePrompt) &&
+      /planetary sphere|Orbital Vista/i.test(orbitalFallbackBeat.imagePrompt),
+    deepAuditSuite,
+    '46.3 Verbless fallback uses location-only atmospheric detail instead of teleporting cast[0]/props[0]'
+  );
+
+  // 46.4 Indoor close-up never leaks exteriorLock ("brick building, wooden roof structure")
+  const indoorObsLock = selectLocationLockForView(
+    carringtonBibleStub.locations[2],
+    'interior',
+    'warm sepia light',
+    2,
+    5,
+    'A cluster of dark sunspots is projected clearly onto the projection screen.'
+  );
+  assert(
+    !/brick building|wooden roof structure/i.test(indoorObsLock) &&
+      /telescope|projection screen|wooden room/i.test(indoorObsLock),
+    deepAuditSuite,
+    '46.4 selectLocationLockForView prevents exterior facade lock from leaking onto indoor projection screen beat'
+  );
+
+  // 46.5 Duplicate sentence, consecutive phrase & indefinite article cleanup + lowercase opening place
+  const cleanedDupBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'They constructed a wooden stage',
+      imagePrompt:
+        'Wide Establishing, high-angle, At Wooden Stage under natural daylight, midground center, facing void, facing void. Workers secure the planks to a irregular frame. Workers secure the planks to a irregular frame.',
+      shotType: 'Wide Establishing',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      locationId: 'wooden_stage_loc',
+      castIds: [],
+      estimatedSeconds: 2.1,
+    },
+    {
+      beatIndex: 1,
+      textSpan: 'They constructed a wooden stage',
+      estimatedSeconds: 2.1,
+    },
+    carringtonBibleStub,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 11 }
+  );
+  const dupWorkerMatches = cleanedDupBeat.imagePrompt.match(/Workers secure the planks/gi) || [];
+  assert(
+    !/facing void,\s*facing void/i.test(cleanedDupBeat.imagePrompt) &&
+      /\ban irregular frame\b/i.test(cleanedDupBeat.imagePrompt) &&
+      dupWorkerMatches.length <= 1,
+    deepAuditSuite,
+    '46.5 validateAndSanitizeBeat removes consecutive duplicate phrases, duplicate sentences, and fixes "a irregular" -> "an irregular"'
+  );
+
+  // 46.6 compileStoryBeatLedger reconciles sideburns vs mustache & cross-dedupes Wooden Stage prop vs location
+  const reconciledBible = compileStoryBeatLedger(
+    carringtonBibleStub,
+    [
+      {
+        index: 1,
+        narratorLine: 'In 1859, the storm hit.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'In 1859, the storm hit.', estimatedSeconds: 3 }],
+      },
+    ],
+    false
+  );
+  const reconciledCarrington = reconciledBible.cast.find((c) => c.id === 'carrington');
+  assert(
+    Boolean(reconciledCarrington) &&
+      !/mustache/i.test(reconciledCarrington?.exteriorLock || '') &&
+      !/mustache/i.test(reconciledCarrington?.interiorLock || '') &&
+      !(reconciledBible.props || []).some((p) => p.name === 'Wooden Stage'),
+    deepAuditSuite,
+    '46.6 compileStoryBeatLedger reconciles sideburns vs mustache across sub-locks and dedupes Wooden Stage between Locations and Props'
+  );
+
+  // 46.7 Markdown export omits "none" whereabouts rows and cross-dedupes Prop vs Location sheets
+  const mdExportSample = generateProductionMarkdown(
+    {
+      title: 'Mary Celeste',
+      totalDurationSeconds: 10,
+      generationMode: 'image',
+      storyBible: carringtonBibleStub,
+      styleProfile: {
+        artStyle: 'Low poly retro PlayStation 1 aesthetic',
+        colorPalette: 'deep blue, dark brown',
+        lighting: 'cool white',
+        eraAndSetting: '1872 Atlantic',
+      },
+      characterSheet: {},
+      locationSheet: {
+        'Wooden Stage': 'raised wooden platform, rough timber planks',
+      },
+      scenes: [
+        {
+          index: 1,
+          narratorLine: 'Completely abandoned, not a single soul was ever found.',
+          estimatedSeconds: 5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'Completely abandoned,',
+              imagePrompt: 'Wide Shot, eye-level, At Wooden Stage under cool white light. Low poly retro PlayStation 1 aesthetic.',
+              estimatedSeconds: 5,
+            },
+          ],
+        },
+      ],
+    } as any,
+    'short',
+    'TikTok'
+  );
+  const propSheetSection = mdExportSample.split('## Prop Continuity Sheet')[1]?.split('## ')[0] || '';
+  assert(
+    !/Scene 1 · none:/i.test(mdExportSample) &&
+      !/\*\*Wooden Stage:\*\*/i.test(propSheetSection),
+    deepAuditSuite,
+    '46.7 generateProductionMarkdown omits "none" whereabouts rows and cross-dedupes Wooden Stage from Prop Continuity Sheet'
+  );
+
+  // 46.8 Auditor skips keyActors on absence_mystery, places, and placeholders; no false Telegraph Operator arrival
+  const auditIssues46 = validateContinuityAndLedger(
+    [
+      {
+        index: 2,
+        narratorLine: 'Her cargo of industrial alcohol was largely intact, and not a single soul was ever found.',
+        estimatedSeconds: 4,
+        keyAction: 'alcohol was largely intact',
+        keyActors: ['the crew'],
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Her cargo of industrial alcohol',
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            view: 'interior',
+            locationId: 'solar_observatory',
+            castIds: [],
+            showsKeyAction: true,
+            imagePrompt:
+              'Medium Shot, low-angle, Inside Solar Observatory under warm light, foreground center, Wooden casks stand tightly stacked in neat rows with reinforced metal hoops gleaming under the steady light. Low poly retro PlayStation 1 aesthetic.',
+            estimatedSeconds: 4,
+          },
+        ],
+      },
+      {
+        index: 3,
+        narratorLine: 'The aurora borealis was visible as far south as the Caribbean, Mexico, and Hawaii.',
+        estimatedSeconds: 4,
+        keyAction: 'aurora borealis was visible',
+        keyActors: ['Caribbean', 'Mexico', 'Hawaii', 'actors', 'human'],
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The aurora borealis was visible',
+            shotType: 'Wide Shot',
+            cameraAngle: 'low-angle',
+            view: 'exterior',
+            locationId: 'orbital_vista',
+            castIds: [],
+            showsKeyAction: true,
+            imagePrompt:
+              'Wide Shot, low-angle, At Orbital Vista under glowing aurora light, background center, Shimmering red and neon green aurora ribbons sweep brightly across the night sky above the planet sphere while Richard Carrington notes the Telegraph Key reading. Low poly retro PlayStation 1 aesthetic.',
+            estimatedSeconds: 4,
+          },
+        ],
+      },
+    ],
+    carringtonBibleStub,
+    'image',
+    { yearStampEnabled: false }
+  );
+  assert(
+    !auditIssues46.some((i) => i.code === 'missing_verb_payoff') &&
+      !auditIssues46.some(
+        (i) => i.code === 'whereabouts_mismatch' && /Telegraph Operator/i.test(i.message)
+      ),
+    deepAuditSuite,
+    '46.8 Auditor skips ghost-ship/place/placeholder keyActors and avoids false Telegraph Operator premature-arrival flags'
+  );
+
+  // ============================================================================
+  // SUITE 47: ARCHITECTURAL UPGRADES (SCHEMA ENUMS, TRAITS, DRIFT & REWRITER)
+  // ============================================================================
+  const archSuite = '47. Architectural Upgrades & Golden Regressions';
+
+  // 47.1 buildScopedSceneBatchSchema locks locationId, castIds, visibleIds, and minLength on physicalAction
+  const contractBible: StoryBible = {
+    ...carringtonBibleStub,
+    locations: [
+      ...carringtonBibleStub.locations,
+      {
+        id: 'modern_lab',
+        name: 'Modern Lab',
+        locationType: 'interior',
+        visualLock: 'steel desks, glass monitors, computer cables',
+        fixedElements: ['monitors', 'steel desk'],
+      },
+      {
+        id: 'mountain_ridge',
+        name: 'Mountain Ridge',
+        locationType: 'exterior',
+        visualLock: 'jagged granite rocks, exposed cliff',
+        fixedElements: ['granite boulders'],
+      },
+    ],
+    cast: [
+      {
+        ...carringtonBibleStub.cast[0],
+        traits: {
+          age: '33-year-old',
+          gender: 'male',
+          skin: 'fair skin',
+          hair: 'neatly combed brown hair',
+          facialHair: 'sideburns',
+          outfit: ['black frock coat', 'crisp white vest', 'dark trousers'],
+        },
+      },
+      {
+        id: 'modern_researcher',
+        name: 'Modern Researcher',
+        role: 'Scientist',
+        traits: {
+          age: '30-year-old',
+          gender: 'female',
+          skin: 'olive skin',
+          hair: 'dark bob-cut hair',
+          outfit: ['blue lab coat', 'charcoal grey shirt'],
+          accessories: ['rectangular glasses'],
+        },
+        visualLock: '30-year-old female, olive skin, dark bob-cut hair, rectangular glasses, blue lab coat, charcoal grey shirt',
+        firstSceneIndex: 15,
+      },
+    ],
+    props: [
+      {
+        id: 'lute',
+        name: 'Lute',
+        shortLock: 'curved hollow wooden body, long neck, thin metal strings',
+        actionVerbs: ['pluck', 'strum'],
+        forbiddenVerbs: ['bow'],
+        firstSceneIndex: 11,
+      },
+      {
+        id: 'telegraph_key',
+        name: 'Telegraph Key',
+        shortLock: 'brass base, hinged metal lever, wooden knob',
+        firstSceneIndex: 7,
+      },
+    ],
+    sceneContracts: [
+      {
+        sceneIndex: 15,
+        eraGroup: 'modern_day',
+        locationId: 'modern_lab',
+        allowedCastIds: ['modern_researcher'],
+        allowedPropIds: [],
+        sceneMode: 'inhabited',
+      },
+      {
+        sceneIndex: 16,
+        eraGroup: '1872',
+        locationId: 'mountain_ridge',
+        allowedCastIds: [],
+        allowedPropIds: [],
+        sceneMode: 'absence_mystery',
+      },
+    ],
+  };
+
+  const modernSchema = buildScopedSceneBatchSchema(contractBible, [{ index: 15 }]) as any;
+  const modernBeatProps = modernSchema.properties.scenes.items.properties.beats.items.properties;
+  const ghostSchema = buildScopedSceneBatchSchema(contractBible, [{ index: 16 }]) as any;
+  const ghostBeatProps = ghostSchema.properties.scenes.items.properties.beats.items.properties;
+  assert(
+    JSON.stringify(modernBeatProps.locationId.enum) === JSON.stringify(['modern_lab']) &&
+      JSON.stringify(modernBeatProps.castIds.items.enum) === JSON.stringify(['modern_researcher']) &&
+      modernBeatProps.physicalAction.minLength === 40 &&
+      ghostBeatProps.castIds.maxItems === 0,
+    archSuite,
+    '47.1 buildScopedSceneBatchSchema enforces dynamic per-scene enum locks, minLength gate, and maxItems=0 on absence_mystery scenes'
+  );
+
+  // 47.2 synthesizeLocksFromTraits generates consistent sideburns across every view with zero mustache drift
+  const synth = synthesizeLocksFromTraits(contractBible.cast[0]);
+  assert(
+    Boolean(synth) &&
+      /sideburns/i.test(synth!.visualLock) &&
+      /sideburns/i.test(synth!.exteriorLock) &&
+      /sideburns/i.test(synth!.interiorLock) &&
+      /sideburns/i.test(synth!.detailLock) &&
+      !/mustache/i.test(`${synth!.visualLock} ${synth!.exteriorLock} ${synth!.interiorLock}`),
+    archSuite,
+    '47.2 synthesizeLocksFromTraits builds identical facial hair and outfit traits across all views'
+  );
+
+  // 47.3 enforceGarmentColorConsistency fixes Modern Researcher "clean white lab coat" -> "blue lab coat"
+  const fixedCoat = enforceGarmentColorConsistency(
+    'Modern Researcher wears a clean white lab coat while inspecting the cyan monitor.',
+    [contractBible.cast[1]]
+  );
+  assert(
+    /\bblue lab coat\b/i.test(fixedCoat) && !/\bwhite lab coat\b/i.test(fixedCoat),
+    archSuite,
+    '47.3 enforceGarmentColorConsistency repairs outfit color drift against locked character traits'
+  );
+
+  // 47.4 enforceInstrumentVerbAccuracy fixes bowing a lute -> plucking/strumming
+  const fixedLute = enforceInstrumentVerbAccuracy(
+    'The musician pulls his bow aggressively across the strings of the lute. Violent movement of bow.',
+    contractBible.props
+  );
+  assert(
+    !/pulls his bow|Violent movement of bow/i.test(fixedLute) &&
+      /plucks the strings aggressively/i.test(fixedLute),
+    archSuite,
+    '47.4 enforceInstrumentVerbAccuracy prevents bowing a plucked lute'
+  );
+
+  // 47.5 rewriteNegativeEvidenceToPositive cleans Mary Celeste & Dancing Plague negative echoes cleanly
+  const cleanedMary = rewriteNegativeEvidenceToPositive(
+    'The barrels are tightly packed, showing no signs of shift or previous movement. No splatters, tears, or frantic scribbles disturb the final sentence, revealing no mention of trouble. No dancers remain.'
+  );
+  assert(
+    !/no signs of shift|no splatters|no mention of trouble|No dancers remain/i.test(cleanedMary) &&
+      /tightly wedged and evenly aligned/i.test(cleanedMary) &&
+      /clean margins and smooth, uncreased paper frame/i.test(cleanedMary) &&
+      /weathered stage stands empty and quiet/i.test(cleanedMary),
+    archSuite,
+    '47.5 rewriteNegativeEvidenceToPositive translates negative narration echoes into positive visual evidence'
+  );
+
+  // 47.6 Runtime sceneContract overrides drifted locationId & strips off-era cast from Modern Lab beat
+  const contractedBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      textSpan: 'If an event of the same magnitude were to occur today,',
+      imagePrompt:
+        'Medium Shot, eye-level, At Solar Observatory under cool fluorescent light, midground center, Modern Researcher wears a clean white lab coat beside glass monitors.',
+      shotType: 'Medium Shot',
+      cameraAngle: 'eye-level',
+      view: 'interior',
+      locationId: 'solar_observatory',
+      castIds: ['carrington', 'modern_researcher'],
+      estimatedSeconds: 2.1,
+    },
+    {
+      beatIndex: 2,
+      textSpan: 'If an event of the same magnitude were to occur today,',
+      estimatedSeconds: 2.1,
+    },
+    contractBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 15 }
+  );
+  assert(
+    contractedBeat.locationId === 'modern_lab' &&
+      !(contractedBeat.castIds || []).includes('carrington') &&
+      /blue lab coat/i.test(contractedBeat.imagePrompt),
+    archSuite,
+    '47.6 Runtime sceneContract enforces modern_lab location, strips off-era Richard Carrington, and fixes coat color drift'
   );
 
   // ============================================================================

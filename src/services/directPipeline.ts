@@ -48,6 +48,7 @@ import {
 import {
   buildMissingLocationsPrompt,
   buildSceneBatchPrompt,
+  buildScopedSceneBatchSchema,
   buildStoryBiblePrompt,
   MISSING_LOCATIONS_SCHEMA,
   SCENE_BATCH_SCHEMA,
@@ -967,11 +968,12 @@ async function generateSceneBatch(
     prevBatchLastLocationId,
   });
 
+  const scopedBatchSchema = buildScopedSceneBatchSchema(bible, batchScenes);
   const raw = await executeGeminiSchemaCall<{ scenes?: RawSceneBatchItem[] }>({
     apiKey,
     prompt,
     modelQuality: req.modelQuality || 'standard',
-    responseSchema: SCENE_BATCH_SCHEMA,
+    responseSchema: scopedBatchSchema,
     zodSchema: RawSceneBatchResponseSchema,
     temperature: 0.35,
     thinkingLevel: 'low',
@@ -1040,7 +1042,7 @@ ${modeInstructions}
 MISSING BEATS TO FILL:
 ${missingBlock}`,
         modelQuality: req.modelQuality || 'standard',
-        responseSchema: SCENE_BATCH_SCHEMA,
+        responseSchema: scopedBatchSchema,
         zodSchema: RawSceneBatchResponseSchema,
         temperature: 0.3,
         thinkingLevel: 'low',

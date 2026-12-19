@@ -36,10 +36,21 @@ export type AllowedShotType =
   | 'Close-Up'
   | 'Extreme Close-Up';
 
+export interface StoryBibleCastTraits {
+  age?: string;
+  gender?: string;
+  skin?: string;
+  hair?: string;
+  facialHair?: string;
+  outfit?: string[];
+  accessories?: string[];
+}
+
 export interface StoryBibleCastMember {
   id: string;
   name: string;
   role: string;
+  traits?: StoryBibleCastTraits;
   visualLock: string;
   shortLock?: string;
   exteriorLock?: string;
@@ -65,6 +76,8 @@ export interface StoryBibleProp {
   interiorLock?: string;
   detailLock?: string;
   stateVariants?: StoryBiblePropStateVariant[];
+  actionVerbs?: string[];
+  forbiddenVerbs?: string[];
   firstSceneIndex?: number;
   outOfPlace?: boolean;
   symbolic?: boolean;
@@ -207,6 +220,15 @@ export interface StoryBibleBeatLedgerEntry {
   cameraAngle?: string;
 }
 
+export interface StoryBibleSceneContract {
+  sceneIndex: number;
+  eraGroup?: string;
+  locationId: string;
+  allowedCastIds: string[];
+  allowedPropIds: string[];
+  sceneMode?: 'inhabited' | 'absence_mystery' | 'abstract_concept';
+}
+
 export interface StoryBible {
   storyGist?: string;
   beatNotes?: StoryBibleBeatNote[];
@@ -253,6 +275,7 @@ export interface StoryBible {
     suggestedLocationName?: string;
     scaleTier?: string;
   }>;
+  sceneContracts?: StoryBibleSceneContract[];
   assumptions: string[];
 }
 

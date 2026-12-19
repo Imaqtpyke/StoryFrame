@@ -198,14 +198,158 @@ export const GENERIC_CAST_NAME_TOKENS = new Set([
   'band',
 ]);
 
+const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
+  [/\bshowing\s+no\s+signs?\s+of\s+shift(?:\s+or\s+previous\s+movement)?\b/gi, 'resting tightly wedged and evenly aligned'],
+  [/\bwith\s+no\s+signs?\s+of\s+shift(?:\s+or\s+previous\s+movement)?\b/gi, 'tightly wedged and evenly aligned'],
+  [/\bno\s+splatters,\s*tears,\s*or\s+frantic\s+scribbles\s+disturb\b/gi, 'clean margins and smooth, uncreased paper frame'],
+  [/\bno\s+signs?\s+of\s+disarray\s+or\s+haste\s+appear\s+on\b/gi, 'neat, orderly alignment characterizes'],
+  [/\bshowing\s+no\s+signs?\s+of\s+life,\s*struggle,\s*or\s+recent\s+human\s+presence\b/gi, 'preserving still, undisturbed order across the empty room'],
+  [/\bshowing\s+no\s+signs?\s+of\s+life\b/gi, 'standing still and quiet'],
+  [/\bwithout\s+any\s+mention\s+of\s+trouble\b/gi, 'in calm, evenly spaced routine script'],
+  [/\breveals?\s+no\s+mention\s+of\s+trouble\b/gi, 'displays calm, evenly spaced routine script'],
+  [/\bno\s+mention\s+of\s+trouble\b/gi, 'calm, evenly spaced routine script'],
+  [/\bshowing\s+clean,\s*without\s+any\s+human\s+presence\s+or\s+activity\b/gi, 'clean, weathered, and standing completely empty'],
+  [/\bwithout\s+any\s+human\s+presence\s+or\s+activity\b/gi, 'standing completely empty and still'],
+  [/\buntouched\s+by\s+any\s+struggle\b/gi, 'neatly ordered and undisturbed'],
+  [/\bshowing\s+no\s+pause\s+or\s+rhythmic\s+cadence\b/gi, 'continuing in a jerky, relentless cadence'],
+  [/\bbetray\s+no\s+awareness\s+of\s+(?:his|her|their)\s+surroundings(?:\s+or\s+fatigue)?\b/gi, 'stare blankly forward in exhausted trance'],
+  [/\bNo\s+dancers?\s+remain\./g, 'The weathered stage stands empty and quiet.'],
+  [/\bno\s+dancers?\s+remain\b/gi, 'the weathered stage stands empty and quiet'],
+];
+
+/**
+ * Deterministically rewrites common negative narration echoes into concrete
+ * positive visual evidence (zero extra Gemini API calls).
+ */
+export function rewriteNegativeEvidenceToPositive(text: string): string {
+  if (!text) return text;
+  let out = text;
+  for (const [pattern, replacement] of NEGATIVE_EVIDENCE_POSITIVE_REWRITES) {
+    out = out.replace(pattern, replacement);
+  }
+  return out;
+}
+
+const GARMENT_NOUNS_FOR_COLOR_GUARD = [
+  'lab coat',
+  'frock coat',
+  'coat',
+  'vest',
+  'shirt',
+  'robe',
+  'tunic',
+  'jacket',
+  'apron',
+  'bodice',
+  'skirt',
+  'trousers',
+];
+
+/**
+ * Fixes body-text outfit color drift against locked cast traits/visualLock
+ * (e.g. "clean white lab coat" -> "blue lab coat" when Modern Researcher is locked with "blue lab coat").
+ */
+export function enforceGarmentColorConsistency(
+  text: string,
+  activeCast: StoryBibleCastMember[]
+): string {
+  if (!text || activeCast.length === 0) return text;
+  let out = text;
+  for (const member of activeCast) {
+    const lockSource = [
+      ...(member.traits?.outfit || []),
+      member.visualLock || '',
+      member.shortLock || '',
+    ].join(', ');
+    for (const garment of GARMENT_NOUNS_FOR_COLOR_GUARD) {
+      const escapedGarment = escapeRegExp(garment);
+      const lockedMatch = lockSource.match(
+        new RegExp(`\\b(white|black|blue|navy|red|crimson|green|brown|grey|gray|tan|yellow|purple|cream|slate|charcoal)\\s+${escapedGarment}\\b`, 'i')
+      );
+      if (!lockedMatch) continue;
+      const lockedColor = lockedMatch[1].toLowerCase();
+      // Replace conflicting "<otherColor> <garment>" only when the character is the sole/named subject in text
+      const memberPresent =
+        activeCast.length === 1 ||
+        new RegExp(`\\b${escapeRegExp(member.name)}\\b`, 'i').test(out);
+      if (!memberPresent) continue;
+      out = out.replace(
+        new RegExp(`\\b(?:clean\\s+)?(white|black|blue|navy|red|crimson|green|brown|grey|gray|tan|yellow|purple)\\s+(${escapedGarment})\\b`, 'gi'),
+        (full, foundColor: string, foundGarment: string) => {
+          if (foundColor.toLowerCase() === lockedColor) return full;
+          // Allow neutral cream/white shirt collar mismatches if not exact multi-word coat
+          if (garment === 'shirt' && lockedColor === 'white' && foundColor.toLowerCase() === 'cream') return full;
+          const lead = /^[A-Z]/.test(full) ? lockedColor[0].toUpperCase() + lockedColor.slice(1) : lockedColor;
+          return `${lead} ${foundGarment}`;
+        }
+      );
+    }
+  }
+  return out;
+}
+
+const PLUCKED_INSTRUMENT_RE = /\b(?:lute|guitar|harp|mandolin|banjo|ukulele|lyre|zither)\b/i;
+
+/**
+ * Corrects physically impossible instrument verbs (e.g. pulling a bow across a lute)
+ * and honors any explicit prop.forbiddenVerbs / prop.actionVerbs metadata.
+ */
+export function enforceInstrumentVerbAccuracy(
+  text: string,
+  props: StoryBibleProp[] = []
+): string {
+  if (!text) return text;
+  let out = text;
+  const hasPluckedProp = props.some((p) => PLUCKED_INSTRUMENT_RE.test(p.name || ''));
+  if (hasPluckedProp || PLUCKED_INSTRUMENT_RE.test(out)) {
+    out = out
+      .replace(/\bpulls?\s+(?:his|her|their|a)\s+bow\s+(?:aggressively\s+)?across\s+the\s+strings\b/gi, 'plucks the strings aggressively')
+      .replace(/\bdraws?\s+(?:his|her|their|a)\s+bow\s+across\s+the\s+strings\b/gi, 'strums across the strings')
+      .replace(/\bViolent\s+movement\s+of\s+bow\b/gi, 'Rapid strumming of fingertips across the strings');
+  }
+  for (const prop of props) {
+    if (
+      Array.isArray(prop.forbiddenVerbs) &&
+      prop.forbiddenVerbs.length > 0 &&
+      Array.isArray(prop.actionVerbs) &&
+      prop.actionVerbs.length > 0
+    ) {
+      const replacementVerb = prop.actionVerbs[0];
+      for (const badVerb of prop.forbiddenVerbs) {
+        const cleanBad = (badVerb || '').trim();
+        if (!cleanBad) continue;
+        out = out.replace(new RegExp(`\\b${escapeRegExp(cleanBad)}\\b`, 'gi'), replacementVerb);
+      }
+    }
+  }
+  return out;
+}
+
+const PROP_OR_PLACE_HEAD_AFTER_CAST_TOKEN_RE =
+  /^(?:maneuver|strategy|intensity|concentration|focus|style|level|precision|calculation|move|moves|play|technique|posture|expression|key|keys|office|desk|station|building|room|hall|tower|facility|lab|laboratory|observatory|ridge|plaza|square|stage|wire|wires|wiring|line|lines|paper|tape|machine|apparatus|device|system|systems|signal|network|grid|core|sample|screen|pole|poles|cord|cords|cable|cables|house|street|alley|camp|mine|shaft|shop|store|cabin|deck|hold|ship|boat|room|floor|wall|door)\b/i;
+
 export function isCastMemberMentionedInText(
   member: Pick<StoryBibleCastMember, 'id' | 'name'>,
   text: string,
-  allCast: Array<Pick<StoryBibleCastMember, 'id' | 'name'>>
+  allCast: Array<Pick<StoryBibleCastMember, 'id' | 'name'>>,
+  nonCastNames: string[] = []
 ): boolean {
   if (!text || !member.name) return false;
   const fullNameRx = new RegExp(`\\b${escapeRegExp(member.name)}(?:['’]s|s)?\\b`, 'i');
   if (fullNameRx.test(text)) return true;
+
+  // Mask prop/location names before single-token matching so "Telegraph Key" / "Telegraph Office"
+  // never falsely trigger "Telegraph Operator".
+  let textForPartial = text;
+  if (nonCastNames.length > 0) {
+    const sortedNonCast = [...nonCastNames]
+      .map((n) => (n || '').trim())
+      .filter((n) => n.length >= 3 && n.toLowerCase() !== member.name.toLowerCase())
+      .sort((a, b) => b.length - a.length);
+    for (const nc of sortedNonCast) {
+      textForPartial = textForPartial.replace(new RegExp(`\\b${escapeRegExp(nc)}\\b`, 'gi'), ' ');
+    }
+  }
 
   const memberTokens = member.name
     .split(/[\s-]+/)
@@ -228,20 +372,16 @@ export function isCastMemberMentionedInText(
     if (
       low === 'tree' &&
       memberTokens.length >= 2 &&
-      /\btree\s+(?:roots?|trunks?|bark|branch(?:es)?|canop(?:y|ies)|rings?|stumps?|sap|leaves)\b/i.test(text) &&
-      !new RegExp(`\\b${escapeRegExp(memberTokens[0])}\\b`, 'i').test(text)
+      /\btree\s+(?:roots?|trunks?|bark|branch(?:es)?|canop(?:y|ies)|rings?|stumps?|sap|leaves)\b/i.test(textForPartial) &&
+      !new RegExp(`\\b${escapeRegExp(memberTokens[0])}\\b`, 'i').test(textForPartial)
     ) {
       continue;
     }
     const tokRx = new RegExp(`\\b${escapeRegExp(tok)}(?:['’]s)?\\b`, 'gi');
     let tm: RegExpExecArray | null;
-    while ((tm = tokRx.exec(text)) !== null) {
-      const afterTok = text.slice(tm.index + tm[0].length).trimStart();
-      if (
-        /^(?:maneuver|strategy|intensity|concentration|focus|style|level|precision|calculation|move|moves|play|technique|posture|expression)\b/i.test(
-          afterTok
-        )
-      ) {
+    while ((tm = tokRx.exec(textForPartial)) !== null) {
+      const afterTok = textForPartial.slice(tm.index + tm[0].length).trimStart();
+      if (PROP_OR_PLACE_HEAD_AFTER_CAST_TOKEN_RE.test(afterTok)) {
         continue;
       }
       return true;
@@ -1438,11 +1578,11 @@ export function selectLocationLockForView(
   }
 
   const EXTERIOR_FACADE_LOCK_RE =
-    /\b(?:building\s+facade|exterior\s+facade|brick\s+facade|stone\s+facade|hospital\s+wing\s+structure|building\s+entrance|masonry\s+exterior|full\s+uninhabited\s+exterior|exterior\s+view)\b/i;
+    /\b(?:building\s+facade|exterior\s+facade|brick\s+facade|stone\s+facade|brick\s+building|wooden\s+roof\s+structure|steel\s+laboratory\s+building|reinforced\s+concrete\s+facility|hospital\s+wing\s+structure|building\s+entrance|masonry\s+exterior|full\s+uninhabited\s+exterior|exterior\s+view)\b/i;
   const EXPLICIT_EXTERIOR_BEAT_RE =
-    /\b(?:uninhabited\s+exterior|building\s+facade|exterior\s+view|outside\s+the\s+building|city\s+street|across\s+the\s+street|sidewalk|driveway)\b/i;
+    /\b(?:uninhabited\s+exterior|building\s+facade|exterior\s+view|outside\s+the\s+building|city\s+street|across\s+the\s+street|sidewalk|driveway|rooftop)\b/i;
   const INDOOR_ACTION_CUE_RE =
-    /\b(?:worktable|laboratory\s+table|wooden\s+table|desk|shelves?|beakers?|test\s+tube|microscope|hospital\s+ward|bed\s+frame|bed\s+sheet|museum\s+gallery|display\s+case|pedestal|stainless\s+steel\s+counters?|fermentation\s+vats?|production\s+vats?|notebook|sofa|couch|bookshelf|fireplace|kitchen\s+counter|stove|oven|fridge|dining\s+table|bathtub|shower|mattress|carpet|podium|velvet\s+curtains?)\b/i;
+    /\b(?:worktable|laboratory\s+table|wooden\s+table|desk|shelves?|beakers?|test\s+tube|microscope|hospital\s+ward|bed\s+frame|bed\s+sheet|museum\s+gallery|display\s+case|pedestal|stainless\s+steel\s+counters?|fermentation\s+vats?|production\s+vats?|notebook|sofa|couch|bookshelf|fireplace|kitchen\s+counter|stove|oven|fridge|dining\s+table|bathtub|shower|mattress|carpet|podium|velvet\s+curtains?|projection\s+screen|monitors?|console|freezer|ice\s+core|logbook|berth|bunk|casks?|barrels?|bulkhead|parchment|ticker\s+tape|wall-mounted|observatory\s+wall|wooden\s+room|in\s+the\s+lab|inside\s+the\s+lab|inside\s+the\s+observatory|inside\s+the\s+cabin)\b/i;
 
   if (!selectedRaw) {
     const actionLooksIndoor = INDOOR_ACTION_CUE_RE.test(actionText) && !EXPLICIT_EXTERIOR_BEAT_RE.test(actionText);
@@ -1530,6 +1670,7 @@ function composeActionPlusDetails(
       ? cleanAction
       : `${cleanAction}.`
     : '';
+  const seenDetailLabels = new Set<string>();
   const validEntries = entries
     .map((e) => {
       const label = (e.label || '').trim();
@@ -1544,7 +1685,13 @@ function composeActionPlusDetails(
       const safeLabel = /^[A-Z]/.test(label) ? label : '';
       return { label: safeLabel, lock: rawLock };
     })
-    .filter((e) => Boolean(e.label && e.lock));
+    .filter((e) => {
+      if (!e.label || !e.lock) return false;
+      const key = e.label.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      if (seenDetailLabels.has(key)) return false;
+      seenDetailLabels.add(key);
+      return true;
+    });
   if (validEntries.length === 0) return actionEnded;
   const detailsBody = validEntries
     .map((e) => `${e.label}: ${e.lock}.`)
@@ -3667,18 +3814,35 @@ export function validateAndSanitizeBeat(
         : undefined) ||
       bible.locations.find((l) => inferLocationType(l, bible) === 'exterior')
     : undefined;
+  const sceneContract = !isOpeningPlaceStampBeat
+    ? (bible.sceneContracts || []).find((c) => c.sceneIndex === sceneIndex)
+    : undefined;
+  const contractLocationValid =
+    sceneContract?.locationId &&
+    bible.locations.some((l) => l.id === sceneContract.locationId);
   const resolvedLocationId = isOpeningPlaceStampBeat
     ? openingStampLoc?.id ||
       resolveBeatLocationId(rawBeat.locationId, bible, promptForEntityMatch, options.sceneNarration)
-    : resolveBeatLocationId(
-        rawBeat.locationId,
-        bible,
-        promptForEntityMatch,
-        options.sceneNarration
-      );
+    : contractLocationValid
+      ? sceneContract!.locationId
+      : resolveBeatLocationId(
+          rawBeat.locationId,
+          bible,
+          promptForEntityMatch,
+          options.sceneNarration
+        );
   const resolvedLocation = resolvedLocationId
     ? bible.locations.find((l) => l.id === resolvedLocationId)
     : undefined;
+  // Enforce hard sceneContract cast allowlist so off-era cast never leak into contracted scenes
+  if (sceneContract && Array.isArray(sceneContract.allowedCastIds)) {
+    const allowedCastSet = new Set(sceneContract.allowedCastIds);
+    for (let i = resolvedCastIds.length - 1; i >= 0; i--) {
+      if (!allowedCastSet.has(resolvedCastIds[i])) {
+        resolvedCastIds.splice(i, 1);
+      }
+    }
+  }
 
   const mergedVisibleIds = isOpeningPlaceStampBeat
     ? []
@@ -4275,10 +4439,14 @@ export function validateAndSanitizeBeat(
               scrubBannedStyleVocabulary(stripUndeclaredColorsInMonochrome(placeLock, bible), bible),
               allowSpectralForBeat
             );
+            const normalizedPlaceLock =
+              /^[A-Z][a-z]+\s/.test(safePlaceLock) && !/^(?:Earth|Mars|Moon|Sun|Atlantic|Pacific|London|Paris|Strasbourg|New\s+York|Rome|Egypt|Japan|China|NASA|U\.S\.)/.test(safePlaceLock)
+                ? safePlaceLock[0].toLowerCase() + safePlaceLock.slice(1)
+                : safePlaceLock;
             const stampSide = sceneIndex % 2 === 1 ? 'background left' : 'background right';
             const stampLight = formatLightSuffix(resolvedLighting || 'natural light') || 'natural daylight';
             const locPrep = resolvedLocation ? `At ${resolvedLocation.name} under ${stampLight}` : `At ${placeName} under ${stampLight}`;
-            return `${locPrep}, ${stampSide}, facing the open sweep of ${placeName}, full uninhabited exterior view displaying ${safePlaceLock}, bathed in clear ${stampLight} beneath period-accurate empty skies with zero figures present`;
+            return `${locPrep}, ${stampSide}, facing the open sweep of ${placeName}, full uninhabited exterior view displaying ${normalizedPlaceLock}, bathed in clear ${stampLight} beneath period-accurate empty skies with zero figures present`;
           })()
         : enforceCanonicalFieldOrder(
             actionCleanRaw,
@@ -4376,42 +4544,89 @@ export function validateAndSanitizeBeat(
           afterLocPlacementCheck.split(/\s+/).length < 4 ||
           !hasFiniteOrActionVerb(afterLocPlacementCheck));
       if (shouldRunVerblessFallback) {
-        const focusMember = bible.cast.find((c) => c.id === resolvedFocusId) || bible.cast[0];
-        const focusProp = (bible.props || []).find((p) => p.id === resolvedFocusId) || (bible.props || [])[0];
-        const subjectLabel = focusMember?.name || focusProp?.name || resolvedLocation?.name || 'The figure';
+        const nonCastNamesForFallback = [
+          ...(bible.props || []).map((p) => p.name),
+          ...(bible.locations || []).map((l) => l.name),
+        ];
+        // Never blindly fall back to cast[0] / props[0] — that teleports protagonists and future props
+        // into unrelated eras/locations (e.g. Richard Carrington + Telegraph Key in Orbital Vista or Modern Lab).
+        const allowedFocusMember = resolvedFocusId
+          ? bible.cast.find(
+              (c) =>
+                c.id === resolvedFocusId &&
+                (c.firstSceneIndex === undefined || c.firstSceneIndex <= sceneIndex)
+            )
+          : undefined;
+        const mentionedAllowedMember = !allowedFocusMember
+          ? bible.cast.find(
+              (c) =>
+                (c.firstSceneIndex === undefined || c.firstSceneIndex <= sceneIndex) &&
+                isCastMemberMentionedInText(c, `${actionClean} ${plannedBeat.textSpan || ''}`, bible.cast, nonCastNamesForFallback)
+            )
+          : undefined;
+        const focusMember = allowedFocusMember || mentionedAllowedMember;
+        const allowedFocusProp = resolvedFocusId
+          ? (bible.props || []).find(
+              (p) =>
+                p.id === resolvedFocusId &&
+                (p.firstSceneIndex === undefined || p.firstSceneIndex <= sceneIndex)
+            )
+          : undefined;
+        const mentionedAllowedProp = !allowedFocusProp
+          ? (bible.props || []).find(
+              (p) =>
+                (p.firstSceneIndex === undefined || p.firstSceneIndex <= sceneIndex) &&
+                new RegExp(`\\b${escapeRegExp(p.name)}\\b`, 'i').test(`${actionClean} ${plannedBeat.textSpan || ''}`)
+            )
+          : undefined;
+        const focusProp = allowedFocusProp || mentionedAllowedProp;
+        const locFixture =
+          (resolvedLocation?.fixedElements && resolvedLocation.fixedElements[0]) ||
+          resolvedLocation?.name ||
+          'the weathered surface';
         const spanHint = (plannedBeat.textSpan || options.sceneNarration || '')
           .replace(/\b(1[5-9]\d{2}|20\d{2})\b/g, '')
           .replace(/[^\w\s-]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
-        const propObject =
-          focusProp?.name ||
-          (resolvedLocation?.fixedElements && resolvedLocation.fixedElements[0]) ||
-          resolvedLocation?.name ||
-          'the weathered stone floor';
-        const genericFallbackOptions = [
-          `${subjectLabel} pauses beside ${propObject} with eyes focused on the surface details`,
-          `${subjectLabel} shifts weight near ${propObject}, hands held visibly against the setting`,
-          `${subjectLabel} leans closer to inspect ${propObject} under ${effectiveBeatLighting || 'natural'} light`,
-          `${subjectLabel} stands alert beside ${propObject} across ${resolvedLocation?.name || 'the scene'}`,
-        ];
-        const genericFallback =
-          genericFallbackOptions[Math.abs((options.sceneIndex || 1) * 7 + (plannedBeat.beatIndex || 1)) % genericFallbackOptions.length];
-        const verbAction = /\b(?:landed|touchdown)\b/i.test(spanHint)
-          ? `${subjectLabel} settles onto the surface as landing struts compress into fine dust`
-          : /\b(?:returned|splashdown|home)\b/i.test(spanHint)
-            ? `${subjectLabel} descends onto open water as bright spray rings spread outward`
-            : /\b(?:stepped|onto\s+surface)\b/i.test(spanHint)
-              ? `${subjectLabel} descends the ladder rungs as one booted foot presses onto the ground`
-              : /\b(?:cold|snow|wind|blew|howl(?:ed|ing)?|storm|frost)\b/i.test(spanHint)
-                ? `${subjectLabel} leans forward and shields the face against blowing snow across ${resolvedLocation?.name || 'the open valley'}`
-                : /\b(?:fire|flame|warmth|hearth|cook(?:ed|ing)?|roast(?:ed|ing)?|huddle[sd]?)\b/i.test(spanHint)
-                  ? `${subjectLabel} holds open palms toward the crackling embers beside ${propObject}`
-                  : /\b(?:paint(?:ed|ing)?|draw(?:ing)?|ochre|stencil|cave\s+wall|handprint)\b/i.test(spanHint)
-                    ? `${subjectLabel} presses mineral pigment with steady fingers against the damp rock wall`
-                    : /\b(?:stub(?:bed|bing)?\s+(?:my\s+|his\s+|her\s+|their\s+)?toe)\b/i.test(spanHint)
-                      ? `${subjectLabel} winces and pulls back a bare foot beside the wooden bedframe corner`
-                      : genericFallback;
+
+        let verbAction = '';
+        if (focusMember) {
+          const subjectLabel = focusMember.name;
+          const propObject = focusProp?.name || locFixture;
+          const actorFallbackOptions = [
+            `${subjectLabel} pauses beside ${propObject} with eyes focused on the surface details`,
+            `${subjectLabel} shifts weight near ${propObject}, hands held visibly against the setting`,
+            `${subjectLabel} leans closer to inspect ${propObject} under ${effectiveBeatLighting || 'natural'} light`,
+            `${subjectLabel} stands alert beside ${propObject} across ${resolvedLocation?.name || 'the scene'}`,
+          ];
+          const actorGeneric =
+            actorFallbackOptions[Math.abs((options.sceneIndex || 1) * 7 + (plannedBeat.beatIndex || 1)) % actorFallbackOptions.length];
+          verbAction = /\b(?:landed|touchdown)\b/i.test(spanHint)
+            ? `${subjectLabel} settles onto the surface as landing struts compress into fine dust`
+            : /\b(?:returned|splashdown|home)\b/i.test(spanHint)
+              ? `${subjectLabel} descends onto open water as bright spray rings spread outward`
+              : /\b(?:stepped|onto\s+surface)\b/i.test(spanHint)
+                ? `${subjectLabel} descends the ladder rungs as one booted foot presses onto the ground`
+                : /\b(?:cold|snow|wind|blew|howl(?:ed|ing)?|storm|frost)\b/i.test(spanHint)
+                  ? `${subjectLabel} leans forward and shields the face against blowing snow across ${resolvedLocation?.name || 'the open valley'}`
+                  : /\b(?:fire|flame|warmth|hearth|cook(?:ed|ing)?|roast(?:ed|ing)?|huddle[sd]?)\b/i.test(spanHint)
+                    ? `${subjectLabel} holds open palms toward the crackling embers beside ${propObject}`
+                    : /\b(?:paint(?:ed|ing)?|draw(?:ing)?|ochre|stencil|cave\s+wall|handprint)\b/i.test(spanHint)
+                      ? `${subjectLabel} presses mineral pigment with steady fingers against the damp rock wall`
+                      : /\b(?:stub(?:bed|bing)?\s+(?:my\s+|his\s+|her\s+|their\s+)?toe)\b/i.test(spanHint)
+                        ? `${subjectLabel} winces and pulls back a bare foot beside the wooden bedframe corner`
+                        : actorGeneric;
+        } else if (focusProp) {
+          verbAction = `${focusProp.name} rests motionless against ${locFixture} under ${effectiveBeatLighting || 'natural'} light`;
+        } else {
+          const envFallbackOptions = [
+            `the ${locFixture} remains still and clearly defined across ${resolvedLocation?.name || 'the setting'} under ${effectiveBeatLighting || 'natural'} light`,
+            `clear shadows fall across the ${locFixture} inside the quiet sweep of ${resolvedLocation?.name || 'the setting'}`,
+          ];
+          verbAction =
+            envFallbackOptions[Math.abs((options.sceneIndex || 1) * 5 + (plannedBeat.beatIndex || 1)) % envFallbackOptions.length];
+        }
         actionClean = actionClean ? `${actionClean}, ${verbAction}` : verbAction;
       }
 
@@ -4562,7 +4777,11 @@ export function validateAndSanitizeBeat(
             return false;
           }
         }
-        const namedInAction = isCastMemberMentionedInText(member, actionWithoutLocHeader, bible.cast);
+        const nonCastNamesForFrame = [
+          ...(bible.props || []).map((p) => p.name),
+          ...(bible.locations || []).map((l) => l.name),
+        ];
+        const namedInAction = isCastMemberMentionedInText(member, actionWithoutLocHeader, bible.cast, nonCastNamesForFrame);
         if (namedInAction) return true;
         if (hasCollectiveGroupWord) return true;
         if (
@@ -4594,10 +4813,14 @@ export function validateAndSanitizeBeat(
       const isSinglePersonBodyCrop =
         isHandsLeverObjectCrop(actionClean) || isBootsOnlyCrop(actionClean) || isFaceEyesCrop(actionClean);
 
+      const nonCastNamesForDetail = [
+        ...(bible.props || []).map((p) => p.name),
+        ...(bible.locations || []).map((l) => l.name),
+      ];
       for (const member of sortedCastMembers) {
         if (resolvedView === 'detail' && focusAfterClean) {
           const focusIsCast = sortedCastMembers.some((m) => m.id === focusAfterClean);
-          const namedExplicitlyInBody = isCastMemberMentionedInText(member, actionWithoutLocHeader, bible.cast);
+          const namedExplicitlyInBody = isCastMemberMentionedInText(member, actionWithoutLocHeader, bible.cast, nonCastNamesForDetail);
           if (focusIsCast && member.id !== focusAfterClean && (!namedExplicitlyInBody || isSinglePersonBodyCrop)) {
             continue;
           }
@@ -4930,6 +5153,46 @@ export function validateAndSanitizeBeat(
           /\.?\s*\b(?:gaze|eyes?)\s+fixed\s+on\s+object\b\.?/gi,
           focusPropName ? `, gaze fixed on the ${focusPropName.toLowerCase()}.` : ''
         );
+
+      // Enforce zero-call positive evidence rewrites, garment-color consistency, and instrument-verb accuracy
+      actionClean = rewriteNegativeEvidenceToPositive(actionClean);
+      actionClean = enforceGarmentColorConsistency(actionClean, activeCastMembers);
+      actionClean = enforceInstrumentVerbAccuracy(actionClean, bible.props || []);
+
+      actionClean = actionClean
+        .replace(/\bstands\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:street|road|alley|alleyway|square|plaza|cobblestone\s+street|ridge|field|deck))\b/gi, 'stands on the $1')
+        .replace(/\brests\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:desk|table|counter|bench|shelf|berth|bunk|floor|ground))\b/gi, 'rests on the $1')
+        .replace(/\b([a-z]{3,}\s+[a-z]{3,}),\s+\1\b/gi, '$1')
+        .replace(/\b(a)\s+([aeiou][a-z]{2,})\b/gi, (full, art: string, word: string) => {
+          if (/^(?:uni|use|usu|one|once|euro|ubi|uti|eu|ufo)/i.test(word)) return full;
+          return `${art === 'A' ? 'An' : 'an'} ${word}`;
+        });
+
+      // Deduplicate repeated identical/near-identical sentences within the action body (e.g. "Vacant stage, Workers secure... . Vacant stage, Workers secure...")
+      {
+        const rawSentences = actionClean
+          .split(/(?<=[.!?])\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (rawSentences.length > 1) {
+          const seenNorm = new Set<string>();
+          const dedupedSentences: string[] = [];
+          for (const sent of rawSentences) {
+            const norm = sent
+              .toLowerCase()
+              .replace(/^(?:at|inside)\s+[^,]+,\s*/i, '')
+              .replace(/[^a-z0-9]+/g, ' ')
+              .trim();
+            if (norm.length >= 16 && seenNorm.has(norm)) continue;
+            // Also collapse repeated leading clause prefixes ("vacant stage, workers secure...")
+            const tailNorm = norm.replace(/^[a-z0-9 ]{4,32},\s*/, '');
+            if (tailNorm.length >= 24 && seenNorm.has(tailNorm)) continue;
+            if (norm.length >= 16) seenNorm.add(norm);
+            dedupedSentences.push(sent);
+          }
+          actionClean = dedupedSentences.join(' ');
+        }
+      }
 
       if (/^Extreme Close-Up$/i.test(shotType)) {
         actionClean = actionClean.replace(/\bstands\s+motionless\b/gi, 'holds still');

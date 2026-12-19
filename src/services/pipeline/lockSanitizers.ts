@@ -1638,11 +1638,16 @@ export function restoreLocationPlaceNames(text: string, bible: Pick<StoryBible, 
 }
 
 export function clampStyleTag(rawTag: string | undefined, fallbackWorldStyle: string): string {
-  const cleaned = normalizeUnicodeAndDashes(String(rawTag || fallbackWorldStyle || 'Cohesive visual storytelling'))
+  const source = normalizeUnicodeAndDashes(String(rawTag || fallbackWorldStyle || 'Cohesive visual storytelling'));
+  const isRetroLowPolyStyle = /\b(?:playstation\s*1?|ps1|psx|n64|low[-\s]?poly|voxel|retro\s+3d|pixel\s+art)\b/i.test(source);
+  let cleaned = source
     .replace(/\s*--ar\s+[0-9:]+/gi, '')
     .replace(/\s*\b(?:focusing on|tactile textures of)\b[^.]*/gi, '')
-    .replace(/,?\s*\b(?:with|and|featuring|of)\s+(?:[a-z0-9-]+-heavy\s+)?(?:(?:blocky|rectangular|prismatic|jagged)\s+)?geometry\b(?=\s*(?:[,.;]|$))/gi, '')
-    .replace(/\b(?:blocky|rectangular|prismatic|jagged)\b,?\s*/gi, '')
+    .replace(/,?\s*\b(?:with|and|featuring|of)\s+(?:[a-z0-9-]+-heavy\s+)?(?:(?:blocky|rectangular|prismatic|jagged)\s+)?geometry\b(?=\s*(?:[,.;]|$))/gi, '');
+  if (!isRetroLowPolyStyle) {
+    cleaned = cleaned.replace(/\b(?:blocky|rectangular|prismatic|jagged)\b,?\s*/gi, '');
+  }
+  cleaned = cleaned
     .replace(/,?\s*\bgeometry\b(?=\s*(?:[,.;]|$))/gi, '')
     .replace(/,?\s*\b(?:with|and|featuring|of)\s+[a-z0-9]+-(?:heavy|shaded|textured|styled|resolution|detail)\s*$/gi, '')
     .replace(/,?\s*\b(?:with|and|featuring|of|in|on)\s*$/gi, '')
@@ -1650,8 +1655,18 @@ export function clampStyleTag(rawTag: string | undefined, fallbackWorldStyle: st
     .replace(/,\s*,+/g, ',')
     .replace(/^,\s*|\s*,$/g, '')
     .trim();
+  // Preserve explicit "PlayStation 1" / "PS1" era token even if source clause ordering is tight
+  const ps1Match = source.match(/\b(PlayStation\s*1|PS1|PSX|N64)\b/i);
+  const ensureVersionToken = (val: string): string => {
+    if (!ps1Match) return val;
+    if (/\b(?:PlayStation\s*1|PS1|PSX|N64)\b/i.test(val)) return val;
+    if (/\bPlayStation\b/i.test(val)) {
+      return val.replace(/\bPlayStation\b/i, ps1Match[1]);
+    }
+    return val;
+  };
   const words = cleaned.split(/\s+/).filter(Boolean);
-  if (words.length <= 12) return words.join(' ');
+  if (words.length <= 12) return ensureVersionToken(words.join(' '));
   const clauses = cleaned.split(/\s*,\s*/).map((c) => c.trim()).filter(Boolean);
   if (clauses.length > 1) {
     const kept: string[] = [];
@@ -1665,9 +1680,9 @@ export function clampStyleTag(rawTag: string | undefined, fallbackWorldStyle: st
         break;
       }
     }
-    return kept.join(', ').replace(/[,;:]+$/, '').trim();
+    return ensureVersionToken(kept.join(', ').replace(/[,;:]+$/, '').trim());
   }
-  return cleaned;
+  return ensureVersionToken(cleaned);
 }
 
 export const INTERIOR_EXTERIOR_NOISE_RE =
@@ -3462,28 +3477,56 @@ export function ensureImpliedPropsAndLocationElements(
   const cast = (bible.cast || []).map((member) => {
     if (isAnimalOrBirdEntity(member)) return member;
     const memberFirstScene = member.firstSceneIndex ?? 1;
-    const cleanedVisualRaw = rebuildCastLockWithTraits(cleanCastStr(member.visualLock) || member.visualLock, member.visualLock, 16);
+    const synthesizedFromTraits = member.traits ? synthesizeLocksFromTraits(member) : undefined;
+    const baseVisualInput = synthesizedFromTraits?.visualLock || member.visualLock;
+    const cleanedVisualRaw = rebuildCastLockWithTraits(cleanCastStr(baseVisualInput) || baseVisualInput, baseVisualInput, 16);
     const cleanedVisualBase = stripLateHandheldProps(cleanedVisualRaw, memberFirstScene) || cleanedVisualRaw;
     const cleanedVisual = enrichCastDemographicAndGarmentColors(cleanedVisualBase, member, fullNarration, bible, 16);
-    const cleanedShortRaw = rebuildCastLockWithTraits(cleanCastStr(member.shortLock) || cleanedVisual, member.visualLock, 14);
+    const cleanedShortRaw = rebuildCastLockWithTraits(cleanCastStr(synthesizedFromTraits?.shortLock || member.shortLock) || cleanedVisual, baseVisualInput, 14);
     const cleanedShortBase = stripLateHandheldProps(cleanedShortRaw, memberFirstScene) || cleanedVisual;
     const cleanedShort = enrichCastDemographicAndGarmentColors(cleanedShortBase, member, fullNarration, bible, 14);
-    const cleanedExteriorRaw = member.exteriorLock
-      ? rebuildCastLockWithTraits(cleanCastStr(member.exteriorLock), member.visualLock, 14)
+    const reconcileFacialHairWithBase = (subLock: string | undefined, baseLock: string): string | undefined => {
+      if (!subLock) return subLock;
+      const baseHasSideburns = /\bsideburns\b/i.test(baseLock);
+      const baseHasMustache = /\bmustach(?:e|es)\b/i.test(baseLock);
+      const baseHasBeard = /\bbeards?\b/i.test(baseLock);
+      let out = subLock;
+      if (baseHasSideburns && !baseHasMustache && /\bmustach(?:e|es)\b/i.test(out)) {
+        out = out.replace(/\b(?:thin\s+|thick\s+|trimmed\s+|dark\s+|brown\s+)?mustach(?:e|es)\b/gi, 'sideburns');
+      } else if (baseHasMustache && !baseHasSideburns && /\bsideburns\b/i.test(out)) {
+        out = out.replace(/\b(?:long\s+|thick\s+|trimmed\s+|dark\s+|brown\s+)?sideburns\b/gi, 'mustache');
+      }
+      if (!baseHasBeard && /\b(?:shaggy\s+|full\s+|thick\s+)?beards?\b/i.test(out) && baseHasMustache) {
+        out = out.replace(/\b(?:shaggy\s+|full\s+|thick\s+)?beards?\b/gi, 'mustache');
+      }
+      return deduplicateLockClauses(out.replace(/,\s*,+/g, ',').replace(/^[\s,;]+|[\s,;]+$/g, '').trim()) || undefined;
+    };
+
+    const cleanedExteriorRaw = (synthesizedFromTraits?.exteriorLock || member.exteriorLock)
+      ? rebuildCastLockWithTraits(cleanCastStr(synthesizedFromTraits?.exteriorLock || member.exteriorLock), baseVisualInput, 14)
       : undefined;
-    const cleanedExteriorBase = stripLateHandheldProps(cleanedExteriorRaw, memberFirstScene);
+    const cleanedExteriorBase = reconcileFacialHairWithBase(
+      stripLateHandheldProps(cleanedExteriorRaw, memberFirstScene),
+      cleanedVisual
+    );
     const cleanedExterior = cleanedExteriorBase
       ? enrichCastDemographicAndGarmentColors(cleanedExteriorBase, member, fullNarration, bible, 14)
       : undefined;
-    const cleanedInteriorRaw = member.interiorLock
-      ? rebuildCastLockWithTraits(cleanCastStr(member.interiorLock), member.visualLock, 14)
+    const cleanedInteriorRaw = (synthesizedFromTraits?.interiorLock || member.interiorLock)
+      ? rebuildCastLockWithTraits(cleanCastStr(synthesizedFromTraits?.interiorLock || member.interiorLock), baseVisualInput, 14)
       : undefined;
-    const cleanedInteriorBase = stripLateHandheldProps(cleanedInteriorRaw, memberFirstScene);
+    const cleanedInteriorBase = reconcileFacialHairWithBase(
+      stripLateHandheldProps(cleanedInteriorRaw, memberFirstScene),
+      cleanedVisual
+    );
     const cleanedInterior = cleanedInteriorBase
       ? enrichCastDemographicAndGarmentColors(cleanedInteriorBase, member, fullNarration, bible, 14)
       : undefined;
-    const cleanedDetail = member.detailLock
-      ? rebuildCastLockWithTraits(cleanCastStr(member.detailLock), member.visualLock, 12)
+    const cleanedDetail = (synthesizedFromTraits?.detailLock || member.detailLock)
+      ? reconcileFacialHairWithBase(
+          rebuildCastLockWithTraits(cleanCastStr(synthesizedFromTraits?.detailLock || member.detailLock), baseVisualInput, 12),
+          cleanedVisual
+        )
       : undefined;
     const combinedLock = [cleanedVisual, cleanedShort, cleanedDetail, cleanedExterior, cleanedInterior]
       .filter(Boolean)
@@ -3767,14 +3810,23 @@ export function ensureImpliedPropsAndLocationElements(
     (st) => !isInvalidStateTimelineEntry(st.condition, st.visibleMarkers || [])
   );
 
+  // Cross-dedupe props against locations by normalized name (e.g. "Wooden Stage" belongs in Locations OR Props, never both)
+  const locationNameKeys = new Set(
+    locations.map((l) => (l.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '')).filter(Boolean)
+  );
   // Strip undeclared chromatic colors on props in monochrome stories
-  const sanitizedProps = props.map((p) => ({
-    ...p,
-    shortLock: stripUndeclaredColorsInMonochrome(p.shortLock, bible) || p.shortLock,
-    ...(p.exteriorLock ? { exteriorLock: stripUndeclaredColorsInMonochrome(p.exteriorLock, bible) || p.exteriorLock } : {}),
-    ...(p.interiorLock ? { interiorLock: stripUndeclaredColorsInMonochrome(p.interiorLock, bible) || p.interiorLock } : {}),
-    ...(p.detailLock ? { detailLock: stripUndeclaredColorsInMonochrome(p.detailLock, bible) || p.detailLock } : {}),
-  }));
+  const sanitizedProps = props
+    .filter((p) => {
+      const pKey = (p.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+      return !pKey || !locationNameKeys.has(pKey);
+    })
+    .map((p) => ({
+      ...p,
+      shortLock: stripUndeclaredColorsInMonochrome(p.shortLock, bible) || p.shortLock,
+      ...(p.exteriorLock ? { exteriorLock: stripUndeclaredColorsInMonochrome(p.exteriorLock, bible) || p.exteriorLock } : {}),
+      ...(p.interiorLock ? { interiorLock: stripUndeclaredColorsInMonochrome(p.interiorLock, bible) || p.interiorLock } : {}),
+      ...(p.detailLock ? { detailLock: stripUndeclaredColorsInMonochrome(p.detailLock, bible) || p.detailLock } : {}),
+    }));
 
   const preMergeEnriched: StoryBible = {
     ...bible,
@@ -4842,6 +4894,48 @@ export const ALLOWED_SHOT_TYPES: AllowedShotType[] = [
   'Close-Up',
   'Extreme Close-Up',
 ];
+
+/**
+ * Deterministically synthesizes consistent view-specific lock strings from a
+ * character's single-source-of-truth structured `traits` object so facial hair,
+ * hair color, skin tone, and outfit colors cannot drift across views.
+ */
+export function synthesizeLocksFromTraits(member: StoryBibleCastMember): {
+  visualLock: string;
+  shortLock: string;
+  exteriorLock: string;
+  interiorLock: string;
+  detailLock: string;
+} | undefined {
+  const t = member.traits;
+  if (!t) return undefined;
+  const ageGender = [t.age, t.gender].map((v) => (v || '').trim()).filter(Boolean).join(' ');
+  const faceParts = [t.skin, t.hair, t.facialHair]
+    .map((v) => (v || '').trim())
+    .filter((v) => v && !/^(?:none|clean[-\s]?shaven|n\/?a)$/i.test(v));
+  const outfitParts = (Array.isArray(t.outfit) ? t.outfit : []).map((v) => (v || '').trim()).filter(Boolean);
+  const accParts = (Array.isArray(t.accessories) ? t.accessories : []).map((v) => (v || '').trim()).filter(Boolean);
+  const fullParts = [ageGender, ...faceParts, ...accParts, ...outfitParts].filter(Boolean);
+  if (fullParts.length < 2) return undefined;
+  const visualLock = deduplicateLockClauses(fullParts.join(', '));
+  const shortLock = deduplicateLockClauses(
+    [ageGender, t.skin, t.hair, t.facialHair && !/^(?:none|clean[-\s]?shaven)$/i.test(t.facialHair) ? t.facialHair : '', ...accParts.slice(0, 1), ...outfitParts.slice(0, 2)]
+      .map((v) => (v || '').trim())
+      .filter(Boolean)
+      .join(', ')
+  );
+  const detailParts = [t.skin, t.hair, t.facialHair && !/^(?:none|clean[-\s]?shaven)$/i.test(t.facialHair) ? t.facialHair : '', ...accParts.slice(0, 1)]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+  const detailLock = deduplicateLockClauses(detailParts.join(', ')) || shortLock;
+  return {
+    visualLock,
+    shortLock: shortLock || visualLock,
+    exteriorLock: shortLock || visualLock,
+    interiorLock: shortLock || visualLock,
+    detailLock,
+  };
+}
 
 export function normalizeShotType(rawShotType: string | undefined): AllowedShotType {
   const s = normalizeUnicodeAndDashes(String(rawShotType || '')).trim().toLowerCase();

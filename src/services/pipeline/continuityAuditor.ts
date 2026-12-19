@@ -593,9 +593,13 @@ export function validateContinuityAndLedger(
     // Part 8 (4): Whereabouts validation (inside/outside + premature appearance + suited status)
     if (Array.isArray(bible.whereabouts) && bible.whereabouts.length > 0) {
       const isDynamicWhereaboutsBypass = isDynamicContinuityStory;
+      const nonCastEntityNames = [
+        ...props.map((p) => p.name),
+        ...bible.locations.map((l) => l.name),
+      ];
       const beatCastSet = new Set<string>();
       for (const c of bible.cast) {
-        if (isCastMemberMentionedInText(c, actionPartOnly, bible.cast)) {
+        if (isCastMemberMentionedInText(c, actionPartOnly, bible.cast, nonCastEntityNames)) {
           beatCastSet.add(c.id);
         }
       }
@@ -857,7 +861,10 @@ export function validateContinuityAndLedger(
       if (/\b(?:sphere|orb|cube|device|machine|probe|spacecraft|object|artifact|monolith)\b/i.test(`${member.name} ${member.role}`)) {
         return false;
       }
-      return isCastMemberMentionedInText(member, pureActionNoZeroFigures, bible.cast);
+      return isCastMemberMentionedInText(member, pureActionNoZeroFigures, bible.cast, [
+        ...props.map((p) => p.name),
+        ...bible.locations.map((l) => l.name),
+      ]);
     });
     const hasAnimatedSubject =
       beat.showsActors !== false &&
@@ -1227,7 +1234,7 @@ export function validateContinuityAndLedger(
     for (const c of bible.cast) {
       const explicitInDetails = new RegExp(`\\b${escapeRegExp(c.name)}\\s*:`, 'i').test(detailsSegment);
       if (beatIsEmptyVanishedFrame && !explicitInDetails) continue;
-      if (isCastMemberMentionedInText(c, actionWithoutLocationNames, bible.cast)) {
+      if (isCastMemberMentionedInText(c, actionWithoutLocationNames, bible.cast, props.map((p) => p.name))) {
         if (
           /\b(?:once\s+stood|no\s+trace\s+of|empty\s+chair\s+where)\b/i.test(pureActionBody) &&
           !explicitInDetails &&
@@ -1383,8 +1390,39 @@ export function validateContinuityAndLedger(
     const isAbs = Boolean(scene.isAbstractNarration) || isAbstractNarrationSentence(scene.narratorLine || '');
 
     if (!isAbs) {
+      const sceneNarrText = scene.narratorLine || '';
+      const isAbsenceMysteryScene =
+        /\b(?:completely\s+abandoned|abandoned|not\s+a\s+single\s+soul|no\s+one\s+(?:was\s+)?(?:ever\s+)?found|nobody\s+(?:was\s+)?(?:ever\s+)?found|fate\s+of\s+the\s+crew|vanished\s+without\s+a\s+trace|deserted|ghost\s+ship|empty\s+streets?|no\s+dancers?\s+remain|leaving\s+behind\s+only\s+questions)\b/i.test(
+          sceneNarrText
+        );
+      const NON_ACTOR_PLACEHOLDER_OR_ABSTRACT_RE =
+        /^(?:actors?|actor|characters?|figures?|human|humans|humanity|human\s+psyche|society|world|modern\s+world|everyone|nobody|no\s+one|none|n\/a|caribbean|mexico|hawaii|europe|asia|africa|america|north\s+america|south\s+america|united\s+states|atlantic|pacific|indian\s+ocean|arctic|antarctic|earth|mars|moon|sun)$/i;
+
+      const rawKeyActors = Array.isArray(scene.keyActors) ? scene.keyActors : [];
+      const meaningfulKeyActors = isAbsenceMysteryScene
+        ? []
+        : rawKeyActors
+            .map((ka) => (ka || '').trim())
+            .filter((ka) => {
+              if (!ka) return false;
+              if (NON_ACTOR_PLACEHOLDER_OR_ABSTRACT_RE.test(ka)) return false;
+              const low = ka.toLowerCase();
+              if (bible.locations.some((l) => l.name.toLowerCase().includes(low) || low.includes(l.name.toLowerCase()))) {
+                return false;
+              }
+              if (props.some((p) => p.name.toLowerCase().includes(low) || low.includes(p.name.toLowerCase()))) {
+                return false;
+              }
+              // When the narration mentions "the crew" only as an absence ("cargo intact... crew's belongings untouched"),
+              // don't require living crew members on screen.
+              if (/\bcrew\b/i.test(ka) && /\b(?:belongings|personal|intact|untouched|abandoned|missing|fate\s+of)\b/i.test(sceneNarrText)) {
+                return false;
+              }
+              return true;
+            });
+
       const hasKeyActionMeta = Boolean(scene.keyAction && scene.keyAction.trim());
-      const hasKeyActorsMeta = Array.isArray(scene.keyActors) && scene.keyActors.length > 0;
+      const hasKeyActorsMeta = meaningfulKeyActors.length > 0;
       if (hasKeyActionMeta || hasKeyActorsMeta) {
         const anyKeyActionBeat = scene.beats.some((b) => {
           if (!b.showsKeyAction) return false;
@@ -1399,7 +1437,7 @@ export function validateContinuityAndLedger(
           const actStr = (b.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '';
           const hasFocusMatch = Boolean(
             b.focusId &&
-              (scene.keyActors || []).some(
+              meaningfulKeyActors.some(
                 (ka) =>
                   ka.toLowerCase().includes(b.focusId!.toLowerCase()) ||
                   b.focusId!.toLowerCase().includes(ka.toLowerCase())
@@ -1416,19 +1454,27 @@ export function validateContinuityAndLedger(
         const sceneHasStampBeat = scene.beats.some((b) => yearTargetMap.has(`${scene.index}:${b.beatIndex}`));
         const keyActorsOnlyNonHumanOrStamp =
           sceneHasStampBeat &&
-          (scene.keyActors || []).every(
+          meaningfulKeyActors.every(
             (ka) =>
               props.some((p) => p.name.toLowerCase().includes(ka.toLowerCase()) || ka.toLowerCase().includes(p.name.toLowerCase())) ||
               bible.locations.some((l) => l.name.toLowerCase().includes(ka.toLowerCase())) ||
-              bible.cast.every((c) => !new RegExp(`\\b${escapeRegExp(c.name)}\\b`, 'i').test(scene.narratorLine || ''))
+              bible.cast.every((c) => !new RegExp(`\\b${escapeRegExp(c.name)}\\b`, 'i').test(sceneNarrText))
           );
 
-        if ((hasKeyActionMeta && !anyKeyActionBeat) || (hasKeyActorsMeta && !anyActorsBeat && !keyActorsOnlyNonHumanOrStamp)) {
+        const missingAction = hasKeyActionMeta && !anyKeyActionBeat;
+        const missingActors = hasKeyActorsMeta && !anyActorsBeat && !keyActorsOnlyNonHumanOrStamp;
+        if (missingAction || missingActors) {
+          const message =
+            missingAction && missingActors
+              ? `Scene ${scene.index} must tag and visually depict both keyAction (${scene.keyAction || 'action'}) and keyActors (${meaningfulKeyActors.join(', ')})`
+              : missingAction
+                ? `Scene ${scene.index} must tag and visually depict keyAction (${scene.keyAction || 'action'})`
+                : `Scene ${scene.index} must tag and visually depict keyActors (${meaningfulKeyActors.join(', ')})`;
           issues.push({
             sceneIndex: scene.index,
             beatIndex: scene.beats[0].beatIndex,
             code: 'missing_verb_payoff',
-            message: `Scene ${scene.index} must tag and visually depict both keyAction (${scene.keyAction || 'action'}) and keyActors (${(scene.keyActors || []).join(', ') || 'actors'})`,
+            message,
           });
         }
       }
