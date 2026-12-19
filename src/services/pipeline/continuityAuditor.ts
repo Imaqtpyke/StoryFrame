@@ -656,12 +656,23 @@ export function validateContinuityAndLedger(
           hasNarratedExitCue &&
           ((Boolean(ledgerBeatForWb) && beat.view === ledgerBeatForWb!.view) ||
             (!ledgerBeatForWb && sceneHasMixedIndoorOutdoor));
+        const beatLocObj = beat.locationId
+          ? bible.locations.find((l) => l.id === beat.locationId)
+          : undefined;
+        const isDifferentIndoorRoom = Boolean(
+          wb.locationId &&
+            beatLocObj &&
+            beatLocObj.id !== wb.locationId &&
+            beatLocObj.locationType === 'interior' &&
+            beat.view === 'interior'
+        );
         if (
           !isDynamicWhereaboutsBypass &&
           !isTransitionDissolveScene &&
           !isNarratedExitTransitionMatch &&
           wb.insideOutside === 'inside' &&
           (beat.view === 'exterior' ||
+            isDifferentIndoorRoom ||
             /\b(?:standing\s+on\s+the\s+(?:launch\s+pad|surface)|floating\s+in\s+the\s+dark\s+void|looking\s+up\s+towards\s+the\s+massive)\b/i.test(
               actionPartOnly
             ))
@@ -670,7 +681,9 @@ export function validateContinuityAndLedger(
             sceneIndex: scene.index,
             beatIndex: beat.beatIndex,
             code: 'whereabouts_mismatch',
-            message: `${member.name} placed outdoors while whereabouts table says inside (${wb.place})`,
+            message: isDifferentIndoorRoom
+              ? `${member.name} placed in ${beatLocObj?.name || 'another room'} while whereabouts table says inside (${wb.place})`
+              : `${member.name} placed outdoors while whereabouts table says inside (${wb.place})`,
           });
         } else if (
           !isDynamicWhereaboutsBypass &&
@@ -4403,6 +4416,19 @@ export function validateContinuityAndLedger(
         });
         break;
       }
+    }
+    if (
+      /\bunder\s+(?:sunny|bright\s+daylight|afternoon|morning\s+sun|natural\s+daylight)\b/i.test(actOnly) &&
+      /\b(?:deep\s+black\s+sky|midnight\s+sky|starlit\s+(?:horizon|expanse|sky)|sharp\s+starlight\s+points|constellation[^.]{0,40}black\s+sky)\b/i.test(
+        actOnly
+      )
+    ) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'overcast_light_conflict',
+        message: 'Daylight lighting header conflicts with black/starry night sky in beat description',
+      });
     }
     if (/\bno-man-s-land\b/i.test(promptText)) {
       issues.push({

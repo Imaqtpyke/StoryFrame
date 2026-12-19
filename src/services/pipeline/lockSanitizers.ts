@@ -1547,6 +1547,8 @@ export function isSentenceBrokenOrCutoff(sent: string): boolean {
   if (TRAILING_DANGLING_PREP_ADJ_RE.test(s)) return true;
   if (isCutoffTailClause(sansPunct)) return true;
   if (/\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*(?:faint|distant|soft|pale|cold|muddy|heavy)\s+of\b/i.test(s)) return true;
+  if (/\b(?:for|of|into|toward|from|behind)\s+(?:a|an|the)\s+(?:unheard|unchanging|unseen|unmoving|unspoken|unanswered)\s*[.!?]*$/i.test(s)) return true;
+  if (/\b(?:the|a|an)\s+[a-z-]+,\s+(?:unchanging|unseen|unmoving|unheard|motionless|static)\s*[.!?]*$/i.test(s)) return true;
   if (/\bwhile\s+(?:the|a|an)\s+(?:[a-z-]+\s+){1,4}(?:lighting|light|glow|shadows?|atmosphere|mist|fog|rain|darkness)\s*[.!?]*$/i.test(s)) return true;
   if (/\bto\s+(?:ripples|strains|sags|vibrates|surges)\b/i.test(s)) return true;
   const segs = s.split(',').map((seg) => seg.trim());

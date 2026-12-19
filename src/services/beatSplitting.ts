@@ -100,6 +100,12 @@ export function splitTextIntoSentences(text: string): string[] {
       }
     }
 
+    // Keep inline quoted/exclaimed fragments attached when the sentence continues in lowercase
+    // (e.g. 'scrawled Wow! in red ink.').
+    if ((punct === '!' || punct === '?') && /^[a-z]/.test(nextToken)) {
+      continue;
+    }
+
     sentences.push(buffer.join(' '));
     buffer = [];
   }

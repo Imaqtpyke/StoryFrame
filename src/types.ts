@@ -107,6 +107,7 @@ export interface StoryBibleLocation {
   detailLock?: string;
   moodTag?: string;
   locationType?: 'interior' | 'exterior';
+  environmentType?: 'inhabitable' | 'outer_space' | 'abstract';
   fixedElements?: string[];
   lightingVariants?: StoryBibleLocationLightingVariant[];
 }

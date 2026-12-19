@@ -15859,6 +15859,260 @@ async function runTests() {
   );
 
   // ============================================================================
+  // TEST SUITE 48: BIG EAR / WOW! SIGNAL SYSTEMIC FIXES
+  // ============================================================================
+  const bigEarSuite = '48. Big Ear Systemic Fixes';
+
+  // 48.1 splitTextIntoSentences keeps inline exclamation followed by lowercase in one sentence
+  const wowSplit = splitTextIntoSentences(
+    'Astronomer Jerry Ehman circled 6EQUJ5 on the paper and scrawled Wow! in red ink. The signal never repeated.'
+  );
+  assert(
+    wowSplit.length === 2 && /scrawled Wow! in red ink\.$/i.test(wowSplit[0]),
+    bigEarSuite,
+    '48.1 splitTextIntoSentences merges "Wow! in red ink." into one sentence instead of creating a standalone fragment scene'
+  );
+
+  const bigEarBible: StoryBible = {
+    worldStyle: 'Low poly retro PS1-style, angular geometry, pixelated textures, vertex-heavy models.',
+    styleTag: 'Low poly PS1-style stylized 3d render.',
+    colorPalette: 'Earth tones, beige, white, space black, deep purple, red accent.',
+    lighting: 'Hard directional light, sharp shadow edges',
+    styleFamily: 'stylized_3d',
+    era: '1977 and modern day',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'jerry',
+        name: 'Jerry Ehman',
+        role: 'Astronomer',
+        visualLock: '38-year-old male, fair skin, brown side-parted hair, thick black glasses, brown corduroy jacket',
+        shortLock: 'thick black glasses, brown corduroy jacket',
+        firstSceneIndex: 3,
+      },
+      {
+        id: 'researchers',
+        name: 'Modern Researchers',
+        role: 'Scientists',
+        visualLock: '30-year-old group, diverse skin tones, short neat hair, white lab coat, blue shirt',
+        shortLock: 'white lab coat, blue shirt',
+        firstSceneIndex: 7,
+      },
+    ],
+    props: [
+      {
+        id: 'big_ear_telescope',
+        name: 'Big Ear Telescope',
+        shortLock: 'massive metallic parabolic dish, steel truss frame',
+      },
+      {
+        id: 'data_printout',
+        name: 'Data Printout',
+        shortLock: 'continuous perforated white paper roll, black grid lines',
+      },
+    ],
+    locations: [
+      {
+        id: 'ohio_field',
+        name: 'Ohio State Field',
+        locationType: 'exterior',
+        visualLock: 'flat grassy clearing, large metal structure, gravel maintenance road',
+      },
+      {
+        id: 'control_station',
+        name: 'Big Ear Control Station',
+        locationType: 'interior',
+        visualLock: 'Small cramped room, beige walls, glowing oscilloscopes, large data printers, tangled cables',
+      },
+      {
+        id: 'jerry_desk',
+        name: "Jerry's Desk",
+        locationType: 'interior',
+        visualLock: 'Wooden desk, green shaded lamp, stacks of paper, rotary phone',
+      },
+      {
+        id: 'sagittarius_cluster',
+        name: 'Sagittarius Star Cluster',
+        locationType: 'exterior',
+        environmentType: 'outer_space',
+        visualLock: 'Deep void filled with distant point-lights, dense nebulous clouds',
+      },
+      {
+        id: 'modern_center',
+        name: 'Modern Analysis Center',
+        locationType: 'interior',
+        visualLock: 'Clean white walls, modern computer arrays, server racks, swivel chairs',
+      },
+    ],
+    whereabouts: [
+      { sceneIndex: 3, castId: 'jerry', castName: 'Jerry Ehman', locationId: 'jerry_desk', place: "Jerry's Desk", insideOutside: 'inside', suited: 'unsuited' },
+    ],
+    sceneContracts: [
+      {
+        sceneIndex: 11,
+        locationId: 'sagittarius_cluster',
+        allowedCastIds: [],
+        allowedPropIds: [],
+        sceneMode: 'abstract_concept',
+      },
+    ],
+  };
+
+  // 48.2 Subject-preserving occupies cleanup keeps opening subjects in Scene 11 style lines
+  const preservedSpaceLine = enforceCanonicalFieldOrder(
+    'A faint signal beacon occupies midground left, flickers intensely at the jagged edge of a dense purple nebula. The luminous tail of the signal occupies foreground left, slowly fades into space.',
+    bigEarBible.locations[3],
+    'exterior',
+    'natural light',
+    bigEarBible
+  );
+  assert(
+    /A faint signal beacon\s+flickers intensely/i.test(preservedSpaceLine) &&
+      /The luminous tail of the signal\s+slowly fades/i.test(preservedSpaceLine) &&
+      !/under natural light/i.test(preservedSpaceLine) &&
+      /under dim starlight/i.test(preservedSpaceLine),
+    bigEarSuite,
+    '48.2 enforceCanonicalFieldOrder preserves grammatical subjects around "occupies" and replaces natural light with dim starlight in outer_space'
+  );
+
+  // 48.3 Bidirectional exterior/interior lock guard blocks cramped room lock on outdoor siding shot
+  const exteriorStationLock = selectLocationLockForView(
+    bigEarBible.locations[1],
+    'exterior',
+    'dim ambient light',
+    14,
+    1,
+    'The angular beige control room building sits alone on the flat Ohio field, its exterior walls catching hard shadow edges.'
+  );
+  assert(
+    !/small cramped room|oscilloscopes|data printers|tangled cables/i.test(exteriorStationLock),
+    bigEarSuite,
+    '48.3 selectLocationLockForView blocks interior room lock on exterior siding/field beats'
+  );
+
+  // 48.4 Outer-space guard reroutes unsuited researchers to Modern Analysis Center, and space contract strips telescope prop
+  const reroutedResearchers = validateAndSanitizeBeat(
+    {
+      beatIndex: 2,
+      textSpan: 'the same coordinates',
+      imagePrompt:
+        'Wide Shot, eye-level, At Sagittarius Star Cluster under natural light, midground center, Three researchers stand pointing at a paper printout while scanning the coordinates.',
+      shotType: 'Wide Shot',
+      cameraAngle: 'eye-level',
+      view: 'exterior',
+      locationId: 'sagittarius_cluster',
+      castIds: ['researchers'],
+      visibleIds: ['researchers'],
+      estimatedSeconds: 1.5,
+    },
+    { beatIndex: 2, textSpan: 'the same coordinates', estimatedSeconds: 1.5 },
+    bigEarBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 8 }
+  );
+  const spaceContractedBeat = validateAndSanitizeBeat(
+    {
+      beatIndex: 1,
+      textSpan: 'Or was it',
+      imagePrompt:
+        'Wide Establishing, high-angle, At Sagittarius Star Cluster under dim ambient light, midground left, A bright radio wave pulse radiates outward into the cosmic void.',
+      shotType: 'Wide Establishing',
+      cameraAngle: 'high-angle',
+      view: 'exterior',
+      locationId: 'sagittarius_cluster',
+      castIds: [],
+      visibleIds: ['big_ear_telescope'],
+      estimatedSeconds: 1.3,
+    },
+    { beatIndex: 1, textSpan: 'Or was it', estimatedSeconds: 1.3 },
+    bigEarBible,
+    { format: 'short', generationMode: 'image', isI2V: false, sceneIndex: 11 }
+  );
+  assert(
+    reroutedResearchers.locationId === 'modern_center' &&
+      !(spaceContractedBeat.visibleIds || []).includes('big_ear_telescope') &&
+      !/Big Ear Telescope:/i.test(spaceContractedBeat.imagePrompt),
+    bigEarSuite,
+    '48.4 Outer-space guard reroutes unsuited researchers to Modern Analysis Center and filters off-contract Big Ear Telescope from visibleIds'
+  );
+
+  // 48.5 Generalized negative-to-positive rewriter clears unseen Big Ear negative phrasing
+  const cleanedWow = rewriteNegativeEvidenceToPositive(
+    'The grid lines appear rigid, showing no evidence of a repeating pattern or secondary signal sequence. The void offers no answering radio signal. The building sits still while no people or light move within. The glow hovers without any physical body attached to its core. The observer stares at darkness that offers no return signal.'
+  );
+  assert(
+    !/no evidence of|offers no answering|no people or light move|without any physical body|offers no return signal/i.test(
+      cleanedWow
+    ),
+    bigEarSuite,
+    '48.5 rewriteNegativeEvidenceToPositive generalizes across unseen Big Ear negative phrasing'
+  );
+
+  // 48.6 Auditor reports wrong indoor room instead of "placed outdoors", flags daylight+black sky, and catches truncated adjective tails
+  const auditIssues48 = validateContinuityAndLedger(
+    [
+      {
+        index: 3,
+        estimatedSeconds: 2,
+        narratorLine: 'Jerry reviewed the printout.',
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Jerry reviewed the printout.',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            view: 'interior',
+            locationId: 'control_station',
+            castIds: ['jerry'],
+            estimatedSeconds: 2,
+            imagePrompt:
+              'Medium Shot, eye-level, At Big Ear Control Station under soft white light, midground center, Jerry Ehman leans over the printout. Low poly PS1-style stylized 3d render. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 1,
+        estimatedSeconds: 1.7,
+        narratorLine: 'The constellation Sagittarius.',
+        beats: [
+          {
+            beatIndex: 6,
+            textSpan: 'of the constellation Sagittarius.',
+            shotType: 'Wide Establishing',
+            cameraAngle: 'low-angle',
+            view: 'exterior',
+            locationId: 'ohio_field',
+            castIds: [],
+            estimatedSeconds: 1.7,
+            imagePrompt:
+              'Wide Establishing, low-angle, At Ohio State Field under sunny afternoon light, background center, Bright stars form the constellation in the deep black sky. Sharp starlight points glimmer. Low poly PS1-style stylized 3d render. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bigEarBible,
+    'image'
+  );
+  const wrongRoomMsg = auditIssues48.find(
+    (x) => x.sceneIndex === 3 && x.code === 'whereabouts_mismatch'
+  )?.message;
+  const skyConflictMsg = auditIssues48.find(
+    (x) => x.sceneIndex === 1 && /Daylight lighting header conflicts/i.test(x.message)
+  );
+  assert(
+    Boolean(wrongRoomMsg) &&
+      !/placed outdoors/i.test(wrongRoomMsg || '') &&
+      /Big Ear Control Station/i.test(wrongRoomMsg || '') &&
+      Boolean(skyConflictMsg) &&
+      isSentenceBrokenOrCutoff('They wait for an unheard.') &&
+      isSentenceBrokenOrCutoff('Leaving behind only the scattered, unchanging.'),
+    bigEarSuite,
+    '48.6 Auditor labels indoor room mismatch accurately, flags sunny+night-sky conflict, and catches truncated adjective tails'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');
