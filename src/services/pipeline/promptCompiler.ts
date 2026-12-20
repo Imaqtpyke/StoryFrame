@@ -294,6 +294,7 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bbelong\s+to\s+no\s+known\s+earthly\s+taxonomy\b/gi, 'show a wholly unfamiliar, alien taxonomy'],
   [/\bwithout\s+trying\s+to\s+hide\s+(it|them)\b/gi, 'leaving $1 openly visible'],
   [/\bwithout\s+breaking\s+(the\s+[^,.;]{1,55}\bgaze)\b/gi, 'holding $1 locked'],
+  [/\bwithout\s+disturbing\s+(the\s+[^,.;]{1,55})/gi, 'staying completely clear of $1'],
 ];
 
 /**
@@ -6406,7 +6407,13 @@ export function enforcePerScenePrimaryLighting(scenes: Scene[], bible: StoryBibl
       const normB = beatLight.replace(/\s+(?:light|lighting|illumination)\s*$/i, '').trim();
       return normA !== normB;
     });
-    if (scene.beats.length === 1 && !headerLightMismatch) return scene;
+    if (scene.beats.length === 1) {
+      if (!headerLightMismatch) return scene;
+      const b0Light = (scene.beats[0].lighting || '').trim().toLowerCase();
+      if (/^(?:natural|ambient|warm|cool|neutral|bright|soft|dim|dark|daylight)$/.test(b0Light)) {
+        return scene;
+      }
+    }
     const nonEmptyLights = lightStates.filter(Boolean);
     if (new Set(nonEmptyLights).size <= 1 && !headerLightMismatch) return scene;
 

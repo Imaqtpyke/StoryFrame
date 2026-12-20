@@ -25,6 +25,7 @@ import {
   normalizeConsecutiveGroupCounts,
   POST_REPAIR_STATE_RE,
   REPAIR_NARRATION_CUE_RE,
+  rewriteNegativeEvidenceToPositive,
   selectLocationLockForView,
   TITLE_CARD_SENTENCE_RE,
 } from "./promptCompiler";
@@ -1007,6 +1008,11 @@ const COMMA_CLAUSE_STARTERS_RE =
 function repairCommaClauseSplices(text: string): string {
   return text
     .replace(/\b(while|as|and|but),\s+([A-Z][a-z]+)/g, '. $2')
+    .replace(/([a-z0-9]),\s+(He|She|They|Inside|At)\s+(?=[a-z])/g, '$1. $2 ')
+    .replace(
+      /(\b(?:feather|feathers|carcass|counter|table|desk|vial|blade|roast|platter|plate|tools?|tray|vat|floor|wall|door|window|chair|bed|sofa|hands?|eyes?|face|head|body|frame|screen|page|book|quill|ink|smoke|mist|fog|steam|glow|light|shadow|edge|rim|surface|glass|metal|slate|wood|stone|paper|parchment|robe|coat|shirt|suit|jacket|dress|boots?|shoes?|left|right|center|back|front|away|out|down|up)),\s+(The)\s+(?=[a-z]|[A-Z][a-z]+\s+(?:[a-z]|of\b))/g,
+      '$1. $2 '
+    )
     .replace(
       /\b(in\s+the\s+air|on\s+the\s+ground|across\s+the\s+floor|against\s+the\s+wall|above\s+the\s+table)\s+((?:Golden|Warm|Cool|Cold|Dim|Soft|Bright|Pale|Harsh|Morning|Afternoon|Evening)\s+[a-z]+\s+light\b)/g,
       '$1. $2'
@@ -1025,6 +1031,10 @@ function cleanDuplicateModifiersAndGrammar(text: string): string {
     .replace(
       /\b(red|blue|green|yellow|orange|purple|brown|black|white|grey|gray|gold|silver|still|dark|bright|pale|cold|warm)\s+(?:and\s+)?(?:(?:perfectly|completely|totally)\s+)?\1\b/gi,
       '$1'
+    )
+    .replace(
+      /\b((?:pale|soft|warm|cool|bright|dim)\s+(?:blue|cyan|orange|amber|red|yellow|green|purple|violet|gold))\s+((?:pale|soft|warm|cool|bright|dim)\s+(?:blue|cyan|orange|amber|red|yellow|green|purple|violet|gold))\s+(lights?|lighting|glow)\b/gi,
+      '$1 and $2 $3'
     )
     .replace(/\bwith\s+([a-z][a-z\s-]{1,32}?)\s+and\s+with\s+/gi, 'with $1 and ')
     .replace(
@@ -1105,6 +1115,85 @@ export function healCompiledScenesDeterministically(
     const domLoc = dominantLocId ? locById.get(dominantLocId) : undefined;
     const domType = domLoc ? inferLocationType(domLoc, bible) : undefined;
 
+    // Pre-pass: content-grounded location re-anchoring within a multi-location scene with no transition cue
+    // Fixes cases like Scene 3 beats labeled "Inside Dining Room" whose action bodies describe "surgical station" / "slate counter" / "kitchen walls"
+    const WHIPLASH_STOPWORDS = new Set([
+      'room', 'area', 'space', 'place', 'zone', 'hall', 'wall', 'walls', 'floor', 'door', 'doors',
+      'window', 'windows', 'with', 'from', 'that', 'this', 'under', 'into', 'onto', 'over',
+      'wide', 'long', 'high', 'dark', 'deep', 'warm', 'cool', 'soft', 'bright', 'white', 'black',
+      'grey', 'gray', 'metal', 'wood', 'wooden', 'glass', 'surface', 'table', 'station', 'prep',
+      'light', 'lights', 'fixed', 'elements',
+    ]);
+    const getLocTokens = (loc: (typeof bible.locations)[number], includeVisual: boolean): string[] => {
+      const src = includeVisual ? `${loc.name} ${loc.visualLock || ''}` : loc.name;
+      return Array.from(
+        new Set(
+          src
+            .toLowerCase()
+            .split(/[^a-z]+/)
+            .filter((t) => t.length >= 4 && !WHIPLASH_STOPWORDS.has(t))
+        )
+      );
+    };
+    const sceneLocIds = Array.from(
+      new Set(beats.map((b) => b.locationId).filter((id): id is string => Boolean(id && locById.has(id))))
+    );
+    const reanchoredLocIds = beats.map((b) => b.locationId);
+    if (allowWhiplashHeal && sceneLocIds.length > 1) {
+      for (let i = 0; i < beats.length; i++) {
+        const b = beats[i];
+        const currId = b.locationId;
+        if (!currId || !locById.has(currId)) continue;
+        const currLoc = locById.get(currId)!;
+        const promptRaw = b.imagePrompt || '';
+        const isStamp =
+          /stamp|title/i.test(b.visualJob || '') ||
+          Boolean(b.yearStamp) ||
+          /\b(?:title\s+card|year\s+stamp|date\s+stamp)\b/i.test(promptRaw);
+        if (isStamp) continue;
+        const spanLow = (b.textSpan || '').toLowerCase();
+        if (currLoc.name.length >= 3 && spanLow.includes(currLoc.name.toLowerCase())) continue;
+        const bodyNoHeader = (promptRaw.split(/\bDetails:\s*/i)[0] || '')
+          .replace(/^.*?\b(?:Inside|At)\s+[^,]+?(?:\s+under\s+[^,]+?)?,\s*/i, '')
+          .toLowerCase();
+        if (!bodyNoHeader) continue;
+        const currVisToks = getLocTokens(currLoc, true);
+        const currHits = currVisToks.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(bodyNoHeader)).length;
+        if (currHits > 0) continue;
+        let bestAltId: string | undefined;
+        let bestAltScore = 0;
+        for (const candId of sceneLocIds) {
+          if (candId === currId) continue;
+          const candLoc = locById.get(candId)!;
+          const nameToks = getLocTokens(candLoc, false);
+          const visToks = getLocTokens(candLoc, true);
+          const nameHits = nameToks.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(bodyNoHeader)).length;
+          const visHits = visToks.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(bodyNoHeader)).length;
+          const score = nameHits * 2 + visHits;
+          if ((nameHits >= 1 || visHits >= 2) && score > bestAltScore) {
+            bestAltScore = score;
+            bestAltId = candId;
+          }
+        }
+        if (bestAltId) {
+          reanchoredLocIds[i] = bestAltId;
+        }
+      }
+      // Second sandwich pass over content-grounded IDs (catches bridging beats like S3B5 between S3B4 and S3B6)
+      for (let i = 1; i < reanchoredLocIds.length - 1; i++) {
+        const prevId = reanchoredLocIds[i - 1];
+        const nextId = reanchoredLocIds[i + 1];
+        const currId = reanchoredLocIds[i];
+        if (prevId && nextId && prevId === nextId && currId !== prevId && locById.has(prevId)) {
+          const currLoc = currId ? locById.get(currId) : undefined;
+          const spanLow = (beats[i].textSpan || '').toLowerCase();
+          if (!currLoc || !(currLoc.name.length >= 3 && spanLow.includes(currLoc.name.toLowerCase()))) {
+            reanchoredLocIds[i] = prevId;
+          }
+        }
+      }
+    }
+
     const healedBeats = beats.map((beat, beatArrIdx) => {
       let nextLighting = beat.lighting;
       let nextPrompt = beat.imagePrompt || '';
@@ -1116,25 +1205,34 @@ export function healCompiledScenesDeterministically(
         ? beat.detailsEntries.map((entry) => ({ ...entry }))
         : undefined;
 
-      // 1. Heal single-scene location whiplash: ONLY true A→B→A sandwiched blips
-      // (skip genuine A→B transitions, stamp/title beats, and beats naming the minority location)
+      // 1. Heal single-scene location whiplash: A→B→A sandwiched blips AND content-grounded mislabeled beats
       const isStampOrTitleBeat =
         /stamp|title/i.test(beat.visualJob || '') ||
         Boolean(beat.yearStamp) ||
         /\b(?:title\s+card|year\s+stamp|date\s+stamp)\b/i.test(nextPrompt);
-      const prevBeatLocId = beatArrIdx > 0 ? beats[beatArrIdx - 1]?.locationId : undefined;
+      const prevBeatLocId = beatArrIdx > 0 ? reanchoredLocIds[beatArrIdx - 1] : undefined;
       const nextBeatLocId =
-        beatArrIdx < beats.length - 1 ? beats[beatArrIdx + 1]?.locationId : undefined;
+        beatArrIdx < beats.length - 1 ? reanchoredLocIds[beatArrIdx + 1] : undefined;
+      const contentTargetId = reanchoredLocIds[beatArrIdx];
+      const hasContentReanchor = Boolean(
+        contentTargetId && beat.locationId && contentTargetId !== beat.locationId && locById.has(contentTargetId)
+      );
+      const targetLocForHeal = hasContentReanchor
+        ? locById.get(contentTargetId!)
+        : domLoc;
+      const targetTypeForHeal = targetLocForHeal
+        ? inferLocationType(targetLocForHeal, bible)
+        : domType;
       const isSandwichedWhiplash = Boolean(
-        domLoc && prevBeatLocId === domLoc.id && nextBeatLocId === domLoc.id
+        targetLocForHeal && prevBeatLocId === targetLocForHeal.id && nextBeatLocId === targetLocForHeal.id
       );
       if (
         !isStampOrTitleBeat &&
-        isSandwichedWhiplash &&
-        domLoc &&
-        domType &&
+        (hasContentReanchor || isSandwichedWhiplash) &&
+        targetLocForHeal &&
+        targetTypeForHeal &&
         beat.locationId &&
-        beat.locationId !== domLoc.id &&
+        beat.locationId !== targetLocForHeal.id &&
         locById.has(beat.locationId)
       ) {
         const minLoc = locById.get(beat.locationId)!;
@@ -1142,6 +1240,8 @@ export function healCompiledScenesDeterministically(
         const mentionsMinLoc =
           minLoc.name.length >= 3 && beatSpanLow.includes(minLoc.name.toLowerCase());
         if (!mentionsMinLoc) {
+          const domLoc = targetLocForHeal;
+          const domType = targetTypeForHeal;
           nextLocationId = domLoc.id;
           if (nextView !== 'detail') {
             nextView = domType;
@@ -1163,33 +1263,33 @@ export function healCompiledScenesDeterministically(
           }
           const domLock =
             selectLocationLockForView(
-              domLoc,
-              nextView || domType,
+              targetLocForHeal,
+              nextView || targetTypeForHeal,
               beat.lighting,
               sc.index,
               beat.beatIndex,
               ''
             ) ||
-            domLoc.interiorLock ||
-            domLoc.visualLock ||
+            targetLocForHeal.interiorLock ||
+            targetLocForHeal.visualLock ||
             '';
           const cleanDomLock = domLock.trim();
           nextPrompt = replaceDetailsEntry(
             nextPrompt,
             minLoc.name,
-            domLoc.name,
+            targetLocForHeal.name,
             cleanDomLock,
             bible.styleTag
           );
           if (nextDetailsEntries) {
             const minNameLow = minLoc.name.toLowerCase();
-            const domNameLow = domLoc.name.toLowerCase();
+            const domNameLow = targetLocForHeal.name.toLowerCase();
             const hasDom = nextDetailsEntries.some((e) => e.label.toLowerCase() === domNameLow);
             nextDetailsEntries = nextDetailsEntries
               .map((entry) => {
                 if (entry.label.toLowerCase() !== minNameLow) return entry;
                 if (hasDom) return null;
-                return { label: domLoc.name, lock: cleanDomLock || entry.lock };
+                return { label: targetLocForHeal.name, lock: cleanDomLock || entry.lock };
               })
               .filter((e): e is { label: string; lock: string } => Boolean(e));
           }
@@ -1210,7 +1310,34 @@ export function healCompiledScenesDeterministically(
           (nextLocationId ? locById.get(nextLocationId) : undefined) ||
           locByNameLow.get(headerLocName.toLowerCase());
         const parts = splitPromptDetails(nextPrompt, bible.styleTag);
-        if (parts.hasDetails && INTERIOR_FACADE_LEAK_RE.test(parts.detailsText)) {
+        if (
+          parts.hasDetails &&
+          headerLoc &&
+          headerLoc.exteriorLock?.trim() &&
+          headerLoc.interiorLock?.trim() &&
+          headerLoc.exteriorLock.trim().toLowerCase() !== headerLoc.interiorLock.trim().toLowerCase()
+        ) {
+          const extTrim = headerLoc.exteriorLock.trim().replace(/\.+$/, '');
+          const intTrim = headerLoc.interiorLock.trim().replace(/\.+$/, '');
+          const extRx = new RegExp(
+            `(${escapeHealRegex(headerLoc.name)}\\s*:\\s*)${escapeHealRegex(extTrim)}(?=\\s*(?:\\.|;|$))`,
+            'i'
+          );
+          if (extRx.test(parts.detailsText)) {
+            const fixedDet = parts.detailsText.replace(extRx, `$1${intTrim}`);
+            nextPrompt = `${parts.body}Details: ${fixedDet}${parts.trailingStyle}`;
+            if (nextDetailsEntries) {
+              nextDetailsEntries = nextDetailsEntries.map((entry) =>
+                entry.label.toLowerCase() === headerLoc.name.toLowerCase() &&
+                entry.lock.trim().replace(/\.+$/, '').toLowerCase() === extTrim.toLowerCase()
+                  ? { ...entry, lock: intTrim }
+                  : entry
+              );
+            }
+          }
+        }
+        const partsAfterExtSwap = splitPromptDetails(nextPrompt, bible.styleTag);
+        if (partsAfterExtSwap.hasDetails && INTERIOR_FACADE_LEAK_RE.test(partsAfterExtSwap.detailsText)) {
           const fallbackRaw = headerLoc
             ? selectLocationLockForView(
                 headerLoc,
@@ -1480,6 +1607,16 @@ export function healCompiledScenesDeterministically(
                   detailsChanged = true;
                   continue;
                 }
+              }
+              const cleanedLightTail = lockVal
+                .replace(/,\s*(?:light|glow|glare|brightness|lighting)\s*(?=[,.;!?]|$)/gi, '')
+                .replace(/,\s*,+/g, ',')
+                .replace(/^[\s,]+|[\s,]+$/g, '')
+                .trim();
+              if (cleanedLightTail && cleanedLightTail !== lockVal) {
+                keptSegments.push(`${label}: ${cleanedLightTail}`);
+                detailsChanged = true;
+                continue;
               }
               keptSegments.push(seg);
               continue;
@@ -1828,8 +1965,8 @@ export function healCompiledScenesDeterministically(
       // Stabilize mid-scene bounce-backs inside a single scene (e.g. Plaza -> Park Bench -> Crosswalk -> Plaza with no narration mention)
       const sceneBeatsArr = sc.beats || [];
       if (sceneBeatsArr.length >= 4 && beat.beatIndex > 1 && beat.beatIndex < sceneBeatsArr.length) {
-        const firstLocId = sceneBeatsArr[0].locationId;
-        const lastLocId = sceneBeatsArr[sceneBeatsArr.length - 1].locationId;
+        const firstLocId = reanchoredLocIds[0] || sceneBeatsArr[0].locationId;
+        const lastLocId = reanchoredLocIds[reanchoredLocIds.length - 1] || sceneBeatsArr[sceneBeatsArr.length - 1].locationId;
         const currSceneNarrLow = (sc.narratorLine || '').toLowerCase();
         if (firstLocId && firstLocId === lastLocId && nextLocationId && nextLocationId !== firstLocId) {
           const jumpedLoc = (bible.locations || []).find((l) => l.id === nextLocationId);
@@ -2033,10 +2170,22 @@ export function healCompiledScenesDeterministically(
         .replace(/\brather\s+than\s+a\s+literal\s+forest\s+of\s+physical\s+trees\b/gi, 'in dense abstract geometric lines')
         .replace(/\.?\s*No\s+extraterrestrial\s+markers\s+appear,\s*/gi, '. ');
 
-      // Apply generalized structural passes (depth tag dedupe, mid-sentence "The", comma clause splices, duplicate modifiers/grammar, duplicate inline style sentences)
+      // Apply generalized structural passes (depth tag dedupe, mid-sentence "The", comma clause splices, duplicate modifiers/grammar, positive phrasing, duplicate inline style sentences)
       nextPrompt = dedupeCanonicalDepthTags(nextPrompt);
       nextPrompt = normalizeMidSentenceCapitalizedThe(nextPrompt, bible);
-      nextPrompt = repairCommaClauseSplices(nextPrompt);
+      {
+        const structParts = splitPromptDetails(nextPrompt, bible.styleTag);
+        const structHeaderMatch = structParts.body.match(
+          /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*(?:(?:Inside|At)\s+[^,]+?(?:\s+under\s+[^,]+?)?,\s*)?)/i
+        );
+        const structHeader = structHeaderMatch ? structHeaderMatch[1] : '';
+        let cleanedBody = structHeader ? structParts.body.slice(structHeader.length) : structParts.body;
+        cleanedBody = rewriteNegativeEvidenceToPositive(cleanedBody);
+        cleanedBody = repairCommaClauseSplices(cleanedBody);
+        nextPrompt = structParts.hasDetails
+          ? `${structHeader}${cleanedBody}Details: ${structParts.detailsText}${structParts.trailingStyle}`
+          : `${structHeader}${cleanedBody}${structParts.trailingStyle}`;
+      }
       nextPrompt = cleanDuplicateModifiersAndGrammar(nextPrompt);
       nextPrompt = stripInlineDuplicateStyleSentences(nextPrompt, bible);
 

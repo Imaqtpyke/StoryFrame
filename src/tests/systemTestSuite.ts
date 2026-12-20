@@ -20516,6 +20516,225 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 72: Preparing a Phoenix & Medieval Scriptorium Fixes
+  // ============================================================================
+  const suite72 = 'Suite 72: Phoenix & Medieval Polish';
+
+  // 72.1 Phrasal verb "billows out." must NOT be flagged as broken/cut-off
+  assert(
+    !isSentenceBrokenOrCutoff(
+      'Wide Shot, over-the-shoulder, At Nitrogen Freezer Bay under pale blue light, midground left, looking down into the open vat as white mist billows out.'
+    ),
+    suite72,
+    '72.1 isSentenceBrokenOrCutoff accepts phrasal verbs ending in out like billows out'
+  );
+
+  // 72.2 Bare trailing ", light" stripped from location locks
+  assert(
+    stripLightingFromLocationLock('Black slate counter, light') === 'Black slate counter' ||
+      stripLightingFromLocationLock('Black slate counter, light') === 'Black slate counter.',
+    suite72,
+    '72.2 stripLightingFromLocationLock removes bare trailing ", light" fragment'
+  );
+
+  // 72.3 Interior exteriorLock leak swap (Medieval Scriptorium) + false wardrobe_drift suppression
+  const medievalBible = {
+    ...overcastBible,
+    locations: [
+      {
+        id: 'scriptorium',
+        name: 'Medieval Scriptorium',
+        locationType: 'interior' as const,
+        visualLock: 'stone masonry walls, arched ceiling, wooden desks',
+        exteriorLock: 'stone architecture, arched windows',
+        interiorLock: 'stone walls, wooden desks',
+      },
+    ],
+    cast: [
+      {
+        id: 'monk_a',
+        name: 'Monk A',
+        role: 'protagonist',
+        visualLock: '40-year-old male, pale skin, short brown tonsure hair, coarse brown wool robe',
+      },
+    ],
+  };
+  const healedMedieval = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'The scribe grinds oak galls inside the scriptorium.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The scribe sets down his quill',
+            estimatedSeconds: 2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'high-angle',
+            locationId: 'scriptorium',
+            view: 'interior',
+            lighting: 'soft white daylight',
+            castIds: ['monk_a'],
+            imagePrompt:
+              'Wide Shot, high-angle, Inside Medieval Scriptorium under soft white daylight, midground left, Monk A sits wearing his brown robe beside the open ink well. Details: Monk A: 40-year-old male, pale skin. Medieval Scriptorium: stone architecture, arched windows. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'grinds oak galls',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            locationId: 'scriptorium',
+            view: 'interior',
+            lighting: 'soft white daylight',
+            castIds: ['monk_a'],
+            imagePrompt:
+              'Medium Shot, high-angle, Inside Medieval Scriptorium under soft white daylight, foreground center, Monk, a 40-year-old male with pale skin wearing a brown wool robe, grinds oak galls inside a ceramic mortar. Details: Monk A: 40-year-old male, pale skin. Medieval Scriptorium: stone walls, wooden desks. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    medievalBible
+  );
+  assert(
+    healedMedieval[0].beats[0].imagePrompt.includes('Medieval Scriptorium: stone walls, wooden desks') &&
+      !healedMedieval[0].beats[0].imagePrompt.includes('stone architecture, arched windows'),
+    suite72,
+    '72.3a swaps leaked exteriorLock back to interiorLock on Inside Medieval Scriptorium beats'
+  );
+  const medievalGraph = buildSceneStateGraph({
+    bible: medievalBible,
+    scenes: healedMedieval,
+  } as any);
+  const monkWardrobeWarns = medievalGraph.anomalies.filter(
+    (a) => a.code === 'wardrobe_drift'
+  );
+  assert(
+    monkWardrobeWarns.length === 0,
+    suite72,
+    '72.3b suppresses false wardrobe_drift when prompt uses bare stem "Monk," with "brown wool robe"'
+  );
+
+  // 72.4 Content-grounded whiplash re-anchor, bare light tail strip in Details, comma splices, double-color glow, and without disturbing rewrite
+  const phoenixBible = {
+    ...overcastBible,
+    locations: [
+      {
+        id: 'surgical_counter',
+        name: 'Surgical Kitchen Counter',
+        locationType: 'interior' as const,
+        visualLock: 'Deep black slate counter, bright white task light, metal instrument trays',
+        interiorLock: 'Black slate counter, metal instrument trays',
+      },
+      {
+        id: 'dining_room',
+        name: 'Dining Room',
+        locationType: 'interior' as const,
+        visualLock: 'Mahogany table, velvet chairs, crystal glassware',
+        interiorLock: 'Mahogany table, velvet chairs',
+      },
+    ],
+    cast: [
+      {
+        id: 'chef',
+        name: 'The Chef',
+        role: 'protagonist',
+        visualLock: '45-year-old male, fair skin, short grey hair, white chef coat',
+      },
+    ],
+  };
+  const healedPhoenix = healCompiledScenesDeterministically(
+    [
+      {
+        index: 3,
+        narratorLine: 'Working with obsidian blades, one carefully excises the primary feathers.',
+        estimatedSeconds: 8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Working with obsidian blades',
+            estimatedSeconds: 2,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            locationId: 'dining_room',
+            view: 'interior',
+            lighting: 'stark white light',
+            castIds: ['chef'],
+            imagePrompt:
+              'Close-Up, high-angle, Inside Dining Room under stark white light, foreground left, hands steady over the dark slate counter, The Chef grips the blade without disturbing the fragile marrow, the core emits a pale blue soft orange light. Details: The Chef: 45-year-old male, fair skin. Dining Room: Mahogany table, velvet chairs. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'carefully excise',
+            estimatedSeconds: 2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'low-angle',
+            locationId: 'surgical_counter',
+            view: 'interior',
+            lighting: 'stark white light',
+            castIds: ['chef'],
+            imagePrompt:
+              'Wide Shot, low-angle, Inside Surgical Kitchen Counter under stark white light, midground center, standing toward the phoenix carcass, He presses the blade into the wing while tools gleam, Inside the surgical station sparks rest quietly. Details: The Chef: 45-year-old male, fair skin. Surgical Kitchen Counter: Black slate counter, light. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'contains the spark',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            locationId: 'dining_room',
+            view: 'interior',
+            lighting: 'stark white light',
+            castIds: ['chef'],
+            imagePrompt:
+              'Medium Shot, high-angle, Inside Dining Room under stark white light, foreground left, holding a frosted feather, The Chef seals the glowing spark into a clear glass vial. Details: The Chef: 45-year-old male, fair skin. Dining Room: Mahogany table, velvet chairs. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 4,
+            textSpan: 'incinerate the kitchen',
+            estimatedSeconds: 2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'dining_room',
+            view: 'interior',
+            lighting: 'stark white light',
+            castIds: ['chef'],
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Dining Room under stark white light, foreground left, stepping back inside the darkened kitchen walls beside the surgical station. Details: The Chef: 45-year-old male, fair skin. Dining Room: Mahogany table, velvet chairs. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    phoenixBible
+  )[0];
+  const ph0 = healedPhoenix.beats[0].imagePrompt;
+  const ph1 = healedPhoenix.beats[1].imagePrompt;
+  const ph2 = healedPhoenix.beats[2].imagePrompt;
+  const ph3 = healedPhoenix.beats[3].imagePrompt;
+  assert(
+    healedPhoenix.beats[0].locationId === 'surgical_counter' &&
+      healedPhoenix.beats[2].locationId === 'surgical_counter' &&
+      healedPhoenix.beats[3].locationId === 'surgical_counter' &&
+      !ph0.includes('Inside Dining Room') &&
+      !ph2.includes('Inside Dining Room') &&
+      !ph3.includes('Inside Dining Room'),
+    suite72,
+    '72.4a re-anchors mislabeled Dining Room beats (including sandwiched bridge beat) back to Surgical Kitchen Counter'
+  );
+  assert(
+    !ph1.includes('Black slate counter, light') &&
+      ph1.includes('Black slate counter') &&
+      ph0.includes('staying completely clear of the fragile marrow') &&
+      ph0.includes('pale blue and soft orange light') &&
+      ph1.includes('carcass. He presses') &&
+      ph1.includes('gleam. Inside the surgical station') &&
+      ph2.includes('feather. The Chef'),
+    suite72,
+    '72.4b strips trailing ", light", rewrites "without disturbing", normalizes double-color glow, and splits ", He/Inside/The" comma splices'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

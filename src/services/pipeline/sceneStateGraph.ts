@@ -301,19 +301,31 @@ function resolveProps(
 function extractWardrobeHints(prompt: string, castNames: string[]): Record<string, string[]> {
   const hints: Record<string, string[]> = {};
   for (const castName of castNames) {
-    const re = new RegExp(`\\b${escapeRegExp(castName)}\\b`, 'gi');
+    const patterns: RegExp[] = [new RegExp(`\\b${escapeRegExp(castName)}\\b`, 'gi')];
+    const stemMatch = castName.match(/^([A-Za-z][A-Za-z'-]{2,})\s+[A-Z]$/);
+    if (stemMatch) {
+      const stem = stemMatch[1];
+      const otherSharesStem = castNames.some(
+        (other) => other !== castName && other.toLowerCase().startsWith(`${stem.toLowerCase()} `)
+      );
+      if (!otherSharesStem) {
+        patterns.push(new RegExp(`\\b${escapeRegExp(stem)}\\b(?!\\s+[A-Z]\\b)`, 'gi'));
+      }
+    }
     const found: string[] = [];
     const seen = new Set<string>();
-    let match: RegExpExecArray | null;
-    while ((match = re.exec(prompt)) !== null) {
-      const windowText = prompt.slice(match.index, Math.min(prompt.length, match.index + castName.length + 140));
-      GARMENT_COLOR_RE.lastIndex = 0;
-      let gm: RegExpExecArray | null;
-      while ((gm = GARMENT_COLOR_RE.exec(windowText)) !== null) {
-        const token = gm[1].toLowerCase().replace(/\s+/g, ' ').trim();
-        if (!seen.has(token)) {
-          seen.add(token);
-          found.push(token);
+    for (const re of patterns) {
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(prompt)) !== null) {
+        const windowText = prompt.slice(match.index, Math.min(prompt.length, match.index + castName.length + 140));
+        GARMENT_COLOR_RE.lastIndex = 0;
+        let gm: RegExpExecArray | null;
+        while ((gm = GARMENT_COLOR_RE.exec(windowText)) !== null) {
+          const token = gm[1].toLowerCase().replace(/\s+/g, ' ').trim();
+          if (!seen.has(token)) {
+            seen.add(token);
+            found.push(token);
+          }
         }
       }
     }
@@ -656,13 +668,25 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
           const alreadyFlagged = curr.anomalies.some((a) => a.code === 'wardrobe_drift' && a.message.includes(castName));
           if (!alreadyFlagged && castIdx !== -1 && (curr.shotType === 'Medium Shot' || curr.shotType === 'Wide Shot')) {
             const firstGarment = prevHints[0];
-            pushAnomaly(curr, {
-              code: 'wardrobe_drift',
-              severity: 'warning',
-              message: `${castName}'s "${firstGarment}" from Beat ${prev.beatIndex} is omitted in Beat ${curr.beatIndex}.`,
-              sceneIndex: curr.sceneIndex,
-              beatIndex: curr.beatIndex,
-            });
+            const parsedPrev = parseGarmentParts(firstGarment);
+            const currBeatObj = scene.beats.find((b) => b.beatIndex === curr.beatIndex);
+            const currActionOnly = ((currBeatObj?.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '').toLowerCase();
+            const materialRe = '(?:wool|linen|cotton|silk|leather|denim|flannel|canvas|velvet|tweed|fleece|knit|nylon|polyester|coarse)\\s+';
+            const stillPresentInAction =
+              parsedPrev &&
+              new RegExp(
+                `\\b${escapeRegExp(parsedPrev.color)}\\s+(?:${materialRe}){0,2}${escapeRegExp(parsedPrev.noun)}\\b`,
+                'i'
+              ).test(currActionOnly);
+            if (!stillPresentInAction) {
+              pushAnomaly(curr, {
+                code: 'wardrobe_drift',
+                severity: 'warning',
+                message: `${castName}'s "${firstGarment}" from Beat ${prev.beatIndex} is omitted in Beat ${curr.beatIndex}.`,
+                sceneIndex: curr.sceneIndex,
+                beatIndex: curr.beatIndex,
+              });
+            }
           }
         }
       }

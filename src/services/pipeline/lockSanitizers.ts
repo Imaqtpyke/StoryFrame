@@ -1046,6 +1046,7 @@ export function stripLightingFromLocationLock(rawLock: string | undefined, maxWo
     .replace(/\s+(?:and|or)\s+(?:intense|neutral|synchronized|bright|dim|dark|soft|harsh|vivid|stark)\s*(?=[,.;!?]|$)/gi, '')
     .replace(/(?:,?\s*\bwith\s+|,\s*|\s+)(?:high|low)[-\s]?contrast(?=\s*[,.;!?]|$)/gi, '')
     .replace(/\b(?:under|in|beneath|by|with|and|or|on|at|of|for|from|to)(?:\s+(?:a|an|the))?\s*(?=[,.;!?]|$)/gi, '')
+    .replace(/,\s*(?:light|glow|glare|brightness|lighting)\s*(?=[,.;!?]|$)/gi, '')
     .replace(/,\s*,+/g, ',')
     .replace(/^[\s,;.:]+|[\s,;.:]+$/g, '')
     .replace(/\s{2,}/g, ' ')

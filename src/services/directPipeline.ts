@@ -2254,7 +2254,9 @@ export async function executeDirectPipeline(
   let finalScenes = completedScenes;
   if (!userSignal?.aborted) {
     if (!isVideo) {
-      finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
+      finalScenes = normalizeConsecutiveGroupCounts(
+        enforcePlacementVariety(enforcePerScenePrimaryLighting(finalScenes, bible))
+      );
       finalScenes = await rescueStubStoryboardBeats(
         finalScenes,
         bible,
@@ -2266,6 +2268,7 @@ export async function executeDirectPipeline(
       );
       finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
       finalScenes = applySceneGraphIRPass(finalScenes, bible).scenes;
+      finalScenes = normalizeConsecutiveGroupCounts(enforcePerScenePrimaryLighting(finalScenes, bible));
     }
     const scenesForAudit = isI2V
       ? finalScenes.map((sc) => ({
@@ -2302,6 +2305,7 @@ export async function executeDirectPipeline(
           finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
           finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
           finalScenes = applySceneGraphIRPass(finalScenes, bible).scenes;
+          finalScenes = normalizeConsecutiveGroupCounts(enforcePerScenePrimaryLighting(finalScenes, bible));
         }
         const postAuditScenes = isI2V
           ? finalScenes.map((sc) => ({
@@ -2345,6 +2349,7 @@ export async function executeDirectPipeline(
         finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
         finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
         finalScenes = applySceneGraphIRPass(finalScenes, bible).scenes;
+        finalScenes = normalizeConsecutiveGroupCounts(enforcePerScenePrimaryLighting(finalScenes, bible));
       }
       const postQaScenes = isI2V
         ? finalScenes.map((sc) => ({
