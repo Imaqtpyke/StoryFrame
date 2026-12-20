@@ -480,6 +480,7 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
     .replace(/\bas\s+he\s+contemplates\s+(?:the\s+)?(?:lost\s+time|nature\s+of\s+his\s+work)\b/gi, 'jaw set and shoulders lowered over the bench')
     .replace(/\bcontemplation\b/gi, 'steady downward gaze')
     .replace(/\b(?:being|is|are|was|were)\s+contemplated\b/gi, 'being examined')
+    .replace(/\bsighs?\s+and\s+decides?\b/gi, 'exhales slowly, shoulders settling')
     .replace(/\b(?:contemplates?|contemplated|contemplating)\b/gi, (m, offset: number, full: string) => {
       const after = full.slice(offset + m.length);
       if (/^\s*(?:for|by|with|in|as|before|after)\b/i.test(after)) {
@@ -488,7 +489,9 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
       if (/^contemplating$/i.test(m)) {
         return 'studying';
       }
-      return 'frowns intently at';
+      return /^\s+the\s+(?:safety|choice|decision|risk|consequence|meaning|future|cost|truth)\b/i.test(after)
+        ? 'stares blankly past'
+        : 'frowns intently at';
     })
     .replace(/\baccepting\s+(?:that[^.,;]*)\b/gi, 'shoulders dropped and hands lowered')
     .replace(/\b(?:the\s+)?acceptance\s+in\s+his\s+eyes\b/gi, 'relaxed eyelids and lowered jaw')

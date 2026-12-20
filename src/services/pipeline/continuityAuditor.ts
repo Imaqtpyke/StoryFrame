@@ -571,6 +571,24 @@ export function validateContinuityAndLedger(
         message: 'Interior beat contains exterior-only silhouette details such as landing legs',
       });
     }
+    const headerStartsInside = /\bInside\s+[^,]+/i.test(actionPartOnly.slice(0, 120));
+    const headerStartsAtExterior = /\bAt\s+[^,]+?\s+under\s+[^,]*\bindoor\s+light/i.test(actionPartOnly.slice(0, 180));
+    if (headerStartsInside && /\bDetails:[^.]*\b(?:house\s+exterior|exterior\s+with\s+brick\s+walls|building\s+facade)\b/i.test(body)) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'wrong_view_lock',
+        message: 'Interior room beat leaked exterior facade lock in Details',
+      });
+    }
+    if (headerStartsAtExterior) {
+      issues.push({
+        sceneIndex: scene.index,
+        beatIndex: beat.beatIndex,
+        code: 'overcast_light_conflict',
+        message: 'Exterior beat header uses "indoor light" instead of natural outdoor lighting',
+      });
+    }
     if (
       /\b(?:pacific\s+ocean|splashdown|splashed\s+down)\b/i.test(`${scene.narratorLine} ${body}`) &&
       /\b(?:star\s+void|star\s+textures?|star[-\s]?field|black\s+background\s+void|earth\s+sphere|glowing\s+(?:pixelated\s+)?sphere)\b/i.test(

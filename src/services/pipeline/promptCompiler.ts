@@ -314,6 +314,7 @@ const GARMENT_NOUNS_FOR_COLOR_GUARD = [
   'pants',
   'shorts',
   'hoodie',
+  'sweater',
 ];
 
 /**
@@ -326,6 +327,8 @@ export function enforceGarmentColorConsistency(
 ): string {
   if (!text || activeCast.length === 0) return text;
   let out = text;
+  const GARMENT_COLOR_RE_PART =
+    '(?:navy\\s+blue|dark\\s+blue|light\\s+blue|dark\\s+brown|light\\s+brown|dark\\s+grey|dark\\s+gray|light\\s+grey|light\\s+gray|muted\\s+grey|muted\\s+gray|white|black|blue|navy|red|crimson|green|brown|grey|gray|tan|yellow|purple|cream|slate|charcoal)';
   for (const member of activeCast) {
     const lockSource = [
       ...(member.traits?.outfit || []),
@@ -335,21 +338,28 @@ export function enforceGarmentColorConsistency(
     for (const garment of GARMENT_NOUNS_FOR_COLOR_GUARD) {
       const escapedGarment = escapeRegExp(garment);
       const lockedMatch = lockSource.match(
-        new RegExp(`\\b(white|black|blue|navy|red|crimson|green|brown|grey|gray|tan|yellow|purple|cream|slate|charcoal)\\s+${escapedGarment}\\b`, 'i')
+        new RegExp(`\\b(${GARMENT_COLOR_RE_PART})\\s+${escapedGarment}\\b`, 'i')
       );
       if (!lockedMatch) continue;
-      const lockedColor = lockedMatch[1].toLowerCase();
+      const lockedColor = lockedMatch[1].toLowerCase().replace(/\s+/g, ' ');
       // Replace conflicting "<otherColor> <garment>" only when the character is the sole/named subject in text
       const memberPresent =
         activeCast.length === 1 ||
         new RegExp(`\\b${escapeRegExp(member.name)}\\b`, 'i').test(out);
       if (!memberPresent) continue;
       out = out.replace(
-        new RegExp(`\\b(?:clean\\s+)?(white|black|blue|navy|red|crimson|green|brown|grey|gray|tan|yellow|purple)\\s+(${escapedGarment})\\b`, 'gi'),
+        new RegExp(`\\b(?:clean\\s+)?(${GARMENT_COLOR_RE_PART})\\s+(${escapedGarment})\\b`, 'gi'),
         (full, foundColor: string, foundGarment: string) => {
-          if (foundColor.toLowerCase() === lockedColor) return full;
-          // Allow neutral cream/white shirt collar mismatches if not exact multi-word coat
-          if (garment === 'shirt' && lockedColor === 'white' && foundColor.toLowerCase() === 'cream') return full;
+          const foundNorm = foundColor.toLowerCase().replace(/\s+/g, ' ');
+          if (foundNorm === lockedColor) return full;
+          if (garment === 'shirt' && lockedColor === 'white' && foundNorm === 'cream') return full;
+          // Allow matching color family (e.g. navy blue <-> navy <-> blue) without overwriting
+          if (
+            (lockedColor === 'navy blue' && (foundNorm === 'navy' || foundNorm === 'blue')) ||
+            (lockedColor === 'navy' && foundNorm === 'navy blue')
+          ) {
+            return full;
+          }
           const lead = /^[A-Z]/.test(full) ? lockedColor[0].toUpperCase() + lockedColor.slice(1) : lockedColor;
           return `${lead} ${foundGarment}`;
         }
@@ -1836,8 +1846,16 @@ export function selectLocationLockForView(
   const INDOOR_ACTION_CUE_RE =
     /\b(?:worktable|laboratory\s+table|wooden\s+table|desk|shelves?|beakers?|test\s+tube|microscope|hospital\s+ward|bed\s+frame|bed\s+sheet|museum\s+gallery|display\s+case|pedestal|stainless\s+steel\s+counters?|fermentation\s+vats?|production\s+vats?|notebook|sofa|couch|bookshelf|fireplace|kitchen\s+counter|stove|oven|fridge|dining\s+table|bathtub|shower|mattress|carpet|podium|velvet\s+curtains?|projection\s+screen|monitors?|console|freezer|ice\s+core|logbook|berth|bunk|casks?|barrels?|bulkhead|parchment|ticker\s+tape|wall-mounted|observatory\s+wall|wooden\s+room|in\s+the\s+lab|inside\s+the\s+lab|inside\s+the\s+observatory|inside\s+the\s+cabin)\b/i;
 
-  const actionLooksOutdoor = EXPLICIT_EXTERIOR_BEAT_RE.test(actionText);
-  const actionLooksIndoor = INDOOR_ACTION_CUE_RE.test(actionText) && !actionLooksOutdoor;
+  // Mask outdoor nouns seen merely through an indoor window (e.g. "the window framing the driveway")
+  const actionMaskedWindowViews = (actionText || '').replace(
+    /\bwindows?\s+(?:framing|facing|showing|overlooking|onto|toward|towards)\s+(?:the\s+|a\s+)?(?:driveway|street|sidewalk|yard|lawn|alley|garden|road|city|skyline)\b/gi,
+    'window pane'
+  );
+  const actionLooksOutdoor =
+    view !== 'interior' &&
+    EXPLICIT_EXTERIOR_BEAT_RE.test(actionMaskedWindowViews) &&
+    !/\bInside\s+[A-Z]/.test(actionText || '');
+  const actionLooksIndoor = (view === 'interior' || INDOOR_ACTION_CUE_RE.test(actionMaskedWindowViews)) && !actionLooksOutdoor;
 
   if (!selectedRaw) {
     const isInteriorResolved = !actionLooksOutdoor && (view === 'interior' || actionLooksIndoor || !isExteriorLocationOrView(harmonized, view));
@@ -2741,12 +2759,17 @@ function formatLocationPhrasePrefix(
   explicitLight: string,
   actionBodyHint: string
 ): string {
-  const prep = isExteriorLocationOrView(loc, view) ? 'At' : 'Inside';
+  const isExt = isExteriorLocationOrView(loc, view);
+  const prep = isExt ? 'At' : 'Inside';
+  const normalizedExplicitLight =
+    isExt && /\bindoor\s+light(?:ing)?\b/i.test(explicitLight || '')
+      ? (explicitLight || '').replace(/\bindoor\s+light(?:ing)?\b/gi, 'outdoor daylight')
+      : explicitLight;
   const bodyHasDifferentLight =
     /\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan|clearing)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan|clearing)\s+light\b/i.test(
       actionBodyHint
     );
-  const lightSuffix = formatLightSuffix(explicitLight, bodyHasDifferentLight);
+  const lightSuffix = formatLightSuffix(normalizedExplicitLight, bodyHasDifferentLight);
   return lightSuffix ? `${prep} ${loc.name} under ${lightSuffix}` : `${prep} ${loc.name}`;
 }
 
@@ -5007,19 +5030,20 @@ export function validateAndSanitizeBeat(
         let verbAction = '';
         if (focusMember) {
           const subjectLabel = focusMember.name;
+          const safeFallbackLight = formatLightSuffix(effectiveBeatLighting || 'natural') || 'natural light';
           const propObject = focusProp?.name || locFixture;
           const actorFallbackOptions =
             propObject === resolvedLocation?.name
               ? [
                   `${subjectLabel} pauses inside ${propObject} with eyes focused on the surface details`,
                   `${subjectLabel} shifts weight near ${propObject}, hands held visibly against the setting`,
-                  `${subjectLabel} leans closer to inspect the details at ${propObject} under ${effectiveBeatLighting || 'natural'} light`,
+                  `${subjectLabel} leans closer to inspect the details at ${propObject} under ${safeFallbackLight}`,
                   `${subjectLabel} stands alert across ${propObject}`,
                 ]
               : [
                   `${subjectLabel} pauses beside ${propObject} with eyes focused on the surface details`,
                   `${subjectLabel} shifts weight near ${propObject}, hands held visibly against the setting`,
-                  `${subjectLabel} leans closer to inspect ${propObject} under ${effectiveBeatLighting || 'natural'} light`,
+                  `${subjectLabel} leans closer to inspect ${propObject} under ${safeFallbackLight}`,
                   `${subjectLabel} stands alert beside ${propObject} across ${resolvedLocation?.name || 'the scene'}`,
                 ];
           const actorGeneric =
@@ -5040,10 +5064,12 @@ export function validateAndSanitizeBeat(
                         ? `${subjectLabel} winces and pulls back a bare foot beside the wooden bedframe corner`
                         : actorGeneric;
         } else if (focusProp) {
-          verbAction = `${focusProp.name} rests motionless against ${locFixture} under ${effectiveBeatLighting || 'natural'} light`;
+          const safeFallbackLight = formatLightSuffix(effectiveBeatLighting || 'natural') || 'natural light';
+          verbAction = `${focusProp.name} rests motionless against ${locFixture} under ${safeFallbackLight}`;
         } else {
+          const safeFallbackLight = formatLightSuffix(effectiveBeatLighting || 'natural') || 'natural light';
           const envFallbackOptions = [
-            `the ${locFixture} remains still and clearly defined across ${resolvedLocation?.name || 'the setting'} under ${effectiveBeatLighting || 'natural'} light`,
+            `the ${locFixture} remains still and clearly defined across ${resolvedLocation?.name || 'the setting'} under ${safeFallbackLight}`,
             `clear shadows fall across the ${locFixture} inside the quiet sweep of ${resolvedLocation?.name || 'the setting'}`,
           ];
           verbAction =
@@ -5375,6 +5401,31 @@ export function validateAndSanitizeBeat(
       for (const prop of sortedProps) {
         if (prop.firstSceneIndex && prop.firstSceneIndex > sceneIndex) continue;
         if (isPropAbsentOrOffScreen(prop)) continue;
+        // Skip hardware Details locks for props narrated purely as a silhouette, pattern, shadow, or image (e.g. padlock-shaped coffee residue)
+        const propNameLow = (prop.name || '').trim();
+        const propHeadWord = propNameLow.split(/\s+/).pop() || propNameLow;
+        const propDepictedAsPatternOnly =
+          propHeadWord.length >= 4 &&
+          new RegExp(
+            `\\b(?:image|silhouette|shape|outline|shadow|pattern|reflection|drawing|sketch|residue\\s+forming)\\s+(?:of\\s+)?(?:a|an|the)?\\s*(?:[a-z-]+\\s+){0,2}${escapeRegExp(propHeadWord)}\\b`,
+            'i'
+          ).test(`${options.sceneNarration || ''} ${plannedBeat.textSpan || ''} ${actionWithoutLocHeader}`);
+        if (propDepictedAsPatternOnly && /\b(?:residue|dregs|stain|coffee|mug|porcelain|bottom\s+of|pattern|silhouette|shadow)\b/i.test(actionWithoutLocHeader)) {
+          continue;
+        }
+        // Never leak an unmentioned indoor tabletop/household prop (e.g. ceramic mug) into an exterior beat's Details block
+        const isIndoorHouseholdProp = /\b(?:mug|cup|teacup|plate|bowl|kettle|toaster|blender|pillow|blanket|stapler|vase|laptop|keyboard|monitor|toaster|cushion)\b/i.test(
+          prop.name || ''
+        );
+        const beatIsExteriorPrompt = Boolean(
+          isIndoorHouseholdProp &&
+            resolvedLocation &&
+            isExteriorLocationOrView(resolvedLocation, resolvedView) &&
+            !new RegExp(`\\b${escapeRegExp(propHeadWord)}\\b`, 'i').test(actionWithoutLocHeader)
+        );
+        if (beatIsExteriorPrompt && prop.id !== focusAfterClean) {
+          continue;
+        }
         if (resolvedView === 'detail' && focusIsAnimal && prop.id !== focusAfterClean && !/\bnote|capsule\b/i.test(prop.name)) {
           continue;
         }
@@ -5722,7 +5773,8 @@ export function validateAndSanitizeBeat(
         if (headerAngle && headerAngle !== 'low-angle') {
           actionClean = actionClean
             .replace(/\bLow[-\s]angle\s+(?:shot|view|perspective)\s+(?:captures|shows|frames|looks)\s+/gi, 'Framing captures ')
-            .replace(/\b(?:a\s+)?low[-\s]angle\s+(?:shot|view|perspective)\s+of\b/gi, 'a view of');
+            .replace(/\b(?:a\s+)?low[-\s]angle\s+(?:shot|view|perspective)\s+of\b/gi, 'a view of')
+            .replace(/\bFrom\s+a\s+low\s+(?:corner\s+)?perspective,?\s*/gi, '');
         }
         if (headerAngle && headerAngle !== 'high-angle') {
           actionClean = actionClean

@@ -4822,6 +4822,15 @@ export function detectMissingSettingNames(
     if (/\b(?:entered|inside)\s+(?:the\s+)?lunar\s+module\b/i.test(line)) {
       queueMissing('lunar_module_interior', 'Lunar Module Interior', true, line);
     }
+    const venueMatch = line.match(/\b(?:to|at|in|inside|into)\s+(?:the|my|his|her|their)\s+(office|hospital|school|classroom|grocery\s+store|cafe|coffee\s+shop|restaurant|library|courtroom|police\s+station)\b/i);
+    if (venueMatch) {
+      const venueRaw = venueMatch[1].trim();
+      const venueName = venueRaw.replace(/\b\w/g, (ch) => ch.toUpperCase());
+      const alreadyHasVenue = bible.locations.some((l) => new RegExp(`\\b${venueRaw.replace(/\s+/g, '\\s+')}\\b`, 'i').test(l.name));
+      if (!alreadyHasVenue) {
+        queueMissing(`loc_${venueRaw.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`, venueName, true, line);
+      }
+    }
     if (/\b(?:remained\s+in|rejoining|inside)\s+(?:the\s+)?command\s+module\b/i.test(line)) {
       queueMissing('command_module_interior', 'Command Module Interior', true, line);
     }

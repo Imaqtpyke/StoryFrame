@@ -10,12 +10,14 @@ import {
   isConfinedSingleSettingStory,
   isDynamicMultiLocationArchetype,
 } from "../storyAdapter";
-import { resolveYearStampTargets } from "./lockSanitizers";
+import { inferLocationType, resolveYearStampTargets } from "./lockSanitizers";
 import {
   compileBeatFromSlots,
+  enforceGarmentColorConsistency,
   enforcePerScenePrimaryLighting,
   inferMaxSceneEffectLevel,
   normalizeConsecutiveGroupCounts,
+  selectLocationLockForView,
 } from "./promptCompiler";
 import {
   ContinuityIssueRecord,
@@ -298,7 +300,7 @@ export async function repairFlaggedStoryboardBeats(
         isDynamicRepairStory,
       });
       try {
-        const scopedRepairSchema = buildScopedSceneBatchSchema(bible, [currRef.scene]) || SCENE_BATCH_SCHEMA;
+        const scopedRepairSchema = buildScopedSceneBatchSchema(bible, [currRef.scene], { isVideo: isI2VStartFrameRepair }) || SCENE_BATCH_SCHEMA;
         const raw = await executeGeminiSchemaCall<RawSceneBatch>({
           apiKey,
           prompt: repairPrompt,
@@ -728,6 +730,1031 @@ ${compactStoryboard}`;
     if (!userSignal?.aborted) {
       const msg = err instanceof Error ? err.message : String(err ?? '');
       onStatusMessage?.(`Skipped Director QA pass: ${msg.slice(0, 120) || 'request failed'}`);
+    }
+    return scenes;
+  }
+}
+
+function escapeHealRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const SINGLE_SCENE_TRANSITION_RE =
+  /\b(?:stepped\s+out|walked\s+out|went\s+to|left\s+the|returned\s+to|entered|drove\s+to|headed\s+to|meanwhile|back\s+at|arrived|reached|delivered|transferred|cut\s+to|later\s+at|now\s+at)\b/i;
+
+const INTERIOR_FACADE_LEAK_RE =
+  /\b(?:house\s+exterior|exterior\s+with\s+brick\s+walls|building\s+facade)\b/i;
+
+const STUB_FALLBACK_PHRASE_RE =
+  /\b(?:rests?\s+motionless\s+against|remains?\s+still\s+and\s+clearly\s+defined\s+across)\b/i;
+
+const STUB_FRAGMENT_START_RE =
+  /^(?:indicating|serving|reflecting|representing|displaying|marking|framing)\b|^macro\s+lens\s+on\b/i;
+
+function splitPromptDetails(prompt: string, styleTag?: string): {
+  body: string;
+  hasDetails: boolean;
+  detailsText: string;
+  trailingStyle: string;
+} {
+  const detailsIdx = prompt.search(/\bDetails:\s*/);
+  if (detailsIdx === -1) {
+    return { body: prompt, hasDetails: false, detailsText: '', trailingStyle: '' };
+  }
+  const body = prompt.slice(0, detailsIdx);
+  const afterMarker = prompt.slice(detailsIdx).replace(/^Details:\s*/, '');
+
+  // Preserve explicit styleTag + aspect-ratio tail (e.g. "Gritty decayed photoreal... Vertical 9:16 ... --ar 9:16")
+  const candidates: number[] = [];
+  if (styleTag && styleTag.trim().length >= 8) {
+    const cleanTag = styleTag.trim().replace(/\.+$/, '');
+    const exactIdx = afterMarker.lastIndexOf(cleanTag);
+    if (exactIdx >= 0) candidates.push(exactIdx);
+    const shortTag = cleanTag.split(',')[0]?.trim();
+    if (shortTag && shortTag.length >= 10) {
+      const shortIdx = afterMarker.lastIndexOf(shortTag);
+      if (shortIdx >= 0) candidates.push(shortIdx);
+    }
+  }
+  const aspectTailMatch = afterMarker.match(/(?:^|\.\s+)((?:Vertical|Horizontal|Square)\s+\d+:\d+\b.*|--ar\s+\d+:\d+.*)$/i);
+  if (aspectTailMatch && aspectTailMatch.index !== undefined) {
+    const matchStart = aspectTailMatch.index;
+    const adjust = afterMarker.slice(matchStart).startsWith('. ') ? 2 : 0;
+    candidates.push(matchStart + adjust);
+  }
+  if (candidates.length > 0) {
+    const splitAt = Math.min(...candidates);
+    const rawDetails = afterMarker.slice(0, splitAt).replace(/[\s.]+$/, '');
+    const sep = afterMarker.slice(rawDetails.length, splitAt);
+    return {
+      body,
+      hasDetails: true,
+      detailsText: rawDetails,
+      trailingStyle: `${sep}${afterMarker.slice(splitAt)}`,
+    };
+  }
+
+  return {
+    body,
+    hasDetails: true,
+    detailsText: afterMarker,
+    trailingStyle: '',
+  };
+}
+
+function splitDetailsEntriesWithDelimiter(detailsText: string): {
+  segments: string[];
+  delimiter: string;
+} {
+  const hasSemi = /;\s+/.test(detailsText);
+  if (hasSemi) {
+    return { segments: detailsText.split(/;\s*/), delimiter: '; ' };
+  }
+  // promptCompiler.ts joins Details entries with ". " (each entry starts with "Label: ...")
+  return {
+    segments: detailsText.split(/\.\s+(?=[A-Z][^:.]*:\s*)/),
+    delimiter: '. ',
+  };
+}
+
+function replaceDetailsEntry(
+  prompt: string,
+  targetLabel: string,
+  nextLabel: string,
+  nextLock: string,
+  styleTag?: string
+): string {
+  const parts = splitPromptDetails(prompt, styleTag);
+  if (!parts.hasDetails) return prompt;
+  const { segments, delimiter } = splitDetailsEntriesWithDelimiter(parts.detailsText);
+  let foundTarget = false;
+  let hasNextLabel = false;
+  const nextLabelLow = nextLabel.toLowerCase();
+  const targetLabelLow = targetLabel.toLowerCase();
+  const updated: string[] = [];
+  for (const seg of segments) {
+    const colonIdx = seg.indexOf(':');
+    if (colonIdx === -1) {
+      if (seg.trim()) updated.push(seg.trim());
+      continue;
+    }
+    const label = seg.slice(0, colonIdx).trim();
+    const labelLow = label.toLowerCase();
+    if (labelLow === nextLabelLow) {
+      hasNextLabel = true;
+      updated.push(seg.trim().replace(/\.+$/, ''));
+    } else if (labelLow === targetLabelLow) {
+      foundTarget = true;
+      if (nextLock.trim()) {
+        updated.push(`${nextLabel}: ${nextLock.trim().replace(/\.+$/, '')}`);
+      }
+    } else {
+      updated.push(seg.trim().replace(/\.+$/, ''));
+    }
+  }
+  if (!foundTarget) return prompt;
+  const deduped = hasNextLabel
+    ? updated.filter((seg, idx) => {
+        const colonIdx = seg.indexOf(':');
+        if (colonIdx === -1) return true;
+        const lbl = seg.slice(0, colonIdx).trim().toLowerCase();
+        if (lbl !== nextLabelLow) return true;
+        return updated.findIndex((other) => other.toLowerCase().startsWith(`${nextLabelLow}:`)) === idx;
+      })
+    : updated;
+  return `${parts.body}Details: ${deduped.join(delimiter)}${parts.trailingStyle}`;
+}
+
+/**
+ * 0-Call deterministic post-compile auto-healer.
+ * Runs in BOTH Low-Call ON and OFF modes to eliminate structural contradictions
+ * (single-scene location whiplash, exterior indoor-light headers, interior facade leaks,
+ * and garment color drift) without spending any API calls.
+ */
+export function healCompiledScenesDeterministically(
+  scenes: Scene[],
+  bible: StoryBible
+): Scene[] {
+  if (!scenes || scenes.length === 0) return scenes;
+  const locById = new Map((bible.locations || []).map((l) => [l.id, l]));
+  const locByNameLow = new Map((bible.locations || []).map((l) => [l.name.toLowerCase(), l]));
+  const castById = new Map((bible.cast || []).map((c) => [c.id, c]));
+  const contractByScene = new Map(
+    (bible.sceneContracts || []).map((c) => [c.sceneIndex, c])
+  );
+
+  return scenes.map((sc) => {
+    const beats = sc.beats || [];
+    if (beats.length === 0) return sc;
+
+    // Determine dominant location for single-scene whiplash healing
+    let dominantLocId: string | undefined;
+    const allowWhiplashHeal =
+      beats.length >= 3 && !SINGLE_SCENE_TRANSITION_RE.test(sc.narratorLine || '');
+    if (allowWhiplashHeal) {
+      const counts = new Map<string, number>();
+      for (const b of beats) {
+        if (b.locationId && locById.has(b.locationId)) {
+          counts.set(b.locationId, (counts.get(b.locationId) || 0) + 1);
+        }
+      }
+      if (counts.size > 1) {
+        const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+        if (sorted[0][1] > sorted[1][1]) {
+          dominantLocId = sorted[0][0];
+        } else {
+          const contractLocId = contractByScene.get(sc.index)?.locationId;
+          if (contractLocId && counts.has(contractLocId)) {
+            dominantLocId = contractLocId;
+          }
+        }
+      }
+    }
+
+    const domLoc = dominantLocId ? locById.get(dominantLocId) : undefined;
+    const domType = domLoc ? inferLocationType(domLoc, bible) : undefined;
+
+    const healedBeats = beats.map((beat, beatArrIdx) => {
+      let nextPrompt = beat.imagePrompt || '';
+      if (!nextPrompt.trim()) return beat;
+
+      let nextLocationId = beat.locationId;
+      let nextView = beat.view;
+      let nextDetailsEntries = beat.detailsEntries
+        ? beat.detailsEntries.map((entry) => ({ ...entry }))
+        : undefined;
+
+      // 1. Heal single-scene location whiplash: ONLY true A→B→A sandwiched blips
+      // (skip genuine A→B transitions, stamp/title beats, and beats naming the minority location)
+      const isStampOrTitleBeat =
+        /stamp|title/i.test(beat.visualJob || '') ||
+        Boolean(beat.yearStamp) ||
+        /\b(?:title\s+card|year\s+stamp|date\s+stamp)\b/i.test(nextPrompt);
+      const prevBeatLocId = beatArrIdx > 0 ? beats[beatArrIdx - 1]?.locationId : undefined;
+      const nextBeatLocId =
+        beatArrIdx < beats.length - 1 ? beats[beatArrIdx + 1]?.locationId : undefined;
+      const isSandwichedWhiplash = Boolean(
+        domLoc && prevBeatLocId === domLoc.id && nextBeatLocId === domLoc.id
+      );
+      if (
+        !isStampOrTitleBeat &&
+        isSandwichedWhiplash &&
+        domLoc &&
+        domType &&
+        beat.locationId &&
+        beat.locationId !== domLoc.id &&
+        locById.has(beat.locationId)
+      ) {
+        const minLoc = locById.get(beat.locationId)!;
+        const beatSpanLow = (beat.textSpan || '').toLowerCase();
+        const mentionsMinLoc =
+          minLoc.name.length >= 3 && beatSpanLow.includes(minLoc.name.toLowerCase());
+        if (!mentionsMinLoc) {
+          nextLocationId = domLoc.id;
+          if (nextView !== 'detail') {
+            nextView = domType;
+          }
+          const headerRe = /^(Inside|At)\s+[^,]+?(?=\s+under\s+|,|$)/i;
+          if (headerRe.test(nextPrompt)) {
+            nextPrompt = nextPrompt.replace(
+              headerRe,
+              `${domType === 'interior' ? 'Inside' : 'At'} ${domLoc.name}`
+            );
+          } else {
+            const midHeaderRe = /(,\s*)(Inside|At)\s+[^,]+?(?=\s+under\s+|,)/i;
+            if (midHeaderRe.test(nextPrompt)) {
+              nextPrompt = nextPrompt.replace(
+                midHeaderRe,
+                `$1${domType === 'interior' ? 'Inside' : 'At'} ${domLoc.name}`
+              );
+            }
+          }
+          const domLock =
+            selectLocationLockForView(
+              domLoc,
+              nextView || domType,
+              beat.lighting,
+              sc.index,
+              beat.beatIndex,
+              ''
+            ) ||
+            domLoc.interiorLock ||
+            domLoc.visualLock ||
+            '';
+          const cleanDomLock = domLock.trim();
+          nextPrompt = replaceDetailsEntry(
+            nextPrompt,
+            minLoc.name,
+            domLoc.name,
+            cleanDomLock,
+            bible.styleTag
+          );
+          if (nextDetailsEntries) {
+            const minNameLow = minLoc.name.toLowerCase();
+            const domNameLow = domLoc.name.toLowerCase();
+            const hasDom = nextDetailsEntries.some((e) => e.label.toLowerCase() === domNameLow);
+            nextDetailsEntries = nextDetailsEntries
+              .map((entry) => {
+                if (entry.label.toLowerCase() !== minNameLow) return entry;
+                if (hasDom) return null;
+                return { label: domLoc.name, lock: cleanDomLock || entry.lock };
+              })
+              .filter((e): e is { label: string; lock: string } => Boolean(e));
+          }
+        }
+      }
+
+      // 2. Fix "indoor light" on exterior "At <Location>" headers
+      nextPrompt = nextPrompt.replace(
+        /(\bAt\s+[^,]+?\s+under\s+[^,]*?)\bindoor\s+light(?:ing)?\b/i,
+        '$1outdoor daylight'
+      );
+
+      // 3. Fix interior Details: facade leaks on "Inside <Room>" beats
+      const insideHeaderMatch = nextPrompt.match(/(?:^|,\s*)Inside\s+([^,]+?)(?:\s+under\s+|,)/i);
+      if (insideHeaderMatch) {
+        const headerLocName = insideHeaderMatch[1].trim();
+        const headerLoc =
+          (nextLocationId ? locById.get(nextLocationId) : undefined) ||
+          locByNameLow.get(headerLocName.toLowerCase());
+        const parts = splitPromptDetails(nextPrompt, bible.styleTag);
+        if (parts.hasDetails && INTERIOR_FACADE_LEAK_RE.test(parts.detailsText)) {
+          const fallbackRaw = headerLoc
+            ? selectLocationLockForView(
+                headerLoc,
+                'interior',
+                beat.lighting,
+                sc.index,
+                beat.beatIndex,
+                ''
+              ) ||
+              headerLoc.interiorLock ||
+              headerLoc.visualLock ||
+              ''
+            : '';
+          const cleanFallback = fallbackRaw
+            .replace(/\b(?:house\s+exterior|exterior\s+with\s+brick\s+walls|building\s+facade)\b/gi, '')
+            .replace(/,\s*,/g, ',')
+            .replace(/^[\s,]+|[\s,]+$/g, '')
+            .trim();
+          const targetLocLow = (headerLoc?.name || headerLocName).toLowerCase();
+          const { segments: rawSegments, delimiter } = splitDetailsEntriesWithDelimiter(
+            parts.detailsText
+          );
+          const segments = rawSegments.map((seg) => {
+            const colonIdx = seg.indexOf(':');
+            if (colonIdx === -1) return seg;
+            const label = seg.slice(0, colonIdx).trim();
+            const lock = seg.slice(colonIdx + 1).trim();
+            if (!INTERIOR_FACADE_LEAK_RE.test(lock)) return seg;
+            if (label.toLowerCase() === targetLocLow || locByNameLow.has(label.toLowerCase())) {
+              const stripped = lock
+                .replace(/\b(?:house\s+exterior|exterior\s+with\s+brick\s+walls|building\s+facade)\b/gi, '')
+                .replace(/\s*,\s*,\s*/g, ', ')
+                .replace(/^[\s,;]+|[\s,;]+$/g, '')
+                .trim();
+              const replacement = stripped.length >= 12 ? stripped : cleanFallback;
+              return replacement ? `${label}: ${replacement}` : `${label}: interior room walls and fixtures`;
+            }
+            return seg;
+          });
+          nextPrompt = `${parts.body}Details: ${segments.join(delimiter)}${parts.trailingStyle}`;
+          if (nextDetailsEntries) {
+            nextDetailsEntries = nextDetailsEntries.map((entry) => {
+              if (!INTERIOR_FACADE_LEAK_RE.test(entry.lock)) return entry;
+              const stripped = entry.lock
+                .replace(/\b(?:house\s+exterior|exterior\s+with\s+brick\s+walls|building\s+facade)\b/gi, '')
+                .replace(/\s*,\s*,\s*/g, ', ')
+                .replace(/^[\s,;]+|[\s,;]+$/g, '')
+                .trim();
+              return {
+                ...entry,
+                lock: stripped.length >= 12 ? stripped : cleanFallback || 'interior room walls and fixtures',
+              };
+            });
+          }
+        }
+      }
+
+      // 4. Heal garment color drift against locked cast traits
+      const activeCast = (beat.castIds || [])
+        .map((id) => castById.get(id))
+        .filter((c): c is NonNullable<typeof c> => Boolean(c));
+      const matchedCast =
+        activeCast.length > 0
+          ? activeCast
+          : (bible.cast || []).filter((member) =>
+              new RegExp(`\\b${escapeHealRegex(member.name)}\\b`, 'i').test(nextPrompt)
+            );
+      if (matchedCast.length > 0) {
+        const parts = splitPromptDetails(nextPrompt, bible.styleTag);
+        const healedBody = enforceGarmentColorConsistency(parts.body, matchedCast);
+        if (parts.hasDetails) {
+          const { segments: rawSegments, delimiter } = splitDetailsEntriesWithDelimiter(
+            parts.detailsText
+          );
+          const healedSegments = rawSegments.map((seg) => {
+            const colonIdx = seg.indexOf(':');
+            if (colonIdx === -1) return seg;
+            const label = seg.slice(0, colonIdx).trim();
+            const lock = seg.slice(colonIdx + 1);
+            const memberMatch = matchedCast.find(
+              (m) => m.name.toLowerCase() === label.toLowerCase()
+            );
+            if (!memberMatch) return seg;
+            const healedLock = enforceGarmentColorConsistency(lock, [memberMatch]);
+            return `${label}:${healedLock}`;
+          });
+          nextPrompt = `${healedBody}Details: ${healedSegments.join(delimiter)}${parts.trailingStyle}`;
+          if (nextDetailsEntries) {
+            nextDetailsEntries = nextDetailsEntries.map((entry) => {
+              const memberMatch = matchedCast.find(
+                (m) => m.name.toLowerCase() === entry.label.toLowerCase()
+              );
+              if (!memberMatch) return entry;
+              return {
+                ...entry,
+                lock: enforceGarmentColorConsistency(entry.lock, [memberMatch]),
+              };
+            });
+          }
+        } else {
+          nextPrompt = healedBody;
+        }
+      }
+
+      if (
+        nextPrompt === beat.imagePrompt &&
+        nextLocationId === beat.locationId &&
+        nextView === beat.view
+      ) {
+        return beat;
+      }
+
+      return {
+        ...beat,
+        locationId: nextLocationId,
+        view: nextView,
+        imagePrompt: nextPrompt,
+        ...(nextDetailsEntries ? { detailsEntries: nextDetailsEntries } : {}),
+      };
+    });
+
+    return { ...sc, beats: healedBeats };
+  });
+}
+
+function extractPureActionBody(prompt: string, worldStyle?: string): string {
+  if (!prompt) return '';
+  let text = prompt.trim();
+  const detailsIdx = text.search(/\bDetails:\s*/);
+  if (detailsIdx !== -1) {
+    text = text.slice(0, detailsIdx).trim();
+  } else if (worldStyle && worldStyle.trim().length >= 8) {
+    const styleIdx = text.lastIndexOf(worldStyle.trim());
+    if (styleIdx > 0) text = text.slice(0, styleIdx).trim();
+  }
+  // Support both "<Header>, <Shot>, <Angle>," and "<Shot>, <Angle>, <Header>," formats
+  for (let i = 0; i < 2; i++) {
+    text = text.replace(/^(?:Inside|At)\s+[^,]+?(?:\s+under\s+[^,]+?)?,\s*/i, '');
+    text = text.replace(
+      /^(?:(?:Extreme\s+)?Close-Up(?:\s+Detail)?|Medium(?:\s+Wide|\s+Close-Up)?|Wide(?:\s+Establishing)?|Establishing|Macro|Detail|Over-the-Shoulder)(?:\s+Shot)?(?:\s+(?:of|on|framing))?[^,.]*,\s*/i,
+      ''
+    );
+    text = text.replace(
+      /^(?:Eye-Level|Low-Angle|High-Angle|Overhead|Bird's-Eye|Top-Down|Dutch-Angle|Over-the-Shoulder)(?:\s+angle|\s+perspective)?,\s*/i,
+      ''
+    );
+  }
+  return text.replace(/^[\s,.;:]+|[\s,.;:]+$/g, '').trim();
+}
+
+function countBodyWords(text: string): number {
+  const cleaned = text.trim();
+  if (!cleaned) return 0;
+  return cleaned.split(/\s+/).filter(Boolean).length;
+}
+
+function isStubActionBody(body: string, beat: Beat): { isStub: boolean; explicitStub: boolean; wordCount: number } {
+  const wordCount = countBodyWords(body);
+  const isStampOrTitle =
+    /stamp|title/i.test(beat.visualJob || '') || Boolean(beat.yearStamp);
+  if (isStampOrTitle) {
+    return { isStub: false, explicitStub: false, wordCount };
+  }
+  const isDetailBeat =
+    beat.view === 'detail' ||
+    /detail|macro|close-up/i.test(beat.shotType || '');
+  const minWords = isDetailBeat ? 16 : 22;
+  const hasFallbackPhrase = STUB_FALLBACK_PHRASE_RE.test(body);
+  const hasDanglingStart = STUB_FRAGMENT_START_RE.test(body.trim());
+  const explicitStub = hasFallbackPhrase || hasDanglingStart;
+  return {
+    isStub: explicitStub || wordCount < minWords,
+    explicitStub,
+    wordCount,
+  };
+}
+
+const MAX_STUB_RESCUES = 10;
+
+/**
+ * 1-Call Batched Stub Rescuer (Text-to-Image only).
+ * 0 API calls when no stub/truncated beats exist. When stubs are detected
+ * (e.g., from Low-Call ON packed-batch truncation), rescues up to 10 beats in ONE batched call.
+ */
+export async function rescueStubStoryboardBeats(
+  scenes: Scene[],
+  bible: StoryBible,
+  req: GenerateStoryRequest,
+  apiKey: string,
+  userSignal?: AbortSignal,
+  onStatusMessage?: (msg: string) => void,
+  _options?: {
+    validationOptions?: Parameters<typeof validateContinuityAndLedger>[3];
+  }
+): Promise<Scene[]> {
+  if (scenes.length === 0 || req.generationMode === 'video' || userSignal?.aborted) {
+    return scenes;
+  }
+
+  interface StubTarget {
+    sceneIndex: number;
+    beatIndex: number;
+    scene: Scene;
+    beat: Beat;
+    oldBody: string;
+    oldWords: number;
+    explicitStub: boolean;
+  }
+
+  const candidates: StubTarget[] = [];
+  for (const sc of scenes) {
+    for (const beat of sc.beats || []) {
+      const body = extractPureActionBody(beat.imagePrompt || '', bible.worldStyle);
+      const check = isStubActionBody(body, beat);
+      if (check.isStub) {
+        candidates.push({
+          sceneIndex: sc.index,
+          beatIndex: beat.beatIndex,
+          scene: sc,
+          beat,
+          oldBody: body,
+          oldWords: check.wordCount,
+          explicitStub: check.explicitStub,
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 0) return scenes;
+
+  candidates.sort((a, b) => {
+    if (a.explicitStub !== b.explicitStub) return a.explicitStub ? -1 : 1;
+    return a.oldWords - b.oldWords;
+  });
+  const targets = candidates.slice(0, MAX_STUB_RESCUES);
+  const affectedSceneMap = new Map<number, Scene>();
+  for (const t of targets) {
+    affectedSceneMap.set(t.sceneIndex, t.scene);
+  }
+  const affectedScenes = Array.from(affectedSceneMap.values());
+
+  const castSummary = bible.cast
+    .map((c) => `- [${c.id}] ${c.name}: ${c.exteriorLock || c.shortLock || c.visualLock}`)
+    .join('\n');
+  const propsSummary = (bible.props || [])
+    .map((p) => `- [${p.id}] ${p.name}: ${p.exteriorLock || p.shortLock}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`)
+    .join('\n');
+  const locationSummary = bible.locations
+    .map(
+      (l) =>
+        `- [${l.id}] ${l.name} (${l.locationType || 'exterior'}): ${l.visualLock}`
+    )
+    .join('\n');
+
+  const targetBlock = targets
+    .map(
+      (t) =>
+        `- Scene ${t.sceneIndex} Beat ${t.beatIndex} | Scene Narration: "${t.scene.narratorLine}" | Beat Span: "${t.beat.textSpan}" | Current loc:${t.beat.locationId || '?'} view:${t.beat.view || '?'} light:${t.beat.lighting || '?'} | Broken/Short Body (${t.oldWords} words): "${t.oldBody || '(empty)'}"`
+    )
+    .join('\n');
+
+  const rescuePrompt = `You are a storyboard writer rescuing ${targets.length} truncated or stub text-to-image beats.
+Rewrite ONLY the listed stub beats inside their matching scenes using the exact Story Bible IDs.
+For EVERY rescued beat:
+- Provide a concrete, spatially grounded subjectPlacement (minimum 12 characters).
+- Provide a vivid, physically observable physicalAction (25 to 45 words) showing clear posture, hand/object contact, foreground/background staging, and lighting interaction. No filler phrases like "rests motionless against" or "remains still and clearly defined across". No dangling fragments starting with "indicating", "serving", or "macro lens on".
+- Provide a concise beatCue (minimum 12 characters), plus accurate shotType, cameraAngle, locationId, view, lighting, castIds, and propIds.
+
+STORY BIBLE
+Art Style: ${bible.worldStyle}
+Cast:
+${castSummary || '- none'}
+Props:
+${propsSummary || '- none'}
+Locations:
+${locationSummary || '- none'}
+
+STUB BEATS TO RESCUE (return ONLY these sceneIndex + beatIndex entries):
+${targetBlock}`;
+
+  const yearTargetsMap = new Map<string, string>(
+    (req.yearStamp !== false
+      ? resolveYearStampTargets(
+          scenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })),
+          true
+        )
+      : []
+    ).map((t) => [`${t.sceneIndex}:${t.beatIndex}`, t.year])
+  );
+  const fullStoryNarration = scenes.map((sc) => sc.narratorLine || '').join(' ');
+  const format = req.format || 'short';
+  const totalScenes = scenes.length;
+
+  try {
+    onStatusMessage?.(
+      `Rescuing ${targets.length} short or stub ${targets.length === 1 ? 'beat' : 'beats'} in one batch...`
+    );
+    const scopedSchema =
+      buildScopedSceneBatchSchema(bible, affectedScenes, { isVideo: false }) || SCENE_BATCH_SCHEMA;
+    const raw = await executeGeminiSchemaCall<RawSceneBatch>({
+      apiKey,
+      prompt: rescuePrompt,
+      modelQuality: req.modelQuality || 'standard',
+      responseSchema: scopedSchema,
+      zodSchema: RawSceneBatchResponseSchema,
+      temperature: 0.25,
+      thinkingLevel: 'low',
+      errorContext: 'Batched stub beat rescue',
+      userSignal,
+      onStatusMessage,
+      timeoutMs: 90000,
+    });
+
+    const rescuedScenes = Array.isArray(raw?.scenes) ? raw.scenes : [];
+    if (rescuedScenes.length === 0) return scenes;
+
+    let workingScenes = [...scenes];
+    let acceptedCount = 0;
+
+    for (const target of targets) {
+      if (userSignal?.aborted) break;
+      const rs = rescuedScenes.find((s) => Number(s?.sceneIndex) === target.sceneIndex);
+      const rb = Array.isArray(rs?.beats)
+        ? rs.beats.find((b) => Number(b?.beatIndex) === target.beatIndex)
+        : undefined;
+      if (!rb) continue;
+
+      const scIndex = workingScenes.findIndex((s) => s.index === target.sceneIndex);
+      if (scIndex === -1) continue;
+      const targetSc = workingScenes[scIndex];
+      const bIndex = targetSc.beats.findIndex((b) => b.beatIndex === target.beatIndex);
+      if (bIndex === -1) continue;
+      const origBeat = targetSc.beats[bIndex];
+      const prevBeat =
+        bIndex > 0
+          ? targetSc.beats[bIndex - 1]
+          : scIndex > 0
+            ? workingScenes[scIndex - 1].beats[workingScenes[scIndex - 1].beats.length - 1]
+            : undefined;
+      const prevLoc = prevBeat?.locationId
+        ? bible.locations.find((l) => l.id === prevBeat.locationId)
+        : undefined;
+      const ledgerEntry = (bible.beatLedger || []).find(
+        (e) => e.sceneIndex === target.sceneIndex && e.beatIndex === target.beatIndex
+      );
+
+      const rbView = (rb as Record<string, unknown>).view;
+      const validatedView =
+        rbView === 'exterior' || rbView === 'interior' || rbView === 'detail'
+          ? rbView
+          : origBeat.view;
+
+      const compiled = compileBeatFromSlots(
+        {
+          ...(rb as Record<string, unknown>),
+          view: validatedView,
+          beatIndex: origBeat.beatIndex,
+          shotType: typeof rb.shotType === 'string' && rb.shotType ? rb.shotType : origBeat.shotType,
+          cameraAngle: typeof rb.cameraAngle === 'string' && rb.cameraAngle ? rb.cameraAngle : origBeat.cameraAngle,
+        },
+        {
+          beatIndex: origBeat.beatIndex,
+          textSpan: origBeat.textSpan,
+          estimatedSeconds: origBeat.estimatedSeconds,
+          visualJob: origBeat.visualJob,
+        },
+        bible,
+        ledgerEntry,
+        {
+          format,
+          generationMode: 'image',
+          isI2V: false,
+          sceneIndex: targetSc.index,
+          sceneNarration: targetSc.narratorLine,
+          fullNarration: fullStoryNarration,
+          yearStampEnabled: req.yearStamp !== false,
+          expectedYearStamp:
+            req.yearStamp !== false
+              ? yearTargetsMap.get(`${targetSc.index}:${origBeat.beatIndex}`)
+              : undefined,
+          isFinalStoryBeat: targetSc.index === totalScenes && bIndex === targetSc.beats.length - 1,
+          isAbstractNarration: targetSc.isAbstractNarration,
+          prevLocation: prevLoc,
+          visualPattern: origBeat.visualPattern,
+        }
+      );
+
+      if (!compiled.imagePrompt || !compiled.imagePrompt.trim()) continue;
+      const newBody = extractPureActionBody(compiled.imagePrompt, bible.worldStyle);
+      const newCheck = isStubActionBody(newBody, compiled);
+      const passesWordGate =
+        newCheck.wordCount >= 20 &&
+        !newCheck.explicitStub &&
+        (target.explicitStub || newCheck.wordCount > target.oldWords);
+      if (!passesWordGate) continue;
+
+      const nextBeats = targetSc.beats.map((b, idx) => (idx === bIndex ? compiled : b));
+      workingScenes = workingScenes.map((sc, idx) =>
+        idx === scIndex ? { ...sc, beats: nextBeats } : sc
+      );
+      acceptedCount++;
+    }
+
+    if (acceptedCount > 0) {
+      return normalizeConsecutiveGroupCounts(
+        enforcePerScenePrimaryLighting(workingScenes, bible)
+      );
+    }
+    return scenes;
+  } catch (err: unknown) {
+    if (!userSignal?.aborted) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      onStatusMessage?.(`Skipped stub beat rescue: ${msg.slice(0, 120) || 'request failed'}`);
+    }
+    return scenes;
+  }
+}
+
+const MAX_FRESH_EYES_FINDINGS = 6;
+
+const FRESH_EYES_JUDGE_SCHEMA: Record<string, unknown> = {
+  type: 'OBJECT',
+  properties: {
+    findings: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          sceneIndex: { type: 'INTEGER' },
+          beatIndex: { type: 'INTEGER' },
+          issueType: {
+            type: 'STRING',
+            enum: [
+              'wrong_room',
+              'metaphor_as_prop',
+              'outfit_or_identity_drift',
+              'misplaced_prop',
+              'header_contradiction',
+            ],
+          },
+          reason: { type: 'STRING' },
+        },
+        required: ['sceneIndex', 'beatIndex', 'issueType', 'reason'],
+      },
+    },
+  },
+  required: ['findings'],
+};
+
+/**
+ * 1-Call Fresh-Eyes Visual Continuity Judge (Low-Call OFF Text-to-Image only).
+ * Deliberately BLIND to the Story Bible so it has zero confirmation bias.
+ * Makes 1 judge call, plus 1 single batched patch call ONLY if real semantic bugs are found.
+ */
+export async function runFreshEyesVisualJudge(
+  scenes: Scene[],
+  bible: StoryBible,
+  req: GenerateStoryRequest,
+  apiKey: string,
+  userSignal?: AbortSignal,
+  onStatusMessage?: (msg: string) => void,
+  options?: {
+    validationOptions?: Parameters<typeof validateContinuityAndLedger>[3];
+  }
+): Promise<Scene[]> {
+  if (
+    scenes.length === 0 ||
+    req.quotaSaverMode ||
+    req.generationMode === 'video' ||
+    userSignal?.aborted
+  ) {
+    return scenes;
+  }
+
+  const JudgeResponseSchema = z.looseObject({
+    findings: z
+      .array(
+        z.looseObject({
+          sceneIndex: z.union([z.number(), z.string()]),
+          beatIndex: z.union([z.number(), z.string()]),
+          issueType: z.string().optional(),
+          reason: z.string().optional(),
+        })
+      )
+      .optional(),
+  });
+
+  // Intentionally blind: ONLY Narration + Compiled Image Prompts (no Story Bible, no cast/prop sheets).
+  const blindStoryboard = scenes
+    .map((sc) => {
+      const beatLines = (sc.beats || []).map(
+        (b) => `  S${sc.index}B${b.beatIndex}: ${b.imagePrompt || '(empty)'}`
+      );
+      return `Scene ${sc.index} Narration: "${sc.narratorLine}"\n${beatLines.join('\n')}`;
+    })
+    .join('\n\n');
+
+  const judgePrompt = `You are a cold, first-time viewer inspecting finished text-to-image prompts. You have NO Story Bible — judge ONLY the narration and final image prompts below.
+Return up to ${MAX_FRESH_EYES_FINDINGS} REAL visual/semantic bugs. If everything looks visually coherent, return { "findings": [] }.
+
+CHECK STRICTLY THESE 5 QUESTIONS:
+1. wrong_room: Narration places the moment in a specific venue (e.g., office, hospital, classroom, store, street) but the prompt shows a different room.
+2. metaphor_as_prop: A metaphor, shadow, silhouette, stain, or pattern (e.g., a padlock-shaped coffee stain) was turned into a literal solid physical prop.
+3. outfit_or_identity_drift: A character's garment color or identity changes inconsistently between beats (e.g., muted grey sweater becomes blue sweater).
+4. misplaced_prop: An indoor-only household object (e.g., coffee mug, toaster, pillow, laptop) sits oddly outdoors (e.g., on a driveway or street) without narration justifying it.
+5. header_contradiction: The opening header contradicts the body or Details (e.g., "indoor light" on an exterior "At ..." header, "house exterior" inside an "Inside ..." room, or conflicting camera angle).
+
+Ignore stylistic phrasing preferences. Flag ONLY clear visual errors.
+
+STORYBOARD:
+${blindStoryboard}`;
+
+  try {
+    onStatusMessage?.('Running fresh-eyes visual continuity check...');
+    const judgeRaw = await executeGeminiSchemaCall<z.infer<typeof JudgeResponseSchema>>({
+      apiKey,
+      prompt: judgePrompt,
+      modelQuality: req.modelQuality || 'standard',
+      responseSchema: FRESH_EYES_JUDGE_SCHEMA,
+      zodSchema: JudgeResponseSchema,
+      temperature: 0.1,
+      thinkingLevel: 'low',
+      errorContext: 'Fresh-eyes visual judge',
+      userSignal,
+      onStatusMessage,
+      timeoutMs: 90000,
+    });
+
+    const rawFindings = Array.isArray(judgeRaw?.findings) ? judgeRaw.findings : [];
+    const findings = rawFindings
+      .map((f) => ({
+        sceneIndex: Number(f.sceneIndex),
+        beatIndex: Number(f.beatIndex),
+        issueType: String(f.issueType || 'header_contradiction'),
+        reason: String(f.reason || '').trim(),
+      }))
+      .filter((f) => Number.isFinite(f.sceneIndex) && Number.isFinite(f.beatIndex) && f.reason)
+      .slice(0, MAX_FRESH_EYES_FINDINGS);
+
+    if (findings.length === 0 || userSignal?.aborted) {
+      return scenes;
+    }
+
+    const affectedSceneMap = new Map<number, Scene>();
+    const findingTargets: Array<{
+      sceneIndex: number;
+      beatIndex: number;
+      issueType: string;
+      reason: string;
+      scene: Scene;
+      beat: Beat;
+    }> = [];
+    for (const f of findings) {
+      const sc = scenes.find((s) => s.index === f.sceneIndex);
+      const b = sc?.beats?.find((item) => item.beatIndex === f.beatIndex);
+      if (!sc || !b) continue;
+      affectedSceneMap.set(sc.index, sc);
+      findingTargets.push({ ...f, scene: sc, beat: b });
+    }
+    if (findingTargets.length === 0) return scenes;
+
+    const affectedScenes = Array.from(affectedSceneMap.values());
+    const castSummary = bible.cast
+      .map((c) => `- [${c.id}] ${c.name}: ${c.exteriorLock || c.shortLock || c.visualLock}`)
+      .join('\n');
+    const propsSummary = (bible.props || [])
+      .map((p) => `- [${p.id}] ${p.name}: ${p.exteriorLock || p.shortLock}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`)
+      .join('\n');
+    const locationSummary = bible.locations
+      .map(
+        (l) =>
+          `- [${l.id}] ${l.name} (${l.locationType || 'exterior'}): ${l.visualLock}`
+      )
+      .join('\n');
+
+    const findingsBlock = findingTargets
+      .map(
+        (f) =>
+          `- Scene ${f.sceneIndex} Beat ${f.beatIndex} [${f.issueType}]: ${f.reason}\n  Narration: "${f.scene.narratorLine}" | Span: "${f.beat.textSpan}"\n  Current Prompt: ${f.beat.imagePrompt}`
+      )
+      .join('\n');
+
+    const patchPrompt = `You are fixing ${findingTargets.length} visual continuity bugs found by a cold first-time reviewer.
+Return ONLY the listed sceneIndex + beatIndex beats with corrected, complete slot values using the Story Bible IDs.
+Keep every fix faithful to narration, preserve exact locked garment colors, remove literal props that are only stains/shadows/silhouettes/metaphors, keep indoor household items inside their room, and align headers with lighting and location view.
+
+STORY BIBLE
+Art Style: ${bible.worldStyle}
+Cast:
+${castSummary || '- none'}
+Props:
+${propsSummary || '- none'}
+Locations:
+${locationSummary || '- none'}
+
+BUGS TO FIX:
+${findingsBlock}`;
+
+    onStatusMessage?.(
+      `Patching ${findingTargets.length} fresh-eyes visual ${findingTargets.length === 1 ? 'finding' : 'findings'} in one batch...`
+    );
+    const scopedSchema =
+      buildScopedSceneBatchSchema(bible, affectedScenes, { isVideo: false }) || SCENE_BATCH_SCHEMA;
+    const patchRaw = await executeGeminiSchemaCall<RawSceneBatch>({
+      apiKey,
+      prompt: patchPrompt,
+      modelQuality: req.modelQuality || 'standard',
+      responseSchema: scopedSchema,
+      zodSchema: RawSceneBatchResponseSchema,
+      temperature: 0.2,
+      thinkingLevel: 'low',
+      errorContext: 'Fresh-eyes visual batch patch',
+      userSignal,
+      onStatusMessage,
+      timeoutMs: 90000,
+    });
+
+    const patchedScenesList = Array.isArray(patchRaw?.scenes) ? patchRaw.scenes : [];
+    if (patchedScenesList.length === 0) return scenes;
+
+    const yearTargetsMap = new Map<string, string>(
+      (req.yearStamp !== false
+        ? resolveYearStampTargets(
+            scenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })),
+            true
+          )
+        : []
+      ).map((t) => [`${t.sceneIndex}:${t.beatIndex}`, t.year])
+    );
+    const fullStoryNarration = scenes.map((sc) => sc.narratorLine || '').join(' ');
+    const format = req.format || 'short';
+    const totalScenes = scenes.length;
+
+    const evaluateErrorCount = (candidate: Scene[]): number =>
+      validateContinuityAndLedger(candidate, bible, 'image', options?.validationOptions).filter(
+        isErrorSeverityIssue
+      ).length;
+
+    let workingScenes = [...scenes];
+    let currentErrors = evaluateErrorCount(workingScenes);
+
+    for (const f of findingTargets) {
+      if (userSignal?.aborted) break;
+      const rs = patchedScenesList.find((s) => Number(s?.sceneIndex) === f.sceneIndex);
+      const rb = Array.isArray(rs?.beats)
+        ? rs.beats.find((b) => Number(b?.beatIndex) === f.beatIndex)
+        : undefined;
+      if (!rb) continue;
+
+      const scIndex = workingScenes.findIndex((s) => s.index === f.sceneIndex);
+      if (scIndex === -1) continue;
+      const targetSc = workingScenes[scIndex];
+      const bIndex = targetSc.beats.findIndex((b) => b.beatIndex === f.beatIndex);
+      if (bIndex === -1) continue;
+      const origBeat = targetSc.beats[bIndex];
+      const prevBeat =
+        bIndex > 0
+          ? targetSc.beats[bIndex - 1]
+          : scIndex > 0
+            ? workingScenes[scIndex - 1].beats[workingScenes[scIndex - 1].beats.length - 1]
+            : undefined;
+      const prevLoc = prevBeat?.locationId
+        ? bible.locations.find((l) => l.id === prevBeat.locationId)
+        : undefined;
+      const ledgerEntry = (bible.beatLedger || []).find(
+        (e) => e.sceneIndex === f.sceneIndex && e.beatIndex === f.beatIndex
+      );
+
+      const rbView = (rb as Record<string, unknown>).view;
+      const validatedView =
+        rbView === 'exterior' || rbView === 'interior' || rbView === 'detail'
+          ? rbView
+          : origBeat.view;
+
+      const compiled = compileBeatFromSlots(
+        {
+          ...(rb as Record<string, unknown>),
+          view: validatedView,
+          beatIndex: origBeat.beatIndex,
+          shotType: typeof rb.shotType === 'string' && rb.shotType ? rb.shotType : origBeat.shotType,
+          cameraAngle: typeof rb.cameraAngle === 'string' && rb.cameraAngle ? rb.cameraAngle : origBeat.cameraAngle,
+        },
+        {
+          beatIndex: origBeat.beatIndex,
+          textSpan: origBeat.textSpan,
+          estimatedSeconds: origBeat.estimatedSeconds,
+          visualJob: origBeat.visualJob,
+        },
+        bible,
+        ledgerEntry,
+        {
+          format,
+          generationMode: 'image',
+          isI2V: false,
+          sceneIndex: targetSc.index,
+          sceneNarration: targetSc.narratorLine,
+          fullNarration: fullStoryNarration,
+          yearStampEnabled: req.yearStamp !== false,
+          expectedYearStamp:
+            req.yearStamp !== false
+              ? yearTargetsMap.get(`${targetSc.index}:${origBeat.beatIndex}`)
+              : undefined,
+          isFinalStoryBeat: targetSc.index === totalScenes && bIndex === targetSc.beats.length - 1,
+          isAbstractNarration: targetSc.isAbstractNarration,
+          prevLocation: prevLoc,
+          visualPattern: origBeat.visualPattern,
+        }
+      );
+
+      if (!compiled.imagePrompt || !compiled.imagePrompt.trim()) continue;
+      const candBody = extractPureActionBody(compiled.imagePrompt, bible.worldStyle);
+      if (isStubActionBody(candBody, compiled).explicitStub || countBodyWords(candBody) < 16) {
+        continue;
+      }
+
+      const nextBeats = targetSc.beats.map((b, idx) => (idx === bIndex ? compiled : b));
+      const candidateScenes = normalizeConsecutiveGroupCounts(
+        enforcePerScenePrimaryLighting(
+          workingScenes.map((sc, idx) =>
+            idx === scIndex ? { ...sc, beats: nextBeats } : sc
+          ),
+          bible
+        )
+      );
+      const candidateErrors = evaluateErrorCount(candidateScenes);
+      if (candidateErrors <= currentErrors) {
+        workingScenes = candidateScenes;
+        currentErrors = candidateErrors;
+      }
+    }
+
+    return workingScenes;
+  } catch (err: unknown) {
+    if (!userSignal?.aborted) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      onStatusMessage?.(`Skipped fresh-eyes judge: ${msg.slice(0, 120) || 'request failed'}`);
     }
     return scenes;
   }

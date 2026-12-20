@@ -669,7 +669,8 @@ export const SCENE_BATCH_SCHEMA = {
  */
 export function buildScopedSceneBatchSchema(
   bible: StoryBible,
-  batchScenes: Array<{ index: number }>
+  batchScenes: Array<{ index: number }>,
+  options?: { isVideo?: boolean }
 ): Record<string, unknown> {
   const cloned = JSON.parse(JSON.stringify(SCENE_BATCH_SCHEMA)) as any;
   const beatProps = cloned?.properties?.scenes?.items?.properties?.beats?.items?.properties;
@@ -741,6 +742,19 @@ export function buildScopedSceneBatchSchema(
       ...beatProps.physicalAction,
       minLength: 40,
     };
+  }
+  const beatItems = cloned?.properties?.scenes?.items?.properties?.beats?.items;
+  if (beatItems && !options?.isVideo) {
+    if (beatProps.subjectPlacement) {
+      beatProps.subjectPlacement = { ...beatProps.subjectPlacement, minLength: 10 };
+    }
+    if (beatProps.beatCue) {
+      beatProps.beatCue = { ...beatProps.beatCue, minLength: 12 };
+    }
+    const baseRequired = Array.isArray(beatItems.required) ? beatItems.required : [];
+    beatItems.required = Array.from(
+      new Set([...baseRequired, 'subjectPlacement', 'physicalAction', 'beatCue'])
+    );
   }
 
   return cloned;
@@ -1185,7 +1199,7 @@ For EVERY beat fill creative slots (subjectPlacement, physicalAction, beatCue) c
 - HERO ACTION ON LAUNCHES, KEY EVENTS & S1 B1 PROP HOOK: When narration states a launch, impact, or headline event (e.g. "launched Voyager 1"), show that hero prop/event directly (e.g. Titan launch rocket lifting off) — never substitute generic standing poses. When Scene 1 Beat 1 names a concrete hero prop (e.g. "I bought an antique brass mailbox"), frame Scene 1 Beat 1 as a Medium Shot showcasing that prop prominently in foreground/hands and widen to Wide Establishing / Wide Shot in Beat 2 for setting context.
 - LIGHTING VALUES: Always give real visual lighting words (e.g. "dim blue moonlight", "warm tungsten glow", "cold overcast daylight") — NEVER write "none", "n/a", or "null".
 - QUANTITY EQUIVALENT: On scenes with Required Quantity cues, tag one beat showsQuantityProxy=true depicting a concrete visible count, distance, or scale equivalent. Never write the word "proxy" inside prompt text.
-- PRONOUN, WARDROBE, ROOM & NO-REPEAT LOCK: Keep pronouns locked to each character's Bible gender ("he/his" for male, "she/her" for female — never drift to "they/their" for a single named character). Keep lower-body clothing/pants/footwear and shade words strictly consistent across every lock and beat (never drift from "navy hoodie" to "blue hoodie" or "blue denim jeans" to "tan trousers"). Keep editing, workstation, apartment, bedroom, sleep, and neural-link scenes inside their declared interior rooms (NEVER floating on an exterior "Skyline" ledge). Any narration mentioning "carpet", "rug", "floor", "ceiling", or "apartment" MUST use an interior room location (never a park or skyline). Keep unrelated props out of desk-writing beats, and never repeat an identical short placeholder sentence across beats. When narration names actors paying/watching (e.g. "farmers are paying me"), show them visibly in at least one beat.
+- PRONOUN, WARDROBE, ROOM & NO-REPEAT LOCK: Keep pronouns locked to each character's Bible gender ("he/his" for male, "she/her" for female — never drift to "they/their" for a single named character). Keep lower-body clothing/pants/footwear and shade words strictly consistent across every lock and beat (never drift from "navy blue sweater" to "muted grey sweater" or "navy hoodie" to "blue hoodie"). Keep editing, workstation, apartment, bedroom, sleep, and neural-link scenes inside their declared interior rooms (NEVER floating on an exterior "Skyline" ledge), and keep ALL beats of a single scene in ONE room unless narration explicitly moves the character (never ping-pong Apartment -> Bank -> Apartment inside one scene). When narration says "image/silhouette/shape/outline/pattern of <prop>", show it ONLY as a flat pattern, stain, shadow, or reflection — NEVER spawn a solid physical prop on the table. Any narration mentioning "carpet", "rug", "floor", "ceiling", or "apartment" MUST use an interior room location (never a park or skyline). Keep unrelated props out of desk-writing beats, and never repeat an identical short placeholder sentence across beats. When narration names actors paying/watching (e.g. "farmers are paying me"), show them visibly in at least one beat.
 - SETUP BEFORE PAYOFF: When Beat N spotlights an <object>, introduce that <object> inside Beat N-1's visible space (visibleIds) first!
 - Positive visuals only: NEVER write negative phrasing ("no <object>", "without <subject>", "no rings", "absence of", "devoid of", "no trace of", "nothing", "no signs of", "no splatters", or "not visible"). Always translate negative narration into positive visible proof.`;
 

@@ -114,8 +114,11 @@ import {
   TITLE_CARD_SENTENCE_RE,
 } from "./pipeline/promptCompiler";
 import {
+  healCompiledScenesDeterministically,
   repairFlaggedStoryboardBeats,
+  rescueStubStoryboardBeats,
   runDirectorQaPass,
+  runFreshEyesVisualJudge,
 } from "./pipeline/repairEngine";
 import {
   collectCombinedErrorIssues,
@@ -959,8 +962,14 @@ function runBiblePreflight(
   yearStampEnabled: boolean
 ): StoryBible {
   const GARMENT_NOUNS = ['hoodie', 'jacket', 'coat', 'shirt', 'sweater', 'vest', 'apron', 'tunic', 'jeans', 'pants', 'trousers', 'shorts', 'dress'];
-  const SHADE_COLORS = ['navy', 'charcoal', 'crimson', 'burgundy', 'emerald', 'olive', 'khaki', 'slate', 'indigo', 'cobalt', 'maroon', 'teal', 'blue', 'red', 'green', 'brown', 'gray', 'grey', 'black', 'white', 'tan', 'yellow', 'orange', 'purple'];
-  const SPECIFIC_SHADE_RX = /^(?:navy|charcoal|crimson|burgundy|emerald|olive|khaki|slate|indigo|cobalt|maroon|teal)$/;
+  const SHADE_COLORS = [
+    'navy\\s+blue', 'dark\\s+blue', 'light\\s+blue', 'dark\\s+brown', 'light\\s+brown',
+    'dark\\s+grey', 'dark\\s+gray', 'light\\s+grey', 'light\\s+gray',
+    'navy', 'charcoal', 'crimson', 'burgundy', 'emerald', 'olive', 'khaki', 'slate',
+    'indigo', 'cobalt', 'maroon', 'teal', 'blue', 'red', 'green', 'brown', 'gray',
+    'grey', 'black', 'white', 'tan', 'yellow', 'orange', 'purple',
+  ];
+  const SPECIFIC_SHADE_RX = /^(?:navy blue|dark blue|light blue|dark brown|light brown|dark grey|dark gray|light grey|light gray|navy|charcoal|crimson|burgundy|emerald|olive|khaki|slate|indigo|cobalt|maroon|teal)$/;
 
   // 1) Normalize garment shade drift across every lock field of each cast member
   const normalizedCast = (bible.cast || []).map((member) => {
@@ -974,12 +983,11 @@ function runBiblePreflight(
       const found: string[] = [];
       let m: RegExpExecArray | null;
       while ((m = rx.exec(joined)) !== null) {
-        found.push(m[1].toLowerCase());
+        found.push(m[1].toLowerCase().replace(/\s+/g, ' '));
       }
       if (found.length < 2) continue;
       const unique = Array.from(new Set(found));
       if (unique.length <= 1) continue;
-      // Prefer the more specific shade when paired with a bare primary shade (e.g. navy over blue)
       const specific = unique.find((c) => SPECIFIC_SHADE_RX.test(c));
       canonicalColorByGarment.set(noun, specific || unique[0]);
     }
@@ -990,11 +998,12 @@ function runBiblePreflight(
       for (const [noun, canon] of canonicalColorByGarment.entries()) {
         const rx = new RegExp(`\\b(${SHADE_COLORS.join('|')})(\\s+(?:[a-z-]+\\s+)?${noun}\\b)`, 'gi');
         out = out.replace(rx, (full, oldColor: string, tail: string) => {
-          const oldLow = oldColor.toLowerCase();
-          // Only collapse matching color family (e.g. blue<->navy, gray/grey<->charcoal, red<->crimson/maroon)
+          const oldLow = oldColor.toLowerCase().replace(/\s+/g, ' ');
+          if (oldLow === canon) return full;
           const sameFamily =
-            (oldLow === 'blue' && (canon === 'navy' || canon === 'cobalt' || canon === 'indigo')) ||
-            ((oldLow === 'gray' || oldLow === 'grey') && (canon === 'charcoal' || canon === 'slate')) ||
+            ((oldLow === 'blue' || oldLow === 'navy') && (canon === 'navy' || canon === 'navy blue' || canon === 'dark blue' || canon === 'cobalt' || canon === 'indigo')) ||
+            ((oldLow === 'gray' || oldLow === 'grey') && (canon === 'charcoal' || canon === 'slate' || canon === 'dark grey' || canon === 'dark gray' || canon === 'light grey' || canon === 'light gray')) ||
+            (oldLow === 'brown' && (canon === 'dark brown' || canon === 'light brown')) ||
             (oldLow === 'red' && (canon === 'crimson' || canon === 'maroon' || canon === 'burgundy')) ||
             (oldLow === 'green' && (canon === 'emerald' || canon === 'olive'));
           if (!sameFamily) return full;
@@ -1014,19 +1023,40 @@ function runBiblePreflight(
   });
 
   // 2) Pre-route beatLedger entries away from Skyline exteriors on indoor/workstation/sleep narration,
+  //    honor explicit scene whereabouts locations, pin single-scene ping-pong whiplash,
   //    and lock Scene 1 Beat 1 to a Medium Shot hero-prop hook when it names a concrete Bible prop.
   const yearTargets = yearStampEnabled ? resolveYearStampTargets(plannedScenes, true) : [];
   const hasS1B1YearStamp = yearTargets.some((t) => t.sceneIndex === 1 && t.beatIndex === 1);
   const locById = new Map((bible.locations || []).map((l) => [l.id, l]));
+  const whereaboutsByScene = new Map<number, StoryBible['whereabouts']>();
+  for (const w of bible.whereabouts || []) {
+    const arr = whereaboutsByScene.get(w.sceneIndex) || [];
+    arr.push(w);
+    whereaboutsByScene.set(w.sceneIndex, arr);
+  }
 
-  const nextLedger = Array.isArray(bible.beatLedger)
+  let nextLedger = Array.isArray(bible.beatLedger)
     ? bible.beatLedger.map((entry) => {
         const scene = plannedScenes.find((s) => s.index === entry.sceneIndex);
         const beat = scene?.beats.find((b) => b.beatIndex === entry.beatIndex);
         const spanLow = `${beat?.textSpan || ''} ${scene?.narratorLine || ''}`.toLowerCase();
         let nextEntry = entry;
 
-        const currLoc = entry.locationId ? locById.get(entry.locationId) : undefined;
+        // Honor explicit whereabouts interior room when scene narration does not send the cast outdoors
+        const sceneWb = whereaboutsByScene.get(entry.sceneIndex);
+        if (sceneWb && sceneWb.length === 1 && sceneWb[0].insideOutside === 'inside') {
+          const wbLoc =
+            (sceneWb[0].locationId && locById.get(sceneWb[0].locationId)) ||
+            (bible.locations || []).find((l) => locationMatchesPlaceName(l.name, sceneWb[0].place));
+          const hasExplicitOutdoorCue = /\b(?:outside|plaza|square|street|driveway|alley|sidewalk|park|outdoors)\b/.test(
+            (beat?.textSpan || '').toLowerCase()
+          );
+          if (wbLoc && nextEntry.locationId !== wbLoc.id && !hasExplicitOutdoorCue) {
+            nextEntry = { ...nextEntry, locationId: wbLoc.id, view: nextEntry.view === 'detail' ? 'detail' : 'interior' };
+          }
+        }
+
+        const currLoc = nextEntry.locationId ? locById.get(nextEntry.locationId) : undefined;
         if (
           currLoc &&
           /\bskyline\b/i.test(currLoc.name) &&
@@ -1068,6 +1098,35 @@ function runBiblePreflight(
         return nextEntry;
       })
     : bible.beatLedger;
+
+  // 3) Eliminate single-scene A->B->A location whiplash in beatLedger when narration has no room transition cue
+  if (Array.isArray(nextLedger) && nextLedger.length >= 3) {
+    const sceneNums = Array.from(new Set(nextLedger.map((e) => e.sceneIndex)));
+    for (const sNum of sceneNums) {
+      const scene = plannedScenes.find((s) => s.index === sNum);
+      const narLow = (scene?.narratorLine || '').toLowerCase();
+      const hasTransitionCue = /\b(?:stepped?\s+out|walked?\s+out|went\s+to|left\s+the|returned?\s+to|entered|drove\s+to|headed\s+to|meanwhile|back\s+at)\b/.test(narLow);
+      if (hasTransitionCue) continue;
+      const entries = nextLedger.filter((e) => e.sceneIndex === sNum && e.locationId);
+      if (entries.length < 3) continue;
+      const counts = new Map<string, number>();
+      for (const e of entries) counts.set(e.locationId!, (counts.get(e.locationId!) || 0) + 1);
+      const sortedLocs = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+      if (sortedLocs.length >= 2 && sortedLocs[0][1] > sortedLocs[1][1]) {
+        const dominantLocId = sortedLocs[0][0];
+        const dominantLoc = locById.get(dominantLocId);
+        const dominantView = dominantLoc ? inferLocationType(dominantLoc, bible) : undefined;
+        nextLedger = nextLedger.map((e) => {
+          if (e.sceneIndex !== sNum || e.locationId === dominantLocId) return e;
+          return {
+            ...e,
+            locationId: dominantLocId,
+            ...(dominantView && e.view !== 'detail' ? { view: dominantView } : {}),
+          };
+        });
+      }
+    }
+  }
 
   // Ensure scopedBatchSchema allows any interior room that pre-flight re-routed from a Skyline location
   const nextContracts = Array.isArray(bible.sceneContracts) && Array.isArray(nextLedger)
@@ -1137,7 +1196,7 @@ async function generateSceneBatch(
     prevBatchLastLocationId,
   });
 
-  const scopedBatchSchema = buildScopedSceneBatchSchema(bible, batchScenes);
+  const scopedBatchSchema = buildScopedSceneBatchSchema(bible, batchScenes, { isVideo });
   const raw = await executeGeminiSchemaCall<{ scenes?: RawSceneBatchItem[] }>({
     apiKey,
     prompt,
@@ -1256,7 +1315,8 @@ ${missingBlock}`,
       const pb = planned.beats[bIdx];
       let rb: RawSlotBeatInput = rawBeats.find((item) => Number(item?.beatIndex) === pb.beatIndex) || {};
       let hasRawPrompt = hasRawBeatContent(rb);
-      if (!hasRawPrompt && !req.quotaSaverMode && !userSignal?.aborted && singleBeatRetriesUsed < 2) {
+      const maxMissingBeatRetries = req.quotaSaverMode ? 1 : 2;
+      if (!hasRawPrompt && !userSignal?.aborted && singleBeatRetriesUsed < maxMissingBeatRetries) {
         singleBeatRetriesUsed++;
         try {
           const singleRaw = await executeGeminiSchemaCall<{ scenes?: RawSceneBatchItem[] }>({
@@ -1433,7 +1493,7 @@ Locations: ${locationSummary}
 
 Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${currBeat.beatIndex} with distinct slots (subjectPlacement, physicalAction, beatCue), shotType, and cameraAngle.`,
             modelQuality: req.modelQuality || 'standard',
-            responseSchema: buildScopedSceneBatchSchema(bible, [planned]) || SCENE_BATCH_SCHEMA,
+            responseSchema: buildScopedSceneBatchSchema(bible, [planned], { isVideo }) || SCENE_BATCH_SCHEMA,
             zodSchema: RawSceneBatchResponseSchema,
             temperature: 0.45,
             thinkingLevel: 'low',
@@ -2057,6 +2117,16 @@ export async function executeDirectPipeline(
   if (!userSignal?.aborted) {
     if (!isVideo) {
       finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
+      finalScenes = await rescueStubStoryboardBeats(
+        finalScenes,
+        bible,
+        req,
+        apiKey,
+        userSignal,
+        onStatusMessage,
+        { validationOptions }
+      );
+      finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
     }
     const scenesForAudit = isI2V
       ? finalScenes.map((sc) => ({
@@ -2091,6 +2161,7 @@ export async function executeDirectPipeline(
         );
         if (!isVideo) {
           finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
+          finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
         }
         const postAuditScenes = isI2V
           ? finalScenes.map((sc) => ({
@@ -2119,8 +2190,20 @@ export async function executeDirectPipeline(
         onStatusMessage,
         { validationOptions }
       );
+      if (!isVideo && !userSignal?.aborted) {
+        finalScenes = await runFreshEyesVisualJudge(
+          finalScenes,
+          bible,
+          req,
+          apiKey,
+          userSignal,
+          onStatusMessage,
+          { validationOptions }
+        );
+      }
       if (!isVideo) {
         finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
+        finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
       }
       const postQaScenes = isI2V
         ? finalScenes.map((sc) => ({
