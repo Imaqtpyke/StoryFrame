@@ -1098,6 +1098,7 @@ export function healCompiledScenesDeterministically(
     const domType = domLoc ? inferLocationType(domLoc, bible) : undefined;
 
     const healedBeats = beats.map((beat, beatArrIdx) => {
+      let nextLighting = beat.lighting;
       let nextPrompt = beat.imagePrompt || '';
       if (!nextPrompt.trim()) return beat;
 
@@ -2112,6 +2113,72 @@ export function healCompiledScenesDeterministically(
           nextBody = neutralizeForbiddenSceneHues(nextBody, scColor, protectedTokens);
         }
 
+        // Zero-call overcast_light_conflict healer on action body (mirrors continuityAuditor checks)
+        let nextLightingForHeal = beat.lighting;
+        {
+          const matchedLocLight = beat.locationId
+            ? bible.locations.find((l) => l.id === beat.locationId)
+            : bible.locations.find((l) =>
+                new RegExp(`\\b${escapeHealRegex(l.name)}\\b`, 'i').test(nextBody)
+              );
+          const isInteriorLightBeat =
+            beat.view === 'interior' ||
+            Boolean(matchedLocLight && /\binterior\b/i.test(matchedLocLight.name)) ||
+            /\bInside\s+/i.test(nextBody);
+          const rawBeatLight = (nextLightingForHeal || '').trim();
+          const hasAltLightCue =
+            /\b(?:amber|blue|abyssal|golden|bioluminescent|beam|kerosene|lantern|moonlight|cyan)\b[^.]{0,35}\b(?:light|glow|flash|hue|flicker|illumination)\b|\b(?:amber|blue|abyssal|golden|bioluminescent|kerosene|cyan)\s+light\b/i.test(
+              nextBody
+            );
+          if (isInteriorLightBeat && (rawBeatLight.toLowerCase() === 'overcast' || /\bovercast\b/i.test(nextBody))) {
+            nextBody = nextBody
+              .replace(/\bovercast\s+(?:exterior\s+)?(?:day)?light\b/gi, 'soft diffused natural light')
+              .replace(/\bovercast\b/gi, 'soft diffused natural');
+            if (rawBeatLight.toLowerCase() === 'overcast') {
+              nextLightingForHeal = 'soft diffused natural light';
+            }
+          } else if (
+            /\bovercast\s+light\b/i.test(nextBody) &&
+            (hasAltLightCue || (rawBeatLight && rawBeatLight.toLowerCase() !== 'overcast'))
+          ) {
+            const targetLightPhrase =
+              rawBeatLight && rawBeatLight.toLowerCase() !== 'overcast'
+                ? /\b(?:light|lighting|illumination)$/i.test(rawBeatLight)
+                  ? rawBeatLight
+                  : `${rawBeatLight} light`
+                : 'ambient light';
+            nextBody = nextBody.replace(/\bovercast\s+light\b/gi, targetLightPhrase);
+          }
+
+          // Align canonical opening header "under <X> light" if it conflicts with beat.lighting
+          const effectiveLight = (nextLightingForHeal || '').trim();
+          if (effectiveLight) {
+            const effBase = effectiveLight.replace(/\s+(?:light|lighting|illumination)\s*$/i, '').trim();
+            const effPhrase = /\b(?:light|lighting|illumination)$/i.test(effectiveLight)
+              ? effectiveLight
+              : `${effectiveLight} light`;
+            nextBody = nextBody.replace(
+              /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*(?:Inside|At)\s+[^,]+?\s+under\s+)([a-z0-9\s-]{2,45}?\s+(?:light|lighting|illumination))(?=\s*[,.)])/i,
+              (full, prefix: string, foundPhrase: string) => {
+                const foundLow = foundPhrase.toLowerCase().trim();
+                const effLow = effectiveLight.toLowerCase();
+                if (
+                  !/\bovercast\b/i.test(foundLow) ||
+                  foundLow === effLow ||
+                  foundLow === effPhrase.toLowerCase() ||
+                  (effBase && new RegExp(`\\b${escapeHealRegex(effBase)}\\b`, 'i').test(foundLow))
+                ) {
+                  return full;
+                }
+                return `${prefix}${effPhrase}`;
+              }
+            );
+          }
+        }
+        if (nextLightingForHeal !== beat.lighting) {
+          nextLighting = nextLightingForHeal;
+        }
+
         if (
           nextBody.trim() !== partsForDedup.body.trim() ||
           dedupedPureBody.length + 1 < withoutShotEcho.length ||
@@ -2176,7 +2243,8 @@ export function healCompiledScenesDeterministically(
         nextLocationId === beat.locationId &&
         nextView === beat.view &&
         nextShotType === beat.shotType &&
-        nextCameraAngle === beat.cameraAngle
+        nextCameraAngle === beat.cameraAngle &&
+        nextLighting === beat.lighting
       ) {
         return beat;
       }
@@ -2187,6 +2255,7 @@ export function healCompiledScenesDeterministically(
         view: nextView,
         shotType: nextShotType,
         cameraAngle: nextCameraAngle,
+        ...(nextLighting !== beat.lighting ? { lighting: nextLighting } : {}),
         ...(nextCastIds ? { castIds: nextCastIds } : {}),
         ...(nextVisibleIds ? { visibleIds: nextVisibleIds } : {}),
         imagePrompt: nextPrompt,

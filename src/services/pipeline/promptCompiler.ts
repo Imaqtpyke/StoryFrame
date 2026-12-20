@@ -311,7 +311,16 @@ export function rewriteNegativeEvidenceToPositive(text: string): string {
 const GARMENT_NOUNS_FOR_COLOR_GUARD = [
   'lab coat',
   'frock coat',
+  'trench coat',
+  'overcoat',
+  'raincoat',
+  'windbreaker',
   'coat',
+  'parka',
+  'anorak',
+  'cardigan',
+  'pullover',
+  'blazer',
   'vest',
   'shirt',
   'robe',
@@ -319,6 +328,10 @@ const GARMENT_NOUNS_FOR_COLOR_GUARD = [
   'jacket',
   'apron',
   'bodice',
+  'dress',
+  'jumpsuit',
+  'coverall',
+  'suit',
   'skirt',
   'trousers',
   'jeans',
@@ -326,11 +339,20 @@ const GARMENT_NOUNS_FOR_COLOR_GUARD = [
   'shorts',
   'hoodie',
   'sweater',
+  'scarf',
+  'beanie',
+  'cap',
+  'hat',
+  'gloves',
+  'boots',
+  'shoes',
+  'sneakers',
 ];
 
 /**
  * Fixes body-text outfit color drift against locked cast traits/visualLock
- * (e.g. "clean white lab coat" -> "blue lab coat" when Modern Researcher is locked with "blue lab coat").
+ * (e.g. "clean white lab coat" -> "blue lab coat" when Modern Researcher is locked with "blue lab coat",
+ * or "blue wool sweater" -> "muted grey wool sweater" when locked with "muted grey sweater").
  */
 export function enforceGarmentColorConsistency(
   text: string,
@@ -339,7 +361,9 @@ export function enforceGarmentColorConsistency(
   if (!text || activeCast.length === 0) return text;
   let out = text;
   const GARMENT_COLOR_RE_PART =
-    '(?:navy\\s+blue|dark\\s+blue|light\\s+blue|dark\\s+brown|light\\s+brown|dark\\s+grey|dark\\s+gray|light\\s+grey|light\\s+gray|muted\\s+grey|muted\\s+gray|white|black|blue|navy|red|crimson|green|brown|grey|gray|tan|yellow|purple|cream|slate|charcoal)';
+    '(?:navy\\s+blue|dark\\s+blue|light\\s+blue|faded\\s+blue|muted\\s+blue|dark\\s+brown|light\\s+brown|dark\\s+green|light\\s+green|forest\\s+green|olive-drab|olive\\s+drab|charcoal\\s+gr[ae]y|slate\\s+gr[ae]y|dark\\s+gr[ae]y|light\\s+gr[ae]y|muted\\s+gr[ae]y|white|black|blue|navy|red|crimson|burgundy|maroon|green|olive|teal|indigo|brown|gr[ae]y|tan|khaki|beige|ivory|yellow|mustard|ochre|amber|orange|rust|purple|cream|slate|charcoal|pink|coral|silver|gold|golden|copper|bronze|denim)';
+  const OPTIONAL_MATERIAL_RE_PART =
+    '(?:wool|cotton|denim|leather|linen|canvas|fleece|knit|nylon|silk|velvet|heavy|light|worn|faded|weathered|torn|waterproof|quilted|padded|thick|thin|long|short|sleeveless|button-up|zip-up|tailored|cropped|baggy|fitted|clean|crisp|dark|soft|plaid)';
   for (const member of activeCast) {
     const lockSource = [
       ...(member.traits?.outfit || []),
@@ -349,30 +373,39 @@ export function enforceGarmentColorConsistency(
     for (const garment of GARMENT_NOUNS_FOR_COLOR_GUARD) {
       const escapedGarment = escapeRegExp(garment);
       const lockedMatch = lockSource.match(
-        new RegExp(`\\b(${GARMENT_COLOR_RE_PART})\\s+${escapedGarment}\\b`, 'i')
+        new RegExp(`\\b(${GARMENT_COLOR_RE_PART})(?:\\s+${OPTIONAL_MATERIAL_RE_PART})?\\s+${escapedGarment}\\b`, 'i')
       );
       if (!lockedMatch) continue;
       const lockedColor = lockedMatch[1].toLowerCase().replace(/\s+/g, ' ');
-      // Replace conflicting "<otherColor> <garment>" only when the character is the sole/named subject in text
+      const lockedNormSpell = lockedColor.replace(/grey/g, 'gray');
+      // Replace conflicting "<otherColor> [material] <garment>" only when the character is the sole/named subject in text
       const memberPresent =
         activeCast.length === 1 ||
         new RegExp(`\\b${escapeRegExp(member.name)}\\b`, 'i').test(out);
       if (!memberPresent) continue;
       out = out.replace(
-        new RegExp(`\\b(?:clean\\s+)?(${GARMENT_COLOR_RE_PART})\\s+(${escapedGarment})\\b`, 'gi'),
-        (full, foundColor: string, foundGarment: string) => {
+        new RegExp(`\\b(?:clean\\s+)?(${GARMENT_COLOR_RE_PART})(\\s+${OPTIONAL_MATERIAL_RE_PART})?\\s+(${escapedGarment})\\b`, 'gi'),
+        (full, foundColor: string, optMat: string | undefined, foundGarment: string) => {
           const foundNorm = foundColor.toLowerCase().replace(/\s+/g, ' ');
-          if (foundNorm === lockedColor) return full;
-          if (garment === 'shirt' && lockedColor === 'white' && foundNorm === 'cream') return full;
-          // Allow matching color family (e.g. navy blue <-> navy <-> blue) without overwriting
+          const foundNormSpell = foundNorm.replace(/grey/g, 'gray');
+          if (foundNormSpell === lockedNormSpell) return full;
+          if (garment === 'shirt' && lockedNormSpell === 'white' && foundNormSpell === 'cream') return full;
+          // Allow matching color families without overwriting
           if (
-            (lockedColor === 'navy blue' && (foundNorm === 'navy' || foundNorm === 'blue')) ||
-            (lockedColor === 'navy' && foundNorm === 'navy blue')
+            (lockedNormSpell.includes('blue') && foundNormSpell.includes('blue')) ||
+            (lockedNormSpell === 'navy blue' && foundNormSpell === 'navy') ||
+            (lockedNormSpell === 'navy' && foundNormSpell === 'navy blue') ||
+            (lockedNormSpell.includes('gray') && foundNormSpell.includes('gray')) ||
+            (lockedNormSpell.includes('green') && foundNormSpell.includes('green')) ||
+            (lockedNormSpell.includes('brown') && foundNormSpell.includes('brown')) ||
+            (lockedNormSpell.includes('olive') && foundNormSpell.includes('olive')) ||
+            (lockedNormSpell.includes('slate') && foundNormSpell.includes('slate')) ||
+            (lockedNormSpell.includes('charcoal') && foundNormSpell.includes('charcoal'))
           ) {
             return full;
           }
           const lead = /^[A-Z]/.test(full) ? lockedColor[0].toUpperCase() + lockedColor.slice(1) : lockedColor;
-          return `${lead} ${foundGarment}`;
+          return `${lead}${optMat || ''} ${foundGarment}`;
         }
       );
     }

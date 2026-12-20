@@ -20202,10 +20202,10 @@ async function runTests() {
             cameraAngle: 'eye-level',
             locationId: 'room',
             view: 'interior',
-            lighting: 'overcast window light',
+            lighting: 'warm desk lamp light',
             castIds: ['leo'],
             imagePrompt:
-              'Medium Shot, eye-level, Inside Small Study under overcast window light, Leo opens the heavy ledger carefully across the wooden desk surface. Inside Small Study under overcast window light, Leo opens the heavy ledger carefully across the wooden desk surface. Details: Leo: 28-year-old man, gray sweater. Small Study: Compact wood-paneled study with desk lamp and bookshelves. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+              'Medium Shot, eye-level, Inside Small Study under warm desk lamp light, Leo opens the heavy ledger carefully across the wooden desk surface. Inside Small Study under warm desk lamp light, Leo opens the heavy ledger carefully across the wooden desk surface. Details: Leo: 28-year-old man, gray sweater. Small Study: Compact wood-paneled study with desk lamp and bookshelves. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
           },
         ],
       },
@@ -20214,9 +20214,139 @@ async function runTests() {
   )[0].beats[0].imagePrompt;
   assert(
     (healed69Dup.match(/opens the heavy ledger carefully/gi) || []).length === 1 &&
-      /^Medium Shot, eye-level, Inside Small Study under overcast window light,/.test(healed69Dup),
+      /^Medium Shot, eye-level, Inside Small Study under warm desk lamp light,/.test(healed69Dup),
     suite69,
     '69.4 deduplicates repeated action sentence that repeats the Inside/At location header while preserving the canonical header'
+  );
+
+  // ============================================================================
+  // SUITE 70: overcast_light_conflict & outfit_or_identity_drift Polish
+  // ============================================================================
+  const suite70 = 'Suite 70: Overcast & Outfit Drift Polish';
+
+  // 70.1 Interior overcast beat + mismatched opening header lighting healed deterministically
+  const overcastBible: StoryBible = {
+    worldStyle: 'clean 2d illustration, crisp ink lines',
+    styleFamily: 'illustration_2d',
+    styleTag: 'clean 2d illustration, crisp ink lines',
+    colorPalette: 'warm cream, slate blue, amber',
+    lighting: 'warm bakery light',
+    era: 'Present day',
+    locations: [
+      {
+        id: 'bakery',
+        name: 'Corner Bakery',
+        locationType: 'interior',
+        visualLock: 'Warm tiled bakery counter with wooden bread shelves',
+      },
+      {
+        id: 'ridge',
+        name: 'Alpine Ridge',
+        locationType: 'exterior',
+        visualLock: 'Snow-swept rocky ridge line under dense fog',
+      },
+    ],
+    cast: [
+      {
+        id: 'hiker',
+        name: 'Nora',
+        role: 'protagonist',
+        visualLock: '32-year-old woman, yellow waterproof parka, wool scarf, muted grey sweater',
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const healedOvercast = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Nora checks the folded receipt inside the bakery.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'checks the folded receipt',
+            estimatedSeconds: 3,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'bakery',
+            view: 'interior',
+            lighting: 'overcast',
+            castIds: ['hiker'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Corner Bakery under overcast light, midground center, Nora holds a receipt wearing a red waterproof parka and blue wool sweater. Details: Nora: 32-year-old woman, yellow waterproof parka, wool scarf, muted grey sweater. Corner Bakery: Warm tiled bakery counter with wooden bread shelves. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    overcastBible
+  )[0].beats[0];
+  assert(
+    healedOvercast.lighting === 'soft diffused natural light' &&
+      !/\bovercast\b/i.test(healedOvercast.imagePrompt) &&
+      healedOvercast.imagePrompt.includes('soft diffused natural light') &&
+      healedOvercast.imagePrompt.includes('yellow waterproof parka') &&
+      healedOvercast.imagePrompt.includes('muted grey wool sweater') &&
+      !/\bred waterproof parka\b/i.test(healedOvercast.imagePrompt) &&
+      !/\bblue wool sweater\b/i.test(healedOvercast.imagePrompt),
+    suite70,
+    '70.1 heals interior overcast lighting conflict and corrects drifted parka & material-modified sweater colors'
+  );
+
+  // 70.2 Mixed overcast + amber light on exterior beat aligns with beat.lighting
+  const healedMixedLight = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Nora raises her lantern across the snowy ridge.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'raises her lantern',
+            estimatedSeconds: 3,
+            shotType: 'Wide Shot',
+            cameraAngle: 'low-angle',
+            locationId: 'ridge',
+            view: 'exterior',
+            lighting: 'amber lantern light',
+            castIds: ['hiker'],
+            imagePrompt:
+              'Wide Shot, low-angle, At Alpine Ridge under overcast light, midground left, Nora lifts a bright lamp casting amber glow across the snow. Details: Nora: 32-year-old woman, yellow waterproof parka, wool scarf, muted grey sweater. Alpine Ridge: Snow-swept rocky ridge line under dense fog. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    overcastBible
+  )[0].beats[0];
+  assert(
+    !/\bovercast light\b/i.test(healedMixedLight.imagePrompt) &&
+      healedMixedLight.imagePrompt.includes('At Alpine Ridge under amber lantern light'),
+    suite70,
+    '70.2 replaces conflicting overcast light in exterior header with beat.lighting amber lantern light'
+  );
+
+  // 70.3 Expanded garment guard leaves matching color families & grey/gray spellings untouched
+  const familyResult = enforceGarmentColorConsistency(
+    'Nora wears her dark gray wool sweater and olive-drab raincoat.',
+    [
+      {
+        id: 'nora',
+        name: 'Nora',
+        role: 'protagonist',
+        visualLock: '32-year-old woman, muted grey sweater, olive raincoat',
+      },
+    ]
+  );
+  assert(
+    familyResult.includes('dark gray wool sweater') &&
+      familyResult.includes('olive-drab raincoat'),
+    suite70,
+    '70.3 enforceGarmentColorConsistency preserves matching grey/gray and olive color families'
   );
 
   // ============================================================================
