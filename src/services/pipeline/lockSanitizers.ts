@@ -2097,6 +2097,7 @@ export function sanitizeHandsLockForCastMember(
       (c) =>
         Boolean(c) &&
         !HAND_LOCK_PROP_LEAK_RE.test(c) &&
+        !/^(?:no|without|zero)\s+(?:rings?|jewelry|accessories|watch(?:es)?|gloves?|bracelets?)\b/i.test(c) &&
         !/^(?:with|holding|carrying|clutching|gripping)\s+(?:a\s+|an\s+|the\s+)?/i.test(c)
     );
   if (keptClauses.length === 0) return '';

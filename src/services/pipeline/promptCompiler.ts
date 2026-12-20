@@ -271,6 +271,14 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bwith\s+no\s+signs?\s+of\s+life(?:\s+or\s+movement)?(?:\s+from\s+(?:the\s+)?[a-z]+)?\b/gi, 'remaining completely still and motionless'],
   [/\bno\s+signs?\s+of\s+life(?:\s+or\s+movement)?\b/gi, 'completely still and motionless'],
   [/\bcasting\s+no\s+(?:natural\s+)?shadows?\b/gi, 'appearing flat and self-contained'],
+  [/,?\s*\bfeaturing\s+no\s+(?:rings?|jewelry|accessories|watch(?:es)?)\b/gi, ''],
+  [/,?\s*\bwith\s+no\s+(?:rings?|jewelry|accessories|watch(?:es)?)\b/gi, ''],
+  [/,?\s*\bwith\s+zero\s+muscle\s+twitching(?:\s+or\s+vocal\s+preparation)?\b/gi, ', completely relaxed and still'],
+  [/\bNo\s+clutter,\s*no\s+words,\s*and\s+no\s+debris\s+disturb\b/g, 'Clean, open surfaces frame'],
+  [/\bno\s+clutter,\s*no\s+words,\s*and\s+no\s+debris\s+disturb\b/gi, 'clean, open surfaces frame'],
+  [/\bdevoid\s+of\s+tension\b/gi, 'calm and relaxed'],
+  [/\band\s+the\s+absence\s+of\s+(?:visual\s+)?(?:commotion|clutter|noise)\b/gi, 'in serene clarity'],
+  [/\babsence\s+of\s+(?:visual\s+)?(?:commotion|clutter|noise)\b/gi, 'serene clarity'],
 ];
 
 /**
@@ -299,6 +307,9 @@ const GARMENT_NOUNS_FOR_COLOR_GUARD = [
   'bodice',
   'skirt',
   'trousers',
+  'jeans',
+  'pants',
+  'shorts',
 ];
 
 /**
@@ -656,6 +667,25 @@ export function resolveBeatLocationId(
               /\boffice\b/i.test(l.name)
           );
           if (officeLoc) return officeLoc.id;
+        }
+        // Indoor room/flooring nouns in narration (carpet, rug, living room, apartment interior) force an interior location
+        const narLowForIndoor = (sceneNarration || '').toLowerCase();
+        const hasOutdoorFloorQualifier = /\b(?:forest|ocean|sea|desert|valley|canyon|cave|jungle)\s+floor\b/.test(narLowForIndoor);
+        const hasIndoorNounInNarration =
+          /\b(?:carpet|carpets|rug|rugs|ceiling|living\s+room|bedroom|kitchen|hallway|apartments?)\b/.test(narLowForIndoor) ||
+          (!hasOutdoorFloorQualifier && /\b(?:to|on|onto|across|into)\s+the\s+floor\b/.test(narLowForIndoor));
+        if (hasIndoorNounInNarration && !/\b(?:window|facade|outside|sidewalk|street|plaza|square)\b/i.test(promptText)) {
+          const bestInteriorLoc =
+            bible.locations.find(
+              (l) =>
+                l.id !== exact.id &&
+                inferLocationType(l, bible) === 'interior' &&
+                /\b(?:apartment|home|room|living|house|interior|bedroom|studio|flat)\b/i.test(l.name)
+            ) ||
+            bible.locations.find(
+              (l) => l.id !== exact.id && inferLocationType(l, bible) === 'interior'
+            );
+          if (bestInteriorLoc) return bestInteriorLoc.id;
         }
       }
       return exact.id;
@@ -1796,6 +1826,16 @@ export function selectLocationLockForView(
       .replace(/\bweathered\b/gi, 'smooth');
   } else if (explicitlyDevastated) {
     cleaned = cleaned.replace(/\b(?:pristine|spotless|unblemished|polished|fresh)\b/gi, 'weathered');
+  }
+  const actionShowsLushCrops =
+    /\b(?:emerald[-\s]?green|lush|thriving|blooming|flourishing|vibrant\s+green\s+crops?|green\s+sprouts?|abundance\s+of\s+the\s+county)\b/.test(
+      actLow
+    );
+  if (actionShowsLushCrops) {
+    cleaned = cleaned
+      .replace(/\bexpansive\s+flat\s+dirt\s+acreage\b/gi, 'expansive farmland acreage')
+      .replace(/\bdry,?\s+withered\s+crop\s+stalks\b/gi, 'thriving green crop rows')
+      .replace(/\bcracked,?\s+dry\s+brown\s+soil(?:\s+surface)?\b/gi, 'rich watered soil');
   }
   return cleaned;
 }
@@ -5589,7 +5629,7 @@ export function validateAndSanitizeBeat(
       actionClean = enforceInstrumentVerbAccuracy(actionClean, bible.props || []);
 
       actionClean = actionClean
-        .replace(/\bstands\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:street|road|alley|alleyway|square|plaza|cobblestone\s+street|ridge|field|deck))\b/gi, 'stands on the $1')
+        .replace(/\bstands\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:street|road|alley|alleyway|square|plaza|cobblestone\s+street|ridge|field|deck|crosswalk))\b/gi, 'stands on the $1')
         .replace(/\brests\s+inside\s+the\s+((?:[a-z]+\s+){0,2}(?:desk|table|counter|bench|shelf|berth|bunk|floor|ground))\b/gi, 'rests on the $1')
         // Strip placeholder "no gaze." emitted on object/detail beats
         .replace(/,\s*no\s+gaze(?:\s+directed)?(?=[.,]|$)/gi, '')
@@ -5599,6 +5639,13 @@ export function validateAndSanitizeBeat(
         .replace(/\b(?:blocky\s+)?PS1[-\s]?style\s+geometry\b/gi, 'angular faceted geometry')
         .replace(/\brendered\s+with\s+low[-\s]?poly\s+and\s+/gi, '')
         .replace(/\bdeskdisplay\b/gi, 'desk. Display')
+        .replace(/\bhandleframe\b/gi, 'handle. The frame')
+        .replace(/\b([a-z]{3,})frame\s+(focuses|shows|captures|centers)\b/gi, '$1. The frame $2')
+        .replace(/\bmouth\s+open\s+mid[-\s]?opens\s+mouth\b/gi, 'opens mouth')
+        .replace(/\btilts\s+(his|her|their)\s+head,\s*tilting\s+head\b/gi, 'tilts $1 head')
+        .replace(/\bgesturing\s+the\s+birth\b/gi, 'marking the appearance')
+        .replace(/,\s*Intense\s+the\s+/g, ', focused on the ')
+        .replace(/\b([Aa])\s+([a-z]+(?:ed|ing|y|e|d))\s+(eyes|hands|ears|boots|shoes|trousers|jeans|pants|glasses|lips|arms|legs)\b/g, '$2 $3')
         .replace(/\bstands,\s+of\s+/gi, 'stands in the middle of ')
         .replace(/\b(stands?(?:\s+perfectly\s+still|\s+still|\s+motionless)?|standing)\s+of\s+(a|an|the)\b/gi, '$1 in $2')
         .replace(/\s+proxy\b(?=\s+(?:between|across|showing|on|in|for|with)\b|[.,;]|$)/gi, '')
@@ -5611,6 +5658,33 @@ export function validateAndSanitizeBeat(
           if (/^(?:uni|use|usu|one|once|euro|ubi|uti|eu|ufo)/i.test(word)) return full;
           return `${art === 'A' ? 'An' : 'an'} ${word}`;
         });
+
+      // Remove contradictory inline camera-angle phrasing when header cameraAngle disagrees
+      {
+        const headerAngle = (cameraAngle || '').toLowerCase();
+        if (headerAngle && headerAngle !== 'low-angle') {
+          actionClean = actionClean.replace(
+            /\bLow[-\s]angle\s+(?:shot|view|perspective)\s+(?:captures|shows|frames|looks)\s+/gi,
+            'Framing captures '
+          );
+        }
+        if (headerAngle && headerAngle !== 'high-angle') {
+          actionClean = actionClean.replace(
+            /\bHigh[-\s]angle\s+(?:shot|view|perspective)\s+(?:looks|captures|shows|frames)\s+/gi,
+            'Framing looks '
+          );
+        }
+      }
+
+      // Remove repeated trailing short placement/verb clause (e.g. "stands facing the clear window. ... , stands facing the clear window.")
+      actionClean = actionClean.replace(/,\s*([a-z][a-z\s]{12,48})(?=\s*[.!?]|$)/g, (full, tail: string, offset: number) => {
+        const prefix = actionClean.slice(0, offset).toLowerCase();
+        const normTail = tail.trim().toLowerCase().replace(/\s+/g, ' ');
+        if (normTail.split(' ').length >= 3 && prefix.includes(normTail)) {
+          return '';
+        }
+        return full;
+      });
 
       // Deduplicate repeated identical/near-identical sentences within the action body (e.g. "Vacant stage, Workers secure... . Vacant stage, Workers secure...")
       {

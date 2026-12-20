@@ -329,6 +329,11 @@ export function validateContinuityAndLedger(
             ) &&
             /\b(?:shelf|shelves|rack|aisle|stack(?:ed)?)\b/i.test(pureActionOnlyForProp);
 
+          const isFormationAnticipation =
+            /\b(?:begins?\s+to\s+form|starts?\s+to\s+form|starting\s+to\s+form|manifest(?:s|ing)?|coalesc(?:e|es|ing)|gather(?:s|ing)?\s+in\s+the\s+air|create(?:s)?\s+literal|sparks?\s+above|energy\s+arcs?)\b/i.test(
+              `${prevPromptLow} ${prevSpanLowForProp}`
+            );
+
           if (
             !prevHasProp &&
             !prevIsStampBeatForProp &&
@@ -339,6 +344,7 @@ export function validateContinuityAndLedger(
             !isFirstSceneActionDebut &&
             !isDiagnosticEvidenceProp &&
             !isShelfDiscoveryDebut &&
+            !isFormationAnticipation &&
             prev.scene.index <= scene.index
           ) {
             issues.push({
@@ -944,12 +950,17 @@ export function validateContinuityAndLedger(
       /\b(?:ink\s+sketch(?:es)?|ink\s+illustrations?|parchment\s+drawing|caricature|sepia[-\s]?toned\s+photograph|photograph\s+(?:is\s+)?pinned|commemorative\s+text|metal\s+text\s+engraving|memorial\s+plaque|book\s+cover)\b/i.test(
         pureActionBody
       );
+    const isOtsVistaBeat =
+      /\bover[-\s]?the[-\s]?shoulder\b/i.test(beat.cameraAngle || '') &&
+      /\b(?:gaz(?:e|es|ing)|looks?|looking|watches?|watching|surveys?|views?)\b/i.test(pureActionBody) &&
+      /\b(?:horizon|landscape|rows?|sky|city|fields?|distance|expanse|valley|ocean|harbor|farmland)\b/i.test(pureActionBody);
     const hasPose =
       !hasAnimatedSubject ||
       isFaceProfileDetailBeat ||
       isOrganicSurfaceDetailBeat ||
       isDepictedArtifactOrStillGraphic ||
-      /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|tilt|tilts|tilting|tilted|pour|pours|pouring|step|steps|stepping|walk|walks|walking|march|marches|marching|migrat(?:e|es|ing)|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|push|pushes|pushing|drag|drags|dragging|sweep|sweeps|sweeping|scrub|scrubs|scrubbing|polish|polishes|polishing|wrestle|wrestles|wrestling|shave|shaves|shaving|carve|carves|carving|sculpt|sculpts|sculpting|paint|paints|painting|trim|trims|trimming|hang|hangs|hanging|dangle|dangles|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|striding|sprint|sprints|sprinting|run|runs|running|charge|charges|charging|lunge|lunges|lunging|bound|bounds|bounding|trot|trots|trotting|gallop|gallops|galloping|nod|nods|nodding|pivot|pivots|pivoting|slide|slides|sliding|smooth|smooths|smoothing|fix|fixes|fixing|swat|swats|swatting|snatch|snatches|snatching|unclasp|unclasping|clasps?|hunch(?:es|ed)?|bent|bends|bending|retreat|retreats|retreating|stare|stares|staring|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|curled|retract(?:s|ed|ing)?|detach(?:es|ed|ing)?|motionless|orbit(?:s|ed|ing)?|drift(?:s|ed|ing)?|float(?:s|ed|ing)?|graz(?:e|es|ed|ing)|shriveled|compressed|collaps(?:e|es|ed|ing)|wraps?|wrapping|coils?|coiling|cushion(?:s|ing)?|absorb(?:s|ing)?|move|moves|moving|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|heads?|beaks?|tails?|paws?|snouts?|muzzles?|claws?|ears?|haunches)\b/i.test(
+      isOtsVistaBeat ||
+      /\b(?:crouch|crouches|crouching|stand|stands|standing|kneel|kneels|kneeling|sit|sits|sitting|seated|lean|leans|leaning|reach|reaches|reaching|grip|grips|gripping|hold|holds|holding|lift|lifts|lifting|tilt|tilts|tilting|tilted|pour|pours|pouring|step|steps|stepping|walk|walks|walking|march|marches|marching|migrat(?:e|es|ing)|board|boards|boarding|lower|lowers|lowering|steady|steadies|steadying|halt|halts|halting|bank|banks|banking|glide|glides|gliding|beat|beats|beating|raise|raises|raising|huddle|huddling|press|presses|pressing|push|pushes|pushing|drag|drags|dragging|sweep|sweeps|sweeping|scrub|scrubs|scrubbing|polish|polishes|polishing|wrestle|wrestles|wrestling|shave|shaves|shaving|carve|carves|carving|sculpt|sculpts|sculpting|paint|paints|painting|trim|trims|trimming|hang|hangs|hanging|dangle|dangling|brace|braces|bracing|braced|aim|aims|aiming|point|points|pointing|pin|pins|pinning|write|writes|writing|perch|perches|perching|tuck|tucks|tucking|blast|blasts|blasting|bob|bobs|bobbing|hover|hovers|hovering|climb|climbs|climbing|pull|pulls|pulling|extend|extends|extending|clutch|clutches|clutching|roll|rolls|rolling|rest|rests|resting|flutters|fluttering|tumble|tumbles|tumbling|spread|spreads|spreading|squeezes?|yank|yanks?|stride|strides?|striding|sprint|sprints|sprinting|run|runs|running|charge|charges|charging|lunge|lunges|lunging|bound|bounds|bounding|trot|trots|trotting|gallop|gallops|galloping|nod|nods|nodding|pivot|pivots|pivoting|slide|slides|sliding|smooth|smooths|smoothing|fix|fixes|fixing|swat|swats|swatting|snatch|snatches|snatching|unclasp|unclasping|clasps?|hunch(?:es|ed)?|bent|bends|bending|retreat|retreats|retreating|stare|stares|staring|pace|paces|pacing|gesture|gestures|gesturing|arrange|arranges|arranging|coalesc(?:e|es|ed|ing)|crystalliz(?:e|es|ed|ing)|materializ(?:e|es|ed|ing)|emerg(?:e|es|ed|ing)|forming|rippl(?:e|es|ed|ing)|curled|retract(?:s|ed|ing)?|detach(?:es|ed|ing)?|motionless|orbit(?:s|ed|ing)?|drift(?:s|ed|ing)?|float(?:s|ed|ing)?|graz(?:e|es|ed|ing)|shriveled|compressed|collaps(?:e|es|ed|ing)|wraps?|wrapping|coils?|coiling|cushion(?:s|ing)?|absorb(?:s|ing)?|move|moves|moving|hands?|fingers?|arms?|shoulders?|wings?|chest|legs?|heads?|beaks?|tails?|paws?|snouts?|muzzles?|claws?|ears?|haunches)\b/i.test(
         pureActionBody
       );
     const hasLightDir = /\b(?:sunlight|daylight|starlight|torchlight|moonlight|needlelight|light|lighting|lamps?|lamplight|lanterns?|bulbs?|sconces?|chandeliers?|torches?|candles?|candlelight|firelight|floodlights?|spotlights?|fixtures?|skylights?|beam|glow(?:s|ed|ing)?|glare|flash(?:es|ing)?|rim[-\s]?lit|backlit|shadows?|overhead|upper\s+left|upper\s+right|top[-\s]?(?:left|right)|from\s+above|from\s+(?:the\s+)?(?:top|bottom|upper|lower|side)[-\s]?(?:left|right)|from\s+the\s+left|from\s+the\s+right|bioluminescen(?:t|ce)|luminescen(?:t|ce)|illuminat(?:e|es|ed|ing)|radiat(?:e|es|ed|ing)|puls(?:e|es|ing))\b/i.test(
@@ -1259,8 +1270,15 @@ export function validateContinuityAndLedger(
         `${l.name || ''} ${l.visualLock || ''} ${l.interiorLock || ''} ${l.exteriorLock || ''} ${(l.fixedElements || []).join(' ')}`.toLowerCase()
       ),
     ].join(' ');
+    const hasPublicSpeechContext =
+      /\b(?:politician|politicians|speech|speeches|public\s+speaking|debate|rally|mayor|president|senator|lecture|addressing\s+the\s+crowd)\b/.test(
+        narrationFullLow
+      );
     const unapprovedProps = ['pedestal', 'podium', 'plinth', 'dais', 'display stand'];
     for (const badObj of unapprovedProps) {
+      if (hasPublicSpeechContext && (badObj === 'podium' || badObj === 'pedestal')) {
+        continue;
+      }
       const rx = new RegExp(`\\b${escapeRegExp(badObj)}\\b`, 'i');
       if (rx.test(body) && !rx.test(narrationFullLow) && !rx.test(biblePropNamesLow)) {
         issues.push({
@@ -2345,7 +2363,18 @@ export function validateContinuityAndLedger(
         spanForSense
       );
     if (isSensoryBeat) {
+      const isSilenceOnlyBeat =
+        /\bsilence\b/i.test(spanForSense) &&
+        !/\b(?:smell(?:ed|s|ing)?|scent|odor|stench|aroma|groan(?:ed|ing)?|thunder|roar(?:ed|ing)?|screech|cold(?:ness)?|freezing|frigid|icy|chilled?)\b/i.test(
+          spanForSense
+        );
+      const showsQuietStillness =
+        isSilenceOnlyBeat &&
+        /\b(?:closed\s+mouth|mouth\s+is\s+closed|lips?\s+(?:closed|sealed|steady)|serene|stillness|quiet|calm|empty\s+room|clean\s+(?:wood|floor|room))\b/i.test(
+          pureActionBody
+        );
       const hasCarrierObject =
+        showsQuietStillness ||
         /\b(?:rag|cloth|kerosene|lamp|lantern|brine|salt|water|spray|window|glass|pane|gears?|clockwork|lever|handle|crank|metal|iron|brass|stone|frost|condensation|breath|coat|sweater|rain|waves?|smoke|shells?|muzzle|howitzer|cannon|trench|duckboards|tent|soil|sandbags?|rivets?|snow|snowdrifts?|ice|icy|frozen|socks?|mittens?|gloves?|boots?|parkas?|scarf|scarves|jacket|wind|blizzard)\b/i.test(
           pureActionBody
         );
