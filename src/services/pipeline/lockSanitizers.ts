@@ -195,6 +195,16 @@ export function extractSceneKeyActionAndActors(sentence: string): {
   const isAbstractNarration = isAbstractNarrationSentence(s);
   const { quantityCues, impliedAgents, requiresCauseBeforeEffect } = extractQuantityCuesAndAgents(s);
 
+  const CONCEPT_ACTOR_PHRASE_RE =
+    /^(?:fermi\s+paradox|rare\s+earth|kintsugi|dark\s+forest|great\s+silence|butterfly\s+effect|mandela\s+effect|dunning\s+kruger|drake\s+equation|simulation\s+theory|occam'?s\s+razor|schrodinger'?s\s+cat|wood\s+wide\s+web|dancing\s+plague|toba\s+catastrophe)$/i;
+  const CONCEPT_ACTOR_WORD_RE =
+    /\b(?:paradox|theory|hypothesis|effect|principle|equation|philosophy|phenomenon|doctrine|concept|syndrome|fallacy|algorithm|theorem|law|fermi|kintsugi|mandela)\b/i;
+  const isConceptOrTheoryActor = (raw: string): boolean => {
+    const clean = raw.trim().replace(/[.,;:!?]+$/, '');
+    if (!clean) return true;
+    return CONCEPT_ACTOR_PHRASE_RE.test(clean) || CONCEPT_ACTOR_WORD_RE.test(clean);
+  };
+
   const actorSet = new Set<string>();
   // 1. Multi-word person names
   const twoWordNames = s.match(/\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/g) || [];
@@ -202,7 +212,8 @@ export function extractSceneKeyActionAndActors(sentence: string): {
     const parts = name.split(/\s+/);
     if (
       !NON_ACTOR_PROPER_NOUNS.has(name) &&
-      !parts.some((part) => NON_ACTOR_PROPER_NOUNS.has(part))
+      !parts.some((part) => NON_ACTOR_PROPER_NOUNS.has(part)) &&
+      !isConceptOrTheoryActor(name)
     ) {
       actorSet.add(name);
     }
@@ -229,7 +240,7 @@ export function extractSceneKeyActionAndActors(sentence: string): {
       const cap = cm[1];
       const before = s.slice(0, cm.index);
       const isSentenceStart = cm.index === 0 || /[.!?]\s+$/.test(before);
-      if (!isSentenceStart && !NON_ACTOR_PROPER_NOUNS.has(cap)) {
+      if (!isSentenceStart && !NON_ACTOR_PROPER_NOUNS.has(cap) && !isConceptOrTheoryActor(cap)) {
         actorSet.add(cap);
       }
     }
@@ -5138,5 +5149,59 @@ export function isAnimalOrBirdEntity(member: StoryBibleCastMember): boolean {
   return /\b(?:pigeon|bird|emus?|ostrich(?:es)?|cassowar(?:y|ies)|flightless\s+birds?|flock|wildlife|dog|hound|horse|wolf|cat|fox|owl|eagle|hawk|raven|crow|animal|falcon)\b/i.test(
     `${member.name} ${member.role} ${member.visualLock} ${member.shortLock || ''}`
   );
+}
+
+export function fillMissingColorScriptEntries(
+  entries: StoryBibleColorScriptEntry[],
+  totalScenes: number,
+  basePalette: string,
+  baseLighting: string
+): StoryBibleColorScriptEntry[] {
+  const count = Math.max(0, Math.floor(totalScenes));
+  if (count === 0) return entries;
+  const byScene = new Map<number, StoryBibleColorScriptEntry>();
+  for (const entry of entries) {
+    if (entry && typeof entry.sceneIndex === 'number' && entry.palette) {
+      byScene.set(Math.floor(entry.sceneIndex), {
+        sceneIndex: Math.floor(entry.sceneIndex),
+        palette: entry.palette,
+        ...(entry.lightHue ? { lightHue: entry.lightHue } : {}),
+        forbiddenHues: Array.isArray(entry.forbiddenHues) ? [...entry.forbiddenHues] : [],
+      });
+    }
+  }
+  const fallbackPalette = (basePalette || '').trim() || 'Natural cohesive tones matching story mood';
+  const fallbackLight = (baseLighting || '').trim() || undefined;
+  const filled: StoryBibleColorScriptEntry[] = [];
+  let prev: StoryBibleColorScriptEntry | undefined;
+  for (let i = 1; i <= count; i++) {
+    const existing = byScene.get(i);
+    if (existing) {
+      const next: StoryBibleColorScriptEntry = {
+        sceneIndex: i,
+        palette: existing.palette || prev?.palette || fallbackPalette,
+        ...(existing.lightHue || prev?.lightHue || fallbackLight
+          ? { lightHue: existing.lightHue || prev?.lightHue || fallbackLight }
+          : {}),
+        forbiddenHues: Array.isArray(existing.forbiddenHues)
+          ? [...existing.forbiddenHues]
+          : prev?.forbiddenHues
+            ? [...prev.forbiddenHues]
+            : [],
+      };
+      filled.push(next);
+      prev = next;
+    } else {
+      const carried: StoryBibleColorScriptEntry = {
+        sceneIndex: i,
+        palette: prev?.palette || fallbackPalette,
+        ...(prev?.lightHue || fallbackLight ? { lightHue: prev?.lightHue || fallbackLight } : {}),
+        forbiddenHues: prev?.forbiddenHues ? [...prev.forbiddenHues] : [],
+      };
+      filled.push(carried);
+      prev = carried;
+    }
+  }
+  return filled;
 }
 

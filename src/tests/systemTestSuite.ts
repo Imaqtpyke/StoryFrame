@@ -117,10 +117,12 @@ import {
   resolveBeatLocationId,
   rewriteNegativeEvidenceToPositive,
   selectLocationLockForView,
+  selectPropLockForView,
 } from '../services/pipeline/promptCompiler';
 import { extractYearStampFromText } from '../services/pipeline/yearStampHelpers';
 import {
   clampStyleTag,
+  fillMissingColorScriptEntries,
   stripBareTraitNounsFromLock,
   synthesizeLocksFromTraits,
 } from '../services/pipeline/lockSanitizers';
@@ -19846,6 +19848,375 @@ async function runTests() {
       healedUnseen.includes('Foggy Pier: Weathered timber planks and coiled mooring ropes.'),
     cleanPromptsAndGenRepairSuite,
     '67.2 Generalized repair helpers fix unseen style dupes, depth dupes, meta locks, comma splices, modifier dupes, and shoe-crop face tags'
+  );
+
+  // ============================================================================
+  // SUITE 68: 99% Push — 0-Call Dedup, Color Script, Concept Filter, Pre-Repair Holdback, Real vs Soft Split
+  // ============================================================================
+  const suite68 = 'Suite 68: Quality Fixes & Real vs Soft Split';
+
+  // 68.1 0-call overlapping-sentence & shot-label echo deduplication in healCompiledScenesDeterministically (preserves Details: and styleTag)
+  const dedupBible: StoryBible = {
+    worldStyle: 'cinematic stylized 3d render, matte shaders',
+    styleFamily: 'stylized_3d',
+    styleTag: 'cinematic stylized 3d render, matte shaders',
+    colorPalette: 'slate blue, warm tungsten amber',
+    lighting: 'warm rim lighting',
+    era: 'Present day',
+    locations: [
+      {
+        id: 'desk',
+        name: 'Repair Bench',
+        locationType: 'interior',
+        visualLock: 'Worn oak workbench with neat brass calipers and overhead pendant lamp',
+      },
+    ],
+    cast: [
+      {
+        id: 'mira',
+        name: 'Mira',
+        role: 'protagonist',
+        visualLock: '30-year-old woman, denim apron, rolled sleeves',
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const dedupPromptRaw =
+    'Medium Shot, eye-level, Inside Repair Bench under warm rim lighting, midground center, Close-Up, eye-level, 30-year-old woman Mira turns a brass gear carefully with both hands. Mira turns a brass gear carefully with both hands under the lamp. Details: Mira: 30-year-old woman, denim apron, rolled sleeves. Repair Bench: Worn oak workbench with neat brass calipers and overhead pendant lamp. cinematic stylized 3d render, matte shaders. Vertical 9:16 portrait composition. --ar 9:16';
+  const healedDedup = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Mira turns the brass gear under the warm lamp.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'turns the brass gear',
+            estimatedSeconds: 3,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'desk',
+            view: 'interior',
+            lighting: 'warm rim lighting',
+            castIds: ['mira'],
+            imagePrompt: dedupPromptRaw,
+          },
+        ],
+      },
+    ],
+    dedupBible
+  )[0].beats[0].imagePrompt;
+  const dedupMatches = healedDedup.match(/turns a brass gear carefully/gi) || [];
+  assert(
+    dedupMatches.length === 1 &&
+      healedDedup.includes('Details: Mira: 30-year-old woman, denim apron, rolled sleeves.') &&
+      healedDedup.includes('cinematic stylized 3d render, matte shaders') &&
+      !/Close-Up,\s*eye-level/i.test(healedDedup.split('Details:')[0]),
+    suite68,
+    '68.1 healCompiledScenesDeterministically deduplicates overlapping action sentences and strips shot-label echo without touching Details or styleTag'
+  );
+
+  // 68.2 fillMissingColorScriptEntries fills gaps 1..N with forward carry and base fallback for missing Scene 1
+  const filledColorScript = fillMissingColorScriptEntries(
+    [
+      {
+        sceneIndex: 2,
+        palette: 'indigo shadows and amber lantern glow',
+        lightHue: 'amber',
+        forbiddenHues: ['neon pink'],
+      },
+      {
+        sceneIndex: 4,
+        palette: 'pale silver dawn mist',
+        lightHue: 'cool silver',
+        forbiddenHues: [],
+      },
+    ],
+    5,
+    'muted teal and warm parchment',
+    'soft overcast daylight'
+  );
+  assert(
+    filledColorScript.length === 5 &&
+      filledColorScript[0].sceneIndex === 1 &&
+      filledColorScript[0].palette === 'muted teal and warm parchment' &&
+      filledColorScript[0].lightHue === 'soft overcast daylight' &&
+      filledColorScript[2].sceneIndex === 3 &&
+      filledColorScript[2].palette === 'indigo shadows and amber lantern glow' &&
+      filledColorScript[2].lightHue === 'amber' &&
+      Boolean(filledColorScript[2].forbiddenHues?.includes('neon pink')) &&
+      filledColorScript[4].sceneIndex === 5 &&
+      filledColorScript[4].palette === 'pale silver dawn mist' &&
+      filledColorScript[4].lightHue === 'cool silver',
+    suite68,
+    '68.2 fillMissingColorScriptEntries falls back to Bible base on Scene 1 and carries forward previous scene palette/lightHue/forbiddenHues'
+  );
+
+  // 68.3 extractSceneKeyActionAndActors filters out concept/theory titles while keeping concrete actors
+  const conceptTest1 = extractSceneKeyActionAndActors(
+    'The Fermi Paradox and Rare Earth explain why Mira studies Kintsugi pottery.'
+  );
+  const conceptTest2 = extractSceneKeyActionAndActors(
+    'Dark Forest and Great Silence surround the Explorer at dusk.'
+  );
+  const allExtractedActors = [...conceptTest1.keyActors, ...conceptTest2.keyActors].join(' | ');
+  assert(
+    !/Fermi Paradox|Rare Earth|Kintsugi|Dark Forest|Great Silence/i.test(allExtractedActors) &&
+      /\bMira\b/i.test(conceptTest1.keyActors.join(' ')) &&
+      /\bExplorer\b/i.test(conceptTest2.keyActors.join(' ')),
+    suite68,
+    '68.3 extractSceneKeyActionAndActors filters concept/theory titles while retaining real actors'
+  );
+
+  // 68.4 selectPropLockForView + Step 18 hold back post-repair prop state until repair narration cue appears
+  const bowlProp = {
+    id: 'bowl',
+    name: 'Ceramic Bowl',
+    shortLock: 'repaired ceramic bowl joined with glowing gold lacquer seams',
+    exteriorLock: 'repaired ceramic bowl joined with glowing gold lacquer seams',
+    stateVariants: [
+      { state: 'cracked', lock: 'cracked stoneware ceramic bowl split into bare jagged shards' },
+      { state: 'repaired', lock: 'repaired ceramic bowl joined with glowing gold lacquer seams' },
+    ],
+  };
+  const preLock = selectPropLockForView(bowlProp, 'detail', ['repaired'], 'Ceramic Bowl resting on table', {
+    narrationSoFar: 'The cracked bowl sat untouched in silence for months.',
+  });
+  const postLock = selectPropLockForView(bowlProp, 'detail', ['repaired'], 'Ceramic Bowl resting on table', {
+    narrationSoFar: 'Finally, she began repairing the bowl with gold lacquer.',
+  });
+  assert(
+    Boolean(preLock && /cracked|jagged shards/i.test(preLock) && !/gold lacquer/i.test(preLock)) &&
+      Boolean(postLock && /gold lacquer/i.test(postLock)),
+    suite68,
+    '68.4 selectPropLockForView holds back post-repair variant until narration introduces repair/lacquer cue'
+  );
+
+  const repairHoldbackBible: StoryBible = {
+    ...dedupBible,
+    props: [bowlProp],
+  };
+  const healedHoldback = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'The ceramic bowl broke into pieces on the oak bench.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'bowl broke into pieces',
+            estimatedSeconds: 3,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            locationId: 'desk',
+            view: 'detail',
+            lighting: 'warm rim lighting',
+            imagePrompt:
+              'Close-Up, high-angle, At Repair Bench under warm rim lighting, Ceramic Bowl sits on oak planks. Details: Ceramic Bowl: repaired ceramic bowl joined with glowing gold lacquer seams. Repair Bench: Worn oak workbench. cinematic stylized 3d render, matte shaders. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'She carefully mends and restores every edge with resin and gold lacquer.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'mends and restores every edge',
+            estimatedSeconds: 3,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            locationId: 'desk',
+            view: 'detail',
+            lighting: 'warm rim lighting',
+            imagePrompt:
+              'Close-Up, high-angle, At Repair Bench under warm rim lighting, Ceramic Bowl gleams on oak planks. Details: Ceramic Bowl: repaired ceramic bowl joined with glowing gold lacquer seams. Repair Bench: Worn oak workbench. cinematic stylized 3d render, matte shaders. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    repairHoldbackBible
+  );
+  assert(
+    !/gold lacquer/i.test(healedHoldback[0].beats[0].imagePrompt) &&
+      /cracked|jagged shards/i.test(healedHoldback[0].beats[0].imagePrompt) &&
+      /gold lacquer/i.test(healedHoldback[1].beats[0].imagePrompt),
+    suite68,
+    '68.5 Step 18 in healCompiledScenesDeterministically replaces leaked post-repair prop lock in pre-repair scenes only'
+  );
+
+  // 68.6 generateProductionMarkdown header counts real vs soft and splits ### Real Issues vs ### Soft Notes
+  const splitMdSample: StoryGenerationResult = {
+    title: 'Split Note Test',
+    totalDurationSeconds: 6,
+    generationMode: 'image',
+    styleProfile: {
+      artStyle: 'clean comic lineart',
+      colorPalette: 'ochre and teal',
+      lighting: 'soft daylight',
+      eraAndSetting: 'Modern workshop',
+    },
+    characterSheet: {},
+    locationSheet: {},
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'A short test scene with two flagged beats.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'first beat',
+            estimatedSeconds: 3,
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            flaggedIssue: 'Character coat color conflicts with Story Bible',
+            imagePrompt: 'Wide Shot, eye-level, Workshop interior.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'second beat',
+            estimatedSeconds: 3,
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            flaggedIssue: 'Minor note: action body under 20 words; consider adding gaze/facing direction.',
+            imagePrompt: 'Close-Up, eye-level, Hands turn knob.',
+          },
+        ],
+      },
+    ],
+  };
+  const splitMd = generateProductionMarkdown(splitMdSample, 'short', 'TikTok');
+  assert(
+    splitMd.includes('- **Flagged Beats:** 2 (1 real, 1 soft)') &&
+      splitMd.includes('### Real Issues') &&
+      splitMd.includes('### Soft Notes') &&
+      splitMd.indexOf('### Real Issues') < splitMd.indexOf('Scene 1 · Beat 1') &&
+      splitMd.indexOf('### Soft Notes') < splitMd.indexOf('Scene 1 · Beat 2'),
+    suite68,
+    '68.6 generateProductionMarkdown reports real vs soft counts and separates ### Real Issues and ### Soft Notes'
+  );
+
+  // ============================================================================
+  // SUITE 69: Low-Call ON Zero-Call Edge-Case Polish
+  // ============================================================================
+  const suite69 = 'Suite 69: Low-Call ON Edge-Case Polish';
+
+  const suite69Bible: StoryBible = {
+    worldStyle: 'clean 2d illustration, crisp ink lines',
+    styleFamily: 'illustration_2d',
+    styleTag: 'clean 2d illustration, crisp ink lines',
+    colorPalette: 'slate gray, muted blue, soft cream',
+    lighting: 'overcast window light',
+    era: 'Present day',
+    locations: [
+      {
+        id: 'room',
+        name: 'Small Study',
+        locationType: 'interior',
+        visualLock: 'Compact wood-paneled study with desk lamp and bookshelves',
+      },
+    ],
+    cast: [
+      {
+        id: 'leo',
+        name: 'Leo',
+        role: 'protagonist',
+        visualLock: '28-year-old man, gray sweater',
+      },
+    ],
+    props: [],
+    paletteAccents: [{ element: 'brass badge', colors: 'golden' }],
+    colorScript: [
+      {
+        sceneIndex: 1,
+        palette: 'slate gray, muted blue',
+        lightHue: 'cool daylight',
+        forbiddenHues: ['crimson', 'golden'],
+      },
+    ],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  // 69.1 short_tail_sentence folding + 69.2 effect_level_exceeded softening + 69.3 color_script_conflict neutralization (exempting paletteAccents)
+  const healed69 = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Leo pauses beside the desk while the lamp sits quietly.',
+        estimatedSeconds: 4,
+        effectLevel: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'pauses beside the desk',
+            estimatedSeconds: 4,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'room',
+            view: 'interior',
+            lighting: 'overcast window light',
+            castIds: ['leo'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Small Study under overcast window light, midground center, Leo adjusts his golden brass badge under a crimson glare as the screen starts glitching and the glass shatters across the frame. Air ripples. Details: Leo: 28-year-old man, gray sweater. Small Study: Compact wood-paneled study with desk lamp and bookshelves. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    suite69Bible
+  )[0].beats[0].imagePrompt;
+  assert(
+    !healed69.includes('Air ripples.') &&
+      healed69.includes(', as air ripples.') &&
+      !/\bglitching\b/i.test(healed69) &&
+      !/\bshatters\b/i.test(healed69) &&
+      !/\bcrimson\b/i.test(healed69.split('Details:')[0]) &&
+      /\bgolden\b/i.test(healed69.split('Details:')[0]),
+    suite69,
+    '69.1-69.3 folds short tail sentence, softens subtle-scene glitch/shatter words, and neutralizes forbidden crimson while preserving golden paletteAccent'
+  );
+
+  // 69.4 repeated_sentence dedup when first sentence contains Inside/At <Location> header
+  const healed69Dup = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Leo opens the ledger at the desk.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'opens the ledger',
+            estimatedSeconds: 3,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'room',
+            view: 'interior',
+            lighting: 'overcast window light',
+            castIds: ['leo'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Small Study under overcast window light, Leo opens the heavy ledger carefully across the wooden desk surface. Inside Small Study under overcast window light, Leo opens the heavy ledger carefully across the wooden desk surface. Details: Leo: 28-year-old man, gray sweater. Small Study: Compact wood-paneled study with desk lamp and bookshelves. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    suite69Bible
+  )[0].beats[0].imagePrompt;
+  assert(
+    (healed69Dup.match(/opens the heavy ledger carefully/gi) || []).length === 1 &&
+      /^Medium Shot, eye-level, Inside Small Study under overcast window light,/.test(healed69Dup),
+    suite69,
+    '69.4 deduplicates repeated action sentence that repeats the Inside/At location header while preserving the canonical header'
   );
 
   // ============================================================================

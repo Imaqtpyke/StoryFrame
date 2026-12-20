@@ -255,8 +255,17 @@ export function generateProductionMarkdown(
   } else if (result.yearStamp !== undefined) {
     lines.push(`- **Year Stamp:** ${result.yearStamp ? 'On' : 'Off'}`);
   }
+  const isSoftBeatNote = (note: string): boolean => {
+    const clean = (note || '').toLowerCase();
+    return /\b(?:under\s+\d+\s+words|word[- ]count|body\/hand\s+pose|gaze\/facing\s+direction|light\s+direction|frame\s+position|prior[- ]beat\s+setup|introduce\s+[^.]+\s+in\s+beat|split[- ]verb|time[- ]cue|year[- ]stamp\s+reminder|consider\s+(?:adding|showing|varying)|soft\s+note|minor)\b/.test(
+      clean
+    );
+  };
+  const realEntries = issueEntries.filter((entry) => entry.notes.some((n) => !isSoftBeatNote(n)));
+  const softOnlyEntries = issueEntries.filter((entry) => entry.notes.length > 0 && entry.notes.every((n) => isSoftBeatNote(n)));
+
   lines.push(`- **Total Duration:** ${result.totalDurationSeconds}s across ${scenes.length} scenes`);
-  lines.push(`- **Flagged Beats:** ${issueEntries.length}`);
+  lines.push(`- **Flagged Beats:** ${issueEntries.length} (${realEntries.length} real, ${softOnlyEntries.length} soft)`);
   if (stateGraph.overlayCues.length > 0) {
     lines.push(`- **Overlay Text-Card Notes:** ${stateGraph.overlayCues.length}`);
   }
@@ -522,9 +531,9 @@ export function generateProductionMarkdown(
     lines.push('No beat issue notes were flagged in this storyboard.');
     lines.push('');
   } else {
-    for (const entry of issueEntries) {
+    const renderIssueEntry = (entry: (typeof issueEntries)[number]) => {
       lines.push(
-        `### Scene ${entry.sceneIndex} · Beat ${entry.beatIndex} (${entry.beatDur}s · ${entry.shotType} · ${entry.cameraAngle})`
+        `#### Scene ${entry.sceneIndex} · Beat ${entry.beatIndex} (${entry.beatDur}s · ${entry.shotType} · ${entry.cameraAngle})`
       );
       if (entry.textSpan) {
         lines.push(`- **Voiceover Line:** "${entry.textSpan}"`);
@@ -539,6 +548,22 @@ export function generateProductionMarkdown(
         lines.push(`- **Prompt:** \`${entry.primaryPrompt}\``);
       }
       lines.push('');
+    };
+
+    if (realEntries.length > 0) {
+      lines.push('### Real Issues');
+      lines.push('');
+      for (const entry of realEntries) {
+        renderIssueEntry(entry);
+      }
+    }
+
+    if (softOnlyEntries.length > 0) {
+      lines.push('### Soft Notes');
+      lines.push('');
+      for (const entry of softOnlyEntries) {
+        renderIssueEntry(entry);
+      }
     }
   }
 

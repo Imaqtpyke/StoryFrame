@@ -10,15 +10,25 @@ import {
   isConfinedSingleSettingStory,
   isDynamicMultiLocationArchetype,
 } from "../storyAdapter";
-import { ALWAYS_EXTERIOR_LOC_NAME_RE, inferLocationType, resolveYearStampTargets } from "./lockSanitizers";
+import {
+  ALWAYS_EXTERIOR_LOC_NAME_RE,
+  inferLocationType,
+  neutralizeForbiddenSceneHues,
+  resolveYearStampTargets,
+} from "./lockSanitizers";
 import {
   compileBeatFromSlots,
   enforceGarmentColorConsistency,
   enforcePerScenePrimaryLighting,
+  getPreRepairPropLock,
   inferMaxSceneEffectLevel,
   normalizeConsecutiveGroupCounts,
+  POST_REPAIR_STATE_RE,
+  REPAIR_NARRATION_CUE_RE,
   selectLocationLockForView,
+  TITLE_CARD_SENTENCE_RE,
 } from "./promptCompiler";
+import { deduplicatePromptSentences } from "./promptTextUtils";
 import {
   ContinuityIssueRecord,
   isErrorSeverityIssue,
@@ -1049,6 +1059,13 @@ export function healCompiledScenesDeterministically(
     (bible.sceneContracts || []).map((c) => [c.sceneIndex, c])
   );
 
+  const cumulativeNarrationByScene = new Map<number, string>();
+  let runningNarration = '';
+  for (const sc of scenes) {
+    runningNarration = `${runningNarration} ${sc.narratorLine || ''}`.trim();
+    cumulativeNarrationByScene.set(sc.index, runningNarration);
+  }
+
   return scenes.map((sc) => {
     const beats = sc.beats || [];
     if (beats.length === 0) return sc;
@@ -1978,6 +1995,166 @@ export function healCompiledScenesDeterministically(
       nextPrompt = cleanDuplicateModifiersAndGrammar(nextPrompt);
       nextPrompt = stripInlineDuplicateStyleSentences(nextPrompt, bible);
 
+      // 0-call overlapping-sentence & shot-label echo deduplication on the action body (never touches Details: or styleTag)
+      {
+        const partsForDedup = splitPromptDetails(nextPrompt, bible.styleTag);
+        const bodyHeaderMatch = partsForDedup.body.match(
+          /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*(?:(?:Inside|At)\s+[^,]+?(?:\s+under\s+[^,]+?)?,\s*)?)/i
+        );
+        const shotOnlyMatch = partsForDedup.body.match(
+          /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*)/i
+        );
+        const headerPrefix = bodyHeaderMatch ? bodyHeaderMatch[1] : '';
+        const shotPrefix = shotOnlyMatch ? shotOnlyMatch[1] : '';
+        const pureBody = headerPrefix ? partsForDedup.body.slice(headerPrefix.length) : partsForDedup.body;
+        const withoutShotEcho = pureBody.replace(
+          /\b(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)[\s,]+(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b[.,;\s]*/gi,
+          ''
+        );
+        const dedupedPureBody = deduplicatePromptSentences(withoutShotEcho);
+        const appliedInnerDedup =
+          Boolean(dedupedPureBody) && dedupedPureBody.length + 1 < withoutShotEcho.length;
+        let nextBody = `${headerPrefix}${(appliedInnerDedup ? dedupedPureBody : withoutShotEcho).trim()}`;
+
+        // Also match continuityAuditor's exact pureActionBody check (ShotType, CameraAngle, stripped only)
+        if (shotPrefix) {
+          const fullActionBody = nextBody.slice(shotPrefix.length).trim();
+          const fullDedup = deduplicatePromptSentences(fullActionBody);
+          if (
+            fullDedup &&
+            fullDedup.length + 14 < fullActionBody.length &&
+            /^(?:Inside|At)\s+/i.test(fullDedup)
+          ) {
+            nextBody = `${shotPrefix}${fullDedup}`;
+          }
+        }
+
+        // Fold any under-4-word non-title-card tail sentence into the previous sentence (fixes short_tail_sentence at 0 API cost)
+        if (partsForDedup.hasDetails) {
+          const activePrefix = headerPrefix || shotPrefix;
+          const tailBodyPart = activePrefix ? nextBody.slice(activePrefix.length).trim() : nextBody.trim();
+          const cardStripped = tailBodyPart.replace(TITLE_CARD_SENTENCE_RE, '').trim();
+          const sents = cardStripped.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+          if (sents.length >= 2) {
+            const merged: string[] = [sents[0]];
+            let foldedAny = false;
+            const styleLikeRe = /\b(?:vertical|horizontal|square|9:16|16:9|1:1|--ar|style|aesthetic|illustration|watercolor|photorealistic|render)\b/i;
+            for (let si = 1; si < sents.length; si++) {
+              const cur = sents[si];
+              const wc = cur.split(/\s+/).filter(Boolean).length;
+              if (wc > 0 && wc < 4 && !TITLE_CARD_SENTENCE_RE.test(cur) && !styleLikeRe.test(cur)) {
+                const prevSent = merged[merged.length - 1].replace(/[.!?]+$/, '').trim();
+                const curClean = cur.replace(/[.!?]+$/, '').trim();
+                const curLower = curClean ? curClean.charAt(0).toLowerCase() + curClean.slice(1) : '';
+                if (prevSent && curLower) {
+                  merged[merged.length - 1] = `${prevSent}, as ${curLower}.`;
+                  foldedAny = true;
+                  continue;
+                }
+              }
+              merged.push(cur);
+            }
+            if (foldedAny) {
+              const titleCards = tailBodyPart.match(new RegExp(TITLE_CARD_SENTENCE_RE.source, 'gi')) || [];
+              const cardTail = titleCards.length > 0 ? ` ${titleCards.join(' ')}` : '';
+              nextBody = `${activePrefix}${merged.join(' ')}${cardTail}`;
+            }
+          }
+        }
+
+        // Soften ungrounded explosive/glitch effect words when scene ceiling <= 2 or narration lacks them (fixes effect_level_exceeded at 0 API cost)
+        const scMaxLevel = inferMaxSceneEffectLevel(sc, bible);
+        const narrHasExplosive = /\b(?:explod|explosion|erupt|shatter|blast)\b/i.test(sc.narratorLine || '');
+        if (scMaxLevel <= 2 || !narrHasExplosive) {
+          const softenEffect = (txt: string) => {
+            let out = txt;
+            if (scMaxLevel <= 2) {
+              out = out
+                .replace(/\bglitch(?:ing|es)?\b/gi, (m) => (/ing$/i.test(m) ? 'flickering slightly' : /es$/i.test(m) ? 'flickers subtly' : 'flicker'))
+                .replace(/\bcyclone\b/gi, 'swirling draft')
+                .replace(/\bdissolves?\s+into\b/gi, 'fades softly into');
+            }
+            if (!narrHasExplosive) {
+              out = out
+                .replace(/\bexplosions?\b/gi, 'sharp bursts')
+                .replace(/\bexplod(?:e|es|ing)\b/gi, (m) => (/ing$/i.test(m) ? 'flaring sharply' : 'flares sharply'))
+                .replace(/\berupts?\b/gi, 'surges')
+                .replace(/\bshatter(?:s|ing)?\b/gi, (m) => (/ing$/i.test(m) ? 'fracturing subtly' : 'fractures subtly'))
+                .replace(/\bblast\b(?!-|\s+(?:shield|deflector|pad|door|wall|plate|trench))/gi, 'gust');
+            }
+            return out;
+          };
+          nextBody = softenEffect(nextBody);
+        }
+
+        // Neutralize scene-forbidden color-script hues on action body while exempting declared paletteAccents & active prop locks (fixes color_script_conflict at 0 API cost)
+        const scColor = bible.colorScript?.find((cs) => cs.sceneIndex === sc.index);
+        if (scColor && Array.isArray(scColor.forbiddenHues) && scColor.forbiddenHues.length > 0) {
+          const protectedTokens: string[] = [];
+          for (const acc of bible.paletteAccents || []) {
+            const toks = (acc.element || '')
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .filter((t) => t.length >= 3);
+            if (toks.some((tok) => new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(nextBody))) {
+              protectedTokens.push(acc.colors || '');
+            }
+          }
+          const activePropIds = new Set([...(beat.visibleIds || []), ...(beat.focusId ? [beat.focusId] : [])]);
+          for (const p of bible.props || []) {
+            if (
+              activePropIds.has(p.id) ||
+              (p.name && new RegExp(`\\b${p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(nextBody))
+            ) {
+              protectedTokens.push([p.shortLock, p.exteriorLock, p.interiorLock, p.detailLock].filter(Boolean).join(' '));
+            }
+          }
+          nextBody = neutralizeForbiddenSceneHues(nextBody, scColor, protectedTokens);
+        }
+
+        if (
+          nextBody.trim() !== partsForDedup.body.trim() ||
+          dedupedPureBody.length + 1 < withoutShotEcho.length ||
+          withoutShotEcho !== pureBody
+        ) {
+          const rebuiltBody = `${nextBody.trim()}${partsForDedup.hasDetails ? ' ' : ''}`;
+          nextPrompt = partsForDedup.hasDetails
+            ? `${rebuiltBody}Details: ${partsForDedup.detailsText}${partsForDedup.trailingStyle}`
+            : rebuiltBody;
+        }
+      }
+
+      // 18. Hold back "after"/repaired prop state locks until cumulative narration introduces repairing, lacquering, mending, or restoring
+      const narrationThroughScene = cumulativeNarrationByScene.get(sc.index) || sc.narratorLine || '';
+      if (!REPAIR_NARRATION_CUE_RE.test(narrationThroughScene)) {
+        for (const prop of bible.props || []) {
+          const preLock = getPreRepairPropLock(prop);
+          if (!preLock) continue;
+          const postVariants = (prop.stateVariants || []).filter(
+            (sv) => POST_REPAIR_STATE_RE.test(sv.state || '') && sv.lock?.trim()
+          );
+          for (const post of postVariants) {
+            const postClean = post.lock.trim().replace(/\.+$/, '');
+            if (!postClean || postClean.toLowerCase() === preLock.toLowerCase()) continue;
+            const postRe = new RegExp(
+              `(${escapeHealRegex(prop.name)}:\\s*)${escapeHealRegex(postClean)}`,
+              'gi'
+            );
+            if (postRe.test(nextPrompt)) {
+              nextPrompt = nextPrompt.replace(postRe, `$1${preLock}`);
+            }
+            if (nextDetailsEntries) {
+              nextDetailsEntries = nextDetailsEntries.map((entry) =>
+                entry.label.toLowerCase() === prop.name.toLowerCase() &&
+                entry.lock.toLowerCase().includes(postClean.toLowerCase())
+                  ? { ...entry, lock: preLock }
+                  : entry
+              );
+            }
+          }
+        }
+      }
+
       if (nextDetailsEntries) {
         nextDetailsEntries = nextDetailsEntries.map((entry) => ({
           ...entry,
@@ -2103,6 +2280,29 @@ export async function rescueStubStoryboardBeats(
     oldBody: string;
     oldWords: number;
     explicitStub: boolean;
+    reason?: string;
+  }
+
+  // Also pull auditor-flagged body_too_short, cutoff_fragment, placeholder_wording, and duplicate_action_run beats into this single batched rescue pass
+  const auditorIssues = validateContinuityAndLedger(
+    scenes,
+    bible,
+    'image',
+    _options?.validationOptions
+  );
+  const rescueCodeSet = new Set<ContinuityIssueRecord['code']>([
+    'body_too_short',
+    'cutoff_fragment',
+    'placeholder_wording',
+    'duplicate_action_run',
+  ]);
+  const flaggedReasonByBeat = new Map<string, { code: ContinuityIssueRecord['code']; message: string }>();
+  for (const iss of auditorIssues) {
+    if (!rescueCodeSet.has(iss.code)) continue;
+    const key = `${iss.sceneIndex}:${iss.beatIndex}`;
+    if (!flaggedReasonByBeat.has(key)) {
+      flaggedReasonByBeat.set(key, { code: iss.code, message: iss.message });
+    }
   }
 
   const candidates: StubTarget[] = [];
@@ -2110,7 +2310,8 @@ export async function rescueStubStoryboardBeats(
     for (const beat of sc.beats || []) {
       const body = extractPureActionBody(beat.imagePrompt || '', bible.worldStyle);
       const check = isStubActionBody(body, beat);
-      if (check.isStub) {
+      const flagged = flaggedReasonByBeat.get(`${sc.index}:${beat.beatIndex}`);
+      if (check.isStub || flagged) {
         candidates.push({
           sceneIndex: sc.index,
           beatIndex: beat.beatIndex,
@@ -2118,7 +2319,12 @@ export async function rescueStubStoryboardBeats(
           beat,
           oldBody: body,
           oldWords: check.wordCount,
-          explicitStub: check.explicitStub,
+          explicitStub:
+            check.explicitStub ||
+            flagged?.code === 'cutoff_fragment' ||
+            flagged?.code === 'placeholder_wording' ||
+            flagged?.code === 'duplicate_action_run',
+          reason: flagged ? `${flagged.code}: ${flagged.message}` : undefined,
         });
       }
     }
@@ -2151,18 +2357,22 @@ export async function rescueStubStoryboardBeats(
     .join('\n');
 
   const targetBlock = targets
-    .map(
-      (t) =>
-        `- Scene ${t.sceneIndex} Beat ${t.beatIndex} | Scene Narration: "${t.scene.narratorLine}" | Beat Span: "${t.beat.textSpan}" | Current loc:${t.beat.locationId || '?'} view:${t.beat.view || '?'} light:${t.beat.lighting || '?'} | Broken/Short Body (${t.oldWords} words): "${t.oldBody || '(empty)'}"`
-    )
+    .map((t) => {
+      const bIdx = t.scene.beats.findIndex((b) => b.beatIndex === t.beatIndex);
+      const prevBeat = bIdx > 0 ? t.scene.beats[bIdx - 1] : undefined;
+      const prevBody = prevBeat
+        ? extractPureActionBody(prevBeat.imagePrompt || '', bible.worldStyle).slice(0, 140)
+        : '';
+      return `- Scene ${t.sceneIndex} Beat ${t.beatIndex}${t.reason ? ` [${t.reason}]` : ''} | Scene Narration: "${t.scene.narratorLine}" | Beat Span: "${t.beat.textSpan}" | Current loc:${t.beat.locationId || '?'} view:${t.beat.view || '?'} light:${t.beat.lighting || '?'}${prevBody ? ` | Prev Beat Action (DO NOT repeat verb+object or phrasing): "${prevBody}"` : ''} | Broken/Short Body (${t.oldWords} words): "${t.oldBody || '(empty)'}"`;
+    })
     .join('\n');
 
-  const rescuePrompt = `You are a storyboard writer rescuing ${targets.length} truncated or stub text-to-image beats.
-Rewrite ONLY the listed stub beats inside their matching scenes using the exact Story Bible IDs.
+  const rescuePrompt = `You are a storyboard writer rescuing ${targets.length} truncated, repeated, placeholder, or short text-to-image beats.
+Rewrite ONLY the listed beats inside their matching scenes using the exact Story Bible IDs.
 For EVERY rescued beat:
-- Provide a concrete, spatially grounded subjectPlacement (minimum 12 characters).
-- Provide a vivid, physically observable physicalAction (25 to 45 words) showing clear posture, hand/object contact, foreground/background staging, and lighting interaction. No filler phrases like "rests motionless against" or "remains still and clearly defined across". No dangling fragments starting with "indicating", "serving", or "macro lens on".
-- Provide a concise beatCue (minimum 12 characters), plus accurate shotType, cameraAngle, locationId, view, lighting, castIds, and propIds.
+- Provide a concrete, spatially grounded subjectPlacement (minimum 12 characters) with frame depth (foreground/midground/background) + side (left/right/center) and facing/gaze direction.
+- Provide a vivid, physically observable physicalAction (30 to 45 words) showing a DISTINCT primary action verb, focal subject, concrete body/hand pose, hand/object contact, foreground/background staging, and lighting interaction. If a bracketed reason lists missing specifics (frame position, gaze/facing direction, body/hand pose, light direction), include ALL of them explicitly. NEVER repeat the previous beat's verb+object pair or copy sentences from another beat or another rescued beat in this batch. No placeholders, no filler phrases like "rests motionless against" or "remains still and clearly defined across", no 1-3 word trailing stub sentences, and no cutoff fragments starting with "indicating", "serving", or "macro lens on".
+- Provide a concise beatCue (minimum 12 characters) with explicit light direction (e.g., from upper-left, side-lit from right), plus accurate shotType, cameraAngle, locationId, view, lighting, castIds, and propIds.
 
 STORY BIBLE
 Art Style: ${bible.worldStyle}
@@ -2201,7 +2411,7 @@ ${targetBlock}`;
       modelQuality: req.modelQuality || 'standard',
       responseSchema: scopedSchema,
       zodSchema: RawSceneBatchResponseSchema,
-      temperature: 0.25,
+      temperature: 0.4,
       thinkingLevel: 'low',
       errorContext: 'Batched stub beat rescue',
       userSignal,
@@ -2300,9 +2510,33 @@ ${targetBlock}`;
     }
 
     if (acceptedCount > 0) {
-      return normalizeConsecutiveGroupCounts(
+      const candidateScenes = normalizeConsecutiveGroupCounts(
         enforcePerScenePrimaryLighting(workingScenes, bible)
       );
+      const countIssues = (list: ContinuityIssueRecord[]) => {
+        let dup = 0;
+        let rescueTotal = 0;
+        for (const iss of list) {
+          if (iss.code === 'duplicate_action_run') dup++;
+          if (rescueCodeSet.has(iss.code)) rescueTotal++;
+        }
+        return { dup, rescueTotal };
+      };
+      const beforeCounts = countIssues(auditorIssues);
+      const afterIssues = validateContinuityAndLedger(
+        candidateScenes,
+        bible,
+        'image',
+        _options?.validationOptions
+      );
+      const afterCounts = countIssues(afterIssues);
+      if (
+        afterCounts.dup > beforeCounts.dup ||
+        afterCounts.rescueTotal > beforeCounts.rescueTotal
+      ) {
+        return scenes;
+      }
+      return candidateScenes;
     }
     return scenes;
   } catch (err: unknown) {

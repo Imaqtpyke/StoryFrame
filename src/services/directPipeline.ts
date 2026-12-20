@@ -94,6 +94,7 @@ import {
   sanitizePoseNeutralLock,
   stripLightingFromLocationLock,
   stripUnlistedWearableAccessories,
+  fillMissingColorScriptEntries,
   stripUndeclaredColorsInMonochrome,
 } from "./pipeline/lockSanitizers";
 import {
@@ -606,7 +607,7 @@ async function generateStoryBible(
         }))
     : [];
 
-  const colorScript: StoryBibleColorScriptEntry[] = Array.isArray(raw?.colorScript)
+  const rawColorScript: StoryBibleColorScriptEntry[] = Array.isArray(raw?.colorScript)
     ? raw.colorScript
         .filter((cs: RawColorScriptItem): cs is RawColorScriptItem & { sceneIndex: number } =>
           Boolean(cs && typeof cs.sceneIndex === 'number' && cs.palette)
@@ -634,6 +635,12 @@ async function generateStoryBible(
         String(raw?.colorPalette || 'Natural cohesive tones matching story mood'),
         paletteAccents
       );
+  const colorScript = fillMissingColorScriptEntries(
+    rawColorScript,
+    plannedScenes.length,
+    colorPalette,
+    String(raw?.lighting || '')
+  );
   const alternateLife = raw?.alternateLife
     ? normalizeUnicodeAndDashes(String(raw.alternateLife)).trim()
     : undefined;

@@ -1631,11 +1631,32 @@ export function inferPropStateKey(
   return undefined;
 }
 
+export const REPAIR_NARRATION_CUE_RE =
+  /\b(?:repair(?:s|ed|ing)?|lacquer(?:s|ed|ing)?|mend(?:s|ed|ing)?|restor(?:e|es|ed|ing|ation)|patch(?:es|ed|ing)?|glu(?:e|es|ed|ing)|rejoin(?:s|ed|ing)?|reassembl(?:e|es|ed|ing)|gold\s+(?:seam|seams|join|joins|lacquer)|kintsugi\s+join|fix(?:es|ed|ing)?)\b/i;
+
+export const PRE_REPAIR_STATE_RE =
+  /\b(?:before|pre[-\s]?repair|unrepaired|intact|pristine|new|whole|broken|cracked|damaged|shattered|split)\b/i;
+
+export const POST_REPAIR_STATE_RE =
+  /\b(?:after|post[-\s]?repair|repaired|restored|mended|lacquered|patched|fixed|rejoined|glued|kintsugi)\b/i;
+
+export function getPreRepairPropLock(prop: StoryBibleProp): string | undefined {
+  const variants = Array.isArray(prop.stateVariants) ? prop.stateVariants : [];
+  if (variants.length === 0) return undefined;
+  const hasPost = variants.some((sv) => POST_REPAIR_STATE_RE.test(sv.state || ''));
+  if (!hasPost) return undefined;
+  const pre = variants.find(
+    (sv) => PRE_REPAIR_STATE_RE.test(sv.state || '') && !POST_REPAIR_STATE_RE.test(sv.state || '')
+  );
+  return pre?.lock ? sanitizePoseNeutralLock(pre.lock, 12) : undefined;
+}
+
 export function selectPropLockForView(
   prop: StoryBibleProp,
   view: BeatViewMode,
   beatStates?: string[],
-  actionText = ''
+  actionText = '',
+  opts?: { narrationSoFar?: string }
 ): string | undefined {
   const inferredState = inferPropStateKey(prop, beatStates, actionText);
   const actLow = (actionText || '').toLowerCase();
@@ -1646,9 +1667,19 @@ export function selectPropLockForView(
   const isOpenBeat = /\b(?:open|spread\s+open|open\s+pages|undeciphered|unsolved|unexplained)\b/.test(actLow);
   let chosen: string | undefined;
 
+  // Hold back "after"/repaired state variants until narration introduces repairing, lacquering, mending, or restoring
+  const shouldHoldBackPostRepair =
+    opts?.narrationSoFar !== undefined &&
+    Array.isArray(prop.stateVariants) &&
+    prop.stateVariants.some((sv) => POST_REPAIR_STATE_RE.test(sv.state || '')) &&
+    !REPAIR_NARRATION_CUE_RE.test(opts.narrationSoFar);
+
   if (Array.isArray(prop.stateVariants) && prop.stateVariants.length > 0) {
+    const allowedVariants = shouldHoldBackPostRepair
+      ? prop.stateVariants.filter((sv) => !POST_REPAIR_STATE_RE.test(sv.state || ''))
+      : prop.stateVariants;
     const matched = inferredState
-      ? prop.stateVariants.find(
+      ? allowedVariants.find(
           (sv) =>
             sv.state.toLowerCase() === inferredState ||
             sv.state.toLowerCase().endsWith(`:${inferredState}`) ||
@@ -1658,14 +1689,21 @@ export function selectPropLockForView(
             (inferredState === 'unlit' && /\b(?:unlit|off|dark|extinguished)\b/i.test(sv.state))
         )
       : isIntactBeat
-        ? prop.stateVariants.find((sv) => /\b(?:intact|pristine|new|whole)\b/i.test(sv.state))
+        ? allowedVariants.find((sv) => /\b(?:intact|pristine|new|whole)\b/i.test(sv.state))
         : isDecayedBeat
-          ? prop.stateVariants.find((sv) => /\b(?:decay|ruin|cracked|damaged|burned|burnt|worn|torn)\b/i.test(sv.state))
+          ? allowedVariants.find((sv) => /\b(?:decay|ruin|cracked|damaged|burned|burnt|worn|torn)\b/i.test(sv.state))
           : isOpenBeat
-            ? prop.stateVariants.find((sv) => /\bopen\b/i.test(sv.state))
-            : undefined;
-    if (matched?.lock) {
-      chosen = sanitizePoseNeutralLock(matched.lock, 12);
+            ? allowedVariants.find((sv) => /\bopen\b/i.test(sv.state))
+            : shouldHoldBackPostRepair
+              ? allowedVariants.find((sv) => PRE_REPAIR_STATE_RE.test(sv.state || ''))
+              : undefined;
+    const matchedOrPreRepair =
+      matched ||
+      (shouldHoldBackPostRepair
+        ? allowedVariants.find((sv) => PRE_REPAIR_STATE_RE.test(sv.state || ''))
+        : undefined);
+    if (matchedOrPreRepair?.lock) {
+      chosen = sanitizePoseNeutralLock(matchedOrPreRepair.lock, 12);
     }
   }
 
@@ -5526,7 +5564,9 @@ export function validateAndSanitizeBeat(
         ) {
           continue;
         }
-        let pLock = selectPropLockForView(prop, resolvedView, states, actionClean);
+        let pLock = selectPropLockForView(prop, resolvedView, states, actionClean, {
+          narrationSoFar: `${options.sceneNarration || ''} ${plannedBeat.textSpan || ''}`.trim(),
+        });
         if (
           pLock &&
           /\b(?:tower|monument|bridge|cathedral|pyramid|castle|skyscraper|statue|building|landmark)\b/i.test(prop.name)
