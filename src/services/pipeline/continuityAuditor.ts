@@ -1420,7 +1420,12 @@ export function validateContinuityAndLedger(
     for (const c of bible.cast) {
       const explicitInDetails = new RegExp(`\\b${escapeRegExp(c.name)}\\s*:`, 'i').test(detailsSegment);
       if (beatIsEmptyVanishedFrame && !explicitInDetails) continue;
-      if (isCastMemberMentionedInText(c, actionWithoutLocationNames, bible.cast, props.map((p) => p.name))) {
+      if (
+        isCastMemberMentionedInText(c, actionWithoutLocationNames, bible.cast, [
+          ...props.map((p) => p.name),
+          ...(bible.locations || []).map((l) => l.name),
+        ])
+      ) {
         if (
           /\b(?:once\s+stood|no\s+trace\s+of|empty\s+chair\s+where)\b/i.test(pureActionBody) &&
           !explicitInDetails &&
@@ -3489,8 +3494,12 @@ export function validateContinuityAndLedger(
     /\b(?:hat|hats|fedora|beret|beanie|bonnet|slouch\s+hat|wide-brimmed\s+hat|peaked\s+cap|wool\s+cap|flat\s+cap|newsboy\s+cap|brodie\s+helmet|space\s+helmet|helmet|stahlhelm)\b/i.test(
       bibleCastTextLow
     ) || /\b(?:hat|fedora|beret|helmet|cap)\b/i.test(fullStoryTextLow);
+  const colorScriptTextLow = (bible.colorScript || [])
+    .map((cs) => `${cs.palette || ''} ${cs.lightHue || ''}`)
+    .join(' ')
+    .toLowerCase();
   const storyHasEtherealTranslucent = /\b(?:translucent\s+steel|ethereal\s+glow|pale\s+blue\s+(?:glow|radiance))\b/i.test(
-    `${fullStoryTextLow} ${biblePropsTextLow}`
+    `${fullStoryTextLow} ${biblePropsTextLow} ${colorScriptTextLow}`
   );
   const storyUsesArtillery = /\b(?:artillery|howitzer|cannon|mortar|shelling|bombardment)\b/i.test(fullStoryTextLow);
   const storyUsesSmallArms = /\b(?:machine\s+gun|lewis\s+gun|automatic\s+gun|rifle|rounds\s+of\s+ammunition)\b/i.test(
@@ -3684,9 +3693,15 @@ export function validateContinuityAndLedger(
         message: 'Remove unlisted hat/helmet absent from the Story Bible cast sheet and narration',
       });
     }
+    const bodyWithoutLightHeader = body.replace(
+      /\bunder\s+[^,.;]{1,60}(?:light|lights|lighting|glow)\b/gi,
+      ' '
+    );
     if (
       !storyHasEtherealTranslucent &&
-      /\b(?:translucent\s+steel|translucent\s+gears?|ethereal\s+glow|pale\s+blue\s+ethereal)\b/i.test(body)
+      /\b(?:translucent\s+steel|translucent\s+gears?|ethereal\s+glow|pale\s+blue\s+ethereal)\b/i.test(
+        bodyWithoutLightHeader
+      )
     ) {
       issues.push({
         sceneIndex: scene.index,

@@ -18680,6 +18680,229 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 61: Deep Ocean (OFF) & Memory Jars (ON) Audit Fixes
+  // ============================================================================
+  const oceanMemorySuite = 'Suite 61: Ocean & Memory Audit';
+  const oceanMemoryBible: StoryBible = {
+    worldStyle: 'low poly retro ps1 3d rendering',
+    styleFamily: 'stylized_3d',
+    styleTag: 'low poly retro ps1 3d rendering',
+    colorPalette: 'Deep black, midnight blue, electric cyan',
+    lighting: 'Pulsing rhythmic bioluminescent blue light',
+    era: 'Present Day',
+    locations: [
+      {
+        id: 'deep_ocean',
+        name: 'Deep Ocean Void',
+        visualLock: 'limitless dark abyssal ocean basin with jagged basalt rocks',
+        exteriorLock: 'vast dark abyssal ocean basin',
+        interiorLock: 'limitless dark underwater environment',
+      },
+      {
+        id: 'earth_vista',
+        name: 'Earth Global Vista',
+        visualLock: 'curved planetary sphere from orbit',
+        exteriorLock: 'curved planetary sphere from orbit',
+        interiorLock: 'space void area',
+      },
+      {
+        id: 'market_plaza',
+        name: 'Memory Market Plaza',
+        visualLock: 'Stone-tiled ground, angular market stalls, neon lamps',
+        exteriorLock: 'Stone ground, angular stalls, neon signs, iron gate',
+        interiorLock: 'Stone ground, angular stalls, neon signs, iron gate',
+      },
+    ],
+    cast: [
+      {
+        id: 'auditor',
+        name: 'Memory Auditor',
+        role: 'protagonist',
+        visualLock: '32-year-old male, pale skin, short black hair, thick rectangular glasses, navy blue vest',
+        shortLock: '32-year-old male, pale skin, short black hair, thick rectangular glasses, navy blue vest',
+        exteriorLock: '32-year-old male, pale skin, short black hair, thick rectangular glasses, navy blue vest',
+        interiorLock: '32-year-old male, pale skin, short black hair, thick rectangular glasses, navy blue vest',
+        signature: ['thick rectangular glasses', 'navy blue vest', 'serious expression'],
+        firstSceneIndex: 4,
+      },
+    ],
+    props: [
+      {
+        id: 'memory_jar',
+        name: 'Memory Jar',
+        shortLock: 'Clear glass cylindrical jar, cork stopper, internal neon light',
+        firstSceneIndex: 1,
+      },
+    ],
+    colorScript: [
+      {
+        sceneIndex: 4,
+        palette: 'Soft mahogany and warm brass',
+        lightHue: 'warm yellow',
+        forbiddenHues: ['blue'],
+      },
+      {
+        sceneIndex: 7,
+        palette: 'Bright ethereal glow',
+        lightHue: 'pure white',
+      },
+    ],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  // 61.1 Step 12 re-anchors hijacked orbital/space beats back to Deep Ocean Void, fixes natural light, duped style, gesturing a, and prose slips
+  const healedOceanScenes = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Deep in the ocean, where sunlight fails to reach, the water glows with bioluminescence.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'plankton and jellyfish glow',
+            estimatedSeconds: 2,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'earth_vista',
+            view: 'exterior',
+            lighting: 'natural light',
+            castIds: [],
+            imagePrompt:
+              'Extreme Close-Up, eye-level, At Earth Global Vista under natural light, foreground left. A complex, low-poly plankton structure drifts past a jellyfish, rhythmic. A faint blue light dot illuminates the contrasting sharply, gesturing a functional pulse. Low poly, retro PlayStation 1 aesthetic, angular geometry, pixelated textures, deep black and electric cyan palette, 3d rendering. Details: Earth Global Vista: space void area. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'orbital planet view',
+            estimatedSeconds: 2,
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            locationId: 'earth_vista',
+            view: 'exterior',
+            lighting: 'pulsing cyan light',
+            castIds: [],
+            imagePrompt:
+              'Wide Establishing, eye-level, At Earth Global Vista under pulsing cyan light, background center, planetary sphere seen from space against infinite void. Details: Earth Global Vista: curved planetary sphere from orbit. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'without shifting temperature',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'deep_ocean',
+            view: 'exterior',
+            lighting: 'pulsing cyan light',
+            castIds: [],
+            imagePrompt:
+              'Medium Shot, eye-level, At Deep Ocean Void under pulsing cyan light, midground left, Background wide, filling the abyss. Bioluminescent particles drift slowly past the cold. The reaction pulses without shifting temperature. Details: Deep Ocean Void: vast dark abyssal ocean basin. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    oceanMemoryBible
+  );
+  const s61b1 = healedOceanScenes[0].beats[0];
+  const s61b2 = healedOceanScenes[0].beats[1];
+  const s61b3 = healedOceanScenes[0].beats[2];
+  assert(
+    s61b1.locationId === 'deep_ocean' &&
+      s61b1.imagePrompt.includes('At Deep Ocean Void under dim ambient deep sea light') &&
+      s61b1.imagePrompt.includes('Deep Ocean Void: vast dark abyssal ocean basin.') &&
+      !s61b1.imagePrompt.includes('space void area') &&
+      !s61b1.imagePrompt.includes(', rhythmic.') &&
+      s61b1.imagePrompt.includes('illuminates the space, contrasting') &&
+      s61b1.imagePrompt.includes('indicating a functional pulse') &&
+      !s61b1.imagePrompt.includes('PlayStation 1 aesthetic') &&
+      s61b2.locationId === 'earth_vista' &&
+      !s61b3.imagePrompt.includes('Background wide,') &&
+      s61b3.imagePrompt.includes('drift slowly past the vent.') &&
+      s61b3.imagePrompt.includes('remaining completely cool to the touch'),
+    oceanMemorySuite,
+    '61.1 Re-anchors hijacked orbital underwater beats to Deep Ocean Void, preserves genuine orbit shots, strips duped style sentence, and cleans prose/negative slips'
+  );
+
+  // 61.2 Shared multi-word cast modifier token ("memory") does not falsely trigger "Memory Auditor"
+  const falseMemoryHit1 = isCastMemberMentionedInText(
+    oceanMemoryBible.cast[0],
+    'a golden childhood summer memory glows inside the glass container',
+    oceanMemoryBible.cast,
+    ['Memory Jar', 'Memory Market Plaza']
+  );
+  const falseMemoryHit2 = isCastMemberMentionedInText(
+    oceanMemoryBible.cast[0],
+    'a weathered brick wall displaying an advertisement for memory extraction services',
+    oceanMemoryBible.cast,
+    ['Memory Jar', 'Memory Market Plaza']
+  );
+  const trueAuditorHit = isCastMemberMentionedInText(
+    oceanMemoryBible.cast[0],
+    'the auditor inspects the glass seal closely',
+    oceanMemoryBible.cast,
+    ['Memory Jar', 'Memory Market Plaza']
+  );
+  assert(
+    !falseMemoryHit1 && !falseMemoryHit2 && trueAuditorHit,
+    oceanMemorySuite,
+    '61.2 Masks shared modifier token "memory" so concept nouns do not trigger Memory Auditor signature checks while preserving role matches'
+  );
+
+  // 61.3 Color Script / lighting-header "ethereal glow" does not trigger ungrounded machine-part false positive
+  const etherealIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 7,
+        narratorLine: 'When you open it, you see a life completely different from the one you have.',
+        estimatedSeconds: 2,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'When you open it',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            locationId: 'market_plaza',
+            view: 'exterior',
+            lighting: 'bright ethereal glow',
+            castIds: ['auditor'],
+            visibleIds: ['auditor', 'memory_jar'],
+            imagePrompt:
+              'Medium Shot, high-angle, At Memory Market Plaza under bright ethereal glow, foreground center, Memory Auditor opens the cork stopper on Memory Jar. Details: Memory Auditor: 32-year-old male, pale skin, short black hair, thick rectangular glasses, navy blue vest. Memory Jar: Clear glass cylindrical jar, cork stopper, internal neon light. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    oceanMemoryBible,
+    'image'
+  );
+  assert(
+    !etherealIssues.some((i) => /translucent\/ethereal/i.test(i.message)),
+    oceanMemorySuite,
+    '61.3 Exempts Color Script and lighting-header "ethereal glow" from ungrounded machine-part warning'
+  );
+
+  // 61.4 Locked cast wardrobe color ("navy blue vest") survives scene hue neutralization + new negative rewrites
+  const protectedVest = neutralizeForbiddenSceneHues(
+    '32-year-old male, pale skin, short black hair, thick rectangular glasses, navy blue vest',
+    oceanMemoryBible.colorScript?.[0],
+    [oceanMemoryBible.cast[0].shortLock || '', ...(oceanMemoryBible.cast[0].signature || [])]
+  );
+  const rewrittenNeg = rewriteNegativeEvidenceToPositive(
+    'Hands devoid of any tension or habitual fidgeting, iris without any pupil dilation or subtle micro-movement, illustrating a complete absence of internal processing.'
+  );
+  assert(
+    protectedVest.includes('navy blue vest') &&
+      !protectedVest.includes('navy muted vest') &&
+      rewrittenNeg.includes('completely limp and motionless') &&
+      rewrittenNeg.includes('fixed at a constant pinpoint size, blank and glassy'),
+    oceanMemorySuite,
+    '61.4 Preserves locked cast garment hue ("navy blue vest") under warm-yellow scene neutralization and rewrites new negative phrases positively'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

@@ -285,6 +285,12 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bdisplaying\s+no\s+(?:exhaustion|fatigue|weariness)\b/gi, 'appearing alert and focused'],
   [/\bwithout\s+any\s+sign\s+of\s+(?:decay|cessation|fading|stopping)(?:\s+or\s+(?:decay|cessation|fading|stopping))?\b/gi, 'maintaining constant bright intensity'],
   [/\bwithout\s+any\s+owner\s+connected\s+to\s+it\b/gi, 'moving independently on its own'],
+  [/\bwithout\s+shifting\s+temperature\b/gi, 'remaining completely cool to the touch'],
+  [/\bdevoid\s+of\s+any\s+tension(?:\s+or\s+habitual\s+fidgeting)?\b/gi, 'completely limp and motionless'],
+  [
+    /\bwithout\s+any\s+pupil\s+dilation(?:\s+or\s+subtle\s+micro-movement)?(?:,\s*illustrating\s+a\s+complete\s+absence\s+of\s+internal\s+processing)?\b/gi,
+    'fixed at a constant pinpoint size, blank and glassy',
+  ],
 ];
 
 /**
@@ -427,8 +433,10 @@ export function isCastMemberMentionedInText(
   if (fullNameRx.test(textUnmasked)) return true;
 
   // Mask prop/location names before single-token matching so "Telegraph Key" / "Telegraph Office"
-  // never falsely trigger "Telegraph Operator".
+  // never falsely trigger "Telegraph Operator", and track shared modifier tokens (e.g. "memory"
+  // from "Memory Jar" / "Memory Market Plaza") so standalone concept words do not trigger "Memory Auditor".
   let textForPartial = textUnmasked;
+  const nonCastTokens = new Set<string>();
   if (nonCastNames.length > 0) {
     const sortedNonCast = [...nonCastNames]
       .map((n) => (n || '').trim())
@@ -436,6 +444,10 @@ export function isCastMemberMentionedInText(
       .sort((a, b) => b.length - a.length);
     for (const nc of sortedNonCast) {
       textForPartial = textForPartial.replace(new RegExp(`\\b${escapeRegExp(nc)}\\b`, 'gi'), ' ');
+      for (const part of nc.split(/[\s-]+/)) {
+        const clean = part.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+        if (clean.length >= 4) nonCastTokens.add(clean);
+      }
     }
   }
 
@@ -457,6 +469,7 @@ export function isCastMemberMentionedInText(
   for (const tok of memberTokens) {
     const low = tok.toLowerCase();
     if (otherTokens.has(low)) continue;
+    if (memberTokens.length >= 2 && nonCastTokens.has(low)) continue;
     if (
       low === 'tree' &&
       memberTokens.length >= 2 &&
@@ -4652,6 +4665,21 @@ export function validateAndSanitizeBeat(
           .join(' ');
         if (propLockText) beatProtectedAccentHues.push(propLockText);
       }
+      for (const cid of resolvedCastIds) {
+        const m = (bible.cast || []).find((c) => c.id === cid);
+        if (!m) continue;
+        const castLockText = [
+          m.shortLock,
+          m.visualLock,
+          m.exteriorLock,
+          m.interiorLock,
+          m.detailLock,
+          ...(m.signature || []),
+        ]
+          .filter(Boolean)
+          .join(' ');
+        if (castLockText) beatProtectedAccentHues.push(castLockText);
+      }
       body = neutralizeForbiddenSceneHues(body, beatSceneColor, beatProtectedAccentHues);
       const effectiveBeatLighting = neutralizeForbiddenSceneHues(resolvedLightingSynced, beatSceneColor) || resolvedLightingSynced;
       body = rewriteWrongLocationPrepositionAndLight(
@@ -5610,6 +5638,22 @@ export function validateAndSanitizeBeat(
           })
           .map((acc) => acc.colors || '')
           .filter(Boolean);
+        const matchedCastMember = sortedCastMembers.find(
+          (m) => m.name.toLowerCase() === entry.label.toLowerCase()
+        );
+        if (matchedCastMember) {
+          const castWardrobeLock = [
+            matchedCastMember.shortLock,
+            matchedCastMember.visualLock,
+            matchedCastMember.exteriorLock,
+            matchedCastMember.interiorLock,
+            matchedCastMember.detailLock,
+            ...(matchedCastMember.signature || []),
+          ]
+            .filter(Boolean)
+            .join(' ');
+          if (castWardrobeLock) entryProtectedAccentHues.push(castWardrobeLock);
+        }
         nextLock = neutralizeForbiddenSceneHues(nextLock, beatSceneColor, entryProtectedAccentHues);
         nextLock = stripUndeclaredColorsInMonochrome(nextLock, bible);
         nextLock = collapseDoubleColorModifiers(

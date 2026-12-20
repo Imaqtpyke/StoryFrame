@@ -1455,10 +1455,92 @@ export function healCompiledScenesDeterministically(
         .replace(/\bstill\s+and\s+perfectly\s+still\b/gi, 'still')
         .replace(/\bfacing\s+forward\s+toward\s+the\s+viewer,\s*facing\s+forward\b/gi, 'facing forward toward the viewer')
         .replace(/\bpale\s+blue\s+yellow\s+light\b/gi, 'pale blue and yellow light')
-        .replace(/\bgesturing\s+the\b/gi, 'indicating the')
+        .replace(/\bgesturing\s+(a|an|the)\b/gi, 'indicating $1')
         .replace(/\bwithout\s+any\s+owner\s+connected\s+to\s+it\b/gi, 'moving independently on its own')
+        .replace(/\bwithout\s+shifting\s+temperature\b/gi, 'remaining completely cool to the touch')
+        .replace(/\bdevoid\s+of\s+any\s+tension(?:\s+or\s+habitual\s+fidgeting)?\b/gi, 'completely limp and motionless')
+        .replace(
+          /\bwithout\s+any\s+pupil\s+dilation(?:\s+or\s+subtle\s+micro-movement)?(?:,\s*illustrating\s+a\s+complete\s+absence\s+of\s+internal\s+processing)?\b/gi,
+          'fixed at a constant pinpoint size, blank and glassy'
+        )
+        .replace(/,\s*rhythmic\./gi, '.')
+        .replace(/\billuminates\s+the\s+contrasting\b/gi, 'illuminates the space, contrasting')
+        .replace(/,\s*Background\s+wide,\s*/gi, ', ')
+        .replace(/\bdrift\s+slowly\s+past\s+the\s+cold\./gi, 'drift slowly past the vent.')
         .replace(/\s{2,}/g, ' ')
         .trim();
+
+      // 12. Stop orbital/space locations (e.g. "Earth Global Vista") from hijacking clearly underwater/microscopic beats,
+      //     block "space void area" lock on marine beats, fix dark-abyss "under natural light", and strip duplicated inline style sentences.
+      const underwaterLoc = (bible.locations || []).find(
+        (l) =>
+          /\b(?:ocean|abyss|sea|underwater|deep\s+water)\b/i.test(l.name) &&
+          !/\b(?:surface|shore|coast|beach|global|orbit|space)\b/i.test(l.name)
+      );
+      const isOrbitalCurrLoc = Boolean(
+        currLocObj &&
+          /\b(?:global\s+vista|from\s+orbit|outer\s+space|orbital)\b/i.test(
+            `${currLocObj.name} ${currLocObj.exteriorLock || ''} ${currLocObj.interiorLock || ''}`
+          )
+      );
+      const beatActionForOrbitCheck = (nextPrompt.split(/\bDetails:\s*/i)[0] || nextPrompt).trim();
+      const hasUnderwaterSubject =
+        /\b(?:plankton|jellyfish|squid|deep[-\s]?sea\s+fish|thermal\s+vent|hydrothermal|glowing\s+blue\s+lure|bioluminescent\s+lure|organism\s+core|biological\s+synapse|startling\s+illumination|flash\s+of\s+electric\s+blue\s+light|bioluminescent\s+organisms|abyssal\s+depths|oceanic\s+constellation|microscopic\s+point\s+of\s+origin)\b/i.test(
+          beatActionForOrbitCheck
+        );
+      const hasExplicitOrbitFraming =
+        /\b(?:planet(?:ary)?\s+(?:sphere|curve|curvature)|from\s+orbit|outer\s+space|seen\s+from\s+space|orbital\s+perspective|tectonic\s+ocean\s+basin)\b/i.test(
+          beatActionForOrbitCheck
+        );
+      if (isOrbitalCurrLoc && currLocObj && underwaterLoc && hasUnderwaterSubject && !hasExplicitOrbitFraming) {
+        const uwExtClean = (underwaterLoc.exteriorLock || underwaterLoc.interiorLock || 'vast dark abyssal ocean basin')
+          .replace(/[.]+$/, '')
+          .trim();
+        nextLocationId = underwaterLoc.id;
+        nextPrompt = nextPrompt.replace(
+          new RegExp(`\\b(?:At|Inside)\\s+${escapeHealRegex(currLocObj.name)}\\b`, 'i'),
+          `At ${underwaterLoc.name}`
+        );
+        nextPrompt = nextPrompt.replace(
+          new RegExp(`${escapeHealRegex(currLocObj.name)}:\\s*[^.]+\\.`, 'gi'),
+          `${underwaterLoc.name}: ${uwExtClean}.`
+        );
+        if (nextDetailsEntries) {
+          nextDetailsEntries = nextDetailsEntries.map((entry) =>
+            entry.label.toLowerCase() === currLocObj.name.toLowerCase()
+              ? { ...entry, label: underwaterLoc.name, lock: uwExtClean }
+              : entry
+          );
+        }
+      } else if (hasUnderwaterSubject && /\bspace\s+void\s+area\b/i.test(nextPrompt)) {
+        const uwFallback = (underwaterLoc?.exteriorLock || 'vast dark abyssal ocean basin')
+          .replace(/[.]+$/, '')
+          .trim();
+        nextPrompt = nextPrompt.replace(/\bspace\s+void\s+area\b/gi, uwFallback);
+        if (nextDetailsEntries) {
+          nextDetailsEntries = nextDetailsEntries.map((entry) =>
+            /\bspace\s+void\s+area\b/i.test(entry.lock)
+              ? { ...entry, lock: entry.lock.replace(/\bspace\s+void\s+area\b/gi, uwFallback) }
+              : entry
+          );
+        }
+      }
+
+      const isDeepAbyssStory =
+        /\b(?:deep\s+in\s+the\s+ocean|sunlight\s+fails\s+to\s+reach|abyssal|bioluminescen)\b/i.test(
+          fullStoryTextForNight
+        );
+      if (isDeepAbyssStory && !/\b(?:surface|shore|coast|beach)\b/i.test(beatActionForOrbitCheck)) {
+        nextPrompt = nextPrompt.replace(/\bunder\s+natural\s+light\b/gi, 'under dim ambient deep sea light');
+      }
+
+      // Strip duplicated inline style sentence (e.g. "Low poly, retro PlayStation 1 aesthetic, ..., 3d rendering.") sitting before Details: / style tag.
+      nextPrompt = nextPrompt.replace(
+        /\s*(?:Low[-\s]?poly,\s*retro\s+PlayStation\s*1\s+aesthetic[^.]{0,180}\b3d\s+rendering\.)\s*(?=(?:[^.]*\.\s*)?(?:Details:|low\s+poly\s+retro\s+ps1))/gi,
+        ' '
+      );
+      nextPrompt = nextPrompt.replace(/\s{2,}/g, ' ').trim();
+
       if (nextDetailsEntries) {
         nextDetailsEntries = nextDetailsEntries.map((entry) => ({
           ...entry,
