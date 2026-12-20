@@ -4919,6 +4919,7 @@ export function mergeDuplicateLocations(
   const mergePair = (target: StoryBibleLocation, dup: StoryBibleLocation): StoryBibleLocation => ({
     ...target,
     ...(target.locationType ? {} : dup.locationType ? { locationType: dup.locationType } : {}),
+    ...(target.locationScale ? {} : dup.locationScale ? { locationScale: dup.locationScale } : {}),
     ...(target.interiorLock ? {} : dup.interiorLock ? { interiorLock: dup.interiorLock } : {}),
     ...(target.exteriorLock ? {} : dup.exteriorLock ? { exteriorLock: dup.exteriorLock } : {}),
     ...(target.detailLock ? {} : dup.detailLock ? { detailLock: dup.detailLock } : {}),

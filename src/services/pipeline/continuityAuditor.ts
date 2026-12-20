@@ -646,7 +646,16 @@ export function validateContinuityAndLedger(
           !/\b(?:crew|expedition|commander|captain|maya|armstrong|aldrin|collins|whittlesey|pigeon)\b/i.test(
             member.name
           );
-        if (!skipArrivalForDynamicRole && scene.index < firstArrivalScene) {
+        const sceneNarrMentionsMember = (() => {
+          const narr = (scene.narratorLine || '').toLowerCase();
+          if (!narr) return false;
+          const cleanName = member.name.replace(/^(?:the|a|an)\s+/i, '').trim().toLowerCase();
+          if (cleanName.length >= 4 && new RegExp(`\\b${escapeRegExp(cleanName)}\\b`, 'i').test(narr)) {
+            return true;
+          }
+          return false;
+        })();
+        if (!skipArrivalForDynamicRole && !sceneNarrMentionsMember && scene.index < firstArrivalScene) {
           issues.push({
             sceneIndex: scene.index,
             beatIndex: beat.beatIndex,
@@ -2246,6 +2255,7 @@ export function validateContinuityAndLedger(
       : bible.locations[0];
     if (matchedLocForBeat) {
       const approvedElementText = [
+        matchedLocForBeat.name || '',
         ...(matchedLocForBeat.fixedElements || []),
         matchedLocForBeat.visualLock || '',
         matchedLocForBeat.interiorLock || '',
@@ -3146,6 +3156,17 @@ export function validateContinuityAndLedger(
       );
       if (finiteMatch) {
         const raw = finiteMatch[1].toLowerCase();
+        const matchStart = finiteMatch.index || 0;
+        const matchedSpan = finiteMatch[0];
+        if (
+          raw.startsWith('guide') &&
+          /\b(?:tour|field|trail|museum|park|travel|expedition|audio|museum|local|city)\s+guides?$/i.test(
+            matchedSpan
+          )
+        ) {
+          const afterNoun = pure.slice(matchStart + matchedSpan.length).trim();
+          return extractPrimaryActionVerbLemma(afterNoun.replace(/\b(?:gazing|looking|staring|peering|watching)\b/gi, ''));
+        }
         if (raw.startsWith('steady') || raw.startsWith('steadie')) return 'steady';
         const baseVerb = raw.replace(/(?:es|s)$/, '');
         if (baseVerb === 'stand' || baseVerb === 'sit') {

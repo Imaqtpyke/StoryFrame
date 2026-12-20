@@ -115,6 +115,7 @@ import {
 } from "./pipeline/promptCompiler";
 import {
   repairFlaggedStoryboardBeats,
+  runDirectorQaPass,
 } from "./pipeline/repairEngine";
 import {
   collectCombinedErrorIssues,
@@ -162,6 +163,7 @@ interface RawLocationItem {
   id?: unknown;
   name?: unknown;
   locationType?: unknown;
+  locationScale?: unknown;
   visualLock?: unknown;
   exteriorLock?: unknown;
   interiorLock?: unknown;
@@ -467,10 +469,23 @@ async function generateStoryBible(
           const moodTag = l.moodTag ? sanitizePlaceholderLockValue(String(l.moodTag)) : undefined;
           const name = formatEntityDisplayName(String(l.name || l.id || `Location ${idx + 1}`));
           const rawType = l.locationType === 'interior' || l.locationType === 'exterior' ? l.locationType : undefined;
+          const validScales: ReadonlyArray<NonNullable<StoryBibleLocation['locationScale']>> = [
+            'microscopic',
+            'interior_room',
+            'exterior_landmark',
+            'orbital_space',
+            'abstract_void',
+          ];
+          const rawScale =
+            typeof l.locationScale === 'string' &&
+            validScales.includes(l.locationScale as NonNullable<StoryBibleLocation['locationScale']>)
+              ? (l.locationScale as NonNullable<StoryBibleLocation['locationScale']>)
+              : undefined;
           return harmonizeLocationMaterials({
             id: String(l.id || `loc_${idx + 1}`),
             name,
             locationType: inferLocationType({ name, locationType: rawType }),
+            ...(rawScale ? { locationScale: rawScale } : {}),
             visualLock: cleanVisual,
             ...(ext ? { exteriorLock: ext } : {}),
             ...(int ? { interiorLock: int } : {}),
@@ -871,10 +886,23 @@ export async function ensureMissingBibleLocations(
             const det = l.detailLock ? stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.detailLock), 15), bible) : undefined;
             const vis = stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.visualLock), 25), bible) || normalizeUnicodeAndDashes(String(l.visualLock)).replace(/[()]/g, '');
             const lName = formatEntityDisplayName(String(l.name));
+            const validExtraScales: ReadonlyArray<NonNullable<StoryBibleLocation['locationScale']>> = [
+              'microscopic',
+              'interior_room',
+              'exterior_landmark',
+              'orbital_space',
+              'abstract_void',
+            ];
+            const extraScale =
+              typeof l.locationScale === 'string' &&
+              validExtraScales.includes(l.locationScale as NonNullable<StoryBibleLocation['locationScale']>)
+                ? (l.locationScale as NonNullable<StoryBibleLocation['locationScale']>)
+                : undefined;
             return harmonizeLocationMaterials({
               id: String(l.id || missing[idx]?.id || `loc_extra_${idx + 1}`),
               name: lName,
               locationType: inferLocationType({ name: lName }),
+              ...(extraScale ? { locationScale: extraScale } : {}),
               visualLock: vis,
               ...(ext ? { exteriorLock: ext } : {}),
               ...(int ? { interiorLock: int } : {}),
@@ -1083,10 +1111,51 @@ ${missingBlock}`,
     const rawBeats = Array.isArray(matched?.beats) ? matched.beats : [];
 
     const beats: Beat[] = [];
+    let singleBeatRetriesUsed = 0;
     for (let bIdx = 0; bIdx < planned.beats.length; bIdx++) {
       const pb = planned.beats[bIdx];
-      const rb: RawSlotBeatInput = rawBeats.find((item) => Number(item?.beatIndex) === pb.beatIndex) || {};
-      const hasRawPrompt = hasRawBeatContent(rb);
+      let rb: RawSlotBeatInput = rawBeats.find((item) => Number(item?.beatIndex) === pb.beatIndex) || {};
+      let hasRawPrompt = hasRawBeatContent(rb);
+      if (!hasRawPrompt && !req.quotaSaverMode && !userSignal?.aborted && singleBeatRetriesUsed < 2) {
+        singleBeatRetriesUsed++;
+        try {
+          const singleRaw = await executeGeminiSchemaCall<{ scenes?: RawSceneBatchItem[] }>({
+            apiKey,
+            prompt: `Generate this ONE missing storyboard beat accurately. Match sceneIndex=${planned.index} and beatIndex=${pb.beatIndex} strictly.
+${bible.storyGist ? `\nStory Gist: ${bible.storyGist}` : ''}
+Art Style: ${bible.worldStyle}
+Cast: ${scopedCastSummary}
+Props: ${scopedPropsSummary}
+Locations: ${scopedLocationSummary}
+${modeInstructions}
+
+SCENE ${planned.index} NARRATION: "${planned.narratorLine}"
+BEAT ${pb.beatIndex} MOMENT: "${pb.textSpan}"
+Write concrete visual action that directly depicts this moment in real-world scale.`,
+            modelQuality: req.modelQuality || 'standard',
+            responseSchema: scopedBatchSchema,
+            zodSchema: RawSceneBatchResponseSchema,
+            temperature: 0.25,
+            thinkingLevel: 'low',
+            errorContext: `Single-beat fallback retry (S${planned.index}B${pb.beatIndex})`,
+            userSignal,
+            onStatusMessage,
+            timeoutMs: 60000,
+          });
+          const recScene = (Array.isArray(singleRaw?.scenes) ? singleRaw.scenes : []).find(
+            (rs) => Number(rs?.sceneIndex) === planned.index
+          );
+          const recBeat = (Array.isArray(recScene?.beats) ? recScene.beats : []).find(
+            (item) => Number(item?.beatIndex) === pb.beatIndex
+          );
+          if (recBeat && hasRawBeatContent(recBeat)) {
+            rb = recBeat;
+            hasRawPrompt = true;
+          }
+        } catch {
+          // Proceed to neutral fallback below
+        }
+      }
       const ledgerEntry = (bible.beatLedger || []).find(
         (e) => e.sceneIndex === planned.index && e.beatIndex === pb.beatIndex
       );
@@ -1895,6 +1964,35 @@ export async function executeDirectPipeline(
         });
         finalScenes = stampFlaggedIssuesOnScenes(finalScenes, remainingIssues);
       }
+    }
+
+    if (!req.quotaSaverMode && !userSignal?.aborted) {
+      onStatusMessage?.('Running Director QA pass across storyboard...');
+      finalScenes = await runDirectorQaPass(
+        finalScenes,
+        bible,
+        req,
+        apiKey,
+        userSignal,
+        onStatusMessage,
+        { validationOptions }
+      );
+      if (!isVideo) {
+        finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
+      }
+      const postQaScenes = isI2V
+        ? finalScenes.map((sc) => ({
+            ...sc,
+            beats: sc.beats.map((b) => ({
+              ...b,
+              imagePrompt: b.startFramePrompt || b.imagePrompt,
+            })),
+          }))
+        : finalScenes;
+      const postQaIssues = collectCombinedErrorIssues(postQaScenes, bible, {
+        validationOptions,
+      });
+      finalScenes = stampFlaggedIssuesOnScenes(finalScenes, postQaIssues);
     }
   }
 

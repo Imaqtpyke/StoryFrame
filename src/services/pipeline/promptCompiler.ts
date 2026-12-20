@@ -601,6 +601,16 @@ export function resolveBeatLocationId(
       if (cabinInteriorLoc && isCabinAction && inferLocationType(exact, bible) === 'exterior') {
         return cabinInteriorLoc.id;
       }
+      // Keep header synced when body explicitly moves to a declared void or outer-space location
+      if (
+        directMention &&
+        directMention.id !== exact.id &&
+        (/\b(?:vast|empty|solid)\s+(?:[a-z]+\s+)?void\b/i.test(promptText) ||
+          /\b(?:deep\s+space|interstellar\s+space|outer\s+space|cosmic\s+void)\b/i.test(promptText)) &&
+        /\b(?:void|space|orbit)\b/i.test(directMention.name)
+      ) {
+        return directMention.id;
+      }
       // Do not keep an orbit location when the beat itself explicitly states Pacific Ocean
       if (directMention && directMention.id !== exact.id && /\b(?:pacific\s+ocean|splashdown|ocean)\b/i.test(combinedText) && /\borbit\b/i.test(exact.name)) {
         return directMention.id;
@@ -757,7 +767,7 @@ export function inferBeatLighting(
         .replace(/\bsun\s+light\b/gi, 'sunlight')
         .replace(/\bharsh,\s*(high[-\s]?noon|noon|midday)\b/gi, 'harsh $1')
     : '';
-  const rawLightingStr = /^(?:beat[-\s]?specific(?:\s+light(?:ing)?)?|unspecified|placeholder|default|n\/?a)$/i.test(
+  const rawLightingStr = /^(?:beat[-\s]?specific(?:\s+light(?:ing)?)?|unspecified|placeholder|default|n\/?a|none|no\s+light(?:ing)?|zero\s+light|null|empty|nothing)$/i.test(
     rawLightingNorm
   )
     ? ''
@@ -829,7 +839,10 @@ export function inferBeatLighting(
     if (bibleIsMiddayNoon && !narrationShiftsToEveningOrNight && explicit === 'harsh high-noon sun') {
       return 'harsh high-noon sunlight';
     }
-    const sceneHueClean = sceneColor?.lightHue?.trim().toLowerCase() || '';
+    const sceneHueRaw = sceneColor?.lightHue?.trim().toLowerCase() || '';
+    const sceneHueClean = /^(?:none|no\s+light(?:ing)?|zero\s+light|null|empty|n\/?a)$/i.test(sceneHueRaw)
+      ? ''
+      : sceneHueRaw;
     if (
       sceneHueClean &&
       !isInteriorBeat &&
@@ -1648,6 +1661,34 @@ export function inferLocationEnvironmentType(
     return 'outer_space';
   }
   return 'inhabitable';
+}
+
+export function inferLocationScale(
+  loc?: StoryBibleLocation
+): NonNullable<StoryBibleLocation['locationScale']> {
+  if (!loc) return 'interior_room';
+  if (
+    loc.locationScale === 'microscopic' ||
+    loc.locationScale === 'interior_room' ||
+    loc.locationScale === 'exterior_landmark' ||
+    loc.locationScale === 'orbital_space' ||
+    loc.locationScale === 'abstract_void'
+  ) {
+    return loc.locationScale;
+  }
+  const envType = inferLocationEnvironmentType(loc);
+  if (envType === 'outer_space') return 'orbital_space';
+  if (envType === 'abstract') return 'abstract_void';
+  const combined = `${loc.name || ''} ${loc.visualLock || ''}`;
+  if (
+    /\b(?:microscopic|microbe|microbial|bacteria|bacterial|bacterium|cell\s+wall|cellular|molecular|molecule|atomic|atom|iron\s+lattice|crystal\s+lattice|lattice\s+cross[-\s]?section|dna\s+strand|chromosome|spores?|enzyme|glucose|pollen\s+grain|nano[-\s]?scale)\b/i.test(
+      combined
+    )
+  ) {
+    return 'microscopic';
+  }
+  if (loc.locationType === 'exterior') return 'exterior_landmark';
+  return 'interior_room';
 }
 
 export function selectLocationLockForView(
@@ -2566,7 +2607,7 @@ export function formatLightSuffix(explicitLight: string, isOvercastBodyConflict 
       collapsed = distinctLights.join(', ');
     }
   }
-  if (!collapsed) return '';
+  if (!collapsed || /^(?:none|no\s+light(?:ing)?|zero\s+light|null|empty|n\/?a)$/i.test(collapsed)) return '';
   if (collapsed.toLowerCase() === 'overcast' && isOvercastBodyConflict) {
     return 'overcast daylight';
   }
@@ -3318,10 +3359,18 @@ export function compileBeatFromSlots(
         });
         if (missingMarkers.length > 0) {
           const slotAlreadyNamesMember = new RegExp(`\\b${escapeRegExp(member.name)}\\b`, 'i').test(combinedSlotText);
+          const formattedMarkers = missingMarkers.map((mk) => {
+            const trimmed = mk.trim();
+            if (/^(?:fully|partially|completely|already|still|now|no\s+longer|outside|inside|trapped|emerged|standing|seated|sitting|lying|kneeling|bound|freed|wearing|covered|soaked)\b/i.test(trimmed)) {
+              return trimmed;
+            }
+            return `with ${trimmed}`;
+          });
+          const joined = formattedMarkers.join(' and ');
           stateFragments.push(
             slotAlreadyNamesMember
-              ? `with ${missingMarkers.join(' and ')}`
-              : `${member.name} with ${missingMarkers.join(' and ')}`
+              ? joined
+              : `${member.name}${joined.startsWith('with ') ? ` ${joined}` : `, ${joined}`}`
           );
         }
       }
@@ -4001,18 +4050,28 @@ export function validateAndSanitizeBeat(
       }
     }
   }
-  // Guard uninhabitable outer_space / abstract locations against unsuited human cast
+  // Guard uninhabitable outer_space / abstract / microscopic locations against unsuited human cast
   if (!isOpeningPlaceStampBeat && resolvedLocation && resolvedCastIds.length > 0) {
     const envType = inferLocationEnvironmentType(resolvedLocation);
-    if (envType === 'outer_space' || envType === 'abstract') {
-      const suitedCast = resolvedCastIds.filter((cid) => {
-        const m = bible.cast.find((c) => c.id === cid);
-        return Boolean(
-          m && /\b(?:space\s*suit|spacesuit|eva\s+suit|astronaut|helmet|visor|cosmonaut)\b/i.test(
-            `${m.role || ''} ${m.visualLock || ''} ${promptForEntityMatch}`
-          )
-        );
-      });
+    const locScale = inferLocationScale(resolvedLocation);
+    const isMicroscopic = locScale === 'microscopic';
+    const isNonInhabitable =
+      envType === 'outer_space' ||
+      envType === 'abstract' ||
+      locScale === 'orbital_space' ||
+      locScale === 'abstract_void' ||
+      isMicroscopic;
+    if (isNonInhabitable) {
+      const suitedCast = isMicroscopic
+        ? []
+        : resolvedCastIds.filter((cid) => {
+            const m = bible.cast.find((c) => c.id === cid);
+            return Boolean(
+              m && /\b(?:space\s*suit|spacesuit|eva\s+suit|astronaut|helmet|visor|cosmonaut)\b/i.test(
+                `${m.role || ''} ${m.visualLock || ''} ${promptForEntityMatch}`
+              )
+            );
+          });
       if (suitedCast.length === 0) {
         const castNamesJoined = resolvedCastIds
           .map((cid) => bible.cast.find((c) => c.id === cid)?.name || '')
@@ -4022,11 +4081,12 @@ export function validateAndSanitizeBeat(
           (bible.whereabouts || [])
             .filter((w) => w.sceneIndex === sceneIndex && resolvedCastIds.includes(w.castId))
             .map((w) => bible.locations.find((l) => l.id === w.locationId))
-            .find((l) => l && inferLocationEnvironmentType(l) === 'inhabitable') ||
+            .find((l) => l && inferLocationEnvironmentType(l) === 'inhabitable' && inferLocationScale(l) !== 'microscopic') ||
           (castIsModern
             ? bible.locations.find(
                 (l) =>
                   inferLocationEnvironmentType(l) === 'inhabitable' &&
+                  inferLocationScale(l) !== 'microscopic' &&
                   /\b(?:modern|contemporary)\b/i.test(l.name) &&
                   /\b(?:analysis|control|lab|laboratory|observatory|station|office|desk|center|room)\b/i.test(l.name)
               )
@@ -4034,9 +4094,10 @@ export function validateAndSanitizeBeat(
           bible.locations.find(
             (l) =>
               inferLocationEnvironmentType(l) === 'inhabitable' &&
-              /\b(?:analysis|control|lab|laboratory|observatory|station|office|desk|center|room)\b/i.test(l.name)
+              inferLocationScale(l) !== 'microscopic' &&
+              /\b(?:analysis|control|lab|laboratory|observatory|station|office|desk|center|room|museum|plaza|courtyard|street|park|exterior)\b/i.test(l.name)
           );
-        const beatLooksHumanAction = /\b(?:stand|stands|standing|stare|stares|point|points|touch|touches|hold|holds|holding|scan|scans|examine|examines|writes?|writing|pencil|chart|graph|coordinate|telemetry|notebook|screen|paper|printout|desk|monitor|equipment)\b/i.test(
+        const beatLooksHumanAction = /\b(?:stand|stands|standing|stare|stares|point|points|touch|touches|hold|holds|holding|scan|scans|examine|examines|writes?|writing|pencil|chart|graph|coordinate|telemetry|notebook|screen|paper|printout|desk|monitor|equipment|meter|moisture|tablet|microscope|clipboard|guide|tour)\b/i.test(
           promptForEntityMatch
         );
         if (analysisIndoorLoc && beatLooksHumanAction) {
@@ -5231,6 +5292,61 @@ export function validateAndSanitizeBeat(
         let pLock = selectPropLockForView(prop, resolvedView, states, actionClean);
         if (
           pLock &&
+          /\b(?:tower|monument|bridge|cathedral|pyramid|castle|skyscraper|statue|building|landmark)\b/i.test(prop.name)
+        ) {
+          // Never clamp monumental landmarks to miniature scale phrasing (e.g. "12-foot scale")
+          pLock = pLock
+            .replace(/,?\s*\b\d{1,3}[-\s]?(?:foot|ft|inch|in|meter|m)[-\s]+scale\b/gi, '')
+            .replace(/,?\s*\bminiature[-\s]+scale\b/gi, '')
+            .replace(/,\s*,+/g, ',')
+            .replace(/^[,\s]+|[,\s]+$/g, '')
+            .trim();
+        }
+        // Skip prop lock when the beat action explicitly recolors the prop (e.g. crimson Memory Orb vs blue lock)
+        if (pLock) {
+          const propCoreMatch = actionWithoutLocHeader.match(
+            new RegExp(
+              `\\b(crimson|scarlet|red|blue|cyan|green|yellow|gold|golden|amber|purple|violet|orange|black|white|silver|grey|gray|pink|brown)\\s+(?:[a-z-]+\\s+){0,2}${escapeRegExp(prop.name)}\\b`,
+              'i'
+            )
+          );
+          if (propCoreMatch) {
+            const actionColor = propCoreMatch[1].toLowerCase();
+            const lockColors = pLock.toLowerCase().match(/\b(crimson|scarlet|red|blue|cyan|green|yellow|gold|golden|amber|purple|violet|orange|black|white|silver|grey|gray|pink|brown)\b/g) || [];
+            const isSameFamily = (a: string, b: string) =>
+              a === b ||
+              (['red', 'crimson', 'scarlet'].includes(a) && ['red', 'crimson', 'scarlet'].includes(b)) ||
+              (['blue', 'cyan'].includes(a) && ['blue', 'cyan'].includes(b)) ||
+              (['gold', 'golden', 'amber', 'yellow'].includes(a) && ['gold', 'golden', 'amber', 'yellow'].includes(b)) ||
+              (['grey', 'gray', 'silver'].includes(a) && ['grey', 'gray', 'silver'].includes(b));
+            if (lockColors.length > 0 && !lockColors.some((lc) => isSameFamily(lc, actionColor))) {
+              pLock = pLock
+                .split(/\s*,\s*/)
+                .map((cl) =>
+                  cl.replace(
+                    /\b(?:crimson|scarlet|red|blue|cyan|green|yellow|gold|golden|amber|purple|violet|orange|black|white|silver|grey|gray|pink|brown)\b\s*/gi,
+                    ''
+                  ).trim()
+                )
+                .filter((cl) => cl.length >= 3)
+                .join(', ');
+            }
+          }
+          // Avoid CRT vs LCD display lock contradictions
+          if (
+            /\bcrt\b|\bcathode\s+ray\b/i.test(actionWithoutLocHeader) &&
+            /\blcd\b|\bliquid\s+crystal\b/i.test(pLock)
+          ) {
+            pLock = '';
+          } else if (
+            /\blcd\b|\bliquid\s+crystal\b/i.test(actionWithoutLocHeader) &&
+            /\bcrt\b|\bcathode\s+ray\b/i.test(pLock)
+          ) {
+            pLock = '';
+          }
+        }
+        if (
+          pLock &&
           /\b(?:naked|bare|empty|dry|without|stripped|scraped|missing)\b/i.test(`${actionWithoutLocHeader} ${plannedBeat.textSpan || ''}`)
         ) {
           // Avoid locking contradictory spread/filling/contents (e.g. "cream cheese spread inside") on a stripped/naked/empty beat
@@ -5484,6 +5600,8 @@ export function validateAndSanitizeBeat(
         .replace(/\brendered\s+with\s+low[-\s]?poly\s+and\s+/gi, '')
         .replace(/\bdeskdisplay\b/gi, 'desk. Display')
         .replace(/\bstands,\s+of\s+/gi, 'stands in the middle of ')
+        .replace(/\b(stands?(?:\s+perfectly\s+still|\s+still|\s+motionless)?|standing)\s+of\s+(a|an|the)\b/gi, '$1 in $2')
+        .replace(/\s+proxy\b(?=\s+(?:between|across|showing|on|in|for|with)\b|[.,;]|$)/gi, '')
         .replace(/(?:\.\s*|\s+)Sharp\s+geometric\s+edges,\s*flat\s+shading\.?/gi, '.')
         .replace(/\.{2,}/g, '.')
         // Wood doesn't rust

@@ -251,8 +251,13 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
       /\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*sounds?\s+of\s+(?=(?:(?:the|a|an|his|her|their|its)\s+)?[a-z-]+\s+[a-z]+(?:ing|ed)\b)/gi,
       ''
     )
+    .replace(/\bwithout\s+(?:generating|making|producing|emitting)\s+(?:a\s+|any\s+)?sounds?\b/gi, 'in quiet stillness')
+    .replace(/\b(?:making|producing|emitting)\s+no\s+sounds?\b/gi, 'in quiet stillness')
+    .replace(/\bno\s+(?:audible\s+)?sounds?\b/gi, 'complete stillness')
     .replace(/\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*sounds?(?:\s+of\s+[a-z-]+)?\b/gi, 'visible movement')
-    .replace(/\bsounds?\b/gi, '')
+    .replace(/\s+\bsounds?\b(?=\s+(?:on|in|at|from|across|through|as|while|when)\b)/gi, ' stillness')
+    .replace(/\bsounds?\b/gi, 'stillness')
+    .replace(/\bstillness\s+stillness\b/gi, 'stillness')
     .replace(allowSpectral ? /(?!)/ : /\bspectral\b/gi, 'pale')
     .replace(/\bpale\s+([a-z-]+)\s+pale\b/gi, 'pale $1')
     .replace(/\bpale\s+pale\b/gi, 'pale')

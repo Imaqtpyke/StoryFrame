@@ -28,7 +28,7 @@ import {
 } from "./schemasAndPrompts";
 import { RawSceneBatchResponseSchema } from "./boundarySchemas";
 import { buildSceneStateGraph, SceneStateAnomaly } from "./sceneStateGraph";
-import type { z } from "zod";
+import { z } from "zod";
 
 type RawSceneBatch = z.infer<typeof RawSceneBatchResponseSchema>;
 
@@ -425,4 +425,308 @@ export async function repairFlaggedStoryboardBeats(
   }
 
   return normalizeAfterEdit(workingScenes);
+}
+
+const DIRECTOR_QA_PATCH_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    patches: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          sceneIndex: { type: 'INTEGER' },
+          beatIndex: { type: 'INTEGER' },
+          reason: { type: 'STRING' },
+          beat: {
+            type: 'OBJECT',
+            properties: {
+              shotType: { type: 'STRING' },
+              cameraAngle: { type: 'STRING' },
+              locationId: { type: 'STRING' },
+              view: { type: 'STRING' },
+              lighting: { type: 'STRING' },
+              castIds: { type: 'ARRAY', items: { type: 'STRING' } },
+              propIds: { type: 'ARRAY', items: { type: 'STRING' } },
+              focusId: { type: 'STRING' },
+              subjectPlacement: { type: 'STRING' },
+              physicalAction: { type: 'STRING' },
+              facialExpression: { type: 'STRING' },
+              imagePrompt: { type: 'STRING' },
+            },
+            required: ['shotType', 'cameraAngle', 'physicalAction'],
+          },
+        },
+        required: ['sceneIndex', 'beatIndex', 'reason', 'beat'],
+      },
+    },
+  },
+  required: ['patches'],
+};
+
+const MAX_DIRECTOR_QA_PATCHES = 6;
+
+export async function runDirectorQaPass(
+  scenes: Scene[],
+  bible: StoryBible,
+  req: GenerateStoryRequest,
+  apiKey: string,
+  userSignal?: AbortSignal,
+  onStatusMessage?: (msg: string) => void,
+  qaOptions?: {
+    validationOptions?: Parameters<typeof validateContinuityAndLedger>[3];
+  }
+): Promise<Scene[]> {
+  if (scenes.length === 0 || userSignal?.aborted) return scenes;
+  const isI2VStartFrame = req.generationMode === 'video';
+  const format = req.format || 'short';
+  const totalScenes = scenes.length;
+  const fullStoryNarration = scenes.map((sc) => sc.narratorLine || '').join(' ');
+
+  const zod = z;
+  const DirectorQaResponseSchema = zod.looseObject({
+    patches: zod
+      .array(
+        zod.looseObject({
+          sceneIndex: zod.union([zod.number(), zod.string()]),
+          beatIndex: zod.union([zod.number(), zod.string()]),
+          reason: zod.string().optional(),
+          beat: zod.looseObject({
+            shotType: zod.string().optional(),
+            cameraAngle: zod.string().optional(),
+            locationId: zod.string().optional(),
+            view: zod.string().optional(),
+            lighting: zod.string().optional(),
+            castIds: zod.array(zod.string()).optional(),
+            propIds: zod.array(zod.string()).optional(),
+            focusId: zod.string().optional(),
+            subjectPlacement: zod.string().optional(),
+            physicalAction: zod.string().optional(),
+            facialExpression: zod.string().optional(),
+            imagePrompt: zod.string().optional(),
+          }),
+        })
+      )
+      .optional(),
+  });
+
+  const castSummary = bible.cast
+    .map((c) => `- [${c.id}] ${c.name}: ${c.exteriorLock || c.shortLock || c.visualLock}`)
+    .join('\n');
+  const propsSummary = (bible.props || [])
+    .map((p) => `- [${p.id}] ${p.name}: ${p.exteriorLock || p.shortLock}${p.detailLock ? ` | detail: ${p.detailLock}` : ''}`)
+    .join('\n');
+  const locationSummary = bible.locations
+    .map(
+      (l) =>
+        `- [${l.id}] ${l.name} (${l.locationType || 'exterior'}${l.locationScale ? `, ${l.locationScale}` : ''}): ${l.visualLock}`
+    )
+    .join('\n');
+
+  const compactStoryboard = scenes
+    .map((sc) => {
+      const lines = (sc.beats || []).map((b) => {
+        const promptText = (isI2VStartFrame ? b.startFramePrompt || b.imagePrompt : b.imagePrompt) || '';
+        return `  S${sc.index}B${b.beatIndex} [loc:${b.locationId || '?'} | view:${b.view || '?'} | light:${b.lighting || '?'} | cast:${(b.castIds || []).join(',') || 'none'}] "${b.textSpan}" => ${promptText}`;
+      });
+      return `Scene ${sc.index}: "${sc.narratorLine}"\n${lines.join('\n')}`;
+    })
+    .join('\n\n');
+
+  const qaPrompt = `You are a senior storyboard Director performing ONE final QA review for text-to-image prompts.
+Inspect EVERY beat against the Story Bible and narration. Return patches ONLY for REAL, high-impact visual bugs (up to ${MAX_DIRECTOR_QA_PATCHES} beats). If the storyboard looks clean, return { "patches": [] }.
+
+CHECK STRICTLY FOR:
+1. MISSING HERO ACTION: A headline moment from narration is missing (e.g., rocket launch narration shows only a desk instead of a rocket lifting off).
+2. IMPOSSIBLE SCALE OR ROOM: Full-sized human inside a microscopic scene/bacteria/iron lattice cross-section; human floating in deep space without a spacesuit; Eiffel Tower or landmark placed on an orbital platform or shrunk to miniature scale; Mission Control placed inside a tiny security shed; mail slot on a bathroom door; snow falling inside a closed cafe; wrong room header over void/space prompt.
+3. DIRECT CONTRADICTION: Conflicting object colors (e.g., crimson orb vs blue orb lock), sunlight streaming at midnight, CRT vs LCD mismatch, boots returning after a sneaker swap earlier in the story.
+4. BROKEN GRAMMAR OR LEAKED META WORDS: Fragments ("stands of the bedroom", "under none light", "with fully outside canvas", "lands without generating on"), or literal word "proxy" inside prompt text.
+
+Do NOT patch minor style preferences or already-solid beats.
+
+STORY BIBLE
+Art Style: ${bible.worldStyle}
+Cast:
+${castSummary || '- none'}
+Props:
+${propsSummary || '- none'}
+Locations:
+${locationSummary || '- none'}
+
+STORYBOARD:
+${compactStoryboard}`;
+
+  const yearTargetsMap = new Map<string, string>(
+    (req.generationMode !== 'video' && req.yearStamp !== false
+      ? resolveYearStampTargets(
+          scenes.map((sc) => ({ index: sc.index, beats: sc.beats || [] })),
+          true
+        )
+      : []
+    ).map((t) => [`${t.sceneIndex}:${t.beatIndex}`, t.year])
+  );
+
+  const normalizeAfterEdit = (candidate: Scene[]): Scene[] =>
+    req.generationMode === 'video'
+      ? candidate
+      : normalizeConsecutiveGroupCounts(enforcePerScenePrimaryLighting(candidate, bible));
+
+  const evaluateErrorCount = (candidate: Scene[]): number => {
+    const auditInput = isI2VStartFrame
+      ? candidate.map((sc) => ({
+          ...sc,
+          beats: (sc.beats || []).map((b) => ({
+            ...b,
+            imagePrompt: b.startFramePrompt || b.imagePrompt,
+          })),
+        }))
+      : candidate;
+    return validateContinuityAndLedger(
+      auditInput,
+      bible,
+      'image',
+      qaOptions?.validationOptions
+    ).filter(isErrorSeverityIssue).length;
+  };
+
+  try {
+    const raw = await executeGeminiSchemaCall<z.infer<typeof DirectorQaResponseSchema>>({
+      apiKey,
+      prompt: qaPrompt,
+      modelQuality: req.modelQuality || 'standard',
+      responseSchema: DIRECTOR_QA_PATCH_SCHEMA,
+      zodSchema: DirectorQaResponseSchema,
+      temperature: 0.2,
+      thinkingLevel: 'low',
+      errorContext: 'Director QA pass',
+      userSignal,
+      onStatusMessage,
+      timeoutMs: 90000,
+    });
+
+    const patches = Array.isArray(raw?.patches) ? raw.patches.slice(0, MAX_DIRECTOR_QA_PATCHES) : [];
+    if (patches.length === 0) return scenes;
+
+    let workingScenes = [...scenes];
+    const baselineErrors = evaluateErrorCount(workingScenes);
+    let currentErrors = baselineErrors;
+
+    for (const patch of patches) {
+      if (userSignal?.aborted) break;
+      const sIdxNum = Number(patch?.sceneIndex);
+      const bIdxNum = Number(patch?.beatIndex);
+      const rb = patch?.beat;
+      if (!Number.isFinite(sIdxNum) || !Number.isFinite(bIdxNum) || !rb) continue;
+      const hasContent = Boolean(
+        (typeof rb.imagePrompt === 'string' && rb.imagePrompt.trim()) ||
+          (typeof rb.physicalAction === 'string' && rb.physicalAction.trim()) ||
+          (typeof rb.subjectPlacement === 'string' && rb.subjectPlacement.trim())
+      );
+      if (!hasContent) continue;
+
+      const scIndex = workingScenes.findIndex((s) => s.index === sIdxNum);
+      if (scIndex === -1) continue;
+      const targetSc = workingScenes[scIndex];
+      const bIndex = targetSc.beats.findIndex((b) => b.beatIndex === bIdxNum);
+      if (bIndex === -1) continue;
+      const origBeat = targetSc.beats[bIndex];
+      const prevBeat =
+        bIndex > 0
+          ? targetSc.beats[bIndex - 1]
+          : scIndex > 0
+            ? workingScenes[scIndex - 1].beats[workingScenes[scIndex - 1].beats.length - 1]
+            : undefined;
+      const prevLoc = prevBeat?.locationId
+        ? bible.locations.find((l) => l.id === prevBeat.locationId)
+        : undefined;
+      const ledgerEntry = (bible.beatLedger || []).find(
+        (e) => e.sceneIndex === sIdxNum && e.beatIndex === bIdxNum
+      );
+
+      const validatedView =
+        rb.view === 'exterior' || rb.view === 'interior' || rb.view === 'detail'
+          ? rb.view
+          : origBeat.view;
+      const compiled = compileBeatFromSlots(
+        {
+          ...rb,
+          view: validatedView,
+          beatIndex: origBeat.beatIndex,
+          shotType: typeof rb.shotType === 'string' && rb.shotType ? rb.shotType : origBeat.shotType,
+          cameraAngle: typeof rb.cameraAngle === 'string' && rb.cameraAngle ? rb.cameraAngle : origBeat.cameraAngle,
+        },
+        {
+          beatIndex: origBeat.beatIndex,
+          textSpan: origBeat.textSpan,
+          estimatedSeconds: origBeat.estimatedSeconds,
+          visualJob: origBeat.visualJob,
+        },
+        bible,
+        ledgerEntry,
+        {
+          format,
+          generationMode: 'image',
+          isI2V: false,
+          sceneIndex: targetSc.index,
+          sceneNarration: targetSc.narratorLine,
+          fullNarration: fullStoryNarration,
+          yearStampEnabled: req.generationMode !== 'video' && req.yearStamp !== false,
+          expectedYearStamp:
+            req.generationMode !== 'video' && req.yearStamp !== false
+              ? yearTargetsMap.get(`${targetSc.index}:${origBeat.beatIndex}`)
+              : undefined,
+          isFinalStoryBeat: targetSc.index === totalScenes && bIndex === targetSc.beats.length - 1,
+          isAbstractNarration: targetSc.isAbstractNarration,
+          prevLocation: prevLoc,
+          visualPattern: origBeat.visualPattern,
+        }
+      );
+
+      if (!compiled.imagePrompt || !compiled.imagePrompt.trim()) continue;
+
+      const updatedBeat: Beat = isI2VStartFrame
+        ? {
+            ...origBeat,
+            locationId: compiled.locationId || origBeat.locationId,
+            focusId: compiled.focusId || origBeat.focusId,
+            lighting: compiled.lighting || origBeat.lighting,
+            view: compiled.view || origBeat.view,
+            castIds: compiled.castIds || origBeat.castIds,
+            visibleIds: compiled.visibleIds || origBeat.visibleIds,
+            states: compiled.states || origBeat.states,
+            actorState: compiled.actorState || origBeat.actorState,
+            startFramePrompt: compiled.imagePrompt,
+            ...(compiled.visualPattern ? { visualPattern: compiled.visualPattern } : {}),
+          }
+        : compiled;
+
+      const nextBeats = targetSc.beats.map((b, idx) => (idx === bIndex ? updatedBeat : b));
+      const candidateScenes = normalizeAfterEdit(
+        workingScenes.map((sc, idx) =>
+          idx === scIndex
+            ? {
+                ...sc,
+                beats: nextBeats,
+                ...(isI2VStartFrame && nextBeats.find((b) => b.startFramePrompt)?.startFramePrompt
+                  ? { startFramePrompt: nextBeats.find((b) => b.startFramePrompt)?.startFramePrompt }
+                  : {}),
+              }
+            : sc
+        )
+      );
+      const candidateErrors = evaluateErrorCount(candidateScenes);
+      if (candidateErrors <= currentErrors) {
+        workingScenes = candidateScenes;
+        currentErrors = candidateErrors;
+      }
+    }
+
+    return workingScenes;
+  } catch (err: unknown) {
+    if (!userSignal?.aborted) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      onStatusMessage?.(`Skipped Director QA pass: ${msg.slice(0, 120) || 'request failed'}`);
+    }
+    return scenes;
+  }
 }
