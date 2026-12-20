@@ -335,6 +335,11 @@ export function validateContinuityAndLedger(
               `${prevPromptLow} ${prevSpanLowForProp}`
             );
 
+          const isMetaphorPropReveal = new RegExp(
+            `\\b(?:internal|metaphor(?:ical)?|symbolic|mental|inner)\\s+(?:[a-z-]+\\s+){0,2}${escapeRegExp(propNameLow)}\\b`,
+            'i'
+          ).test(scene.narratorLine || '');
+
           if (
             !prevHasProp &&
             !prevIsStampBeatForProp &&
@@ -346,6 +351,7 @@ export function validateContinuityAndLedger(
             !isDiagnosticEvidenceProp &&
             !isShelfDiscoveryDebut &&
             !isFormationAnticipation &&
+            !isMetaphorPropReveal &&
             prev.scene.index <= scene.index
           ) {
             issues.push({

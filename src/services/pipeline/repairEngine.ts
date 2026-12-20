@@ -1398,6 +1398,74 @@ export function healCompiledScenesDeterministically(
         }));
       }
 
+      // 11. Fix field-order/lighting-verb collisions (e.g. "foreground left, Inside Bedroom under amber light glints off..."),
+      //     exact consecutive duplicate sentences, exterior Details using interiorLock (e.g. booth on outdoor plaza),
+      //     negative "with no ceiling", micro-prose duplicates, and mid-night "natural morning light" drift.
+      nextPrompt = nextPrompt.replace(
+        /^([^,]+,\s*[^,]+),\s*((?:foreground|midground|background)\s+(?:left|right|center)),\s*((?:Inside|At)\s+[^,]+?)\s+under\s+([a-z]+(?:\s+[a-z]+)?\s+lights?)\s+(glints?|shines?|gleams?|glows?|falls?|hits?|reflects?|streams?|flickers?|pours?|strikes?|casts?)\b/i,
+        (_m, shotAngle: string, placement: string, locHdr: string, lightPhrase: string, verb: string) => {
+          const capLight = lightPhrase.charAt(0).toUpperCase() + lightPhrase.slice(1);
+          return `${shotAngle}, ${locHdr} under ${lightPhrase}, ${placement}, ${capLight} ${verb}`;
+        }
+      );
+      nextPrompt = nextPrompt.replace(
+        /([A-Z][^.!?\n]{12,180}[.!?])\s+\1/g,
+        '$1'
+      );
+
+      if (currLocObj && nextView === 'exterior' && currLocObj.exteriorLock && currLocObj.interiorLock) {
+        const extClean = currLocObj.exteriorLock.replace(/[.]+$/, '').trim();
+        const intClean = currLocObj.interiorLock.replace(/[.]+$/, '').trim();
+        if (extClean && intClean && extClean.toLowerCase() !== intClean.toLowerCase()) {
+          const wrongIntRe = new RegExp(
+            `(${escapeHealRegex(currLocObj.name)}:\\s*)${escapeHealRegex(intClean)}`,
+            'gi'
+          );
+          if (wrongIntRe.test(nextPrompt)) {
+            nextPrompt = nextPrompt.replace(wrongIntRe, `$1${extClean}`);
+          }
+          if (nextDetailsEntries) {
+            nextDetailsEntries = nextDetailsEntries.map((entry) =>
+              entry.label.toLowerCase() === currLocObj.name.toLowerCase() &&
+              entry.lock.toLowerCase().includes(intClean.toLowerCase())
+                ? { ...entry, lock: extClean }
+                : entry
+            );
+          }
+        }
+      }
+
+      const fullStoryTextForNight = scenes.map((s) => s.narratorLine || '').join(' ');
+      const isNightOnlyStory =
+        /\b(?:sleep(?:walk|ing|er)?|somnambulism|during\s+the\s+night|midnight|moonlight)\b/i.test(
+          fullStoryTextForNight
+        ) &&
+        !/\b(?:wake\s+up|morning|sunrise|dawn|afternoon|midday|noon)\b/i.test(
+          fullStoryTextForNight
+        );
+      if (isNightOnlyStory) {
+        nextPrompt = nextPrompt
+          .replace(/\bunder\s+natural\s+morning\s+light\b/gi, 'under dim moonlight')
+          .replace(/\bnatural\s+morning\s+light\b/gi, 'dim moonlight')
+          .replace(/\bunder\s+natural\s+light\b/gi, 'under dim moonlight');
+      }
+
+      nextPrompt = nextPrompt
+        .replace(/\s*\bwith\s+no\s+ceiling\b/gi, '')
+        .replace(/\bstill\s+and\s+perfectly\s+still\b/gi, 'still')
+        .replace(/\bfacing\s+forward\s+toward\s+the\s+viewer,\s*facing\s+forward\b/gi, 'facing forward toward the viewer')
+        .replace(/\bpale\s+blue\s+yellow\s+light\b/gi, 'pale blue and yellow light')
+        .replace(/\bgesturing\s+the\b/gi, 'indicating the')
+        .replace(/\bwithout\s+any\s+owner\s+connected\s+to\s+it\b/gi, 'moving independently on its own')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+      if (nextDetailsEntries) {
+        nextDetailsEntries = nextDetailsEntries.map((entry) => ({
+          ...entry,
+          lock: entry.lock.replace(/\s*\bwith\s+no\s+ceiling\b/gi, '').trim(),
+        }));
+      }
+
       if (
         nextPrompt === beat.imagePrompt &&
         nextLocationId === beat.locationId &&

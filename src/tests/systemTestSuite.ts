@@ -18524,6 +18524,162 @@ async function runTests() {
   );
 
   // ============================================================================
+  // TEST SUITE 60: SLEEPWALKING (OFF) & SHADOW (ON) REGRESSIONS
+  // ============================================================================
+  const sleepShadowSuite = '60. Sleepwalking & Shadow Regressions';
+
+  // 60.1 Reflection/pupil horizon stays clean in Close-Up/ECU, and metaphorical "internal alarm clock" skips prior-beat setup flag
+  const reflectionOk1 = detectFramingContradiction(
+    'Extreme Close-Up',
+    'Eye pupil reflection captures the blinding golden horizon, skin edges blurring slightly.'
+  );
+  const reflectionOk2 = detectFramingContradiction(
+    'Extreme Close-Up',
+    'His eyes remain heavy and glazed where his pupils track a non-existent coastal horizon.'
+  );
+  const metaphorClockBible: StoryBible = {
+    worldStyle: 'low poly retro ps1 3d',
+    styleTag: 'low poly retro ps1 3d',
+    colorPalette: 'navy blue, grey, golden',
+    lighting: 'dim moonlight',
+    era: 'contemporary',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+    cast: [],
+    locations: [
+      {
+        id: 'plaza',
+        name: 'Urban City Plaza',
+        locationType: 'exterior',
+        visualLock: 'Wide concrete ground, tall granite buildings',
+        exteriorLock: 'Wide concrete ground, tall granite buildings, metal lampposts',
+        interiorLock: 'Small enclosed booth with glass windows and a metal desk',
+      },
+      {
+        id: 'brain',
+        name: 'Brain Cross Section',
+        locationType: 'interior',
+        visualLock: 'Geometric lobes, neural pathways',
+        interiorLock: 'Geometric lobes, neural pathways',
+      },
+    ],
+    props: [
+      {
+        id: 'alarm_clock',
+        name: 'Alarm Clock',
+        shortLock: 'Retro square plastic clock, green digital display',
+      },
+    ],
+  };
+  const metaphorClockIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 8,
+        narratorLine: "It is not a purposeful action, but rather a glitch in the brain's internal alarm clock.",
+        estimatedSeconds: 4.3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'but rather a glitch',
+            estimatedSeconds: 1.7,
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'brain',
+            view: 'interior',
+            lighting: 'dim ambient light',
+            castIds: [],
+            imagePrompt:
+              'Close-Up, eye-level, Inside Brain Cross Section under dim ambient light, foreground left, a central gear cluster stops mid-rotation. Details: Brain Cross Section: Geometric lobes, neural pathways. low poly retro ps1 3d. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: "in the brain's internal alarm clock.",
+            estimatedSeconds: 2.6,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'low-angle',
+            locationId: 'brain',
+            view: 'interior',
+            lighting: 'dim ambient light',
+            castIds: [],
+            visibleIds: ['alarm_clock'],
+            focusId: 'alarm_clock',
+            imagePrompt:
+              'Extreme Close-Up, low-angle, Inside Brain Cross Section under dim ambient light, foreground center, the retro square plastic alarm clock sits nestled within the segmented grey lobes. Details: Alarm Clock: Retro square plastic clock, green digital display. low poly retro ps1 3d. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    metaphorClockBible,
+    'image'
+  );
+  assert(
+    reflectionOk1 === null &&
+      reflectionOk2 === null &&
+      !metaphorClockIssues.some((i) => i.code === 'missing_prop_setup'),
+    sleepShadowSuite,
+    '60.1 Exempts pupil/window reflection horizons from Close-Up conflict and skips prior-beat setup flag on metaphorical internal alarm clock'
+  );
+
+  // 60.2 Step 11 heals header/lighting-verb collision, duplicate sentences, exterior interiorLock booth leak, "with no ceiling", night drift, and prose dupes
+  const healedShadowScenes = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Sleepwalking happens during the night under moonlight.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Amber light glints off the clasp',
+            estimatedSeconds: 2,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'brain',
+            view: 'interior',
+            lighting: 'amber light',
+            castIds: [],
+            imagePrompt:
+              'Extreme Close-Up, eye-level, foreground left, Inside Brain Cross Section under amber light glints off the brass notebook clasp and detailed skin. Amber light glints off the brass notebook clasp and detailed skin. low poly retro ps1 3d. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'Out on the plaza',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            locationId: 'plaza',
+            view: 'exterior',
+            lighting: 'natural morning light',
+            castIds: [],
+            imagePrompt:
+              'Medium Shot, high-angle, At Urban City Plaza under natural morning light, midground right, facing forward toward the viewer, facing forward, air remains still and perfectly still under pale blue yellow light, gesturing the narrow brick passage with no ceiling. Details: Urban City Plaza: Small enclosed booth with glass windows and a metal desk. low poly retro ps1 3d. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    metaphorClockBible
+  );
+  const s60b1 = healedShadowScenes[0].beats[0].imagePrompt;
+  const s60b2 = healedShadowScenes[0].beats[1].imagePrompt;
+  assert(
+    s60b1.startsWith('Extreme Close-Up, eye-level, Inside Brain Cross Section under amber light, foreground left, Amber light glints') &&
+      s60b1.match(/Amber light glints off the brass notebook clasp and detailed skin\./g)?.length === 1 &&
+      s60b2.includes('At Urban City Plaza under dim moonlight') &&
+      s60b2.includes('Urban City Plaza: Wide concrete ground, tall granite buildings, metal lampposts') &&
+      !s60b2.includes('Small enclosed booth') &&
+      !s60b2.includes('with no ceiling') &&
+      !s60b2.includes('still and perfectly still') &&
+      !s60b2.includes('facing forward toward the viewer, facing forward') &&
+      s60b2.includes('pale blue and yellow light') &&
+      s60b2.includes('indicating the'),
+    sleepShadowSuite,
+    '60.2 Step 11 heals header/verb collision, dedupes sentences, swaps outdoor interiorLock booth leak, strips no-ceiling, enforces night light, and polishes prose'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

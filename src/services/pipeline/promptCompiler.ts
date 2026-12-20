@@ -284,6 +284,7 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bwithout\s+any\s+signs?\s+of\s+(?:smoke|damage)\b/gi, 'clean and intact'],
   [/\bdisplaying\s+no\s+(?:exhaustion|fatigue|weariness)\b/gi, 'appearing alert and focused'],
   [/\bwithout\s+any\s+sign\s+of\s+(?:decay|cessation|fading|stopping)(?:\s+or\s+(?:decay|cessation|fading|stopping))?\b/gi, 'maintaining constant bright intensity'],
+  [/\bwithout\s+any\s+owner\s+connected\s+to\s+it\b/gi, 'moving independently on its own'],
 ];
 
 /**
@@ -2348,7 +2349,10 @@ export function detectFramingContradiction(shotType: string, rawText: string, ca
     .replace(/\bin\s+(?:the\s+)?(?:blurred|soft|out-of-focus|defocused)\s+background\b[^.]*(?:\.|$)/gi, ' ')
     .replace(/\bblur(?:s|red|ring)?\s+into\s+motion\s+in\s+(?:the\s+)?(?:distant\s+)?background\b[^.]*(?:\.|$)/gi, ' ')
     .replace(/\b(?:eyes?|gaze)\s+(?:fixed|locked|focused)\s+(?:on|toward|towards)\s+(?:the\s+)?distant\s+horizon\b/gi, ' ')
-    .replace(/\b(?:cast(?:s|ing)?\s+(?:a|an)\s+(?:[a-z-]+\s+){0,2}look|look(?:s|ing)?(?:\s+out)?)\s+(?:toward|towards)\s+(?:the\s+)?(?:distant\s+)?horizon\b/gi, ' ');
+    .replace(/\b(?:cast(?:s|ing)?\s+(?:a|an)\s+(?:[a-z-]+\s+){0,2}look|look(?:s|ing)?(?:\s+out)?)\s+(?:toward|towards)\s+(?:the\s+)?(?:distant\s+)?horizon\b/gi, ' ')
+    .replace(/\b(?:window|glass|pupil|eye|eyes|iris|glasses|lens)\s+(?:reflecting|reflects?|reflection(?:\s+captures?)?)\s+[^.,;]*\bhorizon\b/gi, ' ')
+    .replace(/\breflection\s+captures?\s+(?:the\s+|a\s+|an\s+)?(?:[a-z-]+\s+){0,3}horizon\b/gi, ' ')
+    .replace(/\btrack(?:s|ing)?\s+(?:a|an|the)\s+(?:non-existent\s+|distant\s+)?(?:[a-z-]+\s+)?horizon\b/gi, ' ');
   if (
     /\bclose[-\s]?up\b/i.test(shotType) &&
     /(?:\b(?:wide\s+landscape|across\s+the\s+ridge|full[-\s]body\s+group|both\s+figures\s+standing\s+apart|stands?\s+firmly|standing\s+firmly|feet\s+planted\s+(?:deep|firmly)|heels\s+together|legs\s+braced\s+wide(?:\s+apart)?|while\s+(?:tourists|neighbors|people|bystanders|crowds?)\s+gather|background\s+center[^.]{0,30}\bstands\b|gazing\s+toward\s+the\s+distant|distant,\s+[a-z-]+\s+(?:pier|ruins|horizon|skyline))|(?<!\bevent\s+)\bhorizon)\b/i.test(
