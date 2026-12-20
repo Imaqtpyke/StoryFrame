@@ -19310,6 +19310,173 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 65: Kintsugi (OFF) & You Live In A House (ON) Easy Cleanup Fixes
+  // ============================================================================
+  const kintsugiHouseSuite = 'Suite 65: Kintsugi & House Cleanup';
+
+  // 65.1 Negative-evidence list rewrite consumes full comma-separated tail and rewrites "without trying to hide it"
+  const rewrittenList = rewriteNegativeEvidenceToPositive(
+    'The walls stay intact, showing no signs of cracks, shifting, or structural decay.'
+  );
+  const rewrittenHide = rewriteNegativeEvidenceToPositive(
+    'He inspects the gold seam without trying to hide it.'
+  );
+  assert(
+    rewrittenList.includes('remaining completely still, uniform, and unchanged.') &&
+      !rewrittenList.includes('shifting, or structural decay') &&
+      rewrittenHide.includes('leaving it openly visible'),
+    kintsugiHouseSuite,
+    '65.1 Negative-evidence rewriter consumes comma-separated lists and rewrites "without trying to hide it"'
+  );
+
+  // 65.2 Auditor ignores body "under the light" / "under low warm light" when headers stay "under warm interior glow"
+  const houseBible: StoryBible = {
+    worldStyle: 'low poly retro ps1 aesthetics',
+    styleFamily: 'stylized_3d',
+    styleTag: 'low poly retro ps1 aesthetics',
+    colorPalette: 'mahogany brown, beige, slate grey, brass gold',
+    lighting: 'warm interior glow',
+    era: 'Contemporary Retro',
+    locations: [
+      {
+        id: 'hallway',
+        name: 'House Hallway',
+        locationType: 'interior',
+        visualLock: 'narrow residential corridor, dark mahogany doors, beige wallpaper',
+        interiorLock: 'narrow residential corridor, dark mahogany doors, beige wallpaper',
+      },
+    ],
+    cast: [
+      {
+        id: 'resident',
+        name: 'The Resident',
+        role: 'protagonist',
+        visualLock: '30-year-old person, pale skin, short brown hair, grey wool sweater',
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  const houseLightingScenes: Scene[] = [
+    {
+      index: 3,
+      narratorLine: 'The pantry replaces the bed.',
+      estimatedSeconds: 4,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'empty room',
+          estimatedSeconds: 2,
+          shotType: 'Wide Shot',
+          cameraAngle: 'eye-level',
+          locationId: 'hallway',
+          view: 'interior',
+          lighting: 'warm interior glow',
+          castIds: ['resident'],
+          imagePrompt:
+            'Wide Shot, eye-level, Inside House Hallway under warm interior glow, midground left, The resident stands under low warm light looking forward. Details: The Resident: 30-year-old person, pale skin, short brown hair, grey wool sweater. House Hallway: narrow residential corridor, dark mahogany doors, beige wallpaper. low poly retro ps1 aesthetics. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'pantry nail',
+          estimatedSeconds: 2,
+          shotType: 'Extreme Close-Up',
+          cameraAngle: 'eye-level',
+          locationId: 'hallway',
+          view: 'interior',
+          lighting: 'warm interior glow',
+          castIds: [],
+          imagePrompt:
+            'Extreme Close-Up, eye-level, Inside House Hallway under warm interior glow, foreground center, A brass shelf nail glints under the light along weathered oak boards. Details: House Hallway: narrow residential corridor, dark mahogany doors, beige wallpaper. low poly retro ps1 aesthetics. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const houseLightIssues = validateContinuityAndLedger(houseLightingScenes, houseBible, 'image');
+  assert(
+    !houseLightIssues.some((i) => i.code === 'scene_lighting_flip'),
+    kintsugiHouseSuite,
+    '65.2 Lighting auditor reads prompt header only and avoids false-positive "the" / "low warm" flips'
+  );
+
+  // 65.3 Step 16 fixes At <Interior>, strips cast leak from empty hallway Details, and cleans prose/style blemishes
+  const healedKintsugiHouse = healCompiledScenesDeterministically(
+    [
+      {
+        index: 4,
+        narratorLine: 'The hallway stretches cleanly ahead.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'knob and handle',
+            estimatedSeconds: 2,
+            shotType: 'Wide Establishing',
+            cameraAngle: 'high-angle',
+            locationId: 'hallway',
+            view: 'exterior',
+            lighting: 'warm interior glow',
+            castIds: ['resident'],
+            imagePrompt:
+              'Wide Establishing, high-angle, At House Hallway under warm interior glow, midground center, looking down the corridor lined with uniform mahogany doors and brass knobs. Remaining completely still, uniform, and unchanged, shifting, or structural decay. A collection of coats hangs shadows. Details: The Resident: 30-year-old person, pale skin, short brown hair, grey wool sweater. House Hallway: narrow residential corridor, dark mahogany doors, beige wallpaper. low poly retro ps1 aesthetics. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'towel and face',
+            estimatedSeconds: 2,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            locationId: 'hallway',
+            view: 'interior',
+            lighting: 'warm interior glow',
+            castIds: ['resident'],
+            imagePrompt:
+              "Close-Up, high-angle, Inside House Hallway under warm interior glow, foreground center, Warm light illuminates the towel texture and The Resident's face where the bedroom should exist today. Details: The Resident: 30-year-old person, pale skin, short brown hair, grey wool sweater. low poly retro ps1 aesthetics. Vertical 9:16 portrait composition. --ar 9:16",
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'kintsugi ceramic',
+            estimatedSeconds: 2,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'high-angle',
+            locationId: 'hallway',
+            view: 'interior',
+            lighting: 'warm interior glow',
+            castIds: [],
+            imagePrompt:
+              'Extreme Close-Up, high-angle, Inside House Hallway under warm interior glow, foreground left, position, Extreme focusing on the intersection of gold and matte Bright warm light catches the bowl, which sits stationary on the workbench, its surface rotating slightly, Shimmering gold fissure catching overhead light. Retro 3D, pixelated texture, jittery vertex geometry. Low poly 3D, pixelated texture, retro aesthetic. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    houseBible
+  );
+  const s65b1 = healedKintsugiHouse[0].beats[0];
+  const s65b2 = healedKintsugiHouse[0].beats[1];
+  const s65b3 = healedKintsugiHouse[0].beats[2];
+  assert(
+    s65b1.view === 'interior' &&
+      s65b1.imagePrompt.includes('Inside House Hallway under warm interior glow') &&
+      !s65b1.imagePrompt.includes('The Resident:') &&
+      !(s65b1.castIds || []).includes('resident') &&
+      !s65b1.imagePrompt.includes('shifting, or structural decay') &&
+      s65b1.imagePrompt.includes('hangs in shadow') &&
+      s65b2.imagePrompt.includes("and the Resident's face") &&
+      s65b2.imagePrompt.includes('should exist.') &&
+      !s65b3.imagePrompt.includes(', position,') &&
+      s65b3.imagePrompt.includes('foreground left, extreme focus on') &&
+      s65b3.imagePrompt.includes('gold and matte clay. Bright') &&
+      s65b3.imagePrompt.includes('rests on the workbench, angled slightly. Shimmering') &&
+      !s65b3.imagePrompt.includes('Retro 3D, pixelated texture, jittery vertex geometry.'),
+    kintsugiHouseSuite,
+    '65.3 Step 16 fixes At <Interior>, strips empty-shot cast leaks, and cleans residual prose/style blemishes'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

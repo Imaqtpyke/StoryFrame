@@ -2874,8 +2874,17 @@ export function validateContinuityAndLedger(
         ) || Boolean(bible.colorScript?.find((c) => c.sceneIndex === scene.index && /\bflashes?\b/i.test(c.lightHue || '')));
       if (!hasLocSideSwitch && !narrShiftsLight) {
         const lightStates = scene.beats.map((b) => {
-          const underM = (b.imagePrompt || '').match(/\bunder\s+([a-z]+(?:\s+[a-z]+){0,3})\s+lights?\b/i);
-          return (underM?.[1] || b.lighting || '').trim().toLowerCase();
+          const promptText = b.imagePrompt || '';
+          const headerOnly = promptText.split(/\bDetails:\s*/i)[0].split(/(?<=\.)\s+/)[0] || '';
+          const headerUnderM = headerOnly.match(
+            /\bunder\s+([a-z]+(?:\s+[a-z]+){0,4}\s+(?:lights?|lighting|glow|illumination))\b/i
+          );
+          const candidate = (headerUnderM?.[1] || b.lighting || '').trim().toLowerCase();
+          const normalized = candidate.replace(/\s+(?:lights?|lighting|glow|illumination)$/i, '').trim();
+          if (!normalized || /^(?:the|a|an|this|that|its|his|her|their)$/i.test(normalized)) {
+            return '';
+          }
+          return normalized;
         });
         const nonEmptyLights = lightStates.filter(Boolean);
         const uniqueLights = new Set(nonEmptyLights);

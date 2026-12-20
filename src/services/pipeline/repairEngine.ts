@@ -10,7 +10,7 @@ import {
   isConfinedSingleSettingStory,
   isDynamicMultiLocationArchetype,
 } from "../storyAdapter";
-import { inferLocationType, resolveYearStampTargets } from "./lockSanitizers";
+import { ALWAYS_EXTERIOR_LOC_NAME_RE, inferLocationType, resolveYearStampTargets } from "./lockSanitizers";
 import {
   compileBeatFromSlots,
   enforceGarmentColorConsistency,
@@ -1678,6 +1678,100 @@ export function healCompiledScenesDeterministically(
         .replace(/\bfocused\s+on\s+The\s+([a-z])/g, 'focused on the $1')
         .replace(/\bfloating\s+in\s+the\s+air\s+Golden\s+afternoon\s+light\b/gi, 'floating in the air. Golden afternoon light')
         .replace(/\s*Low\s+poly\s+retro\s+style\.\s*(?=(?:Details:|low\s+poly\s+retro))/gi, ' ');
+
+      // 16. Easy cleanup from Kintsugi (OFF) & You Live In A House (ON) audits:
+      //     (a) Fix "At <Interior>" header to "Inside <Interior>" for interior rooms
+      //     (b) Strip leaked cast entries from Details:/castIds on empty shots with no person/pronoun/body cues
+      //     (c) Clean dangling negative-rewrite tails, "hangs shadows", stray punctuation/words, and inline style dupes
+      const INTERIOR_ROOM_NAME_RE =
+        /\b(?:interior|workshop|attic|cabin|cockpit|room|carriage|compartment|chamber|study|vault|hallway|corridor|kitchen|bathroom|bedroom|closet|pantry|office|library|lab|laboratory)\b/i;
+      if (
+        currLocObj &&
+        !ALWAYS_EXTERIOR_LOC_NAME_RE.test(currLocObj.name) &&
+        (currLocObj.locationType === 'interior' || INTERIOR_ROOM_NAME_RE.test(currLocObj.name)) &&
+        new RegExp(`\\bAt\\s+${escapeHealRegex(currLocObj.name)}\\b`, 'i').test(nextPrompt)
+      ) {
+        nextPrompt = nextPrompt.replace(
+          new RegExp(`\\bAt\\s+${escapeHealRegex(currLocObj.name)}\\b`, 'i'),
+          `Inside ${currLocObj.name}`
+        );
+        nextView = 'interior';
+      }
+
+      const actionOnlyBeforeDetails = (nextPrompt.split(/\bDetails:\s*/i)[0] || nextPrompt).trim();
+      const explicitlyEmptyShot = /\bno\s+human\s+actors?\s+present\b|\bno\s+people\s+present\b/i.test(
+        actionOnlyBeforeDetails
+      );
+      const hasAnyPersonCue =
+        !explicitlyEmptyShot &&
+        /\b(?:he|she|they|his|her|their|him|them|hands?|fingers?|fingertips?|face|eyes?|person|man|woman|figure|body|silhouette|feet|foot|shoe|arms?|shoulders?|head|expression|gazing|staring|standing|walking|sitting|kneeling|reaching|holding|gripping|leaning|resident|craftsman|artisan|traveler|apprentice|librarian|researcher|doctor|scientist|people|crowd)\b/i.test(
+          actionOnlyBeforeDetails
+        );
+      if (!hasAnyPersonCue && (bible.cast || []).length > 0) {
+        const castNameLow = actionOnlyBeforeDetails.toLowerCase();
+        for (const member of bible.cast) {
+          const memberTokens = member.name
+            .toLowerCase()
+            .split(/\s+/)
+            .filter((t) => t.length >= 3 && t !== 'the');
+          const mentionedInAction = memberTokens.some((tok) =>
+            new RegExp(`\\b${escapeHealRegex(tok)}\\b`, 'i').test(castNameLow)
+          );
+          if (!mentionedInAction) {
+            const labelEsc = escapeHealRegex(member.name);
+            nextPrompt = nextPrompt.replace(
+              new RegExp(`\\s*${labelEsc}:\\s*[^.]+\\.`, 'gi'),
+              ''
+            );
+            if (nextDetailsEntries) {
+              nextDetailsEntries = nextDetailsEntries.filter(
+                (entry) => entry.label.toLowerCase() !== member.name.toLowerCase()
+              );
+            }
+            if (nextCastIds) {
+              nextCastIds = nextCastIds.filter((id) => id !== member.id);
+            }
+            if (nextVisibleIds) {
+              nextVisibleIds = nextVisibleIds.filter((id) => id !== member.id);
+            }
+          }
+        }
+      }
+
+      nextPrompt = nextPrompt
+        .replace(
+          /\bremaining completely still, uniform, and unchanged(?:,\s*[a-z-]+){1,2},\s*(?:or|and)\s+[a-z\s-]{2,40}\./gi,
+          'remaining completely still, uniform, and unchanged.'
+        )
+        .replace(/\bhangs\s+shadows\b/gi, 'hangs in shadow')
+        .replace(/\bwithout\s+trying\s+to\s+hide\s+(it|them)\b/gi, 'leaving $1 openly visible')
+        .replace(
+          /\band\s+The\s+((?:Resident|Craftsman|Artisan|Traveler|Librarian|Apprentice|Researcher|Doctor|Scientist)(?:'s)?)\b/g,
+          'and the $1'
+        )
+        .replace(/\b(exist|structure)\s+today\.(?=\s|$)/gi, '$1.')
+        .replace(/,\s*position,\s*/gi, ', ')
+        .replace(
+          /\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*Extreme\s+focusing\b/g,
+          '$1, extreme focus'
+        )
+        .replace(
+          /\bintersection\s+of\s+gold\s+and\s+matte\s+Bright\b/gi,
+          'intersection of gold and matte clay. Bright'
+        )
+        .replace(/,\s*(Shimmering\s+gold\s+fissure\s+catching\s+overhead\s+light\.)/g, '. $1')
+        .replace(
+          /\bsits\s+stationary\s+on\s+([^,]+),\s*its\s+surface\s+rotating\s+slightly\b/gi,
+          'rests on $1, angled slightly'
+        )
+        .replace(
+          /\s*Retro\s+3D,\s*pixelated\s+texture,\s*jittery\s+vertex\s+geometry\.\s*(?=.*?\b(?:low\s+poly|retro\s+aesthetic)\b)/gi,
+          ' '
+        )
+        .replace(
+          /\s*Low-poly\s+3D\s+geometry\s+with\s+retro\s+jitter,\s*pixelated\s+textures,\s*and\s+deliberate\s+earth-toned\s+shading\.\s*(?=.*?\b(?:low\s+poly|retro\s+aesthetic)\b)/gi,
+          ' '
+        );
 
       nextPrompt = nextPrompt.replace(/\s{2,}/g, ' ').trim();
 

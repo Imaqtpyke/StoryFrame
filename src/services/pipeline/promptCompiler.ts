@@ -255,7 +255,7 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bNo\s+dancers?\s+remain\./g, 'The weathered stage stands empty and quiet.'],
   [/\bno\s+dancers?\s+remain\b/gi, 'the weathered stage stands empty and quiet'],
   // Generalized negative-to-positive evidence rewrites (work across unseen scripts)
-  [/\b(?:showing|revealing|displaying|containing|holding)\s+no\s+(?:evidence|signs?|traces?|indications?)\s+of\s+[^.,;]{3,65}/gi, 'remaining completely still, uniform, and unchanged'],
+  [/\b(?:showing|revealing|displaying|containing|holding)\s+no\s+(?:evidence|signs?|traces?|indications?)\s+of\s+(?:[^.,;]{3,45}(?:,\s*[^.,;]{2,35}){0,2},\s*(?:or|and)\s+[^.,;]{2,40}|[^.,;]{3,65})/gi, 'remaining completely still, uniform, and unchanged'],
   [/\bwith\s+no\s+(?:new\s+|visible\s+|repeating\s+)?(?:ink\s+marks?|repeat(?:ing)?\s+patterns?|data\s+bursts?|activity|movement|response|signal|return\s+signal)[^.,;]{0,40}/gi, 'displaying only uniform, unchanging static marks'],
   [/\boffers?\s+no\s+(?:answering|return(?:ing)?|replying)?\s*(?:radio\s+)?(?:signal|response|answer)s?\b/gi, 'remains dark, silent, and unblinking'],
   [/\bholds?\s+no\s+(?:radio\s+)?(?:signal|response|activity|life)s?\b/gi, 'remains uniformly dark and still'],
@@ -292,6 +292,7 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
     'fixed at a constant pinpoint size, blank and glassy',
   ],
   [/\bbelong\s+to\s+no\s+known\s+earthly\s+taxonomy\b/gi, 'show a wholly unfamiliar, alien taxonomy'],
+  [/\bwithout\s+trying\s+to\s+hide\s+(it|them)\b/gi, 'leaving $1 openly visible'],
 ];
 
 /**
