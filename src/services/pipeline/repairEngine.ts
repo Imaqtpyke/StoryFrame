@@ -1586,6 +1586,99 @@ export function healCompiledScenesDeterministically(
           lock: entry.lock.replace(/\bhide\s+loincloths,\s*animal-hide\s+loincloth\b/gi, 'animal-hide loincloths'),
         }));
       }
+      // 15. Final What-If & Mandela polish:
+      //     (a) Re-anchor outdoor rain-puddle beats placed inside interior rooms (e.g. "Inside Library Interior" + "raindrops lift from dark puddles into the sky")
+      //     (b) Fix bracketed mid-scene bounce-backs where first & last beat share one location and middle beat jumps away without narration cue
+      //     (c) Clean residual sound-word glitches, color/article/depth dupes, 3-word lighting stub, missing period, and inline style dupe.
+      const outdoorRainCheck = (nextPrompt.split(/\bDetails:\s*/i)[0] || nextPrompt).trim();
+      const hasOutdoorRain =
+        /\b(?:raindrops?|puddles?|ascend(?:s|ing)?\s+into\s+the\s+sky|grey\s+clouds?)\b/i.test(outdoorRainCheck) &&
+        !/\b(?:through\s+(?:the\s+)?window|outside\s+(?:the\s+)?window|window\s+pane|windowpane)\b/i.test(outdoorRainCheck);
+      const isInteriorBeat = nextView === 'interior' || /^[^.]*\bInside\s+[A-Z]/.test(outdoorRainCheck);
+      if (isInteriorBeat && hasOutdoorRain && currLocObj) {
+        const outdoorLoc = (bible.locations || []).find(
+          (l) =>
+            l.id !== currLocObj.id &&
+            /\b(?:square|plaza|street|crosswalk|intersection|courtyard|park)\b/i.test(l.name)
+        );
+        if (outdoorLoc) {
+          const outExtClean = (outdoorLoc.exteriorLock || outdoorLoc.visualLock || outdoorLoc.name)
+            .replace(/[.]+$/, '')
+            .trim();
+          nextLocationId = outdoorLoc.id;
+          nextView = 'exterior';
+          nextPrompt = nextPrompt
+            .replace(new RegExp(`\\bInside\\s+${escapeHealRegex(currLocObj.name)}\\b`, 'i'), `At ${outdoorLoc.name}`)
+            .replace(
+              new RegExp(`${escapeHealRegex(currLocObj.name)}:\\s*[^.]+\\.`, 'gi'),
+              `${outdoorLoc.name}: ${outExtClean}.`
+            );
+          if (nextDetailsEntries) {
+            nextDetailsEntries = nextDetailsEntries.map((entry) =>
+              entry.label.toLowerCase() === currLocObj.name.toLowerCase()
+                ? { ...entry, label: outdoorLoc.name, lock: outExtClean }
+                : entry
+            );
+          }
+        }
+      }
+
+      // Stabilize mid-scene bounce-backs inside a single scene (e.g. Plaza -> Park Bench -> Crosswalk -> Plaza with no narration mention)
+      const sceneBeatsArr = sc.beats || [];
+      if (sceneBeatsArr.length >= 4 && beat.beatIndex > 1 && beat.beatIndex < sceneBeatsArr.length) {
+        const firstLocId = sceneBeatsArr[0].locationId;
+        const lastLocId = sceneBeatsArr[sceneBeatsArr.length - 1].locationId;
+        const currSceneNarrLow = (sc.narratorLine || '').toLowerCase();
+        if (firstLocId && firstLocId === lastLocId && nextLocationId && nextLocationId !== firstLocId) {
+          const jumpedLoc = (bible.locations || []).find((l) => l.id === nextLocationId);
+          const anchorLoc = (bible.locations || []).find((l) => l.id === firstLocId);
+          const narrMentionsJump =
+            jumpedLoc &&
+            jumpedLoc.name
+              .toLowerCase()
+              .split(/\s+/)
+              .some((tok) => tok.length >= 4 && currSceneNarrLow.includes(tok));
+          if (jumpedLoc && anchorLoc && !narrMentionsJump) {
+            const anchorExt = (anchorLoc.exteriorLock || anchorLoc.interiorLock || anchorLoc.visualLock || anchorLoc.name)
+              .replace(/[.]+$/, '')
+              .trim();
+            nextLocationId = anchorLoc.id;
+            nextView = sceneBeatsArr[0].view || nextView;
+            nextPrompt = nextPrompt
+              .replace(
+                new RegExp(`\\b(?:At|Inside)\\s+${escapeHealRegex(jumpedLoc.name)}\\b`, 'i'),
+                `${nextView === 'interior' ? 'Inside' : 'At'} ${anchorLoc.name}`
+              )
+              .replace(
+                new RegExp(`${escapeHealRegex(jumpedLoc.name)}:\\s*[^.]+\\.`, 'gi'),
+                `${anchorLoc.name}: ${anchorExt}.`
+              );
+            if (nextDetailsEntries) {
+              nextDetailsEntries = nextDetailsEntries.map((entry) =>
+                entry.label.toLowerCase() === jumpedLoc.name.toLowerCase()
+                  ? { ...entry, label: anchorLoc.name, lock: anchorExt }
+                  : entry
+              );
+            }
+          }
+        }
+      }
+
+      nextPrompt = nextPrompt
+        .replace(/\bVisual\s+faint\s+visual\s+imprint\b/gi, 'Faint visual imprint')
+        .replace(/\brippled\s+softly\s+layers\b/gi, 'overlapping faint layers')
+        .replace(/\bleaning\s+close\s+with\s+parted\s+lips\s+words\s+that\s+stillness\s+like\b/gi, 'mouthing words that suggest')
+        .replace(/\bwords\s+that\s+stillness\s+like\b/gi, 'words that suggest')
+        .replace(/\bno\s+breath\s+or\s+visible\s+stillness\s+escapes\b/gi, 'nothing escapes')
+        .replace(/\bcomplete,\s*and\s+still\s+stillness\b/gi, 'complete stillness')
+        .replace(/\bdrab\s+green\s+and\s+green\s+vest\b/gi, 'drab green vest')
+        .replace(/\b(\d+-year-old\s+(?:male|female))\s+The\s+([A-Z])/g, '$1 $2')
+        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*foreground\s+bottom,\s*/gi, '$1, ')
+        .replace(/\s*\bSharp,\s*flat\s+lighting\.\s*/gi, ' ')
+        .replace(/\bfocused\s+on\s+The\s+([a-z])/g, 'focused on the $1')
+        .replace(/\bfloating\s+in\s+the\s+air\s+Golden\s+afternoon\s+light\b/gi, 'floating in the air. Golden afternoon light')
+        .replace(/\s*Low\s+poly\s+retro\s+style\.\s*(?=(?:Details:|low\s+poly\s+retro))/gi, ' ');
+
       nextPrompt = nextPrompt.replace(/\s{2,}/g, ' ').trim();
 
       if (nextDetailsEntries) {

@@ -19143,6 +19143,173 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 64: Time Backward (ON) & Mandela Effect (OFF) Final Fixes
+  // ============================================================================
+  const timeMandelaSuite = 'Suite 64: Time Backward & Mandela';
+  const timeMandelaBible: StoryBible = {
+    worldStyle: 'low poly retro ps1 aesthetic',
+    styleFamily: 'stylized_3d',
+    styleTag: 'low poly retro ps1 aesthetic',
+    colorPalette: 'grey, slate, brown, white, drab green',
+    lighting: 'flat static ambient lighting',
+    era: '20th Century Retro Digital',
+    locations: [
+      {
+        id: 'library',
+        name: 'Library Interior',
+        visualLock: 'Tall wooden bookshelves and green study tables',
+        interiorLock: 'Tall wooden bookshelves and green study tables',
+      },
+      {
+        id: 'square',
+        name: 'Public Square',
+        visualLock: 'Large open plaza with paved stone ground',
+        exteriorLock: 'Large open plaza with paved stone ground',
+      },
+      {
+        id: 'plaza',
+        name: 'Starting Line Plaza',
+        visualLock: 'Expansive paved plaza with a single white line',
+        exteriorLock: 'Expansive paved plaza with a single white line',
+      },
+      {
+        id: 'park_bench',
+        name: 'Park Bench',
+        visualLock: 'Green wooden bench with gravel ground',
+        exteriorLock: 'Green wooden bench with gravel ground',
+      },
+    ],
+    cast: [],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  // 64.1 Sound sanitizer fixes "Visual echo", "echoed layers", "whispering words that sound like", "no breath or visible sound escapes", and "complete, and still stillness"
+  const tmSound1 = sanitizeSoundWordsForImagePrompt('Visual echo of room layers across echoed layers.');
+  const tmSound2 = sanitizeSoundWordsForImagePrompt(
+    'whispering words that sound like reversed speech, no breath or visible sound escapes in complete, and still stillness.'
+  );
+  assert(
+    !tmSound1.toLowerCase().includes('visual faint visual') &&
+      tmSound1.toLowerCase().includes('faint visual imprint') &&
+      tmSound1.includes('overlapping faint layers') &&
+      tmSound2.includes('mouthing words that suggest') &&
+      tmSound2.includes('nothing escapes') &&
+      tmSound2.includes('complete stillness'),
+    timeMandelaSuite,
+    '64.1 Sound sanitizer eliminates double "Visual faint visual", "rippled softly layers", "words that stillness like", "visible stillness escapes", and "still stillness"'
+  );
+
+  // 64.2 Step 15 re-anchors outdoor rain puddles inside Library Interior, stabilizes bracketed mid-scene bounce-backs, and cleans prose/style dupes
+  const healedTimeMandela = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Raindrops rise from puddles to fuse with grey clouds.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'raindrops rise from puddles',
+            estimatedSeconds: 2,
+            shotType: 'Close-Up',
+            cameraAngle: 'high-angle',
+            locationId: 'library',
+            view: 'interior',
+            lighting: 'cold blue light',
+            castIds: [],
+            imagePrompt:
+              'Close-Up, high-angle, Inside Library Interior under cold blue light, foreground left, foreground bottom, The 28-year-old male The Traveler wearing a drab green and green vest watches silver raindrops lift from dark puddles into the sky. Sharp, flat lighting. Details: Library Interior: Tall wooden bookshelves and green study tables. low poly retro ps1 aesthetic. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'You stand alone at the starting line waiting for the universe.',
+        estimatedSeconds: 8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'at the starting line',
+            estimatedSeconds: 2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'plaza',
+            view: 'exterior',
+            lighting: 'neutral light',
+            castIds: [],
+            imagePrompt:
+              'Wide Shot, eye-level, At Starting Line Plaza under neutral light, midground center, Traveler stands on the white line. low poly retro ps1 aesthetic. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'waiting for the universe',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'park_bench',
+            view: 'exterior',
+            lighting: 'neutral light',
+            castIds: [],
+            imagePrompt:
+              'Medium Shot, eye-level, At Park Bench under neutral light, midground center, focused on The researcher watching Visual faint visual imprint layers floating in the air Golden afternoon light catches dust. Low poly retro style. Details: Park Bench: Green wooden bench with gravel ground. low poly retro ps1 aesthetic. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'still waiting',
+            estimatedSeconds: 2,
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'plaza',
+            view: 'exterior',
+            lighting: 'neutral light',
+            castIds: [],
+            imagePrompt:
+              'Close-Up, eye-level, At Starting Line Plaza under neutral light, foreground center, Traveler stands still. low poly retro ps1 aesthetic. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 4,
+            textSpan: 'move forward again',
+            estimatedSeconds: 2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'low-angle',
+            locationId: 'plaza',
+            view: 'exterior',
+            lighting: 'neutral light',
+            castIds: [],
+            imagePrompt:
+              'Wide Shot, low-angle, At Starting Line Plaza under neutral light, midground right, Traveler remains still. low poly retro ps1 aesthetic. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    timeMandelaBible
+  );
+  const s64b1 = healedTimeMandela[0].beats[0];
+  const s64b2 = healedTimeMandela[1].beats[1];
+  assert(
+    s64b1.locationId === 'square' &&
+      s64b1.view === 'exterior' &&
+      s64b1.imagePrompt.includes('At Public Square under cold blue light') &&
+      !s64b1.imagePrompt.includes('foreground bottom') &&
+      s64b1.imagePrompt.includes('28-year-old male Traveler') &&
+      s64b1.imagePrompt.includes('drab green vest') &&
+      !s64b1.imagePrompt.includes('drab green and green vest') &&
+      !s64b1.imagePrompt.includes('Sharp, flat lighting.') &&
+      s64b2.locationId === 'plaza' &&
+      s64b2.imagePrompt.includes('At Starting Line Plaza under neutral light') &&
+      s64b2.imagePrompt.includes('focused on the researcher') &&
+      s64b2.imagePrompt.includes('Faint visual imprint') &&
+      s64b2.imagePrompt.includes('floating in the air. Golden afternoon light') &&
+      !s64b2.imagePrompt.includes('Low poly retro style.'),
+    timeMandelaSuite,
+    '64.2 Step 15 moves rain puddles outdoors, stabilizes bracketed mid-scene bounce-backs, and cleans prose/style dupes'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

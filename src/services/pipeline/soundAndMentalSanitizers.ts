@@ -118,9 +118,14 @@ export function sanitizeSoundWordsForImagePrompt(
     .replace(/('s|’s)\s+echo(?:es)?\b/gi, '$1 faint visual imprint')
     .replace(
       /\b(the|an?|pale|faint|distant|ghostly|lingering|spectral|visual|human|final)\s+echo(?:es)?\b/gi,
-      (_, det: string) =>
-        det.toLowerCase() === 'an' ? 'a faint visual imprint' : `${det} faint visual imprint`
+      (_, det: string) => {
+        const dl = det.toLowerCase();
+        if (dl === 'an') return 'a faint visual imprint';
+        if (dl === 'visual') return 'faint visual imprint';
+        return `${det} faint visual imprint`;
+      }
     )
+    .replace(/\bechoed\s+layers\b/gi, 'overlapping faint layers')
     .replace(/\bstrain\s+echo(?:es|ed|ing)?\b/gi, 'strain pulsing')
     .replace(/\bto\s+echo(?:es|ed|ing)?\b/gi, 'to ripple subtly across suspended dust')
     .replace(/\b(echoes|echoed|echoing|echo)\b/gi, (_m, tok: string) => {
@@ -223,6 +228,7 @@ export function sanitizeSoundWordsForImagePrompt(
     .replace(/\brhythmic\s+ticking\b/gi, 'steady pulsing needle')
     .replace(/\bticking\b/gi, 'pulsing steadily')
     .replace(/\btick(?:s|ed)\b/gi, 'shifts in tiny increments')
+    .replace(/\bwhispering\s+words\s+that\s+sound\s+like\b/gi, 'mouthing words that suggest')
     .replace(/\bwhispering\b/gi, (m, offset: number, full: string) => {
       if (isMaterializedSound) return m;
       const before = full.slice(Math.max(0, offset - 25), offset);
@@ -327,6 +333,8 @@ export function sanitizeSoundWordsForImagePrompt(
       /\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*sounds?\s+of\s+(?=(?:(?:the|a|an|his|her|their|its)\s+)?[a-z-]+\s+[a-z]+(?:ing|ed)\b)/gi,
       ''
     )
+    .replace(/\bthat\s+sound\s+like\b/gi, 'that suggest')
+    .replace(/\bno\s+breath\s+or\s+visible\s+sound\s+escapes\b/gi, 'nothing escapes')
     .replace(/\bwithout\s+(?:generating|making|producing|emitting)\s+(?:a\s+|any\s+)?sounds?\b/gi, (m) => (isMaterializedSound ? m : 'in quiet stillness'))
     .replace(/\b(?:making|producing|emitting)\s+no\s+sounds?\b/gi, (m) => (isMaterializedSound ? m : 'in quiet stillness'))
     .replace(/\bno\s+(?:audible\s+)?sounds?\b/gi, (m) => (isMaterializedSound ? m : 'complete stillness'))
@@ -349,6 +357,7 @@ export function sanitizeSoundWordsForImagePrompt(
       if (MATERIAL_SOUND_MODIFIER_BEFORE_RE.test(before) || MATERIAL_SOUND_NOUN_AFTER_RE.test(after)) return m;
       return 'stillness';
     })
+    .replace(/\b(?:complete,\s*and\s+)?still\s+stillness\b/gi, 'complete stillness')
     .replace(/\bstillness\s+stillness\b/gi, 'stillness')
     .replace(allowSpectral ? /(?!)/ : /\bspectral\b/gi, 'pale')
     .replace(/\bpale\s+([a-z-]+)\s+pale\b/gi, 'pale $1')
