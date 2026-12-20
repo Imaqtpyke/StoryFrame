@@ -262,12 +262,33 @@ export function validateContinuityAndLedger(
           const prevHasAnyCompoundComponent =
             /\band\b/i.test(propNameLow) &&
             propSigTokens.some((t) => new RegExp(`\\b${escapeRegExp(t)}\\b`, 'i').test(prevPromptLow));
+          const propLockPhrases = [
+            prop.shortLock || '',
+            prop.detailLock || '',
+            prop.exteriorLock || '',
+            prop.interiorLock || '',
+          ]
+            .join(',')
+            .split(/[,;]+/)
+            .map((c) => c.trim().toLowerCase())
+            .filter((c) => c.split(/\s+/).filter((w) => w.length >= 4).length >= 2);
+          const prevHasPropLockSignature = propLockPhrases.some((phrase) => {
+            const phraseTokens = phrase
+              .replace(/^(?:of|an?|the|small|large|heavy|glowing|soft[-\s]?pink|orange)\s+/gi, '')
+              .split(/\s+/)
+              .filter((w) => w.length >= 4 && !/^(?:with|from|into|onto|that|this|image|small|large|heavy|wireframe|square|cube)$/i.test(w));
+            return (
+              phraseTokens.length >= 2 &&
+              phraseTokens.slice(0, 3).every((t) => new RegExp(`\\b${escapeRegExp(t)}\\b`, 'i').test(prevPromptLow))
+            );
+          });
           const prevHasProp =
             prevVis.has(propIdLow) ||
             prevVis.has(propNameLow) ||
             propNameRx.test(prev.beat.imagePrompt || '') ||
             prevHasAllPropTokens ||
-            prevHasAnyCompoundComponent;
+            prevHasAnyCompoundComponent ||
+            prevHasPropLockSignature;
 
           const introducedEarlierInStory = flat.slice(0, Math.max(0, i - 1)).some((earlier) => {
             const eVis = new Set((earlier.beat.visibleIds || []).map((v) => v.toLowerCase()));
@@ -331,9 +352,18 @@ export function validateContinuityAndLedger(
             /\b(?:shelf|shelves|rack|aisle|stack(?:ed)?)\b/i.test(pureActionOnlyForProp);
 
           const isFormationAnticipation =
-            /\b(?:begins?\s+to\s+form|starts?\s+to\s+form|starting\s+to\s+form|manifest(?:s|ing)?|coalesc(?:e|es|ing)|gather(?:s|ing)?\s+in\s+the\s+air|create(?:s)?\s+literal|sparks?\s+above|energy\s+arcs?)\b/i.test(
-              `${prevPromptLow} ${prevSpanLowForProp}`
+            /\b(?:begins?\s+to\s+form|starts?\s+to\s+form|starting\s+to\s+form|manifest(?:s|ing)?|coalesc(?:e|es|ing)|gather(?:s|ing)?\s+in\s+the\s+air|create(?:s)?\s+literal|sparks?\s+above|energy\s+arcs?|expand(?:s|ing)?\s+(?:rapidly\s+)?against\s+the\s+inner\s+contours|fill(?:s|ing)?\s+(?:the\s+)?(?:mold|cavity)|taking\s+on\s+the\s+[^.]{0,30}\bshape\s+of|conforming\s+(?:strictly\s+)?to\s+the\s+(?:interior\s+)?(?:walls|mold|cavity)|being\s+(?:blown|molded|forged|cast)\s+into)\b/i.test(
+              `${prevPromptLow} ${prevSpanLowForProp} ${pureActionOnlyForProp.toLowerCase()}`
             );
+
+          const isSequentialPayloadDebut =
+            prop.firstSceneIndex !== undefined &&
+            prop.firstSceneIndex === scene.index &&
+            prev.scene.index === scene.index &&
+            /\b(?:or|as\s+well\s+as|instead)\b/i.test(scene.narratorLine || '') &&
+            propWords.some((w) => currSpanLowForProp.includes(w) && !prevSpanLowForProp.includes(w)) &&
+            /\b(?:loads?|loading|nests?|nesting|grips?|gripping|places?|placing)\b/i.test(pureActionOnlyForProp) &&
+            !/\bopen(?:s|ed|ing)?\b/i.test((beat.states || []).join(' '));
 
           const isMetaphorPropReveal = new RegExp(
             `\\b(?:internal|metaphor(?:ical)?|symbolic|mental|inner)\\s+(?:[a-z-]+\\s+){0,2}${escapeRegExp(propNameLow)}\\b`,
@@ -351,6 +381,7 @@ export function validateContinuityAndLedger(
             !isDiagnosticEvidenceProp &&
             !isShelfDiscoveryDebut &&
             !isFormationAnticipation &&
+            !isSequentialPayloadDebut &&
             !isMetaphorPropReveal &&
             prev.scene.index <= scene.index
           ) {
@@ -910,9 +941,14 @@ export function validateContinuityAndLedger(
       ]
         .join(' ')
         .toLowerCase();
-      const hueChecks: Array<{ rx: RegExp; key: string }> = [
+      const hueChecks: Array<{ rx: RegExp; allowedRx?: RegExp; key: string }> = [
         { rx: /\borange\b/i, key: 'orange' },
-        { rx: /\b(?:purple|violet|magenta|lavender)\b/i, key: 'purple' },
+        { rx: /\b(?:purple|violet|lavender)\b/i, key: 'purple' },
+        {
+          rx: /\bmagenta\b/i,
+          allowedRx: /\b(?:purple|violet|magenta|lavender|pink|rose)\b/i,
+          key: 'purple',
+        },
         { rx: /\b(?:pink|rose)\b/i, key: 'pink' },
         { rx: /\b(?:green|emerald)\b/i, key: 'green' },
         { rx: /\b(?:red|crimson)\b/i, key: 'red' },
@@ -949,7 +985,8 @@ export function validateContinuityAndLedger(
           ' '
         );
       for (const hc of hueChecks) {
-        if (hc.rx.test(actionWithoutNaturalOrganicHues) && !hc.rx.test(allowedColorText)) {
+        const allowRx = hc.allowedRx || hc.rx;
+        if (hc.rx.test(actionWithoutNaturalOrganicHues) && !allowRx.test(allowedColorText)) {
           issues.push({
             sceneIndex: scene.index,
             beatIndex: beat.beatIndex,
@@ -2436,6 +2473,15 @@ export function validateContinuityAndLedger(
         .toLowerCase();
       const fixedFixturesToCheck = ['stool', 'pillar', 'railing', 'bench', 'ladder', 'staircase'];
       for (const fixture of fixedFixturesToCheck) {
+        if (
+          fixture === 'bench' &&
+          (/\b(?:seats?|seating|pews?|benches)\b/i.test(approvedElementText) ||
+            /\b(?:subway|train|carriage|platform|station|park|plaza|street|sidewalk|skyline|courtyard|lobby|waiting\s+room)\b/i.test(
+              matchedLocForBeat.name || ''
+            ))
+        ) {
+          continue;
+        }
         const fixRx = /(?:ch|sh|s|x|z)$/i.test(fixture)
           ? new RegExp(`\\b${fixture}(?:es)?\\b`, 'i')
           : new RegExp(`\\b${fixture}s?\\b`, 'i');

@@ -2280,15 +2280,22 @@ export async function executeDirectPipeline(
         }))
       : finalScenes;
 
+    const trackedAuditMessages = new Set<string>();
     const ledgerIssues = collectCombinedErrorIssues(scenesForAudit, bible, {
       validationOptions,
     });
+    for (const iss of ledgerIssues) {
+      if (iss.message) trackedAuditMessages.add(iss.message.trim());
+    }
     if (ledgerIssues.length > 0) {
       if (req.quotaSaverMode) {
         onStatusMessage?.(
           `Offline continuity audit flagged ${ledgerIssues.length} ${ledgerIssues.length === 1 ? 'item' : 'items'} (Low-Call Mode skipped extra API repair).`
         );
-        finalScenes = stampFlaggedIssuesOnScenes(finalScenes, ledgerIssues);
+        finalScenes = stampFlaggedIssuesOnScenes(finalScenes, ledgerIssues, {
+          replaceAuditFlags: true,
+          previousAuditMessages: trackedAuditMessages,
+        });
       } else {
         onStatusMessage?.(`Checking continuity ledger (${ledgerIssues.length} flagged items)...`);
         finalScenes = await repairFlaggedStoryboardBeats(
@@ -2319,7 +2326,13 @@ export async function executeDirectPipeline(
         const remainingIssues = collectCombinedErrorIssues(postAuditScenes, bible, {
           validationOptions,
         });
-        finalScenes = stampFlaggedIssuesOnScenes(finalScenes, remainingIssues);
+        for (const iss of remainingIssues) {
+          if (iss.message) trackedAuditMessages.add(iss.message.trim());
+        }
+        finalScenes = stampFlaggedIssuesOnScenes(finalScenes, remainingIssues, {
+          replaceAuditFlags: true,
+          previousAuditMessages: trackedAuditMessages,
+        });
       }
     }
 
@@ -2363,7 +2376,13 @@ export async function executeDirectPipeline(
       const postQaIssues = collectCombinedErrorIssues(postQaScenes, bible, {
         validationOptions,
       });
-      finalScenes = stampFlaggedIssuesOnScenes(finalScenes, postQaIssues);
+      for (const iss of postQaIssues) {
+        if (iss.message) trackedAuditMessages.add(iss.message.trim());
+      }
+      finalScenes = stampFlaggedIssuesOnScenes(finalScenes, postQaIssues, {
+        replaceAuditFlags: true,
+        previousAuditMessages: trackedAuditMessages,
+      });
     }
   }
 

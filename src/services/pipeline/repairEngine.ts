@@ -1425,7 +1425,15 @@ export function healCompiledScenesDeterministically(
       }
       if (expandedMatchedCast.length > 0) {
         const parts = splitPromptDetails(nextPrompt, bible.styleTag);
-        const healedBody = enforceGarmentColorConsistency(parts.body, expandedMatchedCast);
+        const castInDetailsOrBody = parts.hasDetails
+          ? expandedMatchedCast.filter((member) => {
+              const nameParts = member.name.trim().split(/\s+/).filter(Boolean);
+              const nameRx = new RegExp(`\\b${nameParts.map((p) => escapeHealRegex(p)).join('\\s*')}\\b`, 'i');
+              return nameRx.test(parts.body) || nameRx.test(parts.detailsText);
+            })
+          : [];
+        const guardCastPool = castInDetailsOrBody.length > 0 ? castInDetailsOrBody : expandedMatchedCast;
+        const healedBody = enforceGarmentColorConsistency(parts.body, guardCastPool);
         if (parts.hasDetails) {
           const { segments: rawSegments, delimiter } = splitDetailsEntriesWithDelimiter(
             parts.detailsText
@@ -2200,7 +2208,30 @@ export function healCompiledScenesDeterministically(
         );
         const headerPrefix = bodyHeaderMatch ? bodyHeaderMatch[1] : '';
         const shotPrefix = shotOnlyMatch ? shotOnlyMatch[1] : '';
-        const pureBody = headerPrefix ? partsForDedup.body.slice(headerPrefix.length) : partsForDedup.body;
+        let pureBody = headerPrefix ? partsForDedup.body.slice(headerPrefix.length) : partsForDedup.body;
+        // Clean leaked "<LocationName>, (interior|exterior), <lighting>" metadata tails, contradictory inline angle phrasing, and prose glitches before deduplication
+        {
+          const headerAngle = (nextCameraAngle || '').toLowerCase();
+          pureBody = pureBody
+            .replace(
+              /[,.\s]+(?:[A-Z][A-Za-z0-9 '&-]{2,40}),\s*(?:interior|exterior),\s*(?:cool|warm|neutral|natural|dim|harsh|soft|bright|overcast|golden|amber|pale|fluorescen)[^.;\n]*/gi,
+              '.'
+            )
+            .replace(/\b(stand(?:s|ing)?)\s+rigid,\s*(?=immobile\b)/gi, '$1 rigid beside ')
+            .replace(/,\s*brief\s+existence(?=[.!?]|$)/gi, '')
+            .replace(/,\s*elongated\s+shadows\s+(on|onto|across)\b/gi, ', casting elongated shadows $1')
+            .replace(/,\s*overcast\s+daylight\s+skies(?=[.!?]|$)/gi, ' under overcast daylight skies');
+          if (headerAngle && headerAngle !== 'low-angle') {
+            pureBody = pureBody
+              .replace(/\bLow[-\s]angle\s+(?:wide\s+|tight\s+|close\s+)?(?:shot|view|perspective|focus|framing)\s+(?:captures|shows|frames|looks|on)\s+/gi, 'Framing focuses on ')
+              .replace(/\b(?:a\s+)?low[-\s]angle\s+(?:wide\s+|tight\s+|close\s+)?(?:shot|view|perspective|focus)\s+of\b/gi, 'a view of');
+          }
+          if (headerAngle && headerAngle !== 'high-angle') {
+            pureBody = pureBody
+              .replace(/\bHigh[-\s]angle\s+(?:wide\s+|tight\s+|close\s+)?(?:shot|view|perspective|focus|framing)\s+(?:looks|captures|shows|frames|on)\s+/gi, 'Wide view captures ')
+              .replace(/\b(?:a\s+)?high[-\s]angle\s+(?:wide\s+|tight\s+|close\s+)?(?:shot|view|perspective|focus)\s+of\b/gi, 'a view of');
+          }
+        }
         const withoutShotEcho = pureBody.replace(
           /\b(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)[\s,]+(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\b[.,;\s]*/gi,
           ''
@@ -2279,6 +2310,34 @@ export function healCompiledScenesDeterministically(
             return out;
           };
           nextBody = softenEffect(nextBody);
+        }
+
+        // Align unapproved "red" gauge/dial markers with allowed warm palette colors (e.g. burnt orange / bright yellow)
+        {
+          const scColorForRed = bible.colorScript?.find((cs) => cs.sceneIndex === sc.index);
+          const allowedColorBlob = [
+            bible.colorPalette || '',
+            ...(bible.paletteAccents || []).map((a) => a.colors || ''),
+            ...(bible.cast || []).map((c) => `${c.visualLock || ''} ${c.shortLock || ''}`),
+            ...(bible.props || []).map((p) => `${p.shortLock || ''} ${p.detailLock || ''}`),
+            ...(bible.locations || []).map((l) => `${l.visualLock || ''} ${l.interiorLock || ''} ${l.exteriorLock || ''}`),
+            scColorForRed?.palette || '',
+            scColorForRed?.lightHue || '',
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (
+            /\bred\s+(?:marker|needle|zone|line|indicator|tick)s?\b/i.test(nextBody) &&
+            !/\b(?:red|crimson|scarlet)\b/i.test(allowedColorBlob) &&
+            /\b(?:orange|amber|yellow)\b/i.test(allowedColorBlob)
+          ) {
+            const warmHue = /\borange\b/i.test(allowedColorBlob)
+              ? 'orange'
+              : /\bamber\b/i.test(allowedColorBlob)
+                ? 'amber'
+                : 'yellow';
+            nextBody = nextBody.replace(/\bred\s+(marker|needle|zone|line|indicator|tick)(s?)\b/gi, `${warmHue} $1$2`);
+          }
         }
 
         // Neutralize scene-forbidden color-script hues on action body while exempting declared paletteAccents & active prop locks (fixes color_script_conflict at 0 API cost)
@@ -2491,7 +2550,7 @@ function countBodyWords(text: string): number {
   return cleaned.split(/\s+/).filter(Boolean).length;
 }
 
-function isStubActionBody(body: string, beat: Beat): { isStub: boolean; explicitStub: boolean; wordCount: number } {
+export function isStubActionBody(body: string, beat: Beat): { isStub: boolean; explicitStub: boolean; wordCount: number } {
   const wordCount = countBodyWords(body);
   const isStampOrTitle =
     /stamp|title/i.test(beat.visualJob || '') || Boolean(beat.yearStamp);
@@ -2502,8 +2561,14 @@ function isStubActionBody(body: string, beat: Beat): { isStub: boolean; explicit
     beat.view === 'detail' ||
     /detail|macro|close-up/i.test(beat.shotType || '');
   const minWords = isDetailBeat ? 16 : 22;
+  const bodyWithoutPlacement = body
+    .trim()
+    .replace(/^(?:foreground|midground|background)\s+(?:left|right|center)\s*,\s*/i, '')
+    .trim();
   const hasFallbackPhrase = STUB_FALLBACK_PHRASE_RE.test(body);
-  const hasDanglingStart = STUB_FRAGMENT_START_RE.test(body.trim());
+  const hasDanglingStart =
+    STUB_FRAGMENT_START_RE.test(body.trim()) ||
+    STUB_FRAGMENT_START_RE.test(bodyWithoutPlacement);
   const explicitStub = hasFallbackPhrase || hasDanglingStart;
   return {
     isStub: explicitStub || wordCount < minWords,

@@ -32,8 +32,9 @@ export function detectSoundWordsInImagePrompt(
 ): string[] {
   const isMaterializedSound =
     allowMaterializedSound || isMaterializedSoundContext(promptText || '');
-  // Preserve "Music Box", jewelry "gold/silver ring", and geometric "foam/paint rings"
+  // Preserve "Music Box", "noise-canceling", jewelry "gold/silver ring", and geometric "foam/paint rings"
   const masked = (promptText || '')
+    .replace(/\bnoise[-\s]?cancell?ing\b/gi, 'soundproofed')
     .replace(/\bmusic\s+box\b/gi, 'wooden box')
     .replace(/\b(?:thin\s+)?(?:gold|silver|brass|iron|wedding|finger|white\s+foam|black\s+paint|foam|paint|smoke)\s+rings?\b/gi, 'circular band');
   const hits: string[] = [];
@@ -81,8 +82,20 @@ export function sanitizeSoundWordsForImagePrompt(
   allowMaterializedSound = false
 ): string {
   let out = text || '';
+  const preservedNoiseCancelingTokens: string[] = [];
+  out = out.replace(/\bnoise[-\s]?cancell?ing\b/gi, (m) => {
+    const token = `__NOISE_CANCELING_${preservedNoiseCancelingTokens.length}__`;
+    preservedNoiseCancelingTokens.push(m);
+    return token;
+  });
+  const restoreNoiseCanceling = (s: string): string =>
+    preservedNoiseCancelingTokens.length === 0
+      ? s
+      : s.replace(/__NOISE_CANCELING_(\d+)__/g, (_, idx) => preservedNoiseCancelingTokens[Number(idx)] || 'noise-canceling');
   const isMaterializedSound = allowMaterializedSound || isMaterializedSoundContext(out);
-  if (detectSoundWordsInImagePrompt(out, allowSpectral, isMaterializedSound).length === 0) return out;
+  if (detectSoundWordsInImagePrompt(out, allowSpectral, isMaterializedSound).length === 0) {
+    return restoreNoiseCanceling(out);
+  }
   const isMusicBoxContext = /\b(?:music\s+box|brass\s+(?:comb|cylinder)|clapper|antique\s+shop)\b/i.test(out);
   const isMusicBoxOrClockContext = isMusicBoxContext || /\b(?:clock(?:work)?|shop)\b/i.test(out);
   const isTrenchOrColdCarolsContext =
@@ -169,8 +182,11 @@ export function sanitizeSoundWordsForImagePrompt(
     .replace(/\brumbl(?:e|es|ed|ing)\b/gi, 'vibrating visibly')
     .replace(/\bto\s+roar(?:s|ed|ing)?\b/gi, 'to surge forward')
     .replace(/(?<!-)\broar(?:s|ed|ing)?\b(?!-)/gi, (m, offset: number, full: string) => {
-      const before = full.slice(Math.max(0, offset - 20), offset).toLowerCase();
-      if (/\b(?:a|an|the|mid|deafening|loud|low|thunderous)\s*$/i.test(before)) return 'rush';
+      const before = full.slice(Math.max(0, offset - 25), offset).toLowerCase();
+      if (/\b(?:ambient|background|distant|muffled|city|platform|crowd|traffic|subway|train|street)\s*$/i.test(before)) {
+        return 'commotion';
+      }
+      if (/\b(?:a|an|the|mid|deafening|loud|low|thunderous|wind|ocean|river|engine)\s*$/i.test(before)) return 'rush';
       return m.toLowerCase() === 'roars' ? 'surges forward' : 'surging forward';
     })
     .replace(
@@ -395,7 +411,7 @@ export function sanitizeSoundWordsForImagePrompt(
     .replace(/,\s*,+/g, ',')
     .replace(/\s{2,}/g, ' ')
     .trim();
-  return collapseDoubleColorModifiers(out);
+  return restoreNoiseCanceling(collapseDoubleColorModifiers(out));
 }
 
 export function detectEraAnachronisms(era: string | undefined, text: string): string[] {

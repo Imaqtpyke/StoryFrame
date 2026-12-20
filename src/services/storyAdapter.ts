@@ -365,9 +365,17 @@ export function hybridResolveArchetype(
   return deterministicArchetype;
 }
 
+function stripNegatedAdaptationClauses(text: string): string {
+  return (text || '').replace(
+    /\b(?:not|never|no|without|instead\s+of|rather\s+than)\s+(?:a|an|the|any|about)?\s*[a-z-]+(?:\s+(?:or|nor)\s+(?:a|an|the|any)?\s*[a-z-]+){0,3}\b/gi,
+    ' '
+  );
+}
+
 function inferMatchedEnvironmentTheme(text: string): string | undefined {
+  const cleaned = stripNegatedAdaptationClauses(text);
   for (const rule of ENVIRONMENT_CUE_RULES) {
-    if (rule.rx.test(text)) return rule.theme;
+    if (rule.rx.test(cleaned)) return rule.theme;
   }
   return undefined;
 }
@@ -391,9 +399,10 @@ function inferSettingThemeForText(text: string, fallbackIdx: number, storyContex
 }
 
 function extractVisualMetaphors(text: string): string[] {
+  const cleaned = stripNegatedAdaptationClauses(text);
   const hints: string[] = [];
   for (const item of INVISIBLE_CONCEPT_METAPHORS) {
-    if (item.rx.test(text)) {
+    if (item.rx.test(cleaned)) {
       hints.push(item.cue);
     }
   }

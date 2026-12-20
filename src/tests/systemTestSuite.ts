@@ -22,7 +22,7 @@ import {
   scoreStoryboardHardChecks,
   type LiveEvalReport,
 } from '../services/pipeline/liveEvalHarness';
-import { healCompiledScenesDeterministically } from '../services/pipeline/repairEngine';
+import { healCompiledScenesDeterministically, isStubActionBody } from '../services/pipeline/repairEngine';
 import {
   analyzeFinalClauseOverlap,
   analyzeOppositeSidesNarrative,
@@ -115,6 +115,7 @@ import {
   isCastMemberMentionedInText,
   PLACEHOLDER_WORDING_RE,
   resolveBeatLocationId,
+  resolveBeatPropIds,
   rewriteNegativeEvidenceToPositive,
   selectLocationLockForView,
   selectPropLockForView,
@@ -20732,6 +20733,463 @@ async function runTests() {
       ph2.includes('feather. The Chef'),
     suite72,
     '72.4b strips trailing ", light", rewrites "without disturbing", normalizes double-color glow, and splits ", He/Inside/The" comma splices'
+  );
+
+  // ============================================================================
+  // SUITE 73: REAL-WORLD EXPORT REGRESSIONS (GLASS BOTTLE, TREBUCHET, HEADPHONES)
+  // ============================================================================
+  const suite73 = 'Suite 73: Real-World Export Regressions';
+
+  // 73.1 Measurement units (Fahrenheit/Celsius/Watts) never trigger keyActors
+  const tempKeyResult = extractSceneKeyActionAndActors('A thermometer climbs past three thousand degrees Fahrenheit inside the furnace.');
+  assert(
+    !tempKeyResult.keyActors.some((a) => /^(?:Fahrenheit|Celsius|Watts|Volts)$/i.test(a)),
+    suite73,
+    '73.1 ignores measurement/temperature proper nouns like Fahrenheit in keyActors extraction'
+  );
+
+  // 73.2 Unapproved red gauge marker + prose glitches + leaked metadata tails + inline angle contradictions
+  const glassAndTrebuchetBible: StoryBible = {
+    worldStyle: 'low-poly 3D retro render',
+    styleTag: 'low-poly 3D retro render',
+    era: 'Medieval siege / modern foundry',
+    colorPalette: 'burnt orange, slate grey, charcoal, bright yellow, translucent glass',
+    lighting: 'natural daylight',
+    styleFamily: 'stylized_3d',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    colorScript: [
+      {
+        sceneIndex: 1,
+        palette: 'burnt orange, slate grey, bright yellow',
+        lightHue: 'warm yellow',
+        forbiddenHues: ['purple'],
+      },
+    ],
+    cast: [
+      {
+        id: 'med_eng',
+        name: 'Medieval Engineers',
+        role: 'engineers',
+        visualLock: '45-year-old male, tan skin, brown hair, thick eyebrows, coarse brown tunic',
+        shortLock: '45-year-old male, tan skin, coarse brown tunic',
+      },
+      {
+        id: 'siege_crew',
+        name: 'Siege Crew',
+        role: 'crew',
+        visualLock: '30-year-old male, tan skin, short black hair, sleeveless grey tunic',
+        shortLock: 'Tan skin, grey tunic',
+      },
+    ],
+    props: [
+      {
+        id: 'automated_arm',
+        name: 'Automated Arm',
+        shortLock: 'articulated mechanical steel limb, yellow stripes, claw gripper',
+        detailLock: 'articulated mechanical steel arm, bright yellow safety stripes, steel claw gripper',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'foundry',
+        name: 'Industrial Glass Foundry',
+        locationType: 'interior' as const,
+        visualLock: 'spacious factory interior with exposed steel rafters',
+        interiorLock: 'spacious factory interior with exposed steel rafters',
+      },
+      {
+        id: 'carriage',
+        name: 'Subway Carriage',
+        locationType: 'interior' as const,
+        visualLock: 'Molded seats, grab handles, doors',
+        interiorLock: 'Molded seats, grab handles, doors',
+        fixedElements: ['Molded seats', 'grab handles', 'doors'],
+      },
+    ],
+  };
+
+  const healedRegressions = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'The furnace heats to three thousand degrees.',
+        estimatedSeconds: 8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'hits the marker',
+            estimatedSeconds: 2,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'high-angle',
+            locationId: 'foundry',
+            view: 'interior',
+            lighting: 'warm yellow glow',
+            imagePrompt:
+              'Extreme Close-Up, high-angle, Inside Industrial Glass Foundry under warm yellow glow, foreground center, focused on the thermal gauge. The gauge needle hits the red marker precisely, while the bottle stands rigid, immobile factory machinery nearby. The edge of the belt appears worn, brief existence. low-poly 3D retro render. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'siege crew grips winch',
+            estimatedSeconds: 2,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'carriage',
+            view: 'interior',
+            lighting: 'cool fluorescent light',
+            castIds: ['med_eng', 'siege_crew'],
+            imagePrompt:
+              'Extreme Close-Up, eye-level, Inside Subway Carriage under cool fluorescent light, foreground center, One crew member in a coarse brown tunic grips the lever tightly, Low-angle focus on the iron bolt impact while flickering light hits the wall, elongated shadows onto the dirt. Subway Carriage, interior, cool fluorescent. Details: Siege Crew: Tan skin, grey tunic. low-poly 3D retro render. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    glassAndTrebuchetBible
+  )[0];
+  const regP0 = healedRegressions.beats[0].imagePrompt;
+  const regP1 = healedRegressions.beats[1].imagePrompt;
+  assert(
+    regP0.includes('orange marker') &&
+      !regP0.includes('red marker') &&
+      regP0.includes('rigid beside immobile factory machinery') &&
+      !regP0.includes('brief existence') &&
+      regP1.includes('coarse grey tunic') &&
+      !regP1.includes('Low-angle focus') &&
+      regP1.includes('casting elongated shadows onto') &&
+      !regP1.includes('Subway Carriage, interior, cool fluorescent'),
+    suite73,
+    '73.2 aligns red gauge marker to palette hue, fixes prose/angle glitches, recolors Details-scoped crew tunic, and strips leaked location metadata tail'
+  );
+
+  // 73.3 Continuity Auditor exemptions: prop lock preview, formation anticipation, sequential payload debut, magenta with soft pink palette, bench with Molded seats
+  const regAuditBible: StoryBible = {
+    ...glassAndTrebuchetBible,
+    colorPalette: 'cool dark grey, muted silver, soft pink, soft cyan, warm orange',
+    colorScript: [
+      { sceneIndex: 1, palette: 'burnt orange, slate grey', lightHue: 'neutral white', forbiddenHues: [] },
+      { sceneIndex: 2, palette: 'cool dark grey, soft pink, soft cyan', lightHue: 'cool fluorescent', forbiddenHues: [] },
+    ],
+    props: [
+      ...glassAndTrebuchetBible.props!,
+      {
+        id: 'glass_bottle',
+        name: 'Glass Bottle',
+        shortLock: 'hollow cylindrical transparent glass, tapered neck, flat base',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'apology_icon',
+        name: 'Apology Icon',
+        shortLock: 'Small wireframe cube, image of an older woman silhouette',
+        detailLock: 'Glowing soft-pink wireframe square, silhouette of an older woman',
+        firstSceneIndex: 2,
+      },
+      {
+        id: 'pitch_pot',
+        name: 'Pitch Pot',
+        shortLock: 'Charcoal round clay container, cracked earthenware rim',
+        firstSceneIndex: 2,
+      },
+    ],
+  };
+  const regAuditIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'Compressed air shapes the molten glass into a bottle before an arm grabs it.',
+        estimatedSeconds: 8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'compressed air expands molten glass',
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            locationId: 'foundry',
+            view: 'interior',
+            lighting: 'neutral white light',
+            imagePrompt:
+              'Medium Shot, low-angle, Inside Industrial Glass Foundry under neutral white light, midground right, Compressed air forces viscous molten glass to expand rapidly against the inner contours of the mold under bright overhead industrial lamps while facing the metal frame. Details: Industrial Glass Foundry: spacious factory interior with exposed steel rafters. low-poly 3D retro render. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'taking its glass bottle shape',
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'foundry',
+            view: 'interior',
+            lighting: 'neutral white light',
+            visibleIds: ['glass_bottle'],
+            imagePrompt:
+              'Close-Up, eye-level, Inside Industrial Glass Foundry under neutral white light, foreground center, The viscous glass conforms strictly to the interior walls, taking on the specific tapered neck and hollow cylindrical shape of a finished glass bottle under cool overhead industrial lights. Details: Glass Bottle: hollow cylindrical transparent glass, tapered neck, flat base. low-poly 3D retro render. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2,
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'automated arm reaches',
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'high-angle',
+            locationId: 'foundry',
+            view: 'interior',
+            lighting: 'neutral white light',
+            visibleIds: ['glass_bottle'],
+            imagePrompt:
+              'Extreme Close-Up, high-angle, Inside Industrial Glass Foundry under neutral white light, foreground left, An articulated mechanical steel arm with bright yellow stripes extends its claw gripper steadily toward the cooled bottle under cool overhead lights. Details: Glass Bottle: hollow cylindrical transparent glass, tapered neck, flat base. low-poly 3D retro render. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2,
+          },
+          {
+            beatIndex: 4,
+            textSpan: 'automated arm clamps',
+            shotType: 'Close-Up',
+            cameraAngle: 'low-angle',
+            locationId: 'foundry',
+            view: 'interior',
+            lighting: 'neutral white light',
+            focusId: 'automated_arm',
+            visibleIds: ['automated_arm', 'glass_bottle'],
+            imagePrompt:
+              'Close-Up, low-angle, Inside Industrial Glass Foundry under neutral white light, foreground right, The Automated Arm clamps onto the cooled bottle neck with steel fingers under cool overhead lights. Details: Automated Arm: articulated mechanical steel limb, yellow stripes, claw gripper. low-poly 3D retro render. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2,
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'They used trebuchets to launch rotting carcasses or fire pots of pitch inside the subway carriage.',
+        estimatedSeconds: 8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'rotting carcasses',
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            locationId: 'carriage',
+            view: 'interior',
+            lighting: 'cool fluorescent light',
+            imagePrompt:
+              'Medium Shot, high-angle, Inside Subway Carriage under cool fluorescent light, midground right, facing the molded carriage bench, A glowing cube hovers near a passenger displaying the silhouette of an older woman under cool overhead fluorescent lights. Details: Subway Carriage: Molded seats, grab handles, doors. low-poly 3D retro render. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.5,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'or fire pots of pitch',
+            shotType: 'Close-Up',
+            cameraAngle: 'low-angle',
+            locationId: 'carriage',
+            view: 'interior',
+            lighting: 'cool fluorescent light',
+            focusId: 'apology_icon',
+            visibleIds: ['apology_icon', 'pitch_pot'],
+            imagePrompt:
+              'Close-Up, low-angle, Inside Subway Carriage under cool fluorescent light, foreground left, facing the glowing icon, The glowing pink Apology Icon casts soft magenta light while strong hands grip and nest the charcoal Pitch Pot inside the sling under cool fluorescent overhead light. Details: Apology Icon: Small wireframe cube, image of an older woman silhouette. Pitch Pot: Charcoal round clay container, cracked earthenware rim. low-poly 3D retro render. Vertical 9:16 portrait composition. --ar 9:16',
+            estimatedSeconds: 2.5,
+          },
+        ],
+      },
+    ],
+    regAuditBible,
+    'image'
+  );
+  const autoTaggedPropIds = resolveBeatPropIds(
+    [],
+    regAuditBible,
+    'The articulated mechanical steel arm extends its claw gripper toward the bottle.',
+    1
+  );
+  assert(
+    autoTaggedPropIds.includes('automated_arm') &&
+      !regAuditIssues.some((i) => i.code === 'missing_prop_setup') &&
+      !regAuditIssues.some((i) => i.code === 'palette_out_of_bounds' && i.message.includes('purple')) &&
+      !regAuditIssues.some((i) => i.code === 'unlisted_fixed_element' && i.message.includes('bench')),
+    suite73,
+    '73.3 resolves prop lock signatures and clears false missing_prop_setup, soft-pink magenta palette, and Molded-seats bench flags'
+  );
+
+  // 73.4 Noise-canceling preservation and ambient roar -> ambient commotion
+  const headphonePrompt =
+    'Protagonist presses the toggle on his Noise Canceling Headphones as the ambient roar of the platform vanishes.';
+  const sanitizedHeadphone = sanitizeSoundWordsForImagePrompt(headphonePrompt);
+  const noiseOnlyPrompt = 'Medium Shot, eye-level, Noise Canceling Headphones: Black plastic over-ear headphones.';
+  assert(
+    detectSoundWordsInImagePrompt(noiseOnlyPrompt).length === 0 &&
+      sanitizedHeadphone.includes('Noise Canceling Headphones') &&
+      !sanitizedHeadphone.includes('commotion-canceling') &&
+      sanitizedHeadphone.includes('ambient commotion of the platform') &&
+      !sanitizedHeadphone.includes('ambient surging forward'),
+    suite73,
+    '73.4 preserves Noise Canceling Headphones without phantom hum warnings and replaces ambient roar with ambient commotion'
+  );
+
+  // 73.5 Exterior scene state graph ignores depicted wireframe icon oven
+  const crosswalkBible: StoryBible = {
+    worldStyle: 'low-poly blocky retro digital art',
+    styleTag: 'low-poly blocky retro digital art',
+    era: 'Present day',
+    colorPalette: 'cool grey, soft pink, warm orange',
+    lighting: 'natural daylight',
+    styleFamily: 'stylized_3d',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+    cast: [
+      {
+        id: 'protag',
+        name: 'Protagonist',
+        role: 'protagonist',
+        visualLock: '28-year-old male, tan skin, short dark-brown hair, thick eyebrows, grey hoodie',
+        shortLock: '28-year-old male, tan skin, short dark-brown hair, thick eyebrows, grey hoodie',
+        signature: ['thick eyebrows', 'grey hoodie'],
+      },
+    ],
+    props: [
+      {
+        id: 'oven_icon',
+        name: 'Oven Icon',
+        shortLock: 'Small wireframe cube, image of a glowing orange kitchen oven',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'crosswalk',
+        name: 'City Crosswalk',
+        locationType: 'exterior' as const,
+        visualLock: 'White road stripes, concrete surface, street lamp',
+        exteriorLock: 'White road stripes, concrete surface, street lamp',
+      },
+    ],
+  };
+  const iconStateIssues = collectStateGraphErrorIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'He worried about his oven.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'floating oven icon',
+            estimatedSeconds: 3,
+            shotType: 'Wide Establishing',
+            cameraAngle: 'low-angle',
+            locationId: 'crosswalk',
+            view: 'exterior',
+            lighting: 'natural daylight',
+            visibleIds: ['oven_icon'],
+            imagePrompt:
+              'Wide Establishing, low-angle, At City Crosswalk under natural daylight, midground center, A glowing wireframe cube containing an image of a glowing orange kitchen oven hovers beside the man. Details: Oven Icon: Small wireframe cube, image of a glowing orange kitchen oven. City Crosswalk: White road stripes, concrete surface, street lamp. low-poly blocky retro digital art. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    crosswalkBible,
+    'image'
+  );
+  assert(
+    !iconStateIssues.some((i) => i.code === 'wrong_view_lock'),
+    suite73,
+    '73.5 ignores depicted wireframe icon/thought-bubble indoor motifs on exterior beats in Scene State Graph'
+  );
+
+  // 73.6 Siege launch exclusion, signature preservation in budgetDetailsEntries, and 3rd consecutive cameraAngle break
+  const compiledSigBeat = compileBeatFromSlots(
+    {
+      shotType: 'Wide Establishing',
+      cameraAngle: 'high-angle',
+      locationId: 'crosswalk',
+      view: 'exterior',
+      lighting: 'natural daylight',
+      castIds: ['protag'],
+      visibleIds: ['oven_icon'],
+      subjectPlacement: 'midground center',
+      physicalAction: 'Protagonist stands on the concrete crosswalk gazing down at the glowing floating wireframe cube while commuters walk across white stripes behind him under natural daylight.',
+      beatCue: 'Bright daylight highlights his face as he stares ahead across the wide city crosswalk.',
+    },
+    { beatIndex: 1, textSpan: 'he worried', estimatedSeconds: 3 },
+    crosswalkBible,
+    undefined,
+    { format: 'short', generationMode: 'image', isI2V: false }
+  );
+  const brokenTripleAngle = normalizeConsecutiveGroupCounts([
+    {
+      index: 1,
+      narratorLine: 'Test sequence.',
+      estimatedSeconds: 6,
+      beats: [
+        { beatIndex: 1, textSpan: 'a', shotType: 'Wide Shot', cameraAngle: 'eye-level', imagePrompt: 'Wide Shot, eye-level, At City Crosswalk, first beat.', estimatedSeconds: 2 },
+        { beatIndex: 2, textSpan: 'b', shotType: 'Medium Shot', cameraAngle: 'eye-level', imagePrompt: 'Medium Shot, eye-level, At City Crosswalk, second beat.', estimatedSeconds: 2 },
+        { beatIndex: 3, textSpan: 'c', shotType: 'Close-Up', cameraAngle: 'eye-level', imagePrompt: 'Close-Up, eye-level, At City Crosswalk, third beat.', estimatedSeconds: 2, flaggedIssue: 'Repeats previous beat third consecutive cameraAngle ("eye-level")' },
+      ],
+    },
+  ])[0];
+  assert(
+    !isCastMemberMentionedInText(
+      { id: 'siege_crew', name: 'Siege Crew' },
+      'Massive oak beams withstand immense forces during a siege launch.',
+      [{ id: 'siege_crew', name: 'Siege Crew' }]
+    ) &&
+      /thick\s+eyebrows/i.test(compiledSigBeat.imagePrompt) &&
+      /grey\s+hoodie/i.test(compiledSigBeat.imagePrompt) &&
+      brokenTripleAngle.beats[2].cameraAngle !== 'eye-level' &&
+      !brokenTripleAngle.beats[2].flaggedIssue,
+    suite73,
+    '73.6 excludes "siege launch" from Siege Crew matching, preserves cast signature traits under Details compaction, and breaks 3rd consecutive cameraAngle',
+    `sigPrompt="${compiledSigBeat.imagePrompt}" | tripleAngle="${brokenTripleAngle.beats[2].cameraAngle}" | tripleFlag="${brokenTripleAngle.beats[2].flaggedIssue || ''}"`
+  );
+
+  // 73.7 Resolved audit flag clearing + negated Concert Stage exclusion + placement-prefixed stub check
+  const prevMsg = 'Siege Crew shown in Scene 2 before first narrated arrival (Scene 5)';
+  const reconciled = stampFlaggedIssuesOnScenes(
+    [
+      {
+        index: 2,
+        narratorLine: 'Physics',
+        estimatedSeconds: 2,
+        beats: [
+          {
+            beatIndex: 2,
+            textSpan: 'physics',
+            imagePrompt: 'Close-Up, high-angle, At Medieval Battlefield.',
+            estimatedSeconds: 2,
+            flaggedIssue: `Fallback prompt used; ${prevMsg}`,
+          },
+        ],
+      },
+    ],
+    [],
+    { replaceAuditFlags: true, previousAuditMessages: [prevMsg] }
+  );
+  const adaptedNegated = analyzeStoryAdaptation([
+    {
+      index: 1,
+      narratorLine: 'I bought a pair of used noise-canceling headphones from a subway kiosk.',
+      beats: [{ beatIndex: 1, textSpan: 'noise-canceling headphones' }],
+    },
+    {
+      index: 2,
+      narratorLine: 'It was not music or podcasts.',
+      beats: [{ beatIndex: 1, textSpan: 'not music or podcasts' }],
+    },
+  ]);
+  const placementStub = isStubActionBody(
+    'foreground center, framing the downward vector of gravity pulling the molten gob.',
+    { beatIndex: 1, textSpan: 'gravity pulls gob', shotType: 'Close-Up', imagePrompt: '', estimatedSeconds: 1.5 }
+  );
+  assert(
+    reconciled[0].beats[0].flaggedIssue === 'Fallback prompt used' &&
+      !adaptedNegated.scenePlans.some(
+        (p) =>
+          /Concert Stage|Recording Studio/i.test(p.suggestedSettingTheme || '') ||
+          p.beats.some((b) => /Concert Stage|Recording Studio/i.test(b.suggestedEnvironmentCue || ''))
+      ) &&
+      placementStub.isStub &&
+      placementStub.explicitStub,
+    suite73,
+    '73.7 clears resolved audit flags while keeping system notes, ignores negated "not music" cues in storyAdapter, and detects placement-prefixed stub fragments'
   );
 
   // ============================================================================

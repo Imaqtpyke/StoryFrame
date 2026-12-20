@@ -499,7 +499,20 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
       };
 
       // Single-beat anomaly checks
-      if (zone === 'exterior' && INDOOR_ONLY_ANCHOR_RE.test(prompt) && !WINDOW_OR_DISCARD_EXEMPT_RE.test(prompt)) {
+      const promptForPhysicalIndoorCheck = prompt
+        .replace(
+          /\b[\w\s'-]{2,40}\b(?:icon|sign|screen|display|poster|hologram|symbol|bubble|projection|emblem)\b:\s*[^.\n]+/gi,
+          ' '
+        )
+        .replace(
+          /\b(?:wireframe|thought\s+bubble|hologram|icon|image|outline|silhouette|projection)\s+(?:of|containing|showing|displaying)\b[^.,;\n]{0,70}/gi,
+          ' '
+        );
+      if (
+        zone === 'exterior' &&
+        INDOOR_ONLY_ANCHOR_RE.test(promptForPhysicalIndoorCheck) &&
+        !WINDOW_OR_DISCARD_EXEMPT_RE.test(promptForPhysicalIndoorCheck)
+      ) {
         pushAnomaly(node, {
           code: 'zone_conflict',
           severity: 'error',

@@ -106,6 +106,9 @@ export const NON_ACTOR_PROPER_NOUNS = new Set([
   'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
   'Eagle', 'Columbia', 'United', 'United States', 'States', 'Attic', 'Cosmic',
   'Mission', 'Module', 'Lunar', 'Command', 'Dr', 'St', 'Venice', 'Geneva',
+  'Fahrenheit', 'Celsius', 'Kelvin', 'Rankine', 'Watts', 'Volts', 'Amps', 'Hertz',
+  'Joules', 'Newtons', 'Pascals', 'PSI', 'Pounds', 'Ounces', 'Grams', 'Kilograms',
+  'Meters', 'Kilometers', 'Feet', 'Inches', 'Miles', 'Gallons', 'Liters',
 ]);
 
 export function isAbstractNarrationSentence(sentence: string): boolean {

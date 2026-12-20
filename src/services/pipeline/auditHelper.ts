@@ -50,27 +50,46 @@ export function collectCombinedErrorIssues(
  */
 export function stampFlaggedIssuesOnScenes(
   scenes: Scene[],
-  issues: ContinuityIssueRecord[]
+  issues: ContinuityIssueRecord[],
+  options?: { replaceAuditFlags?: boolean; previousAuditMessages?: Iterable<string> }
 ): Scene[] {
-  if (issues.length === 0) return scenes;
+  const replaceAuditFlags = Boolean(options?.replaceAuditFlags);
+  if (issues.length === 0 && !replaceAuditFlags) return scenes;
+  const knownAuditMessages = new Set<string>(
+    Array.from(options?.previousAuditMessages || [])
+      .map((m) => (m || '').trim())
+      .filter(Boolean)
+  );
   return scenes.map((sc) => ({
     ...sc,
     beats: (sc.beats || []).map((b) => {
       const matches = issues.filter(
         (iss) => iss.sceneIndex === sc.index && iss.beatIndex === b.beatIndex
       );
-      if (matches.length === 0) return b;
-      const baseFlag = (b.flaggedIssue || '').trim();
+      const rawFlag = (b.flaggedIssue || '').trim();
+      const baseParts = rawFlag
+        ? rawFlag
+            .split(/\s*;\s*/)
+            .map((part) => part.trim())
+            .filter(Boolean)
+        : [];
+      const retainedBaseParts = replaceAuditFlags
+        ? baseParts.filter((part) => !knownAuditMessages.has(part))
+        : baseParts;
+      if (matches.length === 0 && !replaceAuditFlags) return b;
       const additions: string[] = [];
-      const seenMessages = new Set<string>();
+      const seenMessages = new Set<string>(retainedBaseParts);
       for (const m of matches) {
         const msg = (m.message || '').trim();
-        if (!msg || baseFlag.includes(msg) || seenMessages.has(msg)) continue;
+        if (!msg || seenMessages.has(msg)) continue;
         seenMessages.add(msg);
         additions.push(msg);
       }
-      const nextFlag = [baseFlag, ...additions].filter(Boolean).join('; ');
-      return nextFlag === baseFlag ? b : { ...b, flaggedIssue: nextFlag };
+      const nextFlag = [...retainedBaseParts, ...additions].filter(Boolean).join('; ');
+      if (nextFlag === rawFlag) return b;
+      return nextFlag
+        ? { ...b, flaggedIssue: nextFlag }
+        : { ...b, flaggedIssue: undefined };
     }),
   }));
 }
