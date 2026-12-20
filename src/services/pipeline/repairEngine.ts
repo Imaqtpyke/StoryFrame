@@ -865,6 +865,172 @@ function replaceDetailsEntry(
   return `${parts.body}Details: ${deduped.join(delimiter)}${parts.trailingStyle}`;
 }
 
+const META_LOCK_TERM =
+  '(?:thematic|metaphorical|abstract|symbolic|conceptual|unknown|n\\/a|none|tbd|placeholder|unspecified|generic|various)';
+const META_LOC_RE = new RegExp(
+  `^${META_LOCK_TERM}(?:\\s*[/,;\\-]+\\s*${META_LOCK_TERM})*\\.?$`,
+  'i'
+);
+
+const STYLE_BOILERPLATE_SIGNAL_RE =
+  /\b(?:low[-\s]?poly|retro|pixelated|ps1|playstation|3d\s+render(?:ing)?|cel[-\s]?shaded|watercolou?r|anime\s+style|oil\s+painting|comic\s+book|claymation|stylized|aesthetics?|graphics?|shading|vertex\s+geometry|jagged\s+geometric\s+edges|polygonal)\b/i;
+
+const STYLE_SENTENCE_ACTION_GUARD_RE =
+  /\b(?:holds?|holding|stands?|standing|walks?|walking|runs?|running|sits?|sitting|reaches?|reaching|opens?|closes?|looks?|looking|gazes?|gazing|moves?|moving|flies?|flying|falls?|falling|crashes?|glows?|glowing|pulses?|pulsing|drifts?|drifting|displays?|shows?|watches?|watching|lifts?|pulls?|pushes?|grips?|gripping|anchors?|catches?|fills?|rests?|hangs?|leans?|kneels?|spins?|turns?|emits?|fades?|begins?|starts?)\b/i;
+
+function stripInlineDuplicateStyleSentences(prompt: string, bible: StoryBible): string {
+  const detailsIdx = prompt.search(/\bDetails:\s*/);
+  const styleTailAnchor = bible.styleTag?.trim().replace(/\.+$/, '');
+  const lowerPrompt = prompt.toLowerCase();
+  const ciStyleIdx =
+    styleTailAnchor && styleTailAnchor.length >= 8
+      ? lowerPrompt.lastIndexOf(styleTailAnchor.toLowerCase())
+      : -1;
+  const aspectIdx = prompt.search(/\b(?:Vertical|Horizontal|Square)\s+\d+:\d+\b|--ar\s+\d+:\d+/i);
+  const hasDetails = detailsIdx !== -1;
+  const tailIdx = hasDetails
+    ? detailsIdx
+    : ciStyleIdx > 0
+      ? ciStyleIdx
+      : aspectIdx > 0
+        ? aspectIdx
+        : -1;
+  if (tailIdx <= 0) return prompt;
+
+  const head = prompt.slice(0, tailIdx);
+  const tail = prompt.slice(tailIdx);
+  const sentences = head.match(/[^.!?]+[.!?]+\s*|[^.!?]+$/g);
+  if (!sentences || sentences.length <= 1) return prompt;
+
+  const isPureStyleSentence = (raw: string): boolean => {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (trimmed.split(/\s+/).length > 24) return false;
+    const matchesStyleSignal =
+      STYLE_BOILERPLATE_SIGNAL_RE.test(trimmed) ||
+      /\b(?:sharp|flat)\s+lighting\b/i.test(trimmed);
+    if (!matchesStyleSignal) return false;
+    if (STYLE_SENTENCE_ACTION_GUARD_RE.test(trimmed)) return false;
+    const cueCount = (
+      trimmed.match(
+        /\b(?:low[-\s]?poly|retro|pixelated|ps1|playstation|3d|render(?:ing)?|cel[-\s]?shaded|watercolou?r|anime|oil\s+painting|comic|claymation|stylized|aesthetics?|style|graphics?|shading|vertex|geometry|polygonal|textures?|edges?|sharp|flat|lighting)\b/gi
+      ) || []
+    ).length;
+    return cueCount >= 2 || /\b(?:aesthetic|style|graphics|rendering)\b/i.test(trimmed);
+  };
+
+  const tailHasStyle = STYLE_BOILERPLATE_SIGNAL_RE.test(tail);
+  // When neither Details: nor styleTag anchor carries the style, keep the final style sentence and strip earlier duplicates
+  const lastStyleIdx = !tailHasStyle
+    ? sentences.reduce((acc, s, i) => (i > 0 && isPureStyleSentence(s) ? i : acc), -1)
+    : -1;
+  if (!tailHasStyle && lastStyleIdx <= 0) return prompt;
+  if (!tailHasStyle) {
+    const styleCount = sentences.reduce(
+      (acc, s, i) => acc + (i > 0 && isPureStyleSentence(s) ? 1 : 0),
+      0
+    );
+    if (styleCount < 2) return prompt;
+  }
+
+  const cleaned = sentences.filter((raw, idx) => {
+    // Never strip the opening shot/angle/location header sentence
+    if (idx === 0) return true;
+    if (!tailHasStyle && idx === lastStyleIdx) return true;
+    return !isPureStyleSentence(raw);
+  });
+
+  if (cleaned.length === sentences.length) return prompt;
+  return `${cleaned.join('').replace(/\s{2,}/g, ' ').trim()} ${tail.trimStart()}`;
+}
+
+function dedupeCanonicalDepthTags(text: string): string {
+  return text
+    .replace(
+      /\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*(?:background\s+midground|foreground\s+bottom|background\s+edges|of\s+(?:the\s+)?frame|position),\s*/gi,
+      '$1, '
+    )
+    .replace(
+      /\b(?:midground|background)\s+(?:left|right|center),\s*foreground\s+extreme,\s*/gi,
+      'foreground center, '
+    )
+    .replace(/,\s*(?:background\s+wide|position),\s*/gi, ', ')
+    .replace(
+      /\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*extreme\s+focusing\b/gi,
+      '$1, extreme focus'
+    );
+}
+
+function normalizeMidSentenceCapitalizedThe(text: string, bible: StoryBible): string {
+  const roleTokens = new Set([
+    'resident', 'craftsman', 'artisan', 'traveler', 'librarian', 'apprentice',
+    'researcher', 'doctor', 'scientist', 'observer', 'protagonist', 'keeper',
+    'worker', 'pilot', 'detective', 'baker', 'guard', 'soldier', 'astronaut',
+  ]);
+  for (const member of bible.cast || []) {
+    for (const tok of (member.name || '').toLowerCase().split(/\s+/)) {
+      if (tok.length >= 4 && tok !== 'the') roleTokens.add(tok);
+    }
+  }
+  const rolePattern = Array.from(roleTokens).map(escapeHealRegex).join('|');
+  return text
+    .replace(
+      /\b(focusing\s+on|focused\s+on|gazing\s+at|watching|toward|towards|and|with|by|from|into|over|under|through)\s+The\s+([a-z])/g,
+      '$1 the $2'
+    )
+    .replace(
+      new RegExp(`\\b(and|with|of|on|at|to|by|from|toward|towards)\\s+The\\s+((?:${rolePattern})(?:'s)?)\\b`, 'gi'),
+      (_m, prep: string, role: string) => `${prep} the ${role}`
+    )
+    .replace(/\b(\d+-year-old\s+(?:male|female))\s+The\s+([A-Z])/g, '$1 $2')
+    .replace(/\bglobal\s+view\s+of\s+The\b/g, 'global view as the')
+    .replace(
+      /\b((?:foreground|midground|background)\s+(?:left|right|center),\s+)(He|She|They)\s+([a-z])/g,
+      (_m, prefix: string, pron: string, nextCh: string) =>
+        `${prefix}${pron.toLowerCase()} ${nextCh}`
+    );
+}
+
+const COMMA_CLAUSE_STARTERS_RE =
+  /,\s*((?:Bright|Dense|Warm|Cool|Cold|Dim|Soft|Hard|Sharp|Neon|Dark|Deep|Infinite|Golden|Silver|Shimmering|Glowing|Faint|Pale|Heavy|Thin|Thick|Trajectories|Shadows|Particles|Beams|Rays|Dust|Smoke|Mist)\s+[a-z][a-z\s-]{2,})/g;
+
+function repairCommaClauseSplices(text: string): string {
+  return text
+    .replace(
+      /\b(in\s+the\s+air|on\s+the\s+ground|across\s+the\s+floor|against\s+the\s+wall|above\s+the\s+table)\s+((?:Golden|Warm|Cool|Cold|Dim|Soft|Bright|Pale|Harsh|Morning|Afternoon|Evening)\s+[a-z]+\s+light\b)/g,
+      '$1. $2'
+    )
+    .replace(COMMA_CLAUSE_STARTERS_RE, (full, clause: string) => {
+      // Only promote to a sentence break when the starter clearly introduces an independent visual phrase (2+ lowercase tail words)
+      const tailWords = clause.trim().split(/\s+/).slice(1);
+      if (tailWords.length < 2) return full;
+      // Do not break comma-separated noun lists that end with a bare adjective like "warm glow,"
+      return `. ${clause}`;
+    });
+}
+
+function cleanDuplicateModifiersAndGrammar(text: string): string {
+  return text
+    .replace(
+      /\b(red|blue|green|yellow|orange|purple|brown|black|white|grey|gray|gold|silver|still|dark|bright|pale|cold|warm)\s+(?:and\s+)?(?:(?:perfectly|completely|totally)\s+)?\1\b/gi,
+      '$1'
+    )
+    .replace(/\bwith\s+([a-z][a-z\s-]{1,32}?)\s+and\s+with\s+/gi, 'with $1 and ')
+    .replace(
+      /\btotal\s+(relaxed|still|calm|dark|silent|empty|blank|frozen)\b/gi,
+      'totally $1'
+    )
+    .replace(
+      /\b(begins?|starts?|continues?|tries?|attempts?)\s+to\s+([a-z]{3,}at)ed\b/gi,
+      '$1 to $2e'
+    )
+    .replace(/\b([a-z]+)\s+aesthetics\.(?=\s|$)/gi, '$1.')
+    .replace(
+      /\b((?:boots?|shoes?|loafers?|sneakers?|sandals?|feet|foot|ankles?)[^.]*?soles?),\s*(?:forward\s+posture,\s*)?strained\s+face\b/gi,
+      '$1'
+    );
+}
+
 /**
  * 0-Call deterministic post-compile auto-healer.
  * Runs in BOTH Low-Call ON and OFF modes to eliminate structural contradictions
@@ -1333,13 +1499,7 @@ export function healCompiledScenesDeterministically(
       }
 
       // 8. Clean mid-sentence capital splices & prevLocation hallucination ("with <OtherLoc> visible beyond the open entrance")
-      nextPrompt = nextPrompt
-        .replace(/\b(focusing\s+on|gazing\s+at|watching|toward|towards)\s+The\s+([a-z])/g, '$1 the $2')
-        .replace(
-          /\b((?:foreground|midground|background)\s+(?:left|right|center),\s+)(He|She|They)\s+([a-z])/g,
-          (_m, prefix: string, pron: string, nextCh: string) =>
-            `${prefix}${pron.toLowerCase()} ${nextCh}`
-        );
+      nextPrompt = normalizeMidSentenceCapitalizedThe(nextPrompt, bible);
       const currLocObj = nextLocationId ? locById.get(nextLocationId) : undefined;
       for (const otherLoc of bible.locations || []) {
         if (!otherLoc.name || (currLocObj && otherLoc.id === currLocObj.id)) continue;
@@ -1452,7 +1612,6 @@ export function healCompiledScenesDeterministically(
 
       nextPrompt = nextPrompt
         .replace(/\s*\bwith\s+no\s+ceiling\b/gi, '')
-        .replace(/\bstill\s+and\s+perfectly\s+still\b/gi, 'still')
         .replace(/\bfacing\s+forward\s+toward\s+the\s+viewer,\s*facing\s+forward\b/gi, 'facing forward toward the viewer')
         .replace(/\bpale\s+blue\s+yellow\s+light\b/gi, 'pale blue and yellow light')
         .replace(/\bgesturing\s+(a|an|the)\b/gi, 'indicating $1')
@@ -1465,7 +1624,6 @@ export function healCompiledScenesDeterministically(
         )
         .replace(/,\s*rhythmic\./gi, '.')
         .replace(/\billuminates\s+the\s+contrasting\b/gi, 'illuminates the space, contrasting')
-        .replace(/,\s*Background\s+wide,\s*/gi, ', ')
         .replace(/\bdrift\s+slowly\s+past\s+the\s+cold\./gi, 'drift slowly past the vent.')
         .replace(/\s{2,}/g, ' ')
         .trim();
@@ -1534,21 +1692,12 @@ export function healCompiledScenesDeterministically(
         nextPrompt = nextPrompt.replace(/\bunder\s+natural\s+light\b/gi, 'under dim ambient deep sea light');
       }
 
-      // Strip duplicated inline style sentence (e.g. "Low poly, retro PlayStation 1 aesthetic, ..., 3d rendering.") sitting before Details: / style tag.
-      nextPrompt = nextPrompt.replace(
-        /\s*(?:Low[-\s]?poly,\s*retro\s+PlayStation\s*1\s+aesthetic[^.]{0,180}\b3d\s+rendering\.)\s*(?=(?:[^.]*\.\s*)?(?:Details:|low\s+poly\s+retro\s+ps1))/gi,
-        ' '
-      );
-
-      // 13. Final micro-polish: duplicate depth tags, "snap visibly" tail, negative taxonomy phrase,
-      //     subject-verb slips, and fused "librarian apprentice" leaking a non-present Botanist Librarian lock.
+      // 13. Final micro-polish: verb slips, negative taxonomy phrase, fused cast leak, and generalized grammar/depth cleanup.
       nextPrompt = nextPrompt
         .replace(/\bcreating\s+a\s+(?:soft|faint|sharp|quiet)\s+snap\s+visibly\b/gi, 'pressing shut quietly')
         .replace(/\bbelong\s+to\s+no\s+known\s+earthly\s+taxonomy\b/gi, 'show a wholly unfamiliar, alien taxonomy')
         .replace(/\btextures\s+catches\b/gi, 'textures catch')
         .replace(/\bsagging\s+visibly\s+and\s+bend\b/gi, 'sag visibly and bend')
-        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*background\s+midground,\s*/gi, '$1, ')
-        .replace(/\b(?:midground|background)\s+(?:left|right|center),\s*Foreground\s+extreme,\s*/gi, 'foreground center, ')
         .replace(/\b(the\s+)librarian\s+apprentice\b/gi, '$1apprentice');
 
       const actionForCastLeak = (nextPrompt.split(/\bDetails:\s*/i)[0] || nextPrompt).trim();
@@ -1567,19 +1716,14 @@ export function healCompiledScenesDeterministically(
           if (nextVisibleIds) nextVisibleIds = nextVisibleIds.filter((id) => id !== botMember.id);
         }
       }
-      // 14. Skeletal City & Toba polish: residual echo/groan grammar, dangling "emits a faint." cutoff,
-      //     stray header/tail fragments, "aesthetics." suffix, duped hide loincloth, and inline style dupe.
+      // 14. Residual grammar/cutoff polish & loincloth dedupe (depth dupes, "The" splices, "aesthetics.", and inline style dupes are now handled by generalized helpers below)
       nextPrompt = nextPrompt
         .replace(/\bstrain\s+ripples\s+subtly\s+across\s+suspended\s+dust\s+through\b/gi, 'strain pulsing through')
         .replace(/\b(arch|beam|frame|plate|seam|wall)\s+straining\s+outward\s+under\b/gi, '$1 strains outward under')
         .replace(/\bthat\s+emits\s+a\s+faint\./gi, 'that emits a faint crimson glow.')
         .replace(/\s*\bIn\s+this\s+opening\s+landscape\.\s*/gi, ' ')
-        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*of\s+the\s+frame,\s*/gi, '$1, ')
-        .replace(/\bglobal\s+view\s+of\s+The\b/g, 'global view as the')
-        .replace(/\b(eruption|landscape|destruction|battle)\s+aesthetics\./gi, '$1.')
         .replace(/\b(the)\s+floating\s+interface\s+occupies\./gi, '$1 floating interface occupies the center.')
-        .replace(/\bhide\s+loincloths,\s*animal-hide\s+loincloth\b/gi, 'animal-hide loincloths')
-        .replace(/\s*Stylized\s+3D\s+low-poly\s+retro\s+aesthetic\.\s*(?=(?:Details:|low-poly\s+retro\s+polygonal))/gi, ' ');
+        .replace(/\bhide\s+loincloths,\s*animal-hide\s+loincloth\b/gi, 'animal-hide loincloths');
       if (nextDetailsEntries) {
         nextDetailsEntries = nextDetailsEntries.map((entry) => ({
           ...entry,
@@ -1669,15 +1813,7 @@ export function healCompiledScenesDeterministically(
         .replace(/\brippled\s+softly\s+layers\b/gi, 'overlapping faint layers')
         .replace(/\bleaning\s+close\s+with\s+parted\s+lips\s+words\s+that\s+stillness\s+like\b/gi, 'mouthing words that suggest')
         .replace(/\bwords\s+that\s+stillness\s+like\b/gi, 'words that suggest')
-        .replace(/\bno\s+breath\s+or\s+visible\s+stillness\s+escapes\b/gi, 'nothing escapes')
-        .replace(/\bcomplete,\s*and\s+still\s+stillness\b/gi, 'complete stillness')
-        .replace(/\bdrab\s+green\s+and\s+green\s+vest\b/gi, 'drab green vest')
-        .replace(/\b(\d+-year-old\s+(?:male|female))\s+The\s+([A-Z])/g, '$1 $2')
-        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*foreground\s+bottom,\s*/gi, '$1, ')
-        .replace(/\s*\bSharp,\s*flat\s+lighting\.\s*/gi, ' ')
-        .replace(/\bfocused\s+on\s+The\s+([a-z])/g, 'focused on the $1')
-        .replace(/\bfloating\s+in\s+the\s+air\s+Golden\s+afternoon\s+light\b/gi, 'floating in the air. Golden afternoon light')
-        .replace(/\s*Low\s+poly\s+retro\s+style\.\s*(?=(?:Details:|low\s+poly\s+retro))/gi, ' ');
+        .replace(/\bno\s+breath\s+or\s+visible\s+stillness\s+escapes\b/gi, 'nothing escapes');
 
       // 16. Easy cleanup from Kintsugi (OFF) & You Live In A House (ON) audits:
       //     (a) Fix "At <Interior>" header to "Inside <Interior>" for interior rooms
@@ -1745,40 +1881,20 @@ export function healCompiledScenesDeterministically(
         )
         .replace(/\bhangs\s+shadows\b/gi, 'hangs in shadow')
         .replace(/\bwithout\s+trying\s+to\s+hide\s+(it|them)\b/gi, 'leaving $1 openly visible')
-        .replace(
-          /\band\s+The\s+((?:Resident|Craftsman|Artisan|Traveler|Librarian|Apprentice|Researcher|Doctor|Scientist)(?:'s)?)\b/g,
-          'and the $1'
-        )
         .replace(/\b(exist|structure)\s+today\.(?=\s|$)/gi, '$1.')
-        .replace(/,\s*position,\s*/gi, ', ')
-        .replace(
-          /\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*Extreme\s+focusing\b/g,
-          '$1, extreme focus'
-        )
         .replace(
           /\bintersection\s+of\s+gold\s+and\s+matte\s+Bright\b/gi,
           'intersection of gold and matte clay. Bright'
         )
-        .replace(/,\s*(Shimmering\s+gold\s+fissure\s+catching\s+overhead\s+light\.)/g, '. $1')
         .replace(
           /\bsits\s+stationary\s+on\s+([^,]+),\s*its\s+surface\s+rotating\s+slightly\b/gi,
           'rests on $1, angled slightly'
-        )
-        .replace(
-          /\s*Retro\s+3D,\s*pixelated\s+texture,\s*jittery\s+vertex\s+geometry\.\s*(?=.*?\b(?:low\s+poly|retro\s+aesthetic)\b)/gi,
-          ' '
-        )
-        .replace(
-          /\s*Low-poly\s+3D\s+geometry\s+with\s+retro\s+jitter,\s*pixelated\s+textures,\s*and\s+deliberate\s+earth-toned\s+shading\.\s*(?=.*?\b(?:low\s+poly|retro\s+aesthetic)\b)/gi,
-          ' '
         );
 
-      // 17. What-If Shadows (ON) & Fermi Paradox (OFF) easy cleanup:
-      //     (a) Replace meta location locks (e.g. "Thematic/Metaphorical") with concrete detailLock/fallback
+      // 17. Generalized structural pass + targeted continuity anchors:
+      //     (a) Replace meta location locks (e.g. "Thematic/Metaphorical", "Placeholder", "Unspecified") with concrete detailLock/fallback
       //     (b) Re-anchor indoor window-curtain beats placed at outdoor street/crosswalk/plaza locations
-      //     (c) Fix "with X and with Y", strip contradictory strained-face/forward-posture tags on calm or boot-crop shots
-      //     (d) Clean residual broken splices, grammar typos, duplicate depth tags, and inline style repeat
-      const META_LOC_RE = /^(?:thematic|metaphorical|abstract|symbolic|conceptual|unknown|n\/a|none|tbd)(?:\s*[/,;-]\s*(?:thematic|metaphorical|abstract|symbolic|conceptual))*\.?$/i;
+      //     (c) Strip contradictory calm/strained-face states and run generalized depth, splice, grammar, and duplicate-style passes
       for (const loc of bible.locations || []) {
         const cleanDetail = loc.detailLock && !META_LOC_RE.test(loc.detailLock.trim()) ? loc.detailLock.trim().replace(/\.+$/, '') : '';
         const concreteFallback =
@@ -1788,7 +1904,7 @@ export function healCompiledScenesDeterministically(
             : loc.name);
         const locEsc = escapeHealRegex(loc.name);
         nextPrompt = nextPrompt.replace(
-          new RegExp(`(${locEsc}:\\s*)(?:thematic|metaphorical|abstract|symbolic|conceptual)(?:\\s*[/,;-]\\s*(?:thematic|metaphorical|abstract|symbolic|conceptual))*\\.`, 'gi'),
+          new RegExp(`(${locEsc}:\\s*)${META_LOCK_TERM}(?:\\s*[/,;\\-]+\\s*${META_LOCK_TERM})*\\.`, 'gi'),
           `$1${concreteFallback}.`
         );
         if (nextDetailsEntries) {
@@ -1844,40 +1960,28 @@ export function healCompiledScenesDeterministically(
           .replace(/,\s*with\s+strained\s+face(?=[.,]|$)/gi, '');
       }
       nextPrompt = nextPrompt
-        .replace(/\bwith\s+forward\s+posture\s+and\s+with\s+strained\s+face\b/gi, 'with forward posture and strained face')
-        .replace(/\b(boots?[^.]*?soles?),\s*forward\s+posture,\s*strained\s+face\b/gi, '$1')
-        .replace(/\b(boots?[^.]*?soles?),\s*strained\s+face\b/gi, '$1')
         .replace(/\bThe\s+camera\s+sits,\s*of\s+(the\s+[^.]+)\./gi, 'The camera sits inside $1.')
         .replace(/\banchors?\s+to\s+the\s+of\s+(the\s+[^.]+)\./gi, 'anchors to the surface of $1.')
-        .replace(/\bbegins?\s+to\s+elongated\b/gi, 'begins to elongate')
-        .replace(/\btotal\s+relaxed\s+shoulders\b/gi, 'totally relaxed shoulders')
         .replace(
           /\binside\s+the\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Plaza|Square|Crosswalk|Intersection|Park|Street|Courtyard))\b/g,
           'at the $1'
         )
         .replace(/\s*\bThe\s+Observer\s+with\s+strained\s+face\.\s*/gi, ' ')
         .replace(/\btechnologic\s+activity\b/gi, 'technological activity')
-        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*of\s+frame,\s*/gi, '$1, ')
-        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*Background\s+edges,\s*/gi, '$1, ')
         .replace(/\brather\s+than\s+a\s+literal\s+forest\s+of\s+physical\s+trees\b/gi, 'in dense abstract geometric lines')
-        .replace(
-          /\s*Stylized\s+low\s+poly\s+retro\s+graphics,\s*deep\s+space\s+purple\s+background,\s*sharp,\s*jagged\s+geometric\s+edges\.\s*(?=.*?\blow[- ]poly\b)/gi,
-          ' '
-        )
-        .replace(/\.?\s*No\s+extraterrestrial\s+markers\s+appear,\s*/gi, '. ')
-        .replace(/,\s*(Dense\s+matte\s+black\s+shadow\s+mass\b)/g, '. $1')
-        .replace(/,\s*(Neon\s+cyan\s+reticle\b)/g, '. $1')
-        .replace(/,\s*(Infinite\s+dark\s+cosmos\s+void\b)/g, '. $1')
-        .replace(/,\s*(Warm\s+orange\s+and\s+pale\s+gold\s+civilization\b)/g, '. $1')
-        .replace(/,\s*(Trajectories\s+fade\s+away\b)/g, '. $1');
+        .replace(/\.?\s*No\s+extraterrestrial\s+markers\s+appear,\s*/gi, '. ');
+
+      // Apply generalized structural passes (depth tag dedupe, mid-sentence "The", comma clause splices, duplicate modifiers/grammar, duplicate inline style sentences)
+      nextPrompt = dedupeCanonicalDepthTags(nextPrompt);
+      nextPrompt = normalizeMidSentenceCapitalizedThe(nextPrompt, bible);
+      nextPrompt = repairCommaClauseSplices(nextPrompt);
+      nextPrompt = cleanDuplicateModifiersAndGrammar(nextPrompt);
+      nextPrompt = stripInlineDuplicateStyleSentences(nextPrompt, bible);
 
       if (nextDetailsEntries) {
         nextDetailsEntries = nextDetailsEntries.map((entry) => ({
           ...entry,
-          lock: entry.lock
-            .replace(/\b(boots?[^.]*?soles?),\s*forward\s+posture,\s*strained\s+face\b/gi, '$1')
-            .replace(/\b(boots?[^.]*?soles?),\s*strained\s+face\b/gi, '$1')
-            .trim(),
+          lock: cleanDuplicateModifiersAndGrammar(entry.lock).trim(),
         }));
       }
 

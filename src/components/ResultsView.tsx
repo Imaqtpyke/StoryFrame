@@ -3,6 +3,7 @@ import { StoryGenerationResult, StoryFormat, Beat, Scene } from '../types';
 import BeatBottomSheet from './BeatBottomSheet';
 import {
   buildCopyAllPromptsText,
+  buildCopyCleanPromptsText,
   buildMarkdownExportFilename,
   generateProductionMarkdown,
   getDisplayPromptForBeat,
@@ -675,6 +676,10 @@ export default function ResultsView({
     void copyToClipboard(buildCopyAllPromptsText(result), 'all-prompts');
   };
 
+  const handleCopyCleanPrompts = () => {
+    void copyToClipboard(buildCopyCleanPromptsText(result), 'clean-prompts');
+  };
+
   const handleCopyCleanScript = () => {
     void copyToClipboard(fullScript, 'clean-script');
   };
@@ -776,6 +781,28 @@ export default function ResultsView({
                 <Copy size={12} className="mr-1 sm:mr-1.5 text-black shrink-0" />
                 <span className="sm:hidden">Copy All</span>
                 <span className="hidden sm:inline">Copy All Prompts</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            id="batch-copy-clean-prompts-btn"
+            onClick={handleCopyCleanPrompts}
+            title="Copy raw prompt text only (one per line, no headers or metadata)"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center px-2.5 sm:px-3 py-2 bg-[#161614] hover:bg-[#20201e] text-[#D4D4CE] hover:text-white border border-white/15 text-[11px] sm:text-xs font-display transition-colors rounded-[3px] whitespace-nowrap cursor-pointer"
+          >
+            {copiedIndex === 'clean-prompts' ? (
+              <>
+                <Check size={12} className="mr-1 sm:mr-1.5 text-emerald-400 shrink-0" />
+                <span className="sm:hidden">Copied</span>
+                <span className="hidden sm:inline">Copied Clean</span>
+              </>
+            ) : (
+              <>
+                <Copy size={12} className="mr-1 sm:mr-1.5 text-[#A0A09A] shrink-0" />
+                <span className="sm:hidden">Clean</span>
+                <span className="hidden sm:inline">Copy Clean Prompts</span>
               </>
             )}
           </button>

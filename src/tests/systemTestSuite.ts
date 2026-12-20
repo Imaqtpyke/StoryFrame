@@ -180,6 +180,7 @@ import {
 } from '../services/assistantChatService';
 import {
   buildCopyAllPromptsText,
+  buildCopyCleanPromptsText,
   buildMarkdownExportFilename,
   generateProductionMarkdown,
   getDisplayPromptForBeat,
@@ -19702,6 +19703,149 @@ async function runTests() {
       s66b4.imagePrompt.includes('Dark Forest: Dense shadowed woodland.'),
     shadowsFermiSuite,
     '66.3 Step 17 heals curtain-at-crosswalk, calm state contradiction, boot-crop state leak, meta lock, and prose/style glitches'
+  );
+
+  // ============================================================================
+  // SUITE 67: Copy Clean Prompts & Generalized Structural Repair Checks
+  // ============================================================================
+  const cleanPromptsAndGenRepairSuite = 'Suite 67: Clean Prompts & Generalized Repair';
+
+  // 67.1 buildCopyCleanPromptsText outputs raw prompt text only, one per line, without metadata or separators
+  const cleanPromptSample: StoryGenerationResult = {
+    totalDurationSeconds: 5,
+    generationMode: 'image',
+    styleProfile: {
+      artStyle: 'cinematic film grain',
+      colorPalette: 'slate blue, warm amber',
+      lighting: 'soft overcast daylight',
+      eraAndSetting: 'Contemporary',
+    },
+    characterSheet: {},
+    locationSheet: {},
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'Rain falls across the quiet harbor.',
+        estimatedSeconds: 2.5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Rain falls',
+            estimatedSeconds: 1.2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            imagePrompt: 'Wide Shot, eye-level, At Harbor Dock.\nRain hits wet planks.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'quiet harbor',
+            estimatedSeconds: 1.3,
+            shotType: 'Close-Up',
+            cameraAngle: 'low-angle',
+            imagePrompt: 'Close-Up, low-angle, At Harbor Dock, Lantern glowing.',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'Empty beat skipped.',
+        estimatedSeconds: 2.5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Empty beat',
+            estimatedSeconds: 2.5,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            imagePrompt: '   ',
+          },
+        ],
+      },
+    ],
+  };
+  const cleanOutput = buildCopyCleanPromptsText(cleanPromptSample);
+  const cleanLines = cleanOutput.split('\n');
+  assert(
+    cleanLines.length === 2 &&
+      cleanLines[0] === 'Wide Shot, eye-level, At Harbor Dock. Rain hits wet planks.' &&
+      cleanLines[1] === 'Close-Up, low-angle, At Harbor Dock, Lantern glowing.' &&
+      !cleanOutput.includes('[Scene') &&
+      !cleanOutput.includes('Voiceover:') &&
+      !cleanOutput.includes('Prompt:') &&
+      !cleanOutput.includes('---'),
+    cleanPromptsAndGenRepairSuite,
+    '67.1 buildCopyCleanPromptsText outputs raw single-line prompts with no headers, voiceover, or separators'
+  );
+
+  // 67.2 Generalized repairEngine helpers catch unseen wording variations across style dupes, depth dupes, meta locks, splices, and modifiers
+  const unseenBible: StoryBible = {
+    worldStyle: 'hand-painted watercolor aesthetic, soft shading',
+    styleFamily: 'illustration_2d',
+    styleTag: 'hand-painted watercolor aesthetic, soft shading',
+    colorPalette: 'ochre, slate blue, muted cream',
+    lighting: 'warm dusk light',
+    era: 'Early 1900s',
+    locations: [
+      {
+        id: 'pier',
+        name: 'Foggy Pier',
+        locationType: 'exterior',
+        visualLock: 'Placeholder/Unspecified',
+        detailLock: 'Weathered timber planks and coiled mooring ropes',
+      },
+    ],
+    cast: [
+      {
+        id: 'keeper',
+        name: 'Lighthouse Keeper',
+        role: 'protagonist',
+        visualLock: '45-year-old male, navy coat',
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const healedUnseen = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'The keeper waits on the foggy pier at dusk.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'waits on the foggy pier',
+            estimatedSeconds: 4,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'pier',
+            view: 'exterior',
+            lighting: 'warm dusk light',
+            castIds: ['keeper'],
+            imagePrompt:
+              'Medium Shot, eye-level, At Foggy Pier under warm dusk light, midground center, background edges, 45-year-old male The Keeper holds a bright red and red lantern with dark gloves and with wool scarf, Warm amber rays sweep across the planks. Hand-painted watercolor style, soft shading and pastel textures. Details: Lighthouse Keeper: Worn black leather shoes with scuffed soles, strained face. Foggy Pier: Placeholder/Unspecified. hand-painted watercolor aesthetic, soft shading. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    unseenBible
+  )[0].beats[0].imagePrompt;
+  assert(
+    !healedUnseen.includes('background edges') &&
+      healedUnseen.includes('45-year-old male Keeper') &&
+      healedUnseen.includes('bright red lantern') &&
+      !healedUnseen.includes('red and red') &&
+      healedUnseen.includes('with dark gloves and wool scarf') &&
+      !healedUnseen.includes('and with wool scarf') &&
+      healedUnseen.includes('. Warm amber rays sweep across the planks.') &&
+      !healedUnseen.includes('Hand-painted watercolor style, soft shading and pastel textures.') &&
+      !healedUnseen.includes('scuffed soles, strained face') &&
+      healedUnseen.includes('Foggy Pier: Weathered timber planks and coiled mooring ropes.'),
+    cleanPromptsAndGenRepairSuite,
+    '67.2 Generalized repair helpers fix unseen style dupes, depth dupes, meta locks, comma splices, modifier dupes, and shoe-crop face tags'
   );
 
   // ============================================================================

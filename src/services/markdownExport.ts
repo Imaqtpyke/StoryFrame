@@ -581,3 +581,19 @@ export function buildCopyAllPromptsText(result: StoryGenerationResult): string {
 
   return blocks.join('\n\n---\n\n');
 }
+
+export function buildCopyCleanPromptsText(result: StoryGenerationResult): string {
+  const lines: string[] = [];
+
+  for (const scene of result.scenes) {
+    for (const beat of scene.beats || []) {
+      const { primaryPrompt } = getDisplayPromptForBeat(beat, result);
+      const cleaned = (primaryPrompt || '').replace(/\s+/g, ' ').trim();
+      if (cleaned) {
+        lines.push(cleaned);
+      }
+    }
+  }
+
+  return lines.join('\n');
+}
