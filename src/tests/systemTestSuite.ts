@@ -19477,6 +19477,234 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 66: What-If Shadows (ON) & Fermi Paradox (OFF) Cleanup
+  // ============================================================================
+  const shadowsFermiSuite = 'Suite 66: Shadows & Fermi Cleanup';
+
+  // 66.1 lockSanitizers replaces meta location lock "Thematic/Metaphorical" with detailLock / woodland fallback
+  const rawFermiBible: StoryBible = {
+    worldStyle: 'low-poly pixelated 3D retro rendering',
+    styleFamily: 'stylized_3d',
+    styleTag: 'low-poly pixelated 3D retro rendering',
+    colorPalette: 'deep space purple, midnight blue, cyan neon, warm orange',
+    lighting: 'sharp hard light source',
+    era: 'Future cosmological inquiry era',
+    locations: [
+      {
+        id: 'dark_forest',
+        name: 'Dark Forest',
+        locationType: 'exterior',
+        visualLock: 'Thematic/Metaphorical',
+        exteriorLock: 'Thematic/Metaphorical',
+        detailLock: 'Dense shadowed woodland',
+      },
+      {
+        id: 'cosmos_void',
+        name: 'Cosmos Void',
+        locationType: 'exterior',
+        visualLock: 'Dark space with pixel stars',
+        exteriorLock: 'Dark space with pixel stars',
+      },
+    ],
+    cast: [],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+  const enrichedFermi = ensureImpliedPropsAndLocationElements(rawFermiBible, [
+    {
+      index: 1,
+      narratorLine: 'The Fermi Paradox presents a stark incongruity.',
+      estimatedSeconds: 4,
+      beats: [],
+    },
+  ]);
+  const sanitizedDarkForest = enrichedFermi.locations.find((l) => l.id === 'dark_forest');
+  assert(
+    Boolean(sanitizedDarkForest) &&
+      !String(sanitizedDarkForest?.visualLock).toLowerCase().includes('thematic') &&
+      !String(sanitizedDarkForest?.exteriorLock).toLowerCase().includes('thematic') &&
+      String(sanitizedDarkForest?.visualLock).toLowerCase().includes('dense shadowed woodland'),
+    shadowsFermiSuite,
+    '66.1 Replaces meta location lock "Thematic/Metaphorical" with concrete detailLock'
+  );
+
+  // 66.2 continuityAuditor skips concept/theory keyActors ("Fermi", "Paradox", "Rare") when not declared cast
+  const fermiKeyActorScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'The Fermi Paradox and the Rare Earth hypothesis confront the Great Silence.',
+      estimatedSeconds: 4,
+      keyActors: ['Fermi', 'Paradox', 'Rare'],
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'the fermi paradox',
+          estimatedSeconds: 2,
+          shotType: 'Wide Establishing',
+          cameraAngle: 'eye-level',
+          locationId: 'cosmos_void',
+          view: 'exterior',
+          lighting: 'cold blue light',
+          castIds: [],
+          imagePrompt:
+            'Wide Establishing, eye-level, At Cosmos Void under cold blue light, midground center, A pixelated star map hangs suspended in deep space. Details: Cosmos Void: Dark space with pixel stars. low-poly pixelated 3D retro rendering. Vertical 9:16 portrait composition. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const fermiKeyActorIssues = validateContinuityAndLedger(fermiKeyActorScenes, enrichedFermi, 'image');
+  assert(
+    !fermiKeyActorIssues.some((i) => i.code === 'missing_verb_payoff' && /keyActors/i.test(i.message)),
+    shadowsFermiSuite,
+    '66.2 Skips concept/theory keyActors ("Fermi", "Paradox", "Rare") that are not declared cast members'
+  );
+
+  // 66.3 Step 17 heals meta lock, curtain-at-crosswalk, calm state contradictions, boot-crop state leaks, and prose/style glitches
+  const shadowsBible: StoryBible = {
+    worldStyle: 'low-poly 3D retro stylized graphics',
+    styleFamily: 'stylized_3d',
+    styleTag: 'low-poly 3D retro stylized graphics',
+    colorPalette: 'grey, brown, bright blue, deep black, golden yellow',
+    lighting: 'hard sharp-edged sunlight shadows',
+    era: 'Contemporary',
+    locations: [
+      {
+        id: 'crosswalk',
+        name: 'City Sunset Crosswalk',
+        locationType: 'exterior',
+        visualLock: 'Striped crosswalk on wide asphalt street',
+        exteriorLock: 'Striped crosswalk on wide asphalt street',
+      },
+      {
+        id: 'apartment',
+        name: 'Cozy Apartment',
+        locationType: 'interior',
+        visualLock: 'Room with wooden floors and desk',
+        interiorLock: 'Room with wooden floors and desk',
+      },
+      {
+        id: 'dark_forest',
+        name: 'Dark Forest',
+        locationType: 'exterior',
+        visualLock: 'Thematic/Metaphorical',
+        detailLock: 'Dense shadowed woodland',
+      },
+    ],
+    cast: [
+      {
+        id: 'observer',
+        name: 'The Observer',
+        role: 'protagonist',
+        visualLock: '30-year-old male, pale skin, brown hair, blue sweater',
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  const healedShadowsFermi = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'What if shadows had weight?',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'empty room',
+            estimatedSeconds: 2,
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            locationId: 'apartment',
+            view: 'interior',
+            lighting: 'cool white light',
+            castIds: [],
+            imagePrompt:
+              'Wide Establishing, eye-level, Inside Cozy Apartment under cool white light, background center. The camera sits, of the empty, sunlit room. A heavy dark presence anchors to the of the floorboards. The silhouette begins to elongated inside the City Public Plaza, Dense matte black shadow mass rests quietly. low-poly 3D retro stylized graphics. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'drawing curtains',
+            estimatedSeconds: 2,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'crosswalk',
+            view: 'exterior',
+            lighting: 'golden light',
+            castIds: ['observer'],
+            imagePrompt:
+              'Extreme Close-Up, eye-level, At City Sunset Crosswalk under golden light, foreground left, Pale fingers grip the heavy brown curtains, drawing them shut tightly as he seals his safe space. The Observer with strained face. Details: The Observer: Scuffed tan leather boots with worn rubber soles, forward posture, strained face. City Sunset Crosswalk: Striped crosswalk on wide asphalt street. low-poly 3D retro stylized graphics. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'He relaxes indoors while cosmic charts glow.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'calm inside',
+            estimatedSeconds: 2,
+            shotType: 'Wide Establishing',
+            cameraAngle: 'low-angle',
+            locationId: 'apartment',
+            view: 'interior',
+            lighting: 'dim grey light',
+            castIds: ['observer'],
+            imagePrompt:
+              'Wide Establishing, low-angle, Inside Cozy Apartment under dim grey light, midground center, He looks toward the window with a calm expression and total relaxed shoulders, with forward posture and with strained face. Details: Cozy Apartment: Room with wooden floors and desk. low-poly 3D retro stylized graphics. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'dark forest chart',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'overhead',
+            locationId: 'dark_forest',
+            view: 'exterior',
+            lighting: 'dim grey light',
+            castIds: [],
+            imagePrompt:
+              'Medium Shot, overhead, At Dark Forest under dim grey light, midground center, of frame, chart displays dense technologic activity rather than a literal forest of physical trees. Stylized low poly retro graphics, deep space purple background, sharp, jagged geometric edges. Details: Dark Forest: Thematic/Metaphorical. low-poly 3D retro stylized graphics. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    shadowsBible
+  );
+
+  const s66b1 = healedShadowsFermi[0].beats[0];
+  const s66b2 = healedShadowsFermi[0].beats[1];
+  const s66b3 = healedShadowsFermi[1].beats[0];
+  const s66b4 = healedShadowsFermi[1].beats[1];
+  assert(
+    s66b1.imagePrompt.includes('The camera sits inside the empty, sunlit room.') &&
+      s66b1.imagePrompt.includes('anchors to the surface of the floorboards.') &&
+      s66b1.imagePrompt.includes('begins to elongate') &&
+      s66b1.imagePrompt.includes('at the City Public Plaza. Dense matte black shadow mass') &&
+      s66b2.locationId === 'apartment' &&
+      s66b2.view === 'interior' &&
+      s66b2.imagePrompt.includes('Inside Cozy Apartment under golden light') &&
+      !s66b2.imagePrompt.includes('The Observer with strained face.') &&
+      !s66b2.imagePrompt.includes('forward posture, strained face') &&
+      s66b3.imagePrompt.includes('totally relaxed shoulders') &&
+      !s66b3.imagePrompt.includes('with forward posture and with strained face') &&
+      !s66b4.imagePrompt.includes(', of frame,') &&
+      s66b4.imagePrompt.includes('technological activity in dense abstract geometric lines') &&
+      !s66b4.imagePrompt.includes('Stylized low poly retro graphics') &&
+      s66b4.imagePrompt.includes('Dark Forest: Dense shadowed woodland.'),
+    shadowsFermiSuite,
+    '66.3 Step 17 heals curtain-at-crosswalk, calm state contradiction, boot-crop state leak, meta lock, and prose/style glitches'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

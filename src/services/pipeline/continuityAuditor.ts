@@ -1619,6 +1619,30 @@ export function validateContinuityAndLedger(
               if (props.some((p) => p.name.toLowerCase().includes(low) || low.includes(p.name.toLowerCase()))) {
                 return false;
               }
+              // Skip concept/theory/title nouns that are not declared cast members (e.g., "Fermi Paradox", "Rare Earth", "Kintsugi philosophy")
+              const isDeclaredCast = bible.cast.some(
+                (c) =>
+                  c.name.toLowerCase().includes(low) ||
+                  low.includes(c.name.toLowerCase()) ||
+                  c.id.toLowerCase() === low
+              );
+              if (
+                !isDeclaredCast &&
+                new RegExp(
+                  `\\b${escapeRegExp(ka)}\\s+(?:paradox|effect|theory|hypothesis|philosophy|earth|principle|law|catastrophe|syndrome|fallacy|constant|equation|anomaly)\\b`,
+                  'i'
+                ).test(sceneNarrText)
+              ) {
+                return false;
+              }
+              if (
+                !isDeclaredCast &&
+                /^(?:kintsugi|fermi|paradox|rare|great\s+silence|rare\s+earth|dark\s+forest|mandela|toba|voynich|entropy|gravity|relativity|evolution|philosophy|theory|hypothesis|effect|phenomenon|mystery|silence)$/i.test(
+                  ka
+                )
+              ) {
+                return false;
+              }
               // When the narration mentions "the crew" only as an absence ("cargo intact... crew's belongings untouched"),
               // don't require living crew members on screen.
               if (/\bcrew\b/i.test(ka) && /\b(?:belongings|personal|intact|untouched|abandoned|missing|fate\s+of)\b/i.test(sceneNarrText)) {

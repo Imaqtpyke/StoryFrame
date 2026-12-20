@@ -3450,8 +3450,13 @@ export function compileBeatFromSlots(
     );
     const stateFragments: string[] = [];
     const skipBodyStateForCrop =
-      effectiveViewForMarkers === 'detail' &&
-      (isHandsLeverObjectCrop(combinedSlotText) || isBootsOnlyCrop(combinedSlotText));
+      isBootsOnlyCrop(combinedSlotText) ||
+      (effectiveViewForMarkers === 'detail' && isHandsLeverObjectCrop(combinedSlotText));
+    const beatIsCalmOrRelaxed =
+      /\b(?:relaxed\s+shoulders?|finally\s+relaxed|calm\s+expression|steady\s+exhale|unburdened|peaceful\s+smile|at\s+ease)\b/i.test(
+        combinedSlotText
+      );
+    const beatIsUpright = /\bstanding\s+upright\b/i.test(combinedSlotText);
     if (!skipBodyStateForCrop) {
       for (const cid of finalCastIdsForSlots) {
         const member = bible.cast.find((c) => c.id === cid || c.name.toLowerCase() === String(cid).toLowerCase());
@@ -3465,7 +3470,17 @@ export function compileBeatFromSlots(
           combinedSlotText,
           plannedBeat.textSpan,
           options.sceneNarration
-        ).filter((m) => !isPropHoldingStateChange('', [m]));
+        )
+          .filter((m) => !isPropHoldingStateChange('', [m]))
+          .filter((m) => {
+            if (beatIsCalmOrRelaxed && /\b(?:strained|tense|grimac\w*|panicked|distress\w*|struggl\w*|forward\s+posture|hunched)\b/i.test(m)) {
+              return false;
+            }
+            if (beatIsUpright && /\b(?:forward\s+posture|hunched)\b/i.test(m)) {
+              return false;
+            }
+            return true;
+          });
         const castLockLow = `${member.shortLock || ''} ${member.visualLock || ''}`.toLowerCase();
         const missingMarkers = markers.filter((m) => {
           const toks = m.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
@@ -3509,14 +3524,16 @@ export function compileBeatFromSlots(
         });
         if (missingMarkers.length > 0) {
           const slotAlreadyNamesMember = new RegExp(`\\b${escapeRegExp(member.name)}\\b`, 'i').test(combinedSlotText);
-          const formattedMarkers = missingMarkers.map((mk) => {
-            const trimmed = mk.trim();
-            if (/^(?:fully|partially|completely|already|still|now|no\s+longer|outside|inside|trapped|emerged|standing|seated|sitting|lying|kneeling|bound|freed|wearing|covered|soaked)\b/i.test(trimmed)) {
-              return trimmed;
-            }
-            return `with ${trimmed}`;
-          });
-          const joined = formattedMarkers.join(' and ');
+          const leadingStateRx = /^(?:fully|partially|completely|already|still|now|no\s+longer|outside|inside|trapped|emerged|standing|seated|sitting|lying|kneeling|bound|freed|wearing|covered|soaked)\b/i;
+          const allNeedWith = missingMarkers.every((mk) => !leadingStateRx.test(mk.trim()));
+          const joined = allNeedWith
+            ? `with ${missingMarkers.map((mk) => mk.trim()).join(' and ')}`
+            : missingMarkers
+                .map((mk) => {
+                  const trimmed = mk.trim();
+                  return leadingStateRx.test(trimmed) ? trimmed : `with ${trimmed}`;
+                })
+                .join(' and ');
           stateFragments.push(
             slotAlreadyNamesMember
               ? joined

@@ -3925,11 +3925,30 @@ export function ensureImpliedPropsAndLocationElements(
       ...(p.detailLock ? { detailLock: stripUndeclaredColorsInMonochrome(p.detailLock, bible) || p.detailLock } : {}),
     }));
 
+  // Replace meta-label location locks (e.g. "Thematic/Metaphorical") with concrete detailLock or visual fallback
+  const META_LOC_LOCK_RE =
+    /^(?:thematic|metaphorical|abstract|symbolic|conceptual|unknown|n\/a|none|tbd)(?:\s*[/,;-]\s*(?:thematic|metaphorical|abstract|symbolic|conceptual))*\.?$/i;
+  const sanitizedLocations = locations.map((loc) => {
+    const cleanDetail = loc.detailLock && !META_LOC_LOCK_RE.test(loc.detailLock.trim()) ? loc.detailLock.trim() : '';
+    const fallbackLock =
+      cleanDetail ||
+      (/\b(?:forest|woods|woodland|grove)\b/i.test(loc.name)
+        ? 'dense dark shadowed woodland under low starlight'
+        : loc.name);
+    const fixLock = (val?: string) => (val && META_LOC_LOCK_RE.test(val.trim()) ? fallbackLock : val);
+    return {
+      ...loc,
+      visualLock: fixLock(loc.visualLock) || fallbackLock,
+      ...(loc.exteriorLock ? { exteriorLock: fixLock(loc.exteriorLock) } : {}),
+      ...(loc.interiorLock ? { interiorLock: fixLock(loc.interiorLock) } : {}),
+    };
+  });
+
   const preMergeEnriched: StoryBible = {
     ...bible,
     cast: finalCast,
     props: sanitizedProps,
-    locations,
+    locations: sanitizedLocations,
     styleVocabulary,
     ...(motifs.length > 0 ? { motifs } : {}),
     ...(existingHeroObjects.length > 0 ? { heroObjects: existingHeroObjects } : {}),

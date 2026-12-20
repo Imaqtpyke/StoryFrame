@@ -1773,6 +1773,114 @@ export function healCompiledScenesDeterministically(
           ' '
         );
 
+      // 17. What-If Shadows (ON) & Fermi Paradox (OFF) easy cleanup:
+      //     (a) Replace meta location locks (e.g. "Thematic/Metaphorical") with concrete detailLock/fallback
+      //     (b) Re-anchor indoor window-curtain beats placed at outdoor street/crosswalk/plaza locations
+      //     (c) Fix "with X and with Y", strip contradictory strained-face/forward-posture tags on calm or boot-crop shots
+      //     (d) Clean residual broken splices, grammar typos, duplicate depth tags, and inline style repeat
+      const META_LOC_RE = /^(?:thematic|metaphorical|abstract|symbolic|conceptual|unknown|n\/a|none|tbd)(?:\s*[/,;-]\s*(?:thematic|metaphorical|abstract|symbolic|conceptual))*\.?$/i;
+      for (const loc of bible.locations || []) {
+        const cleanDetail = loc.detailLock && !META_LOC_RE.test(loc.detailLock.trim()) ? loc.detailLock.trim().replace(/\.+$/, '') : '';
+        const concreteFallback =
+          cleanDetail ||
+          (/\b(?:forest|woods|woodland|grove)\b/i.test(loc.name)
+            ? 'dense dark shadowed woodland under low starlight'
+            : loc.name);
+        const locEsc = escapeHealRegex(loc.name);
+        nextPrompt = nextPrompt.replace(
+          new RegExp(`(${locEsc}:\\s*)(?:thematic|metaphorical|abstract|symbolic|conceptual)(?:\\s*[/,;-]\\s*(?:thematic|metaphorical|abstract|symbolic|conceptual))*\\.`, 'gi'),
+          `$1${concreteFallback}.`
+        );
+        if (nextDetailsEntries) {
+          nextDetailsEntries = nextDetailsEntries.map((entry) =>
+            entry.label.toLowerCase() === loc.name.toLowerCase() && META_LOC_RE.test(entry.lock.trim())
+              ? { ...entry, lock: concreteFallback }
+              : entry
+          );
+        }
+      }
+
+      const curtainActionOnly = (nextPrompt.split(/\bDetails:\s*/i)[0] || nextPrompt).trim();
+      const isCurtainIndoorAction =
+        /\b(?:curtains?|blinds?|drapes?)\b/i.test(curtainActionOnly) &&
+        /\b(?:drawing|shutting|closing|pulling|grip(?:ping)?|sealing|safe\s+space)\b/i.test(curtainActionOnly);
+      if (isCurtainIndoorAction && currLocObj && (nextView === 'exterior' || /\b(?:crosswalk|plaza|street|intersection|square|park)\b/i.test(currLocObj.name))) {
+        const interiorHomeLoc = (bible.locations || []).find(
+          (l) =>
+            l.id !== currLocObj.id &&
+            (l.locationType === 'interior' ||
+              /\b(?:apartment|room|house|home|studio|cabin|office|bedroom|living\s+room)\b/i.test(l.name))
+        );
+        if (interiorHomeLoc) {
+          const homeLock = (interiorHomeLoc.interiorLock || interiorHomeLoc.visualLock || interiorHomeLoc.name)
+            .replace(/\.+$/, '')
+            .trim();
+          nextLocationId = interiorHomeLoc.id;
+          nextView = 'interior';
+          nextPrompt = nextPrompt
+            .replace(new RegExp(`\\bAt\\s+${escapeHealRegex(currLocObj.name)}\\b`, 'i'), `Inside ${interiorHomeLoc.name}`)
+            .replace(
+              new RegExp(`${escapeHealRegex(currLocObj.name)}:\\s*[^.]+\\.`, 'gi'),
+              `${interiorHomeLoc.name}: ${homeLock}.`
+            );
+          if (nextDetailsEntries) {
+            nextDetailsEntries = nextDetailsEntries.map((entry) =>
+              entry.label.toLowerCase() === currLocObj.name.toLowerCase()
+                ? { ...entry, label: interiorHomeLoc.name, lock: homeLock }
+                : entry
+            );
+          }
+        }
+      }
+
+      const bodyBeforeDet = (nextPrompt.split(/\bDetails:\s*/i)[0] || nextPrompt).trim();
+      const isCalmBody =
+        /\b(?:relaxed\s+shoulders?|finally\s+relaxed|calm\s+expression|steady\s+exhale|unburdened|peaceful\s+smile|at\s+ease)\b/i.test(
+          bodyBeforeDet
+        );
+      if (isCalmBody) {
+        nextPrompt = nextPrompt
+          .replace(/,\s*with\s+forward\s+posture\s+and\s+(?:with\s+)?strained\s+face(?=[.,]|$)/gi, '')
+          .replace(/,\s*with\s+strained\s+face(?=[.,]|$)/gi, '');
+      }
+      nextPrompt = nextPrompt
+        .replace(/\bwith\s+forward\s+posture\s+and\s+with\s+strained\s+face\b/gi, 'with forward posture and strained face')
+        .replace(/\b(boots?[^.]*?soles?),\s*forward\s+posture,\s*strained\s+face\b/gi, '$1')
+        .replace(/\b(boots?[^.]*?soles?),\s*strained\s+face\b/gi, '$1')
+        .replace(/\bThe\s+camera\s+sits,\s*of\s+(the\s+[^.]+)\./gi, 'The camera sits inside $1.')
+        .replace(/\banchors?\s+to\s+the\s+of\s+(the\s+[^.]+)\./gi, 'anchors to the surface of $1.')
+        .replace(/\bbegins?\s+to\s+elongated\b/gi, 'begins to elongate')
+        .replace(/\btotal\s+relaxed\s+shoulders\b/gi, 'totally relaxed shoulders')
+        .replace(
+          /\binside\s+the\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Plaza|Square|Crosswalk|Intersection|Park|Street|Courtyard))\b/g,
+          'at the $1'
+        )
+        .replace(/\s*\bThe\s+Observer\s+with\s+strained\s+face\.\s*/gi, ' ')
+        .replace(/\btechnologic\s+activity\b/gi, 'technological activity')
+        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*of\s+frame,\s*/gi, '$1, ')
+        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*Background\s+edges,\s*/gi, '$1, ')
+        .replace(/\brather\s+than\s+a\s+literal\s+forest\s+of\s+physical\s+trees\b/gi, 'in dense abstract geometric lines')
+        .replace(
+          /\s*Stylized\s+low\s+poly\s+retro\s+graphics,\s*deep\s+space\s+purple\s+background,\s*sharp,\s*jagged\s+geometric\s+edges\.\s*(?=.*?\blow[- ]poly\b)/gi,
+          ' '
+        )
+        .replace(/\.?\s*No\s+extraterrestrial\s+markers\s+appear,\s*/gi, '. ')
+        .replace(/,\s*(Dense\s+matte\s+black\s+shadow\s+mass\b)/g, '. $1')
+        .replace(/,\s*(Neon\s+cyan\s+reticle\b)/g, '. $1')
+        .replace(/,\s*(Infinite\s+dark\s+cosmos\s+void\b)/g, '. $1')
+        .replace(/,\s*(Warm\s+orange\s+and\s+pale\s+gold\s+civilization\b)/g, '. $1')
+        .replace(/,\s*(Trajectories\s+fade\s+away\b)/g, '. $1');
+
+      if (nextDetailsEntries) {
+        nextDetailsEntries = nextDetailsEntries.map((entry) => ({
+          ...entry,
+          lock: entry.lock
+            .replace(/\b(boots?[^.]*?soles?),\s*forward\s+posture,\s*strained\s+face\b/gi, '$1')
+            .replace(/\b(boots?[^.]*?soles?),\s*strained\s+face\b/gi, '$1')
+            .trim(),
+        }));
+      }
+
       nextPrompt = nextPrompt.replace(/\s{2,}/g, ' ').trim();
 
       if (nextDetailsEntries) {
