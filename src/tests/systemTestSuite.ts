@@ -18903,6 +18903,246 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 62: Living Library (ON) & Voynich Manuscript (OFF) Polish Pass
+  // ============================================================================
+  const polishSuite = 'Suite 62: Library & Voynich Polish';
+  const polishBible: StoryBible = {
+    worldStyle: 'low poly retro ps1 aesthetic',
+    styleFamily: 'stylized_3d',
+    styleTag: 'low poly retro ps1 aesthetic',
+    colorPalette: 'earth tones, mossy green, sepia',
+    lighting: 'soft warm light',
+    era: 'Present Day',
+    locations: [
+      {
+        id: 'restricted_room',
+        name: 'Restricted Collection Room',
+        visualLock: 'Small stone-walled room, iron window bars, heavy windows, single window, stone pedestal',
+        exteriorLock: 'Small stone-walled room, iron window bars, stone pedestal',
+        interiorLock: 'Small stone-walled room, iron window bars, stone pedestal',
+        fixedElements: ['iron bars', 'stone pedestal', 'windows', 'window'],
+      },
+    ],
+    cast: [
+      {
+        id: 'librarian',
+        name: 'Botanist Librarian',
+        role: 'caretaker',
+        visualLock: '65-year-old male, white hair, brown canvas apron',
+        shortLock: '65-year-old male, white hair, brown canvas apron',
+        exteriorLock: '65-year-old male, white hair, brown canvas apron',
+        interiorLock: '65-year-old male, white hair, brown canvas apron',
+        signature: ['brown canvas apron'],
+      },
+      {
+        id: 'apprentice',
+        name: 'Apprentice Gardener',
+        role: 'protagonist',
+        visualLock: '22-year-old male, tan skin, round glasses, olive green jumpsuit',
+        shortLock: '22-year-old male, tan skin, round glasses, olive green jumpsuit',
+        exteriorLock: '22-year-old male, tan skin, round glasses, olive green jumpsuit',
+        interiorLock: '22-year-old male, tan skin, round glasses, olive green jumpsuit',
+        signature: ['round glasses', 'olive green jumpsuit'],
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  // 62.1 Sound sanitizer inflection for "creating a soft click" and base verb "creak"
+  const clickFixed = sanitizeSoundWordsForImagePrompt('Leather cover meets parchment, creating a soft click.');
+  const creakFixed = sanitizeSoundWordsForImagePrompt('Iron gate hinges creak and bend outward.');
+  assert(
+    clickFixed.includes('pressing shut quietly') &&
+      !clickFixed.includes('snap visibly') &&
+      creakFixed.includes('sag visibly and bend') &&
+      !creakFixed.includes('sagging visibly and bend'),
+    polishSuite,
+    '62.1 Sanitizes "creating a soft click" to "pressing shut quietly" and inflects base verb "creak" to "sag visibly"'
+  );
+
+  // 62.2 Step 13 cleans duplicate depth tags, "snap visibly", negative taxonomy phrase, verb slips, and fused "librarian apprentice" cast leak
+  const healedPolish = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'The apprentice examines the manuscript and secures the gate.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'strange illustrations',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            locationId: 'restricted_room',
+            view: 'interior',
+            lighting: 'warm yellow light',
+            castIds: [],
+            imagePrompt:
+              'Medium Shot, low-angle, Inside Restricted Collection Room under warm yellow light, midground left, Foreground extreme, parchment filling frame. Surreal plants belong to no known earthly taxonomy. Leather textures catches the lamp, creating a soft snap visibly. low poly retro ps1 aesthetic. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'securing the gate',
+            estimatedSeconds: 2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'restricted_room',
+            view: 'interior',
+            lighting: 'cool blue light',
+            castIds: ['apprentice', 'librarian'],
+            imagePrompt:
+              'Wide Shot, eye-level, Inside Restricted Collection Room under cool blue light, midground left, background midground, The librarian apprentice watches the iron hinges sagging visibly and bend outward. Details: Apprentice Gardener: 22-year-old male, olive green jumpsuit. Botanist Librarian: 65-year-old male, brown canvas apron. low poly retro ps1 aesthetic. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    polishBible
+  );
+  const s62b1 = healedPolish[0].beats[0].imagePrompt;
+  const s62b2 = healedPolish[0].beats[1];
+  assert(
+    s62b1.includes('foreground center, parchment filling frame') &&
+      !s62b1.includes('Foreground extreme') &&
+      s62b1.includes('show a wholly unfamiliar, alien taxonomy') &&
+      s62b1.includes('textures catch the lamp') &&
+      s62b1.includes('pressing shut quietly') &&
+      !s62b2.imagePrompt.includes('background midground') &&
+      !s62b2.imagePrompt.includes('librarian apprentice') &&
+      s62b2.imagePrompt.includes('sag visibly and bend') &&
+      !s62b2.imagePrompt.includes('Botanist Librarian:') &&
+      !(s62b2.castIds || []).includes('librarian'),
+    polishSuite,
+    '62.2 Step 13 cleans duplicate depth tags, negative taxonomy, verb slips, "snap visibly", and fused "librarian apprentice" cast leak'
+  );
+
+  // 62.3 Fixed elements dedupe singular/plural ("windows", "window") in ensureImpliedPropsAndLocationElements
+  const enrichedPolishBible = ensureImpliedPropsAndLocationElements(polishBible, [
+    {
+      index: 1,
+      narratorLine: 'Small stone room with windows and a window.',
+      estimatedSeconds: 3,
+      beats: [],
+    },
+  ]);
+  const fixedRes = enrichedPolishBible.locations[0].fixedElements || [];
+  assert(
+    fixedRes.includes('windows') && !fixedRes.includes('window'),
+    polishSuite,
+    '62.3 Deduplicates singular/plural fixedElements ("window" removed when "windows" is already listed)'
+  );
+
+  // ============================================================================
+  // SUITE 63: Skeletal City (ON) & Toba Catastrophe (OFF) Fixes
+  // ============================================================================
+  const skeletalTobaSuite = 'Suite 63: Skeletal City & Toba';
+  const tobaBible: StoryBible = {
+    worldStyle: 'low-poly retro polygonal stylized 3d',
+    styleFamily: 'stylized_3d',
+    styleTag: 'low-poly retro polygonal stylized 3d',
+    colorPalette: 'muted earth tones, grey, icy white',
+    lighting: 'cold diffuse atmospheric haze',
+    era: 'Prehistoric',
+    locations: [
+      {
+        id: 'caldera',
+        name: 'Toba Caldera',
+        visualLock: 'jagged volcanic crater, dark stone, ash deposits',
+        exteriorLock: 'jagged volcanic crater, dark stone, ash deposits',
+      },
+    ],
+    cast: [
+      {
+        id: 'early_ancestors',
+        name: 'Early Ancestors',
+        role: 'Primitive human survivors',
+        visualLock: '30-year-old lean humans, dark skin, hide loincloths, animal-hide loincloth',
+        shortLock: '30-year-old humans, dark skin, hide loincloths, animal-hide loincloth',
+        signature: ['animal-hide loincloth'],
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  // 63.1 Generic "human populations" must not inject phantom Emu Flock
+  const enrichedTobaBible = ensureImpliedPropsAndLocationElements(tobaBible, [
+    {
+      index: 1,
+      narratorLine: 'The supervolcanic eruption reduced human populations to a few thousand individuals.',
+      estimatedSeconds: 4,
+      beats: [],
+    },
+  ]);
+  assert(
+    !enrichedTobaBible.cast.some((c) => /emu/i.test(c.name) || c.id === 'emu_flock'),
+    skeletalTobaSuite,
+    '63.1 Prevents generic "human populations" from injecting Emu Flock into non-emu stories'
+  );
+
+  // 63.2 Sound sanitizer inflects groan/echo cleanly
+  const strainFixed = sanitizeSoundWordsForImagePrompt('testing weight against the structural strain echoes through the iron bolts');
+  const groanFixed = sanitizeSoundWordsForImagePrompt('as the bone arch groans under the stress');
+  assert(
+    strainFixed.includes('strain pulsing through') &&
+      !strainFixed.includes('ripples subtly across suspended dust') &&
+      groanFixed.includes('arch strains outward under'),
+    skeletalTobaSuite,
+    '63.2 Inflects "strain echoes" to "strain pulsing" and "arch groans" to "arch strains outward"'
+  );
+
+  // 63.3 Step 14 cleans dangling "emits a faint.", residual sound grammar, stray fragments, "aesthetics.", duped loincloth, and inline style dupe
+  const healedSkeletalToba = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'The eruption reshaped early human evolution.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'the creature wakes',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'high-angle',
+            locationId: 'caldera',
+            view: 'exterior',
+            lighting: 'muted sunlight',
+            castIds: ['early_ancestors'],
+            imagePrompt:
+              'Medium Shot, high-angle, At Toba Caldera under muted sunlight, background center, of the frame, global view of The creature wakes as early ancestors watch. Massive eyelid retracts revealing a deep crimson iris that emits a faint. Testing strain ripples subtly across suspended dust through the iron bolts while the bone arch straining outward under stress. In this opening landscape. The floating interface occupies. Pressure of the eruption aesthetics. Stylized 3D low-poly retro aesthetic. Details: Early Ancestors: dark skin, hide loincloths, animal-hide loincloth. low-poly retro polygonal stylized 3d. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    tobaBible
+  );
+  const s63 = healedSkeletalToba[0].beats[0].imagePrompt;
+  assert(
+    !s63.includes('of the frame,') &&
+      s63.includes('global view as the') &&
+      s63.includes('emits a faint crimson glow.') &&
+      s63.includes('strain pulsing through') &&
+      s63.includes('arch strains outward under') &&
+      !s63.includes('In this opening landscape.') &&
+      s63.includes('The floating interface occupies the center.') &&
+      s63.includes('of the eruption.') &&
+      !s63.includes('eruption aesthetics.') &&
+      !s63.includes('hide loincloths, animal-hide loincloth') &&
+      s63.includes('animal-hide loincloths') &&
+      !s63.includes('Stylized 3D low-poly retro aesthetic.'),
+    skeletalTobaSuite,
+    '63.3 Step 14 cleans Skeletal City & Toba residual fragments, dangling cutoff, aesthetics suffix, duped loincloth, and inline style dupe'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

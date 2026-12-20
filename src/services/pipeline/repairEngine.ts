@@ -1539,6 +1539,53 @@ export function healCompiledScenesDeterministically(
         /\s*(?:Low[-\s]?poly,\s*retro\s+PlayStation\s*1\s+aesthetic[^.]{0,180}\b3d\s+rendering\.)\s*(?=(?:[^.]*\.\s*)?(?:Details:|low\s+poly\s+retro\s+ps1))/gi,
         ' '
       );
+
+      // 13. Final micro-polish: duplicate depth tags, "snap visibly" tail, negative taxonomy phrase,
+      //     subject-verb slips, and fused "librarian apprentice" leaking a non-present Botanist Librarian lock.
+      nextPrompt = nextPrompt
+        .replace(/\bcreating\s+a\s+(?:soft|faint|sharp|quiet)\s+snap\s+visibly\b/gi, 'pressing shut quietly')
+        .replace(/\bbelong\s+to\s+no\s+known\s+earthly\s+taxonomy\b/gi, 'show a wholly unfamiliar, alien taxonomy')
+        .replace(/\btextures\s+catches\b/gi, 'textures catch')
+        .replace(/\bsagging\s+visibly\s+and\s+bend\b/gi, 'sag visibly and bend')
+        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*background\s+midground,\s*/gi, '$1, ')
+        .replace(/\b(?:midground|background)\s+(?:left|right|center),\s*Foreground\s+extreme,\s*/gi, 'foreground center, ')
+        .replace(/\b(the\s+)librarian\s+apprentice\b/gi, '$1apprentice');
+
+      const actionForCastLeak = (nextPrompt.split(/\bDetails:\s*/i)[0] || nextPrompt).trim();
+      if (
+        /\bapprentice\b/i.test(actionForCastLeak) &&
+        !/\b(?:botanist|librarian)\b/i.test(actionForCastLeak) &&
+        /\bBotanist\s+Librarian:/i.test(nextPrompt)
+      ) {
+        nextPrompt = nextPrompt.replace(/\s*Botanist\s+Librarian:\s*[^.]+\./gi, '');
+        if (nextDetailsEntries) {
+          nextDetailsEntries = nextDetailsEntries.filter((e) => !/^botanist\s+librarian$/i.test(e.label));
+        }
+        const botMember = (bible.cast || []).find((c) => /^botanist\s+librarian$/i.test(c.name));
+        if (botMember) {
+          if (nextCastIds) nextCastIds = nextCastIds.filter((id) => id !== botMember.id);
+          if (nextVisibleIds) nextVisibleIds = nextVisibleIds.filter((id) => id !== botMember.id);
+        }
+      }
+      // 14. Skeletal City & Toba polish: residual echo/groan grammar, dangling "emits a faint." cutoff,
+      //     stray header/tail fragments, "aesthetics." suffix, duped hide loincloth, and inline style dupe.
+      nextPrompt = nextPrompt
+        .replace(/\bstrain\s+ripples\s+subtly\s+across\s+suspended\s+dust\s+through\b/gi, 'strain pulsing through')
+        .replace(/\b(arch|beam|frame|plate|seam|wall)\s+straining\s+outward\s+under\b/gi, '$1 strains outward under')
+        .replace(/\bthat\s+emits\s+a\s+faint\./gi, 'that emits a faint crimson glow.')
+        .replace(/\s*\bIn\s+this\s+opening\s+landscape\.\s*/gi, ' ')
+        .replace(/\b((?:foreground|midground|background)\s+(?:left|right|center)),\s*of\s+the\s+frame,\s*/gi, '$1, ')
+        .replace(/\bglobal\s+view\s+of\s+The\b/g, 'global view as the')
+        .replace(/\b(eruption|landscape|destruction|battle)\s+aesthetics\./gi, '$1.')
+        .replace(/\b(the)\s+floating\s+interface\s+occupies\./gi, '$1 floating interface occupies the center.')
+        .replace(/\bhide\s+loincloths,\s*animal-hide\s+loincloth\b/gi, 'animal-hide loincloths')
+        .replace(/\s*Stylized\s+3D\s+low-poly\s+retro\s+aesthetic\.\s*(?=(?:Details:|low-poly\s+retro\s+polygonal))/gi, ' ');
+      if (nextDetailsEntries) {
+        nextDetailsEntries = nextDetailsEntries.map((entry) => ({
+          ...entry,
+          lock: entry.lock.replace(/\bhide\s+loincloths,\s*animal-hide\s+loincloth\b/gi, 'animal-hide loincloths'),
+        }));
+      }
       nextPrompt = nextPrompt.replace(/\s{2,}/g, ' ').trim();
 
       if (nextDetailsEntries) {

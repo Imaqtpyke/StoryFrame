@@ -1949,7 +1949,11 @@ export function ensureImpliedAgentsInBible(
       });
     }
   }
+  const isEmuContext =
+    /\b(?:emus?|flightless\s+birds?)\b/i.test(fullNarrationText) ||
+    cast.some((c) => /\b(?:emu|ostrich|flightless)\b/i.test(`${c.name} ${c.role} ${c.visualLock}`));
   if (
+    isEmuContext &&
     /\b(?:emus?|flock|population|flightless\s+birds?)\b/i.test(fullNarrationText) &&
     !hasCastMatching(/\b(?:flock|emu\s+flock|herd|pack)\b/i)
   ) {
@@ -3724,13 +3728,16 @@ export function ensureImpliedPropsAndLocationElements(
     const rawMergedFixed = Array.from(
       new Set([...(Array.isArray(loc.fixedElements) ? loc.fixedElements.map((f) => f.toLowerCase().trim()) : []), ...detected].filter(Boolean))
     );
-    // Drop redundant substring fixed elements (e.g. "console" when "central console panel" is already listed)
+    // Drop redundant substring or singular/plural fixed elements (e.g. "console" when "central console panel" is listed, or "window" when "windows" is listed)
     const mergedFixed = rawMergedFixed.filter(
       (item) =>
         !rawMergedFixed.some(
           (other) =>
-            other.length > item.length + 2 &&
-            new RegExp(`\\b${escapeRegExp(item)}\\b`, 'i').test(other)
+            other !== item &&
+            (other === `${item}s` ||
+              other === `${item}es` ||
+              (other.length > item.length + 2 &&
+                new RegExp(`\\b${escapeRegExp(item)}\\b`, 'i').test(other)))
         )
     );
     const cleanedVisualRaw = stripLightingFromLocationLock(loc.visualLock, 25) || sanitizePlaceholderLockValue(loc.visualLock) || loc.visualLock;

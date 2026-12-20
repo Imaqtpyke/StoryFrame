@@ -102,6 +102,7 @@ export function sanitizeSoundWordsForImagePrompt(
       /\ba\s+(?:slow,?\s+discordant\s+)?clicking\s+sound\s+that\s+echoes\s+through\s+the\s+small\s+shop\b/gi,
       'tiny brass teeth catching visibly against the stationary steel comb'
     )
+    .replace(/\bcreating\s+a\s+(?:sharp\s+|faint\s+|soft\s+|visible\s+|metallic\s+)?click\b/gi, 'pressing shut quietly')
     .replace(/\bwith\s+a\s+(?:sharp\s+|faint\s+|soft\s+|visible\s+|metallic\s+)?click\b/gi, 'into a tight locked position')
     .replace(
       /\b(?:slow,?\s+discordant\s+)?(clicks|clicked|clicking(?:\s+sound)?|click)\b/gi,
@@ -120,8 +121,15 @@ export function sanitizeSoundWordsForImagePrompt(
       (_, det: string) =>
         det.toLowerCase() === 'an' ? 'a faint visual imprint' : `${det} faint visual imprint`
     )
+    .replace(/\bstrain\s+echo(?:es|ed|ing)?\b/gi, 'strain pulsing')
     .replace(/\bto\s+echo(?:es|ed|ing)?\b/gi, 'to ripple subtly across suspended dust')
-    .replace(/\becho(?:es|ed|ing)?\b/gi, 'ripples subtly across suspended dust')
+    .replace(/\b(echoes|echoed|echoing|echo)\b/gi, (_m, tok: string) => {
+      const low = tok.toLowerCase();
+      if (low === 'echoing') return 'rippling softly';
+      if (low === 'echoed') return 'rippled softly';
+      if (low === 'echoes') return 'ripples softly';
+      return 'ripple softly';
+    })
     .replace(/\b(?:anticipated\s+)?melod(?:y|ies)\s+fails?\s+to\s+manifest\b/gi, isMusicBoxOrClockContext ? 'brass cylinder pins remain visibly motionless' : 'complete stillness')
     .replace(/\boff[-\s]?tune\s+glint\b/gi, 'tarnished amber glint')
     .replace(
@@ -137,9 +145,21 @@ export function sanitizeSoundWordsForImagePrompt(
     .replace(/\bgroaning\s+sounds?\b/gi, 'buckling seams')
     .replace(/\b(?:plates?|seams?|beams?|timber)\s+groan(?:s|ed|ing)?\b/gi, (m) => `${m.split(/\s+/)[0]} bowing outward under strain`)
     .replace(/\bto\s+groan(?:s|ed|ing)?\b/gi, 'to strain outward')
-    .replace(/\bgroan(?:s|ed|ing)?\b/gi, 'straining outward')
+    .replace(/\b(groans|groaned|groaning|groan)\b/gi, (_m, tok: string) => {
+      const low = tok.toLowerCase();
+      if (low === 'groaning') return 'straining outward';
+      if (low === 'groaned') return 'strained outward';
+      if (low === 'groans') return 'strains outward';
+      return 'strain outward';
+    })
     .replace(/\bto\s+creak(?:s|ed|ing)?\b/gi, 'to sag visibly')
-    .replace(/\bcreak(?:s|ed|ing)?\b/gi, 'sagging visibly')
+    .replace(/\b(creaks|creaked|creaking|creak)\b/gi, (_m, tok: string) => {
+      const low = tok.toLowerCase();
+      if (low === 'creaking') return 'sagging visibly';
+      if (low === 'creaked') return 'sagged visibly';
+      if (low === 'creaks') return 'sags visibly';
+      return 'sag visibly';
+    })
     .replace(/\bto\s+rumbl(?:e|es|ed|ing)\b/gi, 'to vibrate visibly')
     .replace(/\brumbl(?:e|es|ed|ing)\b/gi, 'vibrating visibly')
     .replace(/\bto\s+roar(?:s|ed|ing)?\b/gi, 'to surge forward')

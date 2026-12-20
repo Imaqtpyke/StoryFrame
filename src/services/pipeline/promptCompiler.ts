@@ -291,6 +291,7 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
     /\bwithout\s+any\s+pupil\s+dilation(?:\s+or\s+subtle\s+micro-movement)?(?:,\s*illustrating\s+a\s+complete\s+absence\s+of\s+internal\s+processing)?\b/gi,
     'fixed at a constant pinpoint size, blank and glassy',
   ],
+  [/\bbelong\s+to\s+no\s+known\s+earthly\s+taxonomy\b/gi, 'show a wholly unfamiliar, alien taxonomy'],
 ];
 
 /**
