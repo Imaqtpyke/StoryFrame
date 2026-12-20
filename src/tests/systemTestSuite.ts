@@ -20350,6 +20350,172 @@ async function runTests() {
   );
 
   // ============================================================================
+  // SUITE 71: Real Export Polish — Krusty Krab & Electric Creature Fixes
+  // ============================================================================
+  const suite71 = 'Suite 71: Real Export Polish';
+
+  // 71.1 Space-insensitive, clause-scoped cast outfit-color guarding
+  const multiCastResult = enforceGarmentColorConsistency(
+    'Handsome Squidward in his blue shirt steps forward, facing Handsome SpongeBob who wears his blue shirt and red tie.',
+    [
+      {
+        id: 'squidward',
+        name: 'Handsome Squidward',
+        role: 'supporting',
+        visualLock: 'tall turquoise octopus man wearing a blue shirt',
+      },
+      {
+        id: 'spongebob',
+        name: 'Handsome Sponge Bob',
+        role: 'protagonist',
+        visualLock: 'square yellow sea sponge wearing a white shirt and red tie',
+      },
+    ]
+  );
+  assert(
+    multiCastResult.includes('Handsome Squidward in his blue shirt') &&
+      multiCastResult.includes('Handsome SpongeBob who wears his white shirt'),
+    suite71,
+    '71.1 space-insensitive clause-scoped garment guard keeps Squidward blue shirt and fixes SpongeBob to white shirt'
+  );
+
+  // 71.2 Furniture/surface "Inside" -> "At" without flipping room containers
+  const realExportBible = {
+    ...overcastBible,
+    locations: [
+      {
+        id: 'dining_table',
+        name: 'Dining Table',
+        locationType: 'interior' as const,
+        visualLock: 'Long wooden dining table lit by warm kitchen pendant',
+      },
+      {
+        id: 'krusty_kitchen',
+        name: 'Krusty Krab Kitchen',
+        locationType: 'interior' as const,
+        visualLock: 'Industrial galley kitchen with stainless steel grill counter',
+      },
+    ],
+    cast: [
+      {
+        id: 'squidward',
+        name: 'Handsome Squidward',
+        role: 'supporting',
+        visualLock: 'tall turquoise octopus man wearing a blue shirt',
+      },
+      {
+        id: 'spongebob',
+        name: 'Handsome Sponge Bob',
+        role: 'protagonist',
+        visualLock: 'square yellow sea sponge wearing a white shirt and red tie',
+      },
+    ],
+  };
+  const healedSurfaceAndRoom = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'Dinner sits ready on the table while the kitchen hums.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Dinner sits ready on the table',
+            estimatedSeconds: 3,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'dining_table',
+            view: 'interior',
+            lighting: 'warm overhead lamp',
+            castIds: [],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Dining Table under warm overhead lamp, midground center, warm soup bowls sit in a gentle glow while, Constant orange flame flickers in the hearth, releasing steam wisps that vibration faintly and faintly steadily drift upward. Details: Dining Table: Long wooden dining table lit by warm kitchen pendant. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'while the kitchen hums',
+            estimatedSeconds: 3,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'krusty_kitchen',
+            view: 'interior',
+            lighting: 'warm overhead lamp',
+            castIds: ['squidward'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Krusty Krab Kitchen under warm overhead lamp, midground left, Handsome Squidward strikes a pose that, chiseled frame in crisp focus, Handsome Squidward faces left, Handsome Squidward holds a gleaming spatula. Details: Handsome Squidward: tall turquoise octopus man wearing a blue shirt. Krusty Krab Kitchen: Industrial galley kitchen with stainless steel grill counter. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    realExportBible
+  )[0];
+  assert(
+    healedSurfaceAndRoom.beats[0].imagePrompt.includes('At Dining Table') &&
+      !healedSurfaceAndRoom.beats[0].imagePrompt.includes('Inside Dining Table') &&
+      healedSurfaceAndRoom.beats[1].imagePrompt.includes('Inside Krusty Krab Kitchen'),
+    suite71,
+    '71.2 converts Inside Dining Table to At Dining Table while preserving Inside Krusty Krab Kitchen'
+  );
+
+  // 71.3 Prose/grammar cleanup & positive gaze phrasing
+  const b0 = healedSurfaceAndRoom.beats[0].imagePrompt;
+  const b1 = healedSurfaceAndRoom.beats[1].imagePrompt;
+  const positiveGaze = rewriteNegativeEvidenceToPositive(
+    'He turns slowly without breaking the intense gaze.'
+  );
+  assert(
+    b0.includes('glow. Constant orange flame') &&
+      b0.includes('that vibrate faintly') &&
+      !b0.includes('faintly steadily') &&
+      b1.includes('pose, chiseled frame') &&
+      b1.includes('Handsome Squidward faces left, and holds') &&
+      positiveGaze.includes('holding the intense gaze locked'),
+    suite71,
+    '71.3 cleans comma splices, pose that comma, vibration grammar, faint doubling, repeated subject, and gaze phrasing'
+  );
+
+  // 71.4 Exempt natural fire/flame orange hues from palette_out_of_bounds
+  const flameAuditBible = {
+    ...realExportBible,
+    colorPalette: 'cool slate blue, pale cream, charcoal grey',
+    paletteAccents: [],
+    props: [],
+  };
+  const flameIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'The stove simmers low over a steady flame.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The stove simmers low',
+            estimatedSeconds: 3,
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'krusty_kitchen',
+            view: 'interior',
+            lighting: 'warm stove light',
+            castIds: [],
+            imagePrompt:
+              'Close-Up, eye-level, Inside Krusty Krab Kitchen under warm stove light, Low orange flame licks beneath a cast-iron skillet resting on a stainless grate, while warm orange embers glow inside the hearth and orange fire dances quietly. clean 2d illustration, crisp ink lines. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    flameAuditBible
+  );
+  const orangePaletteIssues = flameIssues.filter(
+    (iss) => iss.code === 'palette_out_of_bounds' && /orange/i.test(iss.message)
+  );
+  assert(
+    orangePaletteIssues.length === 0,
+    suite71,
+    '71.4 exempts natural orange flame/fire/embers/hearth phrases from palette_out_of_bounds'
+  );
+
+  // ============================================================================
   // SUMMARY REPORT
   // ============================================================================
   console.log('\n================================================================');

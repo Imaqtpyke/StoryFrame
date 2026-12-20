@@ -293,6 +293,7 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   ],
   [/\bbelong\s+to\s+no\s+known\s+earthly\s+taxonomy\b/gi, 'show a wholly unfamiliar, alien taxonomy'],
   [/\bwithout\s+trying\s+to\s+hide\s+(it|them)\b/gi, 'leaving $1 openly visible'],
+  [/\bwithout\s+breaking\s+(the\s+[^,.;]{1,55}\bgaze)\b/gi, 'holding $1 locked'],
 ];
 
 /**
@@ -364,7 +365,27 @@ export function enforceGarmentColorConsistency(
     '(?:navy\\s+blue|dark\\s+blue|light\\s+blue|faded\\s+blue|muted\\s+blue|dark\\s+brown|light\\s+brown|dark\\s+green|light\\s+green|forest\\s+green|olive-drab|olive\\s+drab|charcoal\\s+gr[ae]y|slate\\s+gr[ae]y|dark\\s+gr[ae]y|light\\s+gr[ae]y|muted\\s+gr[ae]y|white|black|blue|navy|red|crimson|burgundy|maroon|green|olive|teal|indigo|brown|gr[ae]y|tan|khaki|beige|ivory|yellow|mustard|ochre|amber|orange|rust|purple|cream|slate|charcoal|pink|coral|silver|gold|golden|copper|bronze|denim)';
   const OPTIONAL_MATERIAL_RE_PART =
     '(?:wool|cotton|denim|leather|linen|canvas|fleece|knit|nylon|silk|velvet|heavy|light|worn|faded|weathered|torn|waterproof|quilted|padded|thick|thin|long|short|sleeveless|button-up|zip-up|tailored|cropped|baggy|fitted|clean|crisp|dark|soft|plaid)';
+  const buildFlexibleMemberRegex = (rawName: string): RegExp | null => {
+    const parts = rawName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return null;
+    const joined = parts.map((p) => escapeRegExp(p)).join('\\s*');
+    return new RegExp(`\\b${joined}\\b`, 'gi');
+  };
+
+  // Precompute all cast mention spans so multi-character sentences only recolor the right character's clause
+  const mentionPositions: Array<{ member: StoryBibleCastMember; start: number; end: number }> = [];
   for (const member of activeCast) {
+    const rx = buildFlexibleMemberRegex(member.name);
+    if (!rx) continue;
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(out)) !== null) {
+      mentionPositions.push({ member, start: m.index, end: m.index + m[0].length });
+    }
+  }
+  mentionPositions.sort((a, b) => a.start - b.start);
+
+  const recolorSpan = (span: string, member: StoryBibleCastMember): string => {
+    let seg = span;
     const lockSource = [
       ...(member.traits?.outfit || []),
       member.visualLock || '',
@@ -378,19 +399,13 @@ export function enforceGarmentColorConsistency(
       if (!lockedMatch) continue;
       const lockedColor = lockedMatch[1].toLowerCase().replace(/\s+/g, ' ');
       const lockedNormSpell = lockedColor.replace(/grey/g, 'gray');
-      // Replace conflicting "<otherColor> [material] <garment>" only when the character is the sole/named subject in text
-      const memberPresent =
-        activeCast.length === 1 ||
-        new RegExp(`\\b${escapeRegExp(member.name)}\\b`, 'i').test(out);
-      if (!memberPresent) continue;
-      out = out.replace(
+      seg = seg.replace(
         new RegExp(`\\b(?:clean\\s+)?(${GARMENT_COLOR_RE_PART})(\\s+${OPTIONAL_MATERIAL_RE_PART})?\\s+(${escapedGarment})\\b`, 'gi'),
         (full, foundColor: string, optMat: string | undefined, foundGarment: string) => {
           const foundNorm = foundColor.toLowerCase().replace(/\s+/g, ' ');
           const foundNormSpell = foundNorm.replace(/grey/g, 'gray');
           if (foundNormSpell === lockedNormSpell) return full;
           if (garment === 'shirt' && lockedNormSpell === 'white' && foundNormSpell === 'cream') return full;
-          // Allow matching color families without overwriting
           if (
             (lockedNormSpell.includes('blue') && foundNormSpell.includes('blue')) ||
             (lockedNormSpell === 'navy blue' && foundNormSpell === 'navy') ||
@@ -409,8 +424,23 @@ export function enforceGarmentColorConsistency(
         }
       );
     }
+    return seg;
+  };
+
+  if (activeCast.length === 1) {
+    return recolorSpan(out, activeCast[0]);
   }
-  return out;
+  if (mentionPositions.length === 0) return out;
+
+  // Multi-character text: apply each character's garment guard only to their own slice (up to the next cast mention or sentence boundary)
+  let rebuilt = out.slice(0, mentionPositions[0].start);
+  for (let i = 0; i < mentionPositions.length; i++) {
+    const cur = mentionPositions[i];
+    const nextStart = i + 1 < mentionPositions.length ? mentionPositions[i + 1].start : out.length;
+    const rawSlice = out.slice(cur.start, nextStart);
+    rebuilt += recolorSpan(rawSlice, cur.member);
+  }
+  return rebuilt;
 }
 
 const PLUCKED_INSTRUMENT_RE = /\b(?:lute|guitar|harp|mandolin|banjo|ukulele|lyre|zither)\b/i;

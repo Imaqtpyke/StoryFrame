@@ -941,7 +941,7 @@ export function validateContinuityAndLedger(
       }
       const actionWithoutNaturalOrganicHues = actionMaskedProperNames
         .replace(
-          /\b(?:green\s+(?:lettuce|spinach|basil|herbs?|peas?|apples?|peppers?|cabbage|salad|grass|leaves?|foliage|vines?|moss|stems?|pickles?|olives?|tea)|red\s+(?:tomato(?:es)?|apples?|peppers?|berries|cherries|onion|cabbage|meat|sauce|wine)|orange\s+(?:carrots?|peels?|juice|slices?|squash|pumpkin)|purple\s+(?:grapes?|onions?|cabbage|berries|eggplant)|pink\s+(?:salmon|ham|meat|flesh|tongue))\b/gi,
+          /\b(?:green\s+(?:lettuce|spinach|basil|herbs?|peas?|apples?|peppers?|cabbage|salad|grass|leaves?|foliage|vines?|moss|stems?|pickles?|olives?|tea)|red\s+(?:tomato(?:es)?|apples?|peppers?|berries|cherries|onion|cabbage|meat|sauce|wine)|orange\s+(?:carrots?|peels?|juice|slices?|squash|pumpkin|flames?|fire|embers?|hearth|stove|torch(?:es)?)|purple\s+(?:grapes?|onions?|cabbage|berries|eggplant)|pink\s+(?:salmon|ham|meat|flesh|tongue))\b/gi,
           ' '
         )
         .replace(

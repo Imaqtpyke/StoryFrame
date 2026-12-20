@@ -1002,10 +1002,11 @@ function normalizeMidSentenceCapitalizedThe(text: string, bible: StoryBible): st
 }
 
 const COMMA_CLAUSE_STARTERS_RE =
-  /,\s*((?:Bright|Dense|Warm|Cool|Cold|Dim|Soft|Hard|Sharp|Neon|Dark|Deep|Infinite|Golden|Silver|Shimmering|Glowing|Faint|Pale|Heavy|Thin|Thick|Trajectories|Shadows|Particles|Beams|Rays|Dust|Smoke|Mist)\s+[a-z][a-z\s-]{2,})/g;
+  /,\s*((?:Bright|Dense|Warm|Cool|Cold|Dim|Soft|Hard|Sharp|Neon|Dark|Deep|Infinite|Golden|Silver|Shimmering|Glowing|Faint|Pale|Heavy|Thin|Thick|Low|Constant|Trajectories|Shadows|Particles|Beams|Rays|Dust|Smoke|Mist)\s+[a-z][a-z\s-]{2,})/g;
 
 function repairCommaClauseSplices(text: string): string {
   return text
+    .replace(/\b(while|as|and|but),\s+([A-Z][a-z]+)/g, '. $2')
     .replace(
       /\b(in\s+the\s+air|on\s+the\s+ground|across\s+the\s+floor|against\s+the\s+wall|above\s+the\s+table)\s+((?:Golden|Warm|Cool|Cold|Dim|Soft|Bright|Pale|Harsh|Morning|Afternoon|Evening)\s+[a-z]+\s+light\b)/g,
       '$1. $2'
@@ -1038,6 +1039,13 @@ function cleanDuplicateModifiersAndGrammar(text: string): string {
     .replace(
       /\b((?:boots?|shoes?|loafers?|sneakers?|sandals?|feet|foot|ankles?)[^.]*?soles?),\s*(?:forward\s+posture,\s*)?strained\s+face\b/gi,
       '$1'
+    )
+    .replace(/\b(pose|stance|posture|gesture)\s+that,\s+/gi, '$1, ')
+    .replace(/\b(that|which)\s+vibration\s+(faintly|slightly|softly|sharply|gently|rapidly|slowly|visibly)\b/gi, '$1 vibrate $2')
+    .replace(/\bfaintly\s+steadily\b/gi, 'faintly')
+    .replace(
+      /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(faces?|stands?|looks?|turns?)\s+([^,.]{1,32}),\s+\1\s+(holds?|stands?|glances?|stares?|keeps?|maintains?)\b/g,
+      '$1 $2 $3, and $4'
     );
 }
 
@@ -1267,12 +1275,30 @@ export function healCompiledScenesDeterministically(
       const matchedCast =
         activeCast.length > 0
           ? activeCast
-          : (bible.cast || []).filter((member) =>
-              new RegExp(`\\b${escapeHealRegex(member.name)}\\b`, 'i').test(nextPrompt)
-            );
-      if (matchedCast.length > 0) {
+          : (bible.cast || []).filter((member) => {
+              const nameParts = member.name.trim().split(/\s+/).filter(Boolean);
+              if (nameParts.length === 0) return false;
+              return new RegExp(`\\b${nameParts.map((p) => escapeHealRegex(p)).join('\\s*')}\\b`, 'i').test(
+                nextPrompt
+              );
+            });
+      // Also include any other declared cast member mentioned with flexible spacing (e.g. "Sponge Bob" <-> "SpongeBob")
+      const expandedMatchedCast = [...matchedCast];
+      for (const member of bible.cast || []) {
+        if (expandedMatchedCast.some((c) => c.id === member.id)) continue;
+        const nameParts = member.name.trim().split(/\s+/).filter(Boolean);
+        if (nameParts.length === 0) continue;
+        if (
+          new RegExp(`\\b${nameParts.map((p) => escapeHealRegex(p)).join('\\s*')}\\b`, 'i').test(
+            nextPrompt.split(/\bDetails:\s*/i)[0] || nextPrompt
+          )
+        ) {
+          expandedMatchedCast.push(member);
+        }
+      }
+      if (expandedMatchedCast.length > 0) {
         const parts = splitPromptDetails(nextPrompt, bible.styleTag);
-        const healedBody = enforceGarmentColorConsistency(parts.body, matchedCast);
+        const healedBody = enforceGarmentColorConsistency(parts.body, expandedMatchedCast);
         if (parts.hasDetails) {
           const { segments: rawSegments, delimiter } = splitDetailsEntriesWithDelimiter(
             parts.detailsText
@@ -1282,8 +1308,8 @@ export function healCompiledScenesDeterministically(
             if (colonIdx === -1) return seg;
             const label = seg.slice(0, colonIdx).trim();
             const lock = seg.slice(colonIdx + 1);
-            const memberMatch = matchedCast.find(
-              (m) => m.name.toLowerCase() === label.toLowerCase()
+            const memberMatch = expandedMatchedCast.find(
+              (m) => m.name.toLowerCase().replace(/\s+/g, '') === label.toLowerCase().replace(/\s+/g, '')
             );
             if (!memberMatch) return seg;
             const healedLock = enforceGarmentColorConsistency(lock, [memberMatch]);
@@ -1317,6 +1343,10 @@ export function healCompiledScenesDeterministically(
         /\b(?:concrete\s+sidewalk|cracked\s+sidewalk|gritty\s+sidewalk|open\s+city\s+sidewalk|sidewalk\s+tiles?|paved\s+city\s+street|city\s+street|park\s+pathway|park\s+greenery|park\s+entrance|outside\s+the\s+[^.,;]{1,35}\b(?:entrance|door|storefront|building|shop)|before\s+the\s+[^.,;]{1,35}\bfacade|city\s+skyline)\b/i;
       const INDOOR_RACK_OR_FURNITURE_RE =
         /\b(?:clothing\s+racks?|crowded\s+clothing|checkout\s+counter|check-out\s+counter|bedroom|living\s+room|kitchen\s+counter|bed\s+frame|office\s+desk|cubicle\s+walls?)\b/i;
+      const FURNITURE_SURFACE_LOC_RE =
+        /\b(?:dining\s+table|prep\s+table|coffee\s+table|side\s+table|worktable|workbench|work\s+bench|counter|desk|altar|podium|bench|shelf|shelves|bed|sofa|couch|chair|stool|bar\s+counter|grill)\s*$/i;
+      const ROOM_CONTAINER_LOC_RE =
+        /\b(?:room|kitchen|hall|hallway|shop|store|cafe|bakery|diner|office|bedroom|bathroom|lobby|garage|attic|basement|cabin|station|house|apartment)\b/i;
       const insideOutdoorMatch = nextPrompt.match(/(?:^|,\s*)Inside\s+([^,]+?)(?=\s+under\s+|,)/i);
       if (
         insideOutdoorMatch &&
@@ -1352,6 +1382,16 @@ export function healCompiledScenesDeterministically(
             );
           }
         }
+      } else if (
+        insideOutdoorMatch &&
+        FURNITURE_SURFACE_LOC_RE.test(insideOutdoorMatch[1].trim()) &&
+        !ROOM_CONTAINER_LOC_RE.test(insideOutdoorMatch[1].trim())
+      ) {
+        // Furniture/surfaces take "At", never "Inside" (e.g. "Inside Dining Table" -> "At Dining Table")
+        nextPrompt = nextPrompt.replace(
+          /((?:^|,\s*))Inside\s+([^,]+?)(?=\s+under\s+|,)/i,
+          '$1At $2'
+        );
       }
 
       // 6. Strip phantom unmentioned cast & prop entries from Details: (stops signature/pose false positives)
@@ -1839,9 +1879,13 @@ export function healCompiledScenesDeterministically(
       //     (c) Clean dangling negative-rewrite tails, "hangs shadows", stray punctuation/words, and inline style dupes
       const INTERIOR_ROOM_NAME_RE =
         /\b(?:interior|workshop|attic|cabin|cockpit|room|carriage|compartment|chamber|study|vault|hallway|corridor|kitchen|bathroom|bedroom|closet|pantry|office|library|lab|laboratory)\b/i;
+      const isFurnitureSurfaceLoc =
+        FURNITURE_SURFACE_LOC_RE.test(currLocObj?.name || '') &&
+        !ROOM_CONTAINER_LOC_RE.test(currLocObj?.name || '');
       if (
         currLocObj &&
         !ALWAYS_EXTERIOR_LOC_NAME_RE.test(currLocObj.name) &&
+        !isFurnitureSurfaceLoc &&
         (currLocObj.locationType === 'interior' || INTERIOR_ROOM_NAME_RE.test(currLocObj.name)) &&
         new RegExp(`\\bAt\\s+${escapeHealRegex(currLocObj.name)}\\b`, 'i').test(nextPrompt)
       ) {
