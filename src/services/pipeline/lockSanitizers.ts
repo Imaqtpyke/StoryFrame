@@ -885,7 +885,7 @@ function getCoreNounBucketForDedup(clauseLower: string): string {
   if (/\b(?:hands?|fingers?|fingernails?|knuckles?|palms?|wrists?|gloves?)\b/.test(clauseLower)) return 'hands';
   if (/\b(?:hair|ponytail|braids?|bob)\b/.test(clauseLower)) return 'hair';
   if (/\b(?:beard|mustache)\b/.test(clauseLower)) return 'beard';
-  if (/\b(?:trench\s+coat|space\s*suit|pressure\s+suit|jumpsuit|coat|jacket|tunic|apron|shirt|sweater|suit)\b/.test(clauseLower)) return 'garment';
+  if (/\b(?:trench\s+coat|space\s*suit|pressure\s+suit|jumpsuit|hoodie|coat|jacket|tunic|apron|shirt|sweater|suit)\b/.test(clauseLower)) return 'garment';
   if (/\b(?:wings?|wing-like)\b/.test(clauseLower)) return 'wings';
   return '';
 }
@@ -918,6 +918,7 @@ export function deduplicateLockClauses(rawLock: string | undefined): string {
     { key: 'jacket', rx: /\bjacket\b/ },
     { key: 'apron', rx: /\bapron\b/ },
     { key: 'tunic', rx: /\btunic\b/ },
+    { key: 'hoodie', rx: /\bhoodie\b/ },
     { key: 'sweater', rx: /\bsweater\b/ },
     { key: 'dress', rx: /\bdress\b/ },
     { key: 'jeans', rx: /\bjeans\b/ },
@@ -939,7 +940,11 @@ export function deduplicateLockClauses(rawLock: string | undefined): string {
     // Avoid dropping distinct coat vs apron if labeled garment; dedup identical garment sub-nouns & eyewear/footwear/headgear/hair/beard buckets
     if ((bucket && bucket !== 'garment' && bucket !== 'hands' && seenBucketIndex.has(bucket)) || sameGarmentSubnoun) {
       const existingIdx = sameGarmentSubnoun ? existingGarmentIdx! : seenBucketIndex.get(bucket)!;
-      if (cl.length > kept[existingIdx].length + 2) {
+      const SPECIFIC_SHADE_RX = /\b(?:navy|charcoal|crimson|burgundy|emerald|olive|khaki|slate|indigo|amber|cobalt|ivory|cream|maroon|forest|ochre|teal|bronze|mahogany)\b/i;
+      const shouldReplace =
+        cl.length > kept[existingIdx].length + 2 ||
+        (cl.length >= kept[existingIdx].length && SPECIFIC_SHADE_RX.test(cl) && !SPECIFIC_SHADE_RX.test(kept[existingIdx]));
+      if (shouldReplace) {
         const replacement =
           existingIdx === 0 && /^[A-Z]/.test(kept[existingIdx]) && /^[a-z]/.test(cl)
             ? cl.charAt(0).toUpperCase() + cl.slice(1)

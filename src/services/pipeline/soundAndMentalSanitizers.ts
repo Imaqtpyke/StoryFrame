@@ -442,6 +442,8 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
     .replace(/\bmourning|grief-stricken\b/gi, 'eyes fixed downward')
     .replace(/\bas\s+he\s+realizes\s+(?:the\s+)?(?:dangerous\s+)?nature\s+of\s+[^.,;]*/gi, 'brow lowered and fingers gripping the wooden bench edge')
     .replace(/\bas\s+the\s+realization\s+settles\b/gi, 'as shoulders drop and brow lowers')
+    .replace(/\b(as|when)\s+the\s+realization\s+strikes\s+(him|her|them)\b/gi, '$1 $2 tenses with widened eyes and lowered brow')
+    .replace(/\b(the|this|that)\s+realization\s+(?:hits|strikes|sinks\s+in|arrives|comes)\b/gi, 'widened eyes and lowered brow appear')
     .replace(/\beyes\s+widening\s+in\s+(?:sudden\s+)?realization\b/gi, 'eyes widening with parted lips and tense jaw')
     .replace(/\b(?:sudden|panicked|quiet|slow|abrupt|sharp),?\s*(?:and\s+)?(?:panicked\s+)?realization\s+of\b/gi, 'widened eyes and stiffened shoulders facing')
     .replace(/\bin\s+(?:sudden\s+|quiet\s+|slow\s+)?realization\b/gi, 'with brow furrowed and gaze locked')
@@ -485,6 +487,8 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
     })
     .replace(/\baccepting\s+(?:that[^.,;]*)\b/gi, 'shoulders dropped and hands lowered')
     .replace(/\b(?:the\s+)?acceptance\s+in\s+his\s+eyes\b/gi, 'relaxed eyelids and lowered jaw')
+    .replace(/\bin\s+(quiet|calm|steady|silent|solemn|weary|resigned)\s+acceptance\s+of\b/gi, 'in $1 acknowledgment of')
+    .replace(/\bin\s+acceptance\s+of\b/gi, 'in acknowledgment of')
     .replace(/\bacceptance\b/gi, 'relaxed shoulders and steady exhale')
     .replace(/\b(?:accepts?|accepted|accepting)\b/gi, (match: string, offset: number, full: string) => {
       const after = full.slice(offset + match.length);

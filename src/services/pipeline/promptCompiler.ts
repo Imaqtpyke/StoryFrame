@@ -279,6 +279,9 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bdevoid\s+of\s+tension\b/gi, 'calm and relaxed'],
   [/\band\s+the\s+absence\s+of\s+(?:visual\s+)?(?:commotion|clutter|noise)\b/gi, 'in serene clarity'],
   [/\babsence\s+of\s+(?:visual\s+)?(?:commotion|clutter|noise)\b/gi, 'serene clarity'],
+  [/\bwithout\s+any\s+signs?\s+of\s+rain\b/gi, 'dry and sunlit'],
+  [/\bwithout\s+any\s+signs?\s+of\s+(?:clouds?|storms?)\b/gi, 'under a clear, dry sky'],
+  [/\bwithout\s+any\s+signs?\s+of\s+(?:smoke|damage)\b/gi, 'clean and intact'],
 ];
 
 /**
@@ -310,6 +313,7 @@ const GARMENT_NOUNS_FOR_COLOR_GUARD = [
   'jeans',
   'pants',
   'shorts',
+  'hoodie',
 ];
 
 /**
@@ -668,14 +672,40 @@ export function resolveBeatLocationId(
           );
           if (officeLoc) return officeLoc.id;
         }
-        // Indoor room/flooring nouns in narration (carpet, rug, living room, apartment interior) force an interior location
+        // Indoor room/flooring nouns or workstation/sleep/editing scenes force an interior location away from exterior/skyline backdrops
         const narLowForIndoor = (sceneNarration || '').toLowerCase();
+        const combinedLowForIndoor = `${narLowForIndoor} ${(promptText || '').toLowerCase()}`;
         const hasOutdoorFloorQualifier = /\b(?:forest|ocean|sea|desert|valley|canyon|cave|jungle)\s+floor\b/.test(narLowForIndoor);
         const hasIndoorNounInNarration =
           /\b(?:carpet|carpets|rug|rugs|ceiling|living\s+room|bedroom|kitchen|hallway|apartments?)\b/.test(narLowForIndoor) ||
           (!hasOutdoorFloorQualifier && /\b(?:to|on|onto|across|into)\s+the\s+floor\b/.test(narLowForIndoor));
-        if (hasIndoorNounInNarration && !/\b(?:window|facade|outside|sidewalk|street|plaza|square)\b/i.test(promptText)) {
+        const isSkylineHijackedInteriorAction =
+          /\bskyline\b/i.test(exact.name) &&
+          /\b(?:workstation|editing\s+(?:desk|bay|suite|console|screen|timeline)|sleep(?:ing)?|asleep|neural[-\s]?link|headband\s+on|bedroom|pillow|blanket|mattress|apartment)\b/.test(
+            combinedLowForIndoor
+          ) &&
+          !/\b(?:balcony|rooftop|ledge|window\s+exterior|across\s+the\s+cityscape|panoramic\s+city)\b/i.test(promptText);
+        if (
+          (hasIndoorNounInNarration || isSkylineHijackedInteriorAction) &&
+          !/\b(?:window|facade|outside|sidewalk|street|plaza|square)\b/i.test(promptText)
+        ) {
+          const isBedroomAction = /\b(?:sleep(?:ing)?|asleep|bed|bedroom|pillow|blanket|mattress|pod|dreaming|neural[-\s]?link)\b/.test(
+            combinedLowForIndoor
+          );
+          const isWorkstationAction = /\b(?:workstation|editing|timeline|monitor|keyboard|console|desk|trim(?:s|ming)?)\b/.test(
+            combinedLowForIndoor
+          );
           const bestInteriorLoc =
+            (isBedroomAction
+              ? bible.locations.find(
+                  (l) => l.id !== exact.id && inferLocationType(l, bible) === 'interior' && /\b(?:bedroom|sleep|pod|apartment|room)\b/i.test(l.name)
+                )
+              : undefined) ||
+            (isWorkstationAction
+              ? bible.locations.find(
+                  (l) => l.id !== exact.id && inferLocationType(l, bible) === 'interior' && /\b(?:workstation|studio|office|editing|lab|desk|bay)\b/i.test(l.name)
+                )
+              : undefined) ||
             bible.locations.find(
               (l) =>
                 l.id !== exact.id &&
@@ -686,6 +716,23 @@ export function resolveBeatLocationId(
               (l) => l.id !== exact.id && inferLocationType(l, bible) === 'interior'
             );
           if (bestInteriorLoc) return bestInteriorLoc.id;
+        }
+      }
+      // Route living-room/apartment beats interacting directly with a porch-mounted mailbox back to the porch exterior
+      if (inferLocationType(exact, bible) === 'interior' && /\bmailbox\b/i.test(promptText)) {
+        const isPorchMailboxInteraction =
+          /\b(?:opens?\s+(?:the\s+)?(?:front\s+)?door\s+to\s+(?:address|check|reach|open)|front\s+delivery\s+slot|outgoing\s+(?:mail\s+)?slot|porch\s+(?:wall|steps|mailbox)|slides?\s+[^.]{0,30}\binto\s+(?:the\s+)?(?:front\s+)?(?:delivery\s+)?slot)\b/i.test(
+            promptText
+          );
+        if (isPorchMailboxInteraction) {
+          const porchLoc = bible.locations.find(
+            (l) =>
+              l.id !== exact.id &&
+              inferLocationType(l, bible) === 'exterior' &&
+              /\b(?:porch|stoop|entryway|front\s+door)\b/i.test(l.name) &&
+              /\bmailbox\b/i.test(`${l.name} ${l.visualLock || ''} ${(l.fixedElements || []).join(' ')}`)
+          );
+          if (porchLoc) return porchLoc.id;
         }
       }
       return exact.id;
@@ -1595,9 +1642,19 @@ export function selectPropLockForView(
   }
 
   if (!chosen) {
-    // Fix 4: Give every named real-world prop ONE complete appearance lock across beats
+    // Fix 4: Give every named real-world prop ONE complete appearance lock across beats;
+    // only use prop.interiorLock when the shot actually looks INSIDE that specific prop
+    // (never merely because the surrounding room is interior, and never on closed/pictured props).
     const unifiedBase = prop.shortLock || prop.exteriorLock || prop.detailLock || prop.interiorLock;
-    if (view === 'interior' && prop.interiorLock) {
+    const depictsPropInterior =
+      Boolean(prop.interiorLock) &&
+      /\b(?:inside|interior|internal|circuitry|gear\s+assembly|lever\s+system|underside|bottom\s+mechanics|peering\s+inside|rows?\s+of\s+food\s+shelves|shelves?\s+inside|open\s+(?:fridge|refrigerator|lid|casing|door|hatch|flap))\b/i.test(
+        actLow
+      ) &&
+      !/\b(?:catalog|brochure|flyer|printed\s+image|illustration|picture|photo(?:graph)?|closed|shut|mounted\s+on\s+the\s+wall|resting\s+against|across\s+the\s+room)\b/i.test(
+        actLow
+      );
+    if (view === 'interior' && depictsPropInterior && prop.interiorLock) {
       chosen = sanitizeInteriorLockText(prop.interiorLock);
     } else {
       chosen = sanitizePoseNeutralLock(unifiedBase, 12);
@@ -5663,16 +5720,20 @@ export function validateAndSanitizeBeat(
       {
         const headerAngle = (cameraAngle || '').toLowerCase();
         if (headerAngle && headerAngle !== 'low-angle') {
-          actionClean = actionClean.replace(
-            /\bLow[-\s]angle\s+(?:shot|view|perspective)\s+(?:captures|shows|frames|looks)\s+/gi,
-            'Framing captures '
-          );
+          actionClean = actionClean
+            .replace(/\bLow[-\s]angle\s+(?:shot|view|perspective)\s+(?:captures|shows|frames|looks)\s+/gi, 'Framing captures ')
+            .replace(/\b(?:a\s+)?low[-\s]angle\s+(?:shot|view|perspective)\s+of\b/gi, 'a view of');
         }
         if (headerAngle && headerAngle !== 'high-angle') {
-          actionClean = actionClean.replace(
-            /\bHigh[-\s]angle\s+(?:shot|view|perspective)\s+(?:looks|captures|shows|frames)\s+/gi,
-            'Framing looks '
-          );
+          actionClean = actionClean
+            .replace(/\bHigh[-\s]angle\s+(?:shot|view|perspective)\s+(?:looks|captures|shows|frames)\s+/gi, 'Framing looks ')
+            .replace(/\b(?:a\s+)?high[-\s]angle\s+(?:shot|view|perspective)\s+of\b/gi, 'a view of');
+        }
+        if (headerAngle && headerAngle !== 'overhead') {
+          actionClean = actionClean
+            .replace(/\b(?:a\s+)?(?:top[-\s]down|bird'?s[-\s]eye|overhead)\s+(?:shot|view|perspective)\s+of\s+(?:the\s+)?table\b/gi, 'a view across the table')
+            .replace(/\b(?:a\s+)?(?:top[-\s]down|bird'?s[-\s]eye|overhead)\s+(?:shot|view|perspective)\s+of\b/gi, 'a view across')
+            .replace(/\b(?:top[-\s]down|bird'?s[-\s]eye|overhead)\s+(?:shot|view|perspective)\s+(?:captures|shows|frames|looks)\s+/gi, 'Framing shows ');
         }
       }
 

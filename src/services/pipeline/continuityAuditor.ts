@@ -361,7 +361,11 @@ export function validateContinuityAndLedger(
     // (b) Placeholder wording & Part 13 Rule 1 ("X: N/A", empty lock line, "unknown") & Part 15 7a
     const hasKeyPlaceholder = /\b[A-Za-z0-9 '&-]+:\s*(?:N\/?A|unknown|none|not\s+applicable)(?!\w)/i.test(prompt);
     const hasEmptyDetailLine = /\b[A-Za-z0-9 '&-]+:\s*(?:[.,;]|$)/m.test((body.match(/\bDetails:\s*(.*)$/i) || ['', ''])[1] || '');
-    if (PLACEHOLDER_WORDING_RE.test(body) || hasKeyPlaceholder || hasEmptyDetailLine || /\bN\/A\b|\bunknown\b/i.test(body)) {
+    const hasPlaceholderUnknown =
+      /\[\s*unknown\s*\]|\(\s*unknown\s*\)|\bunknown\s+(?:value|lock|trait|detail|placeholder|element|prop|character|entity)\b|(?:^|[:;,]\s*)unknown(?=\s*[:;,.]|$)/i.test(
+        body
+      );
+    if (PLACEHOLDER_WORDING_RE.test(body) || hasKeyPlaceholder || hasEmptyDetailLine || /\bN\/A\b/i.test(body) || hasPlaceholderUnknown) {
       issues.push({
         sceneIndex: scene.index,
         beatIndex: beat.beatIndex,
@@ -631,8 +635,26 @@ export function validateContinuityAndLedger(
         const hasAnyPersonCueInAct = /\b(?:figure|person|people|man|woman|boy|girl|soldier|astronaut|officer|commuter|planner|shopkeeper|citizen|worker|crowd|hand|hands|he|she|they)\b/i.test(
           actionPartOnly
         );
-        if (hasAnyPersonCueInAct) {
-          for (const cid of beat.castIds) beatCastSet.add(cid);
+        const hasDistinctUncastRole = /\b(?:intruder|stranger|operative|burglar|thief|donor|client|victim|suspect|silhouette|hooded\s+figure|shadowy\s+figure|masked\s+figure)\b/i.test(
+          actionPartOnly
+        );
+        if (hasAnyPersonCueInAct && !hasDistinctUncastRole) {
+          for (const cid of beat.castIds) {
+            const member = bible.cast.find((c) => c.id === cid || c.name === cid);
+            if (!member) continue;
+            const isExplicitlyVisible =
+              (Array.isArray(beat.visibleIds) && beat.visibleIds.includes(member.id)) ||
+              new RegExp(`\\b${escapeRegExp(member.name)}\\s*:`, 'i').test(body);
+            const firstArr = (() => {
+              const mw = (bible.whereabouts || []).filter(
+                (w) => w.castId === member.id || w.castName?.toLowerCase() === member.name.toLowerCase()
+              );
+              return mw.length > 0 ? Math.min(...mw.map((w) => w.sceneIndex)) : member.firstSceneIndex || 1;
+            })();
+            // Never attribute a pre-arrival character to an unnamed generic cue unless explicitly visible/labeled
+            if (scene.index < firstArr && !isExplicitlyVisible) continue;
+            beatCastSet.add(cid);
+          }
         }
       }
       for (const cid of beatCastSet) {
@@ -833,7 +855,26 @@ export function validateContinuityAndLedger(
         { rx: /\b(?:neon|cyan|teal)\b/i, key: 'neon' },
         { rx: /\bsunset\b/i, key: 'sunset' },
       ];
-      const actionWithoutNaturalOrganicHues = actionPartOnly
+      let actionMaskedProperNames = actionPartOnly;
+      for (const loc of bible.locations || []) {
+        const n = (loc.name || '').trim();
+        if (n.length >= 4) {
+          actionMaskedProperNames = actionMaskedProperNames.replace(new RegExp(escapeRegExp(n), 'gi'), ' ');
+        }
+      }
+      for (const prop of bible.props || []) {
+        const n = (prop.name || '').trim();
+        if (n.length >= 4) {
+          actionMaskedProperNames = actionMaskedProperNames.replace(new RegExp(escapeRegExp(n), 'gi'), ' ');
+        }
+      }
+      for (const member of bible.cast || []) {
+        const n = (member.name || '').trim();
+        if (n.length >= 4) {
+          actionMaskedProperNames = actionMaskedProperNames.replace(new RegExp(escapeRegExp(n), 'gi'), ' ');
+        }
+      }
+      const actionWithoutNaturalOrganicHues = actionMaskedProperNames
         .replace(
           /\b(?:green\s+(?:lettuce|spinach|basil|herbs?|peas?|apples?|peppers?|cabbage|salad|grass|leaves?|foliage|vines?|moss|stems?|pickles?|olives?|tea)|red\s+(?:tomato(?:es)?|apples?|peppers?|berries|cherries|onion|cabbage|meat|sauce|wine)|orange\s+(?:carrots?|peels?|juice|slices?|squash|pumpkin)|purple\s+(?:grapes?|onions?|cabbage|berries|eggplant)|pink\s+(?:salmon|ham|meat|flesh|tongue))\b/gi,
           ' '
@@ -1329,7 +1370,10 @@ export function validateContinuityAndLedger(
       const hasAnyHumanSubject = /\b(?:figure|person|people|man|woman|boy|girl|soldier|astronaut|officer|commuter|planner|shopkeeper|citizen|worker|crowd|hand|hands|he|she|they)\b/i.test(
         actionWithoutLocationNames
       );
-      if (hasAnyHumanSubject) {
+      const hasDistinctUncastRole = /\b(?:intruder|stranger|operative|burglar|thief|donor|client|victim|suspect|silhouette|hooded\s+figure|shadowy\s+figure|masked\s+figure)\b/i.test(
+        actionWithoutLocationNames
+      );
+      if (hasAnyHumanSubject && !hasDistinctUncastRole) {
         for (const cid of beat.castIds) beatCastIdsForSig.add(cid);
       }
     }
