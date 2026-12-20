@@ -2627,6 +2627,9 @@ export function isExteriorLocationOrView(loc: StoryBibleLocation | undefined, vi
     return true;
   }
   if (loc?.locationType === 'exterior') return true;
+  if (view === 'exterior' && loc?.exteriorLock && !/\b(?:interior|inside|room|cabin|cockpit|attic|hall|carriage|compartment|waiting\s+room|shop\s+interior|store\s+interior|basement|cellar|vault|chamber|corridor|tunnel|cave)\b/i.test(name)) {
+    return true;
+  }
   if (loc?.locationType === 'interior') return false;
   if (name) {
     if (/\b(?:interior|inside|room|cabin|cockpit|attic|hall|carriage|compartment|waiting\s+room|shop\s+interior|trailer|tent|bunker|laboratory|vault|chamber|cellar|basement|study|office|library|kitchen|workshop|warehouse|corridor|tunnel|cave|(?:subway|underground|metro)\s+(?:platform|station|tunnel))\b/i.test(name)) {
@@ -2759,7 +2762,11 @@ function formatLocationPhrasePrefix(
   explicitLight: string,
   actionBodyHint: string
 ): string {
-  const isExt = isExteriorLocationOrView(loc, view);
+  const bodyShowsOutdoorStreetOrPark =
+    /\b(?:concrete\s+sidewalk|cracked\s+sidewalk|gritty\s+sidewalk|open\s+city\s+sidewalk|sidewalk\s+tiles?|paved\s+city\s+street|city\s+street|park\s+pathway|park\s+greenery|park\s+entrance|outside\s+the\s+[^.,;]{1,35}\b(?:entrance|door|storefront|building|shop)|before\s+the\s+[^.,;]{1,35}\bfacade|city\s+skyline)\b/i.test(
+      actionBodyHint || ''
+    );
+  const isExt = isExteriorLocationOrView(loc, view) || bodyShowsOutdoorStreetOrPark;
   const prep = isExt ? 'At' : 'Inside';
   const normalizedExplicitLight =
     isExt && /\bindoor\s+light(?:ing)?\b/i.test(explicitLight || '')
@@ -4606,13 +4613,37 @@ export function validateAndSanitizeBeat(
       const beatSceneColor = bible.colorScript?.find((cs) => cs.sceneIndex === sceneIndex);
       body = scrubBannedStyleVocabulary(body, bible);
       body = stripNonAllowedLightWords(body, bible, beatSceneColor, options.sceneNarration || '');
-      const beatProtectedAccentHues = (bible.paletteAccents || [])
-        .filter((acc) => {
-          const el = (acc.element || '').replace(/_/g, ' ').trim();
-          return el && new RegExp(`\\b${escapeRegExp(el)}\\b`, 'i').test(body);
-        })
-        .map((acc) => acc.colors || '')
-        .filter(Boolean);
+      const beatProtectedAccentHues: string[] = [];
+      for (const acc of bible.paletteAccents || []) {
+        const el = (acc.element || '').replace(/_/g, ' ').trim();
+        const elTokens = el
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length >= 3);
+        const matchesElement =
+          (el && new RegExp(`\\b${escapeRegExp(el)}\\b`, 'i').test(body)) ||
+          elTokens.some((tok) => new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'i').test(body));
+        const matchesActiveProp = resolvedPropIds.some((pid) => {
+          const p = (bible.props || []).find((pr) => pr.id === pid);
+          if (!p) return false;
+          const pNameLow = p.name.toLowerCase();
+          return (
+            (el && pNameLow.includes(el.toLowerCase())) ||
+            elTokens.some((tok) => pNameLow.includes(tok))
+          );
+        });
+        if ((matchesElement || matchesActiveProp) && acc.colors) {
+          beatProtectedAccentHues.push(acc.colors);
+        }
+      }
+      for (const pid of resolvedPropIds) {
+        const p = (bible.props || []).find((pr) => pr.id === pid);
+        if (!p) continue;
+        const propLockText = [p.shortLock, p.exteriorLock, p.interiorLock, p.detailLock]
+          .filter(Boolean)
+          .join(' ');
+        if (propLockText) beatProtectedAccentHues.push(propLockText);
+      }
       body = neutralizeForbiddenSceneHues(body, beatSceneColor, beatProtectedAccentHues);
       const effectiveBeatLighting = neutralizeForbiddenSceneHues(resolvedLightingSynced, beatSceneColor) || resolvedLightingSynced;
       body = rewriteWrongLocationPrepositionAndLight(

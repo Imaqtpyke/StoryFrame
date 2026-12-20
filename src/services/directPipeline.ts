@@ -124,6 +124,11 @@ import {
   collectCombinedErrorIssues,
   stampFlaggedIssuesOnScenes,
 } from "./pipeline/auditHelper";
+import {
+  applySceneGraphIRPass,
+  buildCumulativeStateLedger,
+  formatStateLedgerForPrompt,
+} from "./pipeline/sceneGraphIR";
 
 interface RawCastItem {
   id?: unknown;
@@ -954,6 +959,117 @@ export async function ensureMissingBibleLocations(
     ...bible,
     locations: mergedLocations,
   }).bible;
+}
+
+const VENUE_COMPLETENESS_CANDIDATE_RE =
+  /\b(park|library|grocery\s+store|bookstore|thrift\s+store|office|hospital|school|classroom|cafe|coffee\s+shop|restaurant|bakery|pharmacy|museum|theater|mall|gym|city\s+street|sidewalk|canopy|forest|beach|station|bridge|alley|rooftop)\b/gi;
+
+/**
+ * Phase A Pre-Production Venue Completeness Gate (Low-Call OFF Text-to-Image only).
+ * 0 extra API calls when every venue keyword in narration already matches bible.locations.
+ * Otherwise makes 1 lightweight call to add missing physical places BEFORE beat generation.
+ */
+async function runVenueCompletenessGate(
+  bible: StoryBible,
+  plannedScenes: PlannedClipScene[],
+  req: GenerateStoryRequest,
+  apiKey: string,
+  userSignal?: AbortSignal,
+  onStatusMessage?: (msg: string) => void
+): Promise<StoryBible> {
+  if (
+    req.quotaSaverMode ||
+    req.generationMode === 'video' ||
+    !apiKey ||
+    userSignal?.aborted ||
+    plannedScenes.length === 0
+  ) {
+    return bible;
+  }
+
+  const existingNamesLow = bible.locations.map((l) => l.name.toLowerCase());
+  const uncovered = new Set<string>();
+  for (const sc of plannedScenes) {
+    const line = sc.narratorLine || '';
+    let m: RegExpExecArray | null;
+    VENUE_COMPLETENESS_CANDIDATE_RE.lastIndex = 0;
+    while ((m = VENUE_COMPLETENESS_CANDIDATE_RE.exec(line)) !== null) {
+      const term = m[1].toLowerCase().replace(/\s+/g, ' ');
+      const covered = existingNamesLow.some((n) => n.includes(term));
+      if (!covered) uncovered.add(term);
+    }
+  }
+  if (uncovered.size === 0) return bible;
+
+  const narrationList = plannedScenes
+    .map((sc) => `Scene ${sc.index}: "${sc.narratorLine}"`)
+    .join('\n');
+  const existingList = bible.locations
+    .map((l) => `- ${l.name} (${l.locationType || 'exterior'})`)
+    .join('\n');
+  const candidateHint = Array.from(uncovered).join(', ');
+
+  const prompt = `You are a film pre-production supervisor checking if any physical locations visited in this narration are missing from the Location Sheet.
+Unmatched setting keywords detected: [${candidateHint}].
+Return ONLY genuinely distinct physical locations visited by the camera that are NOT already covered below (max 4). If every location is already covered, return { "locations": [] }.
+
+EXISTING LOCATIONS:
+${existingList || '- none'}
+
+NARRATION:
+${narrationList}`;
+
+  try {
+    onStatusMessage?.('Checking venue completeness across narration...');
+    const resp = await executeGeminiSchemaCall<{ locations?: RawLocationItem[] }>({
+      apiKey,
+      prompt,
+      modelQuality: req.modelQuality || 'standard',
+      responseSchema: MISSING_LOCATIONS_SCHEMA,
+      zodSchema: RawLocationsResponseSchema,
+      temperature: 0.15,
+      thinkingLevel: 'low',
+      errorContext: 'Venue completeness gate',
+      userSignal,
+      onStatusMessage,
+      timeoutMs: 45000,
+    });
+
+    if (!Array.isArray(resp?.locations) || resp.locations.length === 0) return bible;
+    const merged = [...bible.locations];
+    for (let idx = 0; idx < resp.locations.length && idx < 4; idx++) {
+      const l = resp.locations[idx];
+      if (!l?.name || !l?.visualLock) continue;
+      const lName = formatEntityDisplayName(String(l.name));
+      if (merged.some((ex) => locationMatchesPlaceName(ex.name, lName))) continue;
+      const ext = l.exteriorLock
+        ? stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.exteriorLock), 15), bible)
+        : undefined;
+      const int = l.interiorLock
+        ? stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.interiorLock), 15), bible)
+        : undefined;
+      const det = l.detailLock
+        ? stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.detailLock), 15), bible)
+        : undefined;
+      const vis =
+        stripUndeclaredColorsInMonochrome(stripLightingFromLocationLock(String(l.visualLock), 25), bible) ||
+        normalizeUnicodeAndDashes(String(l.visualLock)).replace(/[()]/g, '');
+      merged.push(
+        harmonizeLocationMaterials({
+          id: String(l.id || `loc_gate_${lName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`),
+          name: lName,
+          locationType: inferLocationType({ name: lName }),
+          visualLock: vis,
+          ...(ext ? { exteriorLock: ext } : {}),
+          ...(int ? { interiorLock: int } : {}),
+          ...(det ? { detailLock: det } : {}),
+        })
+      );
+    }
+    return merged.length === bible.locations.length ? bible : { ...bible, locations: merged };
+  } catch {
+    return bible;
+  }
 }
 
 function runBiblePreflight(
@@ -1949,6 +2065,14 @@ export async function executeDirectPipeline(
       onStatusMessage,
       activeAdaptationProfile
     );
+    bible = await runVenueCompletenessGate(
+      bible,
+      plannedScenes,
+      req,
+      apiKey,
+      userSignal,
+      onStatusMessage
+    );
     bible = ensureImpliedAgentsInBible(bible, plannedScenes);
     plannedScenes = attachBeatNotesToPlannedScenes(plannedScenes, bible);
     bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false, activeAdaptationProfile);
@@ -2024,11 +2148,18 @@ export async function executeDirectPipeline(
     const prevCompletedScene = completedScenes[completedScenes.length - 1];
     const prevBatchLastLocationId =
       prevCompletedScene?.beats?.[prevCompletedScene.beats.length - 1]?.locationId;
+    const stateLedgerSummary = formatStateLedgerForPrompt(
+      buildCumulativeStateLedger(completedScenes, bible),
+      bible
+    );
+    const batchSummaries = stateLedgerSummary
+      ? [...previousSummaries.slice(-2), stateLedgerSummary]
+      : previousSummaries.slice(-2);
 
     const writtenBatch = await generateSceneBatch(
       batch,
       bible,
-      previousSummaries.slice(-2),
+      batchSummaries,
       req,
       apiKey,
       userSignal,
@@ -2127,6 +2258,7 @@ export async function executeDirectPipeline(
         { validationOptions }
       );
       finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
+      finalScenes = applySceneGraphIRPass(finalScenes, bible).scenes;
     }
     const scenesForAudit = isI2V
       ? finalScenes.map((sc) => ({
@@ -2162,6 +2294,7 @@ export async function executeDirectPipeline(
         if (!isVideo) {
           finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
           finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
+          finalScenes = applySceneGraphIRPass(finalScenes, bible).scenes;
         }
         const postAuditScenes = isI2V
           ? finalScenes.map((sc) => ({
@@ -2204,6 +2337,7 @@ export async function executeDirectPipeline(
       if (!isVideo) {
         finalScenes = normalizeConsecutiveGroupCounts(enforcePlacementVariety(finalScenes));
         finalScenes = healCompiledScenesDeterministically(finalScenes, bible);
+        finalScenes = applySceneGraphIRPass(finalScenes, bible).scenes;
       }
       const postQaScenes = isI2V
         ? finalScenes.map((sc) => ({

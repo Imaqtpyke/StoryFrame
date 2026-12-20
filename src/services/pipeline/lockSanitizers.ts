@@ -1559,6 +1559,10 @@ export function isSentenceBrokenOrCutoff(sent: string): boolean {
   if (/\bcreating\s+a\s+(?:solid|dense|large|small|dark|bright|heavy|thin|thick|sharp|deep|wide|narrow)\s*[.!?]*$/i.test(s)) return true;
   if (/\b(?:in|into|through|across|amid|around)\s+the\s+(?:vast|dark|empty|deep|cold|wide|silent|dense)\s+(?:He|She|They|It|The|A|An)\b/.test(s)) return true;
   if (/\b(?:in|into|through|across|amid|around|from|to)\s+the\s+[a-z]+\s+The\s+[a-z]/.test(s)) return true;
+  if (/\b(?:focusing\s+on|gazing\s+at|toward|towards)\s+The\s+[a-z]/.test(s)) return true;
+  if (/\b(?:foreground|midground|background)\s+(?:left|right|center),\s+(?:He|She|They)\s+[a-z]/.test(s)) return true;
+  if (/\b(?:in|into|of|for|despite|amid|with)\s+(?:a|an|the)\s+(?:rich|clear|bright|dark|pale|soft|warm|cold|deep|vast|harsh|heavy|quiet|still|sharp|dense|crisp|thick|thin|brilliant|glowing|golden|silver|grey|gray|green|blue|red|white|black)\s*[.!?]*$/i.test(s)) return true;
+  if (/\bwith\s+(?:brilliant|vibrant|soft|warm|cold|dark|bright|pale|deep|harsh|heavy|golden|glowing|flickering),\s+[a-z]/i.test(s)) return true;
   if (/\b(?:rigid|cozy|soft|warm|cold|dark|bright|smooth|sharp|dense|heavy|pale|hollow|blank|empty),\s+(?:of|with|in|on|at|to|from)\b/i.test(s)) return true;
   if (/\bpositioned\s+in\s+the\s+[A-Z]/.test(s)) return true;
   if (/\b(?:gazing\s+at|towards?|toward|background|foreground|midground)\s+The\s+[a-z]/.test(s)) return true;
@@ -4822,13 +4826,14 @@ export function detectMissingSettingNames(
     if (/\b(?:entered|inside)\s+(?:the\s+)?lunar\s+module\b/i.test(line)) {
       queueMissing('lunar_module_interior', 'Lunar Module Interior', true, line);
     }
-    const venueMatch = line.match(/\b(?:to|at|in|inside|into)\s+(?:the|my|his|her|their)\s+(office|hospital|school|classroom|grocery\s+store|cafe|coffee\s+shop|restaurant|library|courtroom|police\s+station)\b/i);
+    const venueMatch = line.match(/\b(?:to|toward|towards|at|in|inside|into)\s+(?:the|my|his|her|their|a|an)\s+(?:\w+\s+)?(park|bookstore|thrift\s+store|office|hospital|school|classroom|grocery\s+store|cafe|coffee\s+shop|restaurant|bakery|pharmacy|library|museum|theater|mall|gym|courtroom|police\s+station)\b/i);
     if (venueMatch) {
       const venueRaw = venueMatch[1].trim();
       const venueName = venueRaw.replace(/\b\w/g, (ch) => ch.toUpperCase());
+      const isExteriorVenue = /^(?:park)$/i.test(venueRaw);
       const alreadyHasVenue = bible.locations.some((l) => new RegExp(`\\b${venueRaw.replace(/\s+/g, '\\s+')}\\b`, 'i').test(l.name));
       if (!alreadyHasVenue) {
-        queueMissing(`loc_${venueRaw.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`, venueName, true, line);
+        queueMissing(`loc_${venueRaw.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`, venueName, !isExteriorVenue, line);
       }
     }
     if (/\b(?:remained\s+in|rejoining|inside)\s+(?:the\s+)?command\s+module\b/i.test(line)) {

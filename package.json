@@ -10,7 +10,8 @@
     "lint": "tsc --noEmit",
     "test": "tsx src/tests/systemTestSuite.ts",
     "eval:corpus": "tsx scripts/evalCorpus.ts",
-    "eval:corpus:strict": "tsx scripts/evalCorpus.ts --strict"
+    "eval:corpus:strict": "tsx scripts/evalCorpus.ts --strict",
+    "eval:live": "tsx scripts/liveEval.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",

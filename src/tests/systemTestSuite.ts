@@ -6,6 +6,23 @@
  */
 
 import {
+  applyIRInvariantAutoRepair,
+  applySceneGraphIRPass,
+  assertSceneGraphIRInvariants,
+  buildCumulativeStateLedger,
+  compileBeatFromIR,
+  formatStateLedgerForPrompt,
+  type BeatSceneGraphIR,
+} from '../services/pipeline/sceneGraphIR';
+import {
+  UNSEEN_EVAL_CORPUS,
+  buildEvalRequestForScript,
+  computeBlendedAccuracy,
+  formatEvalReportMarkdown,
+  scoreStoryboardHardChecks,
+  type LiveEvalReport,
+} from '../services/pipeline/liveEvalHarness';
+import {
   analyzeFinalClauseOverlap,
   analyzeOppositeSidesNarrative,
   arePlannedScenesCompatible,
@@ -17962,6 +17979,345 @@ async function runTests() {
     windowBeatEntry?.locationId === 'studio' && exitBeatEntry?.locationId === 'street',
     mirrorSneakersSuite,
     '56.5 Keeps interior window/sofa beats anchored inside Modern Studio Apartment while allowing explicit outdoor exits to Public Street'
+  );
+
+  // ============================================================================
+  // TEST SUITE 57: PHASE A & B — SCENE-GRAPH IR, STATE LEDGER & INVARIANTS
+  // ============================================================================
+  const irSuite = '57. Phase A & B Scene-Graph IR';
+  const irBible: StoryBible = {
+    worldStyle: 'low poly retro ps1 3d rendering',
+    styleTag: 'low poly retro ps1 3d rendering',
+    colorPalette: 'Deep bark brown, neon green, golden haze',
+    lighting: 'Low ambient light shafts',
+    era: 'fictional high fantasy',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+    cast: [
+      {
+        id: 'root_dweller',
+        name: 'Root Dweller',
+        role: 'protagonist',
+        visualLock: '22-year-old male, olive skin, shaggy black hair, grey burlap tunic',
+        shortLock: '22-year-old male, olive skin, shaggy black hair, grey burlap tunic',
+        exteriorLock: '22-year-old male, olive skin, shaggy black hair, grey burlap tunic',
+        interiorLock: '22-year-old male, olive skin, shaggy black hair, grey burlap tunic',
+      },
+    ],
+    locations: [
+      {
+        id: 'root_district',
+        name: 'Root District',
+        locationType: 'interior',
+        visualLock: 'Massive hollowed-out tree interior, wooden platforms, rope ladders',
+        interiorLock: 'Wooden platforms, rope ladders, hollowed trunk interior',
+        exteriorLock: 'Vertical tree bark walls',
+        detailLock: 'Rough',
+      },
+      {
+        id: 'canopy_level',
+        name: 'Canopy Level',
+        locationType: 'exterior',
+        visualLock: 'Lush canopy, thin airy branches, woven nests',
+        exteriorLock: 'Lush canopy, thin airy branches',
+      },
+    ],
+    props: [
+      {
+        id: 'glider_suit',
+        name: 'Glider Suit',
+        shortLock: 'Stitched canvas and iridescent insect wing membrane, triangular, dark brown',
+      },
+    ],
+    whereabouts: [
+      {
+        sceneIndex: 7,
+        castId: 'root_dweller',
+        place: 'Canopy Level',
+        locationId: 'canopy_level',
+        insideOutside: 'outside',
+        suited: 'suited',
+      },
+    ],
+  };
+
+  // 57.1 Invariants catch inanimate OTS, exterior indoor light, missing suited prop, full-body ECU, and truncated env action
+  const badIR: BeatSceneGraphIR = {
+    sceneIndex: 7,
+    beatIndex: 1,
+    setting: { locationId: 'canopy_level', zone: 'exterior', lightMood: 'indoor light' },
+    camera: { shotType: 'Extreme Close-Up', cameraAngle: 'over-the-shoulder' },
+    subjects: [],
+    props: [{ propId: 'missing_prop', placement: 'on branch' }],
+    environmentAction: 'Saturates the visible space in a rich.',
+  };
+  const badViolations = assertSceneGraphIRInvariants(badIR, irBible);
+  const badCodes = new Set(badViolations.map((v) => v.code));
+  assert(
+    badCodes.has('inanimate_ots_angle') &&
+      badCodes.has('exterior_indoor_light') &&
+      badCodes.has('invalid_prop_id') &&
+      badCodes.has('fragment_environment_action'),
+    irSuite,
+    '57.1 assertSceneGraphIRInvariants flags inanimate OTS, exterior indoor light, invalid propId, and truncated adjective tail'
+  );
+
+  // 57.2 Auto-repair + front-loaded verbatim identity compiler enforce suited Glider Suit & full-body ECU upgrade
+  const ledgerWithSuit = buildCumulativeStateLedger(
+    [
+      {
+        index: 7,
+        narratorLine: 'One night, you finally ascend past the checkpoints.',
+        estimatedSeconds: 4.5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'One night, you finally ascend',
+            estimatedSeconds: 2.0,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'canopy_level',
+            view: 'exterior',
+            lighting: 'moonlight',
+            castIds: ['root_dweller'],
+            imagePrompt: 'Medium Shot, eye-level, At Canopy Level under moonlight, Root Dweller climbs past checkpoint.',
+          },
+        ],
+      },
+    ],
+    irBible
+  );
+  const ledgerText = formatStateLedgerForPrompt(ledgerWithSuit, irBible);
+  const suitIR: BeatSceneGraphIR = {
+    sceneIndex: 8,
+    beatIndex: 1,
+    setting: { locationId: 'canopy_level', zone: 'exterior', lightMood: 'moonlight' },
+    camera: { shotType: 'Extreme Close-Up', cameraAngle: 'eye-level' },
+    subjects: [
+      {
+        castId: 'root_dweller',
+        pose: 'standing on narrow branch overlooking the aisle floor',
+        gaze: 'gazing upward past his chest and shoulders',
+      },
+    ],
+    props: [],
+    environmentAction: 'Golden light filters through upper branches',
+  };
+  const suitViolations = assertSceneGraphIRInvariants(suitIR, irBible, ledgerWithSuit);
+  const repairedSuitIR = applyIRInvariantAutoRepair(suitIR, irBible, ledgerWithSuit);
+  const compiledIRPrompt = compileBeatFromIR(repairedSuitIR, irBible, { stateLedger: ledgerWithSuit });
+  assert(
+    ledgerText.includes('Glider Suit') &&
+      suitViolations.some((v) => v.code === 'missing_suited_prop') &&
+      suitViolations.some((v) => v.code === 'impossible_ecu_framing') &&
+      repairedSuitIR.camera.shotType === 'Medium Shot' &&
+      Boolean(repairedSuitIR.subjects[0].wearingPropIds?.includes('glider_suit')) &&
+      compiledIRPrompt.includes('Root Dweller (22-year-old male, olive skin, shaggy black hair, grey burlap tunic)') &&
+      compiledIRPrompt.includes('wearing Glider Suit') &&
+      compiledIRPrompt.includes('low poly retro ps1 3d rendering.'),
+    irSuite,
+    '57.2 State Ledger carries Glider Suit, auto-repair enforces wearingPropIds & upgrades ECU, and compileBeatFromIR front-loads verbatim identity'
+  );
+
+  // 57.3 Zero-call applySceneGraphIRPass repairs inanimate OTS + single-word location detail fallback cleanly
+  const passResult = applySceneGraphIRPass(
+    [
+      {
+        index: 1,
+        narratorLine: 'The camera pans across the canopy.',
+        estimatedSeconds: 3.0,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'across the canopy.',
+            estimatedSeconds: 3.0,
+            shotType: 'Wide Shot',
+            cameraAngle: 'over-the-shoulder',
+            locationId: 'canopy_level',
+            view: 'exterior',
+            lighting: 'indoor light',
+            castIds: [],
+            imagePrompt: 'Wide Shot, over-the-shoulder, At Canopy Level under indoor light, Lush branches sway gently. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    irBible
+  );
+  const healedPassBeat = passResult.scenes[0].beats[0];
+  assert(
+    passResult.totalViolationsFound >= 2 &&
+      passResult.totalViolationsRepaired >= 2 &&
+      healedPassBeat.cameraAngle === 'eye-level' &&
+      !/indoor\s+light/i.test(healedPassBeat.imagePrompt) &&
+      /outdoor\s+daylight/i.test(healedPassBeat.imagePrompt),
+    irSuite,
+    '57.3 applySceneGraphIRPass deterministically heals inanimate OTS and exterior indoor light with zero API calls'
+  );
+
+  // ============================================================================
+  // TEST SUITE 58: PHASE C — LIVE UNSEEN-SCRIPT EVAL HARNESS (OFFLINE CHECKS)
+  // ============================================================================
+  const evalSuite = '58. Phase C Live Eval Harness';
+  const uniqueIds = new Set(UNSEEN_EVAL_CORPUS.map((s) => s.id));
+  const uniqueGenres = new Set(UNSEEN_EVAL_CORPUS.map((s) => s.genre));
+  const sampleOnReq = buildEvalRequestForScript(UNSEEN_EVAL_CORPUS[0], 'on');
+  const sampleOffReq = buildEvalRequestForScript(UNSEEN_EVAL_CORPUS[0], 'off');
+  assert(
+    UNSEEN_EVAL_CORPUS.length === 10 &&
+      uniqueIds.size === 10 &&
+      uniqueGenres.size === 10 &&
+      UNSEEN_EVAL_CORPUS.every((s) => s.story.split(/\s+/).length >= 45 && s.stressTags.length >= 2) &&
+      sampleOnReq.generationMode === 'image' &&
+      sampleOnReq.quotaSaverMode === true &&
+      sampleOffReq.quotaSaverMode === false,
+    evalSuite,
+    '58.1 UNSEEN_EVAL_CORPUS contains 10 unique cross-genre scripts with valid Low-Call ON/OFF request builders'
+  );
+
+  const mockEvalResult = {
+    title: 'Eval Fixture',
+    totalDurationSeconds: 6,
+    styleProfile: {
+      artStyle: 'low poly retro ps1 3d rendering',
+      styleTag: 'low poly retro ps1 3d rendering',
+      colorPalette: 'Deep bark brown, neon green',
+      lighting: 'Low ambient light shafts',
+      era: 'fictional high fantasy',
+      eraAndSetting: 'fictional high fantasy',
+      styleFamily: 'stylized_3d' as const,
+    },
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: irBible,
+    yearStamp: false,
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'The camera pans across the canopy.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The camera pans across',
+            estimatedSeconds: 2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'over-the-shoulder',
+            locationId: 'canopy_level',
+            view: 'exterior' as const,
+            lighting: 'indoor light',
+            castIds: [],
+            imagePrompt:
+              'Wide Shot, over-the-shoulder, At Canopy Level under indoor light, Lush branches sway gently in a rich. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'the canopy.',
+            estimatedSeconds: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'canopy_level',
+            view: 'exterior' as const,
+            lighting: 'outdoor daylight',
+            castIds: [],
+            imagePrompt: 'Short stub.',
+          },
+        ],
+      },
+    ],
+  };
+  const hardScore = scoreStoryboardHardChecks(mockEvalResult);
+  assert(
+    hardScore.totalBeats === 2 &&
+      hardScore.stubBeatCount === 1 &&
+      hardScore.irViolationCount >= 2 &&
+      hardScore.brokenSentenceCount >= 1 &&
+      hardScore.cleanBeatRate === 0 &&
+      hardScore.avgBeatSeconds === 2,
+    evalSuite,
+    '58.2 scoreStoryboardHardChecks detects stub beats, IR invariant violations, and truncated sentences with zero API calls'
+  );
+
+  const blendedWithJudge = computeBlendedAccuracy(
+    { ...hardScore, cleanBeatRate: 80 },
+    {
+      overallScore: 95,
+      subscores: {
+        locationAccuracy: 19,
+        identityAndOutfit: 19,
+        propContinuity: 19,
+        framingAndLighting: 19,
+        visualClarity: 19,
+      },
+      defects: [],
+    }
+  );
+  const blendedNoJudge = computeBlendedAccuracy({ ...hardScore, cleanBeatRate: 80 });
+  const sampleReport: LiveEvalReport = {
+    timestamp: '2026-12-19T00:00:00.000Z',
+    modelQuality: 'standard',
+    modeSelection: 'both',
+    judgeEnabled: true,
+    scripts: [
+      {
+        scriptId: 'scifi_orbital_station',
+        genre: 'Sci-Fi',
+        title: 'Loose Tether at Station Nine',
+        mode: 'on',
+        durationMs: 1200,
+        hard: { ...hardScore, cleanBeatRate: 80 },
+        combinedAccuracy: 86,
+      },
+    ],
+    summaries: {
+      on: {
+        mode: 'on',
+        scriptsAttempted: 1,
+        scriptsSucceeded: 1,
+        totalBeats: 10,
+        avgCleanBeatRate: 80,
+        avgErrorFreeBeatRate: 90,
+        avgBlindJudgeScore: 95,
+        avgCombinedAccuracy: 86,
+        avgBeatSeconds: 2,
+        totalIrViolations: 1,
+        totalAuditorErrors: 0,
+        totalAuditorWarnings: 1,
+        totalStubs: 0,
+        totalBrokenSentences: 0,
+        topIssueCodes: [{ code: 'exterior_indoor_light', count: 1, source: 'ir' }],
+      },
+      off: {
+        mode: 'off',
+        scriptsAttempted: 1,
+        scriptsSucceeded: 1,
+        totalBeats: 10,
+        avgCleanBeatRate: 90,
+        avgErrorFreeBeatRate: 100,
+        avgBlindJudgeScore: 96,
+        avgCombinedAccuracy: 92.4,
+        avgBeatSeconds: 2,
+        totalIrViolations: 0,
+        totalAuditorErrors: 0,
+        totalAuditorWarnings: 1,
+        totalStubs: 0,
+        totalBrokenSentences: 0,
+        topIssueCodes: [],
+      },
+    },
+    offMinusOnAccuracyDelta: 6.4,
+  };
+  const reportMd = formatEvalReportMarkdown(sampleReport);
+  assert(
+    blendedWithJudge === 86 &&
+      blendedNoJudge === 80 &&
+      reportMd.includes('Low-Call OFF vs ON Delta:** +6.4%') &&
+      reportMd.includes('`[ir] exterior_indoor_light`: 1'),
+    evalSuite,
+    '58.3 Blended accuracy weighting (60/40) and Markdown scorecard formatting match contract'
   );
 
   // ============================================================================

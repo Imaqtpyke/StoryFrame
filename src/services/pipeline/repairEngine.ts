@@ -1123,10 +1123,259 @@ export function healCompiledScenesDeterministically(
         }
       }
 
+      // 5. Flip "Inside <Loc>" -> "At <Loc>" when action body clearly shows outdoor street/sidewalk/park/storefront
+      let nextShotType = beat.shotType;
+      let nextCameraAngle = beat.cameraAngle;
+      let nextCastIds = beat.castIds ? [...beat.castIds] : undefined;
+      let nextVisibleIds = beat.visibleIds ? [...beat.visibleIds] : undefined;
+      const bodyPartInitial = splitPromptDetails(nextPrompt, bible.styleTag).body;
+      const OUTDOOR_STREET_PARK_RE =
+        /\b(?:concrete\s+sidewalk|cracked\s+sidewalk|gritty\s+sidewalk|open\s+city\s+sidewalk|sidewalk\s+tiles?|paved\s+city\s+street|city\s+street|park\s+pathway|park\s+greenery|park\s+entrance|outside\s+the\s+[^.,;]{1,35}\b(?:entrance|door|storefront|building|shop)|before\s+the\s+[^.,;]{1,35}\bfacade|city\s+skyline)\b/i;
+      const INDOOR_RACK_OR_FURNITURE_RE =
+        /\b(?:clothing\s+racks?|crowded\s+clothing|checkout\s+counter|check-out\s+counter|bedroom|living\s+room|kitchen\s+counter|bed\s+frame|office\s+desk|cubicle\s+walls?)\b/i;
+      const insideOutdoorMatch = nextPrompt.match(/(?:^|,\s*)Inside\s+([^,]+?)(?=\s+under\s+|,)/i);
+      if (
+        insideOutdoorMatch &&
+        OUTDOOR_STREET_PARK_RE.test(bodyPartInitial) &&
+        !INDOOR_RACK_OR_FURNITURE_RE.test(bodyPartInitial)
+      ) {
+        const hdrName = insideOutdoorMatch[1].trim();
+        const hdrLoc =
+          (nextLocationId ? locById.get(nextLocationId) : undefined) ||
+          locByNameLow.get(hdrName.toLowerCase());
+        nextPrompt = nextPrompt.replace(
+          /((?:^|,\s*))Inside\s+([^,]+?)(?=\s+under\s+|,)/i,
+          '$1At $2'
+        );
+        if (nextView !== 'detail') nextView = 'exterior';
+        nextPrompt = nextPrompt.replace(
+          /(\bAt\s+[^,]+?\s+under\s+[^,]*?)\bindoor\s+light(?:ing)?\b/i,
+          '$1outdoor daylight'
+        );
+        if (hdrLoc?.exteriorLock?.trim()) {
+          nextPrompt = replaceDetailsEntry(
+            nextPrompt,
+            hdrLoc.name,
+            hdrLoc.name,
+            hdrLoc.exteriorLock.trim(),
+            bible.styleTag
+          );
+          if (nextDetailsEntries) {
+            nextDetailsEntries = nextDetailsEntries.map((entry) =>
+              entry.label.toLowerCase() === hdrLoc.name.toLowerCase()
+                ? { ...entry, lock: hdrLoc.exteriorLock!.trim() }
+                : entry
+            );
+          }
+        }
+      }
+
+      // 6. Strip phantom unmentioned cast & prop entries from Details: (stops signature/pose false positives)
+      {
+        const parts = splitPromptDetails(nextPrompt, bible.styleTag);
+        if (parts.hasDetails) {
+          const actionText = parts.body
+            .replace(/^(?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*(?:eye-level|low-angle|high-angle|overhead|dutch-angle|over-the-shoulder)\s*,\s*/i, '')
+            .replace(/^(?:Inside|At)\s+[^,]+?(?:\s+under\s+[^,]+?)?,\s*/i, '');
+          const actionLow = actionText.toLowerCase();
+          const hasAnyHumanCue =
+            /\b(?:he|she|his|her|him|they|their|man|woman|male|female|boy|girl|figure|figures|person|people|citizens?|dwellers?|elite|soldiers?|astronauts?|protagonist|boss|shopper|worker|crew|traveler|clockmaker|hands?|fingers?|face|eyes?|feet|boots?|shoes?|kneels?|kneeling|stands?|standing|walks?|walking|sits?|sitting|holds?|holding|reaches?|reaching|gazes?|gazing|peers?|peering)\b/i.test(
+              actionText
+            );
+          const castMatchesName = (m: (typeof bible.cast)[number]): boolean => {
+            if (new RegExp(`\\b${escapeHealRegex(m.name)}\\b`, 'i').test(actionText)) return true;
+            const toks = m.name
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .filter((t) => t.length >= 4 && !/^(?:young|old|the|man|woman|male|female)$/.test(t));
+            return toks.some((tok) => new RegExp(`\\b${escapeHealRegex(tok)}\\b`, 'i').test(actionLow));
+          };
+          const namedCastMembers = (bible.cast || []).filter(castMatchesName);
+          const GENERIC_PROP_TOKENS = new Set([
+            'dark', 'light', 'worn', 'faded', 'small', 'large', 'thick', 'thin', 'wooden',
+            'leather', 'metal', 'iron', 'brass', 'steel', 'glass', 'old', 'new', 'ancient',
+            'cracked', 'vintage', 'woven', 'heavy', 'rusted', 'brass',
+          ]);
+          const PROP_SYNONYM_MAP: Array<[RegExp, RegExp]> = [
+            [/\bloafer|shoe/i, /\b(?:loafers?|shoes?|footwear|soles?|heels?|toes?)\b/i],
+            [/\bbook\b/i, /\b(?:book|hardcover|edition|pages?|title\s+page|cover)\b/i],
+            [/\bpulley|elevator\b/i, /\b(?:pulley|pulleys|elevator|crate|hoist|rope|ropes|platform\s+suspended)\b/i],
+            [/\bglider|suit\b/i, /\b(?:glider|suit|wing|wings|membrane|harness|canvas)\b/i],
+            [/\bmusic\s+box\b/i, /\b(?:music\s+box|lid|comb\s+teeth|key)\b/i],
+            [/\bpocket\s+watch\b/i, /\b(?:watch|timepiece|gears?|dial)\b/i],
+            [/\bmailbox\b/i, /\b(?:mailbox|slot|flap|letter)\b/i],
+            [/\bmug\b/i, /\b(?:mug|cup|coffee|handle|stain)\b/i],
+          ];
+          const propAppearsInAction = (p: NonNullable<StoryBible['props']>[number]): boolean => {
+            if (new RegExp(`\\b${escapeHealRegex(p.name)}\\b`, 'i').test(actionText)) return true;
+            const toks = p.name
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .filter((t) => t.length >= 4 && !GENERIC_PROP_TOKENS.has(t));
+            if (toks.some((t) => new RegExp(`\\b${escapeHealRegex(t)}\\b`, 'i').test(actionLow))) {
+              return true;
+            }
+            for (const [nameRe, synRe] of PROP_SYNONYM_MAP) {
+              if (nameRe.test(p.name) && synRe.test(actionLow)) return true;
+            }
+            return false;
+          };
+
+          const { segments: rawSegments, delimiter } = splitDetailsEntriesWithDelimiter(
+            parts.detailsText
+          );
+          let detailsChanged = false;
+          const keptSegments: string[] = [];
+          const removedCastIds = new Set<string>();
+          const removedPropIds = new Set<string>();
+
+          for (const seg of rawSegments) {
+            const colonIdx = seg.indexOf(':');
+            if (colonIdx === -1) {
+              keptSegments.push(seg);
+              continue;
+            }
+            const label = seg.slice(0, colonIdx).trim();
+            const labelLow = label.toLowerCase();
+            const lockVal = seg.slice(colonIdx + 1).trim();
+
+            // 10. Guard 1-word truncated location Detail locks (e.g. "Root District: Rough")
+            const locMatch = locByNameLow.get(labelLow);
+            if (locMatch) {
+              const lockWords = lockVal.replace(/[.,;]+$/, '').split(/\s+/).filter(Boolean).length;
+              if (lockWords <= 1) {
+                const betterLocLock = (
+                  (nextView === 'exterior' ? locMatch.exteriorLock : locMatch.interiorLock) ||
+                  locMatch.visualLock ||
+                  ''
+                )
+                  .trim()
+                  .replace(/\.+$/, '');
+                if (betterLocLock && betterLocLock.split(/\s+/).length >= 3) {
+                  keptSegments.push(`${label}: ${betterLocLock}`);
+                  detailsChanged = true;
+                  continue;
+                }
+              }
+              keptSegments.push(seg);
+              continue;
+            }
+
+            const castMatch = (bible.cast || []).find((m) => m.name.toLowerCase() === labelLow);
+            if (castMatch) {
+              const isMentioned = castMatchesName(castMatch);
+              const isPhantomCast =
+                !isMentioned && (!hasAnyHumanCue || namedCastMembers.length > 0);
+              if (isPhantomCast) {
+                removedCastIds.add(castMatch.id);
+                detailsChanged = true;
+                continue;
+              }
+              keptSegments.push(seg);
+              continue;
+            }
+
+            const propMatch = (bible.props || []).find((p) => p.name.toLowerCase() === labelLow);
+            if (propMatch && !propAppearsInAction(propMatch)) {
+              removedPropIds.add(propMatch.id);
+              detailsChanged = true;
+              continue;
+            }
+            keptSegments.push(seg);
+          }
+
+          if (detailsChanged) {
+            if (keptSegments.length > 0) {
+              nextPrompt = `${parts.body}Details: ${keptSegments.join(delimiter)}${parts.trailingStyle}`;
+            } else {
+              nextPrompt = `${parts.body.trim()}${parts.trailingStyle.startsWith('.') ? '' : ' '}${parts.trailingStyle.trim()}`.trim();
+            }
+            if (nextDetailsEntries) {
+              nextDetailsEntries = nextDetailsEntries.filter(
+                (entry) =>
+                  keptSegments.some((s) => s.toLowerCase().startsWith(`${entry.label.toLowerCase()}:`))
+              );
+            }
+            if (removedCastIds.size > 0 && nextCastIds) {
+              nextCastIds = nextCastIds.filter((id) => !removedCastIds.has(id));
+            }
+            if (removedPropIds.size > 0 && nextVisibleIds) {
+              nextVisibleIds = nextVisibleIds.filter((id) => !removedPropIds.has(id));
+            }
+          }
+        }
+      }
+
+      // 7. Clean "over-the-shoulder" on empty/inanimate shots + remove "over the shoulder of the <inanimate>"
+      nextPrompt = nextPrompt.replace(
+        /\bover\s+the\s+shoulder\s+of\s+the\s+(?:canopy|tree|sky|room|wall|ceiling|floor|branch|leaves|leaf|shaft|building|door|window|street|road|table|desk|shelf|vine)\s*,\s*/gi,
+        ''
+      );
+      if (/\bover-the-shoulder\b/i.test(nextPrompt.slice(0, 80))) {
+        const bodyNoDetails = splitPromptDetails(nextPrompt, bible.styleTag).body;
+        const hasSubjectForOts =
+          (nextCastIds && nextCastIds.length > 0) ||
+          /\b(?:he|she|his|her|him|they|their|man|woman|male|female|protagonist|boss|dweller|elite|soldier|astronaut|clara|arthur|person|figure|citizens?)\b/i.test(
+            bodyNoDetails
+          );
+        if (!hasSubjectForOts) {
+          const replacementAngle = /\blooking\s+down\b/i.test(bodyNoDetails)
+            ? 'high-angle'
+            : 'eye-level';
+          nextPrompt = nextPrompt.replace(
+            /^((?:Wide Establishing|Wide Shot|Medium Shot|Close-Up|Extreme Close-Up)\s*,\s*)over-the-shoulder(\s*,)/i,
+            `$1${replacementAngle}$2`
+          );
+          if (nextCameraAngle === 'over-the-shoulder') {
+            nextCameraAngle = replacementAngle;
+          }
+        }
+      }
+
+      // 8. Clean mid-sentence capital splices & prevLocation hallucination ("with <OtherLoc> visible beyond the open entrance")
+      nextPrompt = nextPrompt
+        .replace(/\b(focusing\s+on|gazing\s+at|watching|toward|towards)\s+The\s+([a-z])/g, '$1 the $2')
+        .replace(
+          /\b((?:foreground|midground|background)\s+(?:left|right|center),\s+)(He|She|They)\s+([a-z])/g,
+          (_m, prefix: string, pron: string, nextCh: string) =>
+            `${prefix}${pron.toLowerCase()} ${nextCh}`
+        );
+      const currLocObj = nextLocationId ? locById.get(nextLocationId) : undefined;
+      for (const otherLoc of bible.locations || []) {
+        if (!otherLoc.name || (currLocObj && otherLoc.id === currLocObj.id)) continue;
+        const leakRe = new RegExp(
+          `,?\\s*\\bwith\\s+${escapeHealRegex(otherLoc.name)}\\s+visible\\s+beyond\\s+the\\s+open\\s+entrance\\b`,
+          'gi'
+        );
+        if (leakRe.test(nextPrompt)) {
+          nextPrompt = nextPrompt.replace(leakRe, '');
+        }
+      }
+
+      // 9. Upgrade impossible full-body Extreme Close-Up -> Medium Shot & resolve kneels+stands-up double pose
+      if (/^Extreme Close-Up\b/i.test(nextPrompt)) {
+        const bodyNoDet = splitPromptDetails(nextPrompt, bible.styleTag).body;
+        const hasStandingFullBody =
+          /\b(?:stands?|standing|walks?|walking)\b/i.test(bodyNoDet) &&
+          /\b(?:feet|shoes|loafers|boots|floor|aisle)\b/i.test(bodyNoDet) &&
+          /\b(?:chest|shirt|book|waist|shoulders|head|jacket|coat|tunic)\b/i.test(bodyNoDet);
+        if (hasStandingFullBody) {
+          nextPrompt = nextPrompt.replace(/^Extreme Close-Up\b/i, 'Medium Shot');
+          nextShotType = 'Medium Shot';
+        }
+      }
+      if (/\bkneels?\b|\bkneeling\b/i.test(nextPrompt)) {
+        nextPrompt = nextPrompt
+          .replace(/\bstanding\s+upright(\s+on\b)/i, 'kneeling carefully$1')
+          .replace(/\.\s*He\s+stands\s+up\s+to\s+test\s+the\s+fit,/i, ', testing the fit,');
+      }
+
       if (
         nextPrompt === beat.imagePrompt &&
         nextLocationId === beat.locationId &&
-        nextView === beat.view
+        nextView === beat.view &&
+        nextShotType === beat.shotType &&
+        nextCameraAngle === beat.cameraAngle
       ) {
         return beat;
       }
@@ -1135,6 +1384,10 @@ export function healCompiledScenesDeterministically(
         ...beat,
         locationId: nextLocationId,
         view: nextView,
+        shotType: nextShotType,
+        cameraAngle: nextCameraAngle,
+        ...(nextCastIds ? { castIds: nextCastIds } : {}),
+        ...(nextVisibleIds ? { visibleIds: nextVisibleIds } : {}),
         imagePrompt: nextPrompt,
         ...(nextDetailsEntries ? { detailsEntries: nextDetailsEntries } : {}),
       };

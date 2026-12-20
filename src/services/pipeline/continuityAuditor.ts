@@ -538,20 +538,44 @@ export function validateContinuityAndLedger(
       }
     }
 
-    // Color script forbidden hues check
+    // Color script forbidden hues check (exempt declared paletteAccents and active prop-sheet colors)
     const sceneColor = bible.colorScript?.find((cs) => cs.sceneIndex === scene.index);
     if (sceneColor && Array.isArray(sceneColor.forbiddenHues) && sceneColor.forbiddenHues.length > 0) {
+      const accentAllowedText = (bible.paletteAccents || [])
+        .map((a) => `${a.element || ''} ${a.colors || ''}`)
+        .join(' ');
+      const activePropIds = new Set([...(beat.visibleIds || []), ...(beat.focusId ? [beat.focusId] : [])]);
+      const activePropLocksText = (bible.props || [])
+        .filter(
+          (p) =>
+            activePropIds.has(p.id) ||
+            (p.name && new RegExp(`\\b${escapeRegExp(p.name)}\\b`, 'i').test(body))
+        )
+        .map((p) => [p.shortLock, p.exteriorLock, p.interiorLock, p.detailLock].filter(Boolean).join(' '))
+        .join(' ');
       for (const hue of sceneColor.forbiddenHues) {
         if (!hue) continue;
-        if (new RegExp(`\\b${escapeRegExp(hue)}\\b`, 'i').test(body)) {
-          issues.push({
-            sceneIndex: scene.index,
-            beatIndex: beat.beatIndex,
-            code: 'color_script_conflict',
-            message: `Uses forbidden hue "${hue}" before scene color script allows it`,
+        const hueRe = new RegExp(`\\b${escapeRegExp(hue)}\\b`, 'i');
+        if (!hueRe.test(body)) continue;
+        const isDeclaredAccent =
+          hueRe.test(accentAllowedText) &&
+          (bible.paletteAccents || []).some((acc) => {
+            if (!hueRe.test(acc.colors || '')) return false;
+            const toks = (acc.element || '')
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .filter((t) => t.length >= 3);
+            return toks.some((tok) => new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'i').test(body));
           });
-          break;
-        }
+        const isActivePropLockedHue = hueRe.test(activePropLocksText);
+        if (isDeclaredAccent || isActivePropLockedHue) continue;
+        issues.push({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          code: 'color_script_conflict',
+          message: `Uses forbidden hue "${hue}" before scene color script allows it`,
+        });
+        break;
       }
     }
 
@@ -786,6 +810,22 @@ export function validateContinuityAndLedger(
             beatIndex: beat.beatIndex,
             code: 'whereabouts_mismatch',
             message: `${member.name} shown in EVA space suit while whereabouts table says unsuited`,
+          });
+        }
+        const declaredSuitProp = (bible.props || []).find((p) =>
+          /\b(?:suit|glider\s+suit|spacesuit|diving\s+suit|flight\s+suit|exosuit)\b/i.test(p.name)
+        );
+        if (
+          wb.suited === 'suited' &&
+          declaredSuitProp &&
+          !/\b(?:suit|suited|glider|spacesuit|helmet|visor|wing[-\s]?membrane)\b/i.test(body)
+        ) {
+          issues.push({
+            sceneIndex: scene.index,
+            beatIndex: beat.beatIndex,
+            severity: 'warning',
+            code: 'whereabouts_mismatch',
+            message: `${member.name} missing ${declaredSuitProp.name} while whereabouts table says suited`,
           });
         }
       }

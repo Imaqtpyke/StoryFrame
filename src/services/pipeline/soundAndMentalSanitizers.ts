@@ -172,6 +172,10 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
     .replace(/\bwhispering\b/gi, 'leaning close with parted lips')
     .replace(/\bwhispered\b/gi, 'leaned close with parted lips')
     .replace(/\bwhispers?\b/gi, 'leans close with parted lips')
+    .replace(/\bscreeching\b/gi, 'scraping sharply')
+    .replace(/\bscreeched\b/gi, 'scraped sharply')
+    .replace(/\bscreeches\b/gi, 'scrapes sharply')
+    .replace(/\bvibrates?\s+faintly\s+with\s+fluorescent\s+electricity\b/gi, 'sits bathed in steady overhead fluorescent glare')
     .replace(
       /\b(?:in|with)\s+(?:still\s+)?(?:cheers?|cheering)\b|\b(?:cheers?|cheering)\b/gi,
       (match, offset: number, full: string) => {
