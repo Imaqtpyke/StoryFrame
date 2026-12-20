@@ -85,7 +85,7 @@ const EXTERIOR_CUE_RE = /\b(street|sidewalk|driveway|lawn|yard|porch|intersectio
 
 const INDOOR_ONLY_ANCHOR_RE = /\b(office chair|sofa|couch|bookshelf|bookcase|fireplace|kitchen counter|stove|oven|refrigerator|fridge|dining table|bathtub|shower stall|bedside|mattress|carpet)\b/i;
 const WINDOW_OR_DISCARD_EXEMPT_RE = /\b(window|doorway|porch|curb|dumped|carried|dragged|discarded|thrown|left outside|yard sale|moving|looking out|through the glass)\b/i;
-const EXTERIOR_ACTION_IN_INTERIOR_RE = /\b(suburban street|open sky|across the street|intersection|crossroads|down the sidewalk|middle of the road|on the driveway|wide exterior)\b/i;
+const EXTERIOR_ACTION_IN_INTERIOR_RE = /\b(suburban street|open sky|across the street|(?:street|road|city|traffic|busy|paved)\s+intersection|intersection\s+of\s+(?:the\s+|two\s+)?(?:streets?|roads?|avenues?|lanes?)|crossroads|down the sidewalk|middle of the road|on the driveway|wide exterior)\b/i;
 const LOOKING_OUT_EXEMPT_RE = /\b(through the window|out the window|outside the window|window pane|windowpane|framed by the window|beyond the glass|viewed from inside)\b/i;
 
 const WARM_LIGHT_RE = /\b(warm|golden|amber|sunset|sunrise|dusk|candle(?:light)?|lamplight|orange|tungsten|firelight|cozy|sunny|incandescent|ochre)\b/i;

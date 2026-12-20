@@ -14,29 +14,55 @@ import {
  * Extracted from promptCompiler.ts for clarity and maintainability.
  */
 
-export function detectSoundWordsInImagePrompt(promptText: string, allowSpectral = false): string[] {
+export function isMaterializedSoundContext(text: string): boolean {
+  return /\b(?:sound\s+is\s+(?:a\s+)?physical|physical\s+(?:sound|material)|solidified\s+sound|sound\s+filaments?|word[-\s]?filaments?|frozen\s+(?:scream|whisper|sound|noise)|noise\s+that\s+does\s+not\s+fade|glowing\s+filaments?)\b/i.test(
+    text || ''
+  );
+}
+
+const MATERIAL_SOUND_MODIFIER_BEFORE_RE =
+  /(?:translucent|solid|solidified|frozen|physical|crystalline|violet|pale\s+blue|glowing|crumbling|vibrating|floating|word[-\s]?|jagged|molten|carved|etched|permanent|shape\s+of\s+a|a|an|the|quiet|soft|faint|distant|low|single|whispered)\s*$/i;
+const MATERIAL_SOUND_NOUN_AFTER_RE =
+  /^\s+(?:filaments?|bridges?|houses?|looms?|dust|walls?|sculptures?|sources?|caches?|materials?|structures?|mass|masses|shards?|particles?|carvings?|monuments?|tools?|blades?|art|statues?|lullab(?:y|ies)|carved|etched|shaped)\b/i;
+
+export function detectSoundWordsInImagePrompt(
+  promptText: string,
+  allowSpectral = false,
+  allowMaterializedSound = false
+): string[] {
+  const isMaterializedSound =
+    allowMaterializedSound || isMaterializedSoundContext(promptText || '');
   // Preserve "Music Box", jewelry "gold/silver ring", and geometric "foam/paint rings"
   const masked = (promptText || '')
     .replace(/\bmusic\s+box\b/gi, 'wooden box')
     .replace(/\b(?:thin\s+)?(?:gold|silver|brass|iron|wedding|finger|white\s+foam|black\s+paint|foam|paint|smoke)\s+rings?\b/gi, 'circular band');
   const hits: string[] = [];
   if (/\b(?:clicks?|clicked|clicking(?:\s+sound)?)\b/i.test(masked)) hits.push('click');
-  if (/\becho(?:es|ed|ing)?\b/i.test(masked)) hits.push('echo');
+  if (!isMaterializedSound && /\becho(?:es|ed|ing)?\b/i.test(masked)) hits.push('echo');
   if (/\b(?:melody|melodies|off[-\s]?tune|out\s+of\s+tune|no\s+music)\b/i.test(masked)) hits.push('melody');
-  if (/\b(?:silence|silent(?:ly)?)\b/i.test(masked)) hits.push('silence');
+  if (!isMaterializedSound && /\b(?:silence|silent(?:ly)?)\b/i.test(masked)) hits.push('silence');
   if (/\bwordlessly\b/i.test(masked)) hits.push('wordlessly');
   if (/\bgroan(?:s|ed|ing)?\b/i.test(masked)) hits.push('groan');
   if (/\bcreak(?:s|ed|ing)?\b/i.test(masked)) hits.push('creak');
   if (/\brumbl(?:e|es|ed|ing)\b/i.test(masked)) hits.push('rumble');
   if (/\broar(?:s|ed|ing)?\b/i.test(masked)) hits.push('roar');
+  if (/\bhiss(?:es|ed|ing)?\b/i.test(masked)) hits.push('hiss');
   if (/\bemits?\s+(?:a\s+|an\s+)?(?:deep|low|loud|heavy|metallic)\s+(?:grinding|groan(?:ing)?|rumbl(?:e|ing)|hum(?:ming)?|whir(?:r|ring)?|roar)\b/i.test(masked)) {
     hits.push('emit_sound');
   }
-  if (/\bsounds?\b/i.test(masked)) hits.push('sound');
-  if (/\b(?:singing|sings?|sang|sung|carols?|caroling|hymns?|chanting|cheers?|cheering|shouting|shouts?|listening|listens?|whisper(?:s|ed|ing)?)\b/i.test(masked)) {
+  if (!isMaterializedSound && /\bsounds?\b/i.test(masked)) hits.push('sound');
+  if (
+    /\b(?:singing|sings?|sang|sung|carols?|caroling|hymns?|chanting|cheers?|cheering|shouting|shouts?|listening|listens?)\b/i.test(masked) ||
+    (!isMaterializedSound && /\bwhisper(?:s|ed|ing)?\b/i.test(masked))
+  ) {
     hits.push('vocal_audio');
   }
-  if (/\b(?:hum|hums|humm(?:s|ed|ing)|audible|noise|noises|crunch(?:es|ed|ing)?)\b/i.test(masked)) hits.push('hum');
+  if (
+    /\b(?:hum|hums|humm(?:s|ed|ing)|audible|crunch(?:es|ed|ing)?)\b/i.test(masked) ||
+    (!isMaterializedSound && /\bnoises?\b/i.test(masked))
+  ) {
+    hits.push('hum');
+  }
   if (/\btick(?:s|ed|ing)\b/i.test(masked)) hits.push('tick');
   if (!allowSpectral && /\bspectral\b/i.test(masked)) hits.push('spectral');
   if (
@@ -49,9 +75,14 @@ export function detectSoundWordsInImagePrompt(promptText: string, allowSpectral 
   return hits;
 }
 
-export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = false): string {
+export function sanitizeSoundWordsForImagePrompt(
+  text: string,
+  allowSpectral = false,
+  allowMaterializedSound = false
+): string {
   let out = text || '';
-  if (detectSoundWordsInImagePrompt(out, allowSpectral).length === 0) return out;
+  const isMaterializedSound = allowMaterializedSound || isMaterializedSoundContext(out);
+  if (detectSoundWordsInImagePrompt(out, allowSpectral, isMaterializedSound).length === 0) return out;
   const isMusicBoxContext = /\b(?:music\s+box|brass\s+(?:comb|cylinder)|clapper|antique\s+shop)\b/i.test(out);
   const isMusicBoxOrClockContext = isMusicBoxContext || /\b(?:clock(?:work)?|shop)\b/i.test(out);
   const isTrenchOrColdCarolsContext =
@@ -59,6 +90,9 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
       out
     );
   out = out
+    .replace(/\bemitt(?:ing|ed|s)?\s+(?:a\s+|an\s+)?(?:faint|soft|low|sharp|loud|geometric)?\s*(?:geometric\s+)?hiss(?:ing)?\b/gi, 'releasing faint wisps of steam')
+    .replace(/\bhissing\b/gi, 'steaming sharply')
+    .replace(/\bhiss(?:es|ed)?\b/gi, 'steam wisp')
     .replace(/\bcausing\s+the\s+rusted\s+iron\s+clapper\s+to\s+swing\s+and\s+softly\s+ring\s+once\b/gi, 'leaving a pendulum frozen mid-swing behind the brass chime')
     .replace(/\bto\s+swing\s+and\s+(?:softly\s+|loudly\s+)?(?:ring(?:ing)?(?:\s+once)?|rang)\b/gi, 'frozen mid-swing')
     .replace(/\b(?:softly|loudly)\s+(?:ring(?:ing)?(?:\s+once)?|rang)\b/gi, 'frozen mid-swing')
@@ -157,7 +191,7 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
     .replace(/\b(?:a|an|the)\s+(?:[a-z-]+\s+){0,2}hum\b/gi, 'a visible vibration')
     .replace(/\bhum\b/gi, 'vibration')
     .replace(/\b(?:mock\s+)?battle\s+noise\b/gi, 'swirling battle chaos')
-    .replace(/\bnoises?\b/gi, 'commotion')
+    .replace(/\bnoises?\b/gi, (m) => (isMaterializedSound ? m : 'commotion'))
     .replace(/\bemit(?:s|ted|ting)\s+(?:a|an|the)\s+(?:rhythmic\s+|loud\s+|faint\s+|soft\s+|digital\s+)*ring\s+tones?\b/gi, 'blinking with a steady indicator light')
     .replace(/\bring\s+tones?\b/gi, 'indicator pulse')
     .replace(/\bcrunches\b/gi, 'shifts and scatters')
@@ -169,9 +203,27 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
     .replace(/\brhythmic\s+ticking\b/gi, 'steady pulsing needle')
     .replace(/\bticking\b/gi, 'pulsing steadily')
     .replace(/\btick(?:s|ed)\b/gi, 'shifts in tiny increments')
-    .replace(/\bwhispering\b/gi, 'leaning close with parted lips')
-    .replace(/\bwhispered\b/gi, 'leaned close with parted lips')
-    .replace(/\bwhispers?\b/gi, 'leans close with parted lips')
+    .replace(/\bwhispering\b/gi, (m, offset: number, full: string) => {
+      if (isMaterializedSound) return m;
+      const before = full.slice(Math.max(0, offset - 25), offset);
+      const after = full.slice(offset + m.length, offset + m.length + 25);
+      if (MATERIAL_SOUND_MODIFIER_BEFORE_RE.test(before) || MATERIAL_SOUND_NOUN_AFTER_RE.test(after)) return m;
+      return 'leaning close with parted lips';
+    })
+    .replace(/\bwhispered\b/gi, (m, offset: number, full: string) => {
+      if (isMaterializedSound) return m;
+      const before = full.slice(Math.max(0, offset - 25), offset);
+      const after = full.slice(offset + m.length, offset + m.length + 25);
+      if (MATERIAL_SOUND_MODIFIER_BEFORE_RE.test(before) || MATERIAL_SOUND_NOUN_AFTER_RE.test(after)) return m;
+      return 'leaned close with parted lips';
+    })
+    .replace(/\bwhispers?\b/gi, (m, offset: number, full: string) => {
+      if (isMaterializedSound) return m;
+      const before = full.slice(Math.max(0, offset - 25), offset);
+      const after = full.slice(offset + m.length, offset + m.length + 25);
+      if (MATERIAL_SOUND_MODIFIER_BEFORE_RE.test(before) || MATERIAL_SOUND_NOUN_AFTER_RE.test(after)) return m;
+      return 'leans close with parted lips';
+    })
     .replace(/\bscreeching\b/gi, 'scraping sharply')
     .replace(/\bscreeched\b/gi, 'scraped sharply')
     .replace(/\bscreeches\b/gi, 'scrapes sharply')
@@ -255,28 +307,44 @@ export function sanitizeSoundWordsForImagePrompt(text: string, allowSpectral = f
       /\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*sounds?\s+of\s+(?=(?:(?:the|a|an|his|her|their|its)\s+)?[a-z-]+\s+[a-z]+(?:ing|ed)\b)/gi,
       ''
     )
-    .replace(/\bwithout\s+(?:generating|making|producing|emitting)\s+(?:a\s+|any\s+)?sounds?\b/gi, 'in quiet stillness')
-    .replace(/\b(?:making|producing|emitting)\s+no\s+sounds?\b/gi, 'in quiet stillness')
-    .replace(/\bno\s+(?:audible\s+)?sounds?\b/gi, 'complete stillness')
-    .replace(/\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*sounds?(?:\s+of\s+[a-z-]+)?\b/gi, 'visible movement')
-    .replace(/\s+\bsounds?\b(?=\s+(?:on|in|at|from|across|through|as|while|when)\b)/gi, ' stillness')
-    .replace(/\bsounds?\b/gi, 'stillness')
+    .replace(/\bwithout\s+(?:generating|making|producing|emitting)\s+(?:a\s+|any\s+)?sounds?\b/gi, (m) => (isMaterializedSound ? m : 'in quiet stillness'))
+    .replace(/\b(?:making|producing|emitting)\s+no\s+sounds?\b/gi, (m) => (isMaterializedSound ? m : 'in quiet stillness'))
+    .replace(/\bno\s+(?:audible\s+)?sounds?\b/gi, (m) => (isMaterializedSound ? m : 'complete stillness'))
+    .replace(/\b(?:the|a|an)\s+(?:[a-z-]+,\s*)*sounds?(?:\s+of\s+[a-z-]+)?\b/gi, (m, offset: number, full: string) => {
+      if (isMaterializedSound) return m;
+      const after = full.slice(offset + m.length, offset + m.length + 25);
+      if (MATERIAL_SOUND_NOUN_AFTER_RE.test(after)) return m;
+      return 'visible movement';
+    })
+    .replace(/\s+\bsounds?\b(?=\s+(?:on|in|at|from|across|through|as|while|when)\b)/gi, (m, offset: number, full: string) => {
+      if (isMaterializedSound) return m;
+      const before = full.slice(Math.max(0, offset - 25), offset);
+      if (MATERIAL_SOUND_MODIFIER_BEFORE_RE.test(before)) return m;
+      return ' stillness';
+    })
+    .replace(/\bsounds?\b/gi, (m, offset: number, full: string) => {
+      if (isMaterializedSound) return m;
+      const before = full.slice(Math.max(0, offset - 25), offset);
+      const after = full.slice(offset + m.length, offset + m.length + 25);
+      if (MATERIAL_SOUND_MODIFIER_BEFORE_RE.test(before) || MATERIAL_SOUND_NOUN_AFTER_RE.test(after)) return m;
+      return 'stillness';
+    })
     .replace(/\bstillness\s+stillness\b/gi, 'stillness')
     .replace(allowSpectral ? /(?!)/ : /\bspectral\b/gi, 'pale')
     .replace(/\bpale\s+([a-z-]+)\s+pale\b/gi, 'pale $1')
     .replace(/\bpale\s+pale\b/gi, 'pale')
-    .replace(/\b(?:in|into|with)\s+(?:a\s+|the\s+)?(?:grim|stony|stoic|tense|icy|cold|heavy|unnatural|deep|utter|complete)\s+silence\b/gi, 'in tense stillness')
-    .replace(/\b(?:grim|stony|stoic|tense|icy|cold|heavy|unnatural|deep|utter|complete)\s+silence\b/gi, 'tense stillness')
+    .replace(/\b(?:in|into|with)\s+(?:a\s+|the\s+)?(?:grim|stony|stoic|tense|icy|cold|heavy|unnatural|deep|utter|complete)\s+silence\b/gi, (m) => (isMaterializedSound ? m : 'in tense stillness'))
+    .replace(/\b(?:grim|stony|stoic|tense|icy|cold|heavy|unnatural|deep|utter|complete)\s+silence\b/gi, (m) => (isMaterializedSound ? m : 'tense stillness'))
     .replace(
       /\bin\s+(?:the\s+)?silence\b/gi,
-      isMusicBoxOrClockContext ? 'with dust hanging still in stagnant air' : 'in complete stillness'
+      (m) => (isMaterializedSound ? m : isMusicBoxOrClockContext ? 'with dust hanging still in stagnant air' : 'in complete stillness')
     )
     .replace(
       /\bthe\s+silence\s+of\s+the\s+shop\b/gi,
-      isMusicBoxOrClockContext ? 'the dust hanging still inside the shop' : 'the stillness inside the shop'
+      (m) => (isMaterializedSound ? m : isMusicBoxOrClockContext ? 'the dust hanging still inside the shop' : 'the stillness inside the shop')
     )
-    .replace(/\bthe\s+silence\s+of\b/gi, isMusicBoxOrClockContext ? 'the dust hanging still in' : 'the stillness of')
-    .replace(/\bsilence\b/gi, isMusicBoxOrClockContext ? 'dust hanging still' : 'stillness')
+    .replace(/\bthe\s+silence\s+of\b/gi, (m) => (isMaterializedSound ? m : isMusicBoxOrClockContext ? 'the dust hanging still in' : 'the stillness of'))
+    .replace(/\bsilence\b/gi, (m) => (isMaterializedSound ? m : isMusicBoxOrClockContext ? 'dust hanging still' : 'stillness'))
     .replace(/\bsilent\s+(eyes|gaze|stare)\b/gi, 'unblinking $1')
     .replace(/\bsilent\s+(lips|mouths?)\b/gi, 'closed $1')
     .replace(/\bsilent\s+(nod|gesture|signal)\b/gi, 'wordless $1')

@@ -61,6 +61,7 @@ import {
   detectEraAnachronisms,
   detectMentalStateWords,
   detectSoundWordsInImagePrompt,
+  isMaterializedSoundContext,
   detectSplitVerbObjectGap,
   detectVisualPunchlines,
   extractCanonicalPlacement,
@@ -1508,6 +1509,18 @@ export function validateContinuityAndLedger(
               new RegExp(`\\b${escapeRegExp(targetMember.name)}\\b`, 'i').test(pureActionBody)));
         if (!charShown) continue;
 
+        // Skip off-frame lower-body/pocket/belt markers on tight Close-Up / ECU / Macro shots
+        const isTightCropShot =
+          beat.view === 'detail' ||
+          /\b(?:close[- ]?up|extreme\s+close[- ]?up|macro|insert|detail)\b/i.test(beat.shotType || '');
+        if (isTightCropShot) {
+          const allMarkersOffFrame = (st.visibleMarkers || []).length > 0 &&
+            (st.visibleMarkers || []).every((m) =>
+              /\b(?:pocket|pockets|belt|waist|hip|hips|boot|boots|shoe|shoes|feet|foot|pants|trousers|knee|knees|leg|legs|ankle|ankles)\b/i.test(m)
+            );
+          if (allMarkersOffFrame) continue;
+        }
+
         const markerSynonyms: Record<string, string[]> = {
           visor: ['helmet', 'glass', 'faceplate', 'shield'],
           helmet: ['visor', 'faceplate'],
@@ -2597,7 +2610,10 @@ export function validateContinuityAndLedger(
     const allowSpectralForBible = /\b(?:ghost|ghosts|ghostly|spectral|spirit|spirits|phantom|phantoms|apparition|ethereal|haunted|poltergeist|wraith|specter|spectre)\b/i.test(
       `${bible.worldStyle || ''} ${bible.styleTag || ''} ${bible.colorPalette || ''} ${(bible.paletteAccents || []).map((a) => a.element).join(' ')} ${bible.cast.map((c) => c.name).join(' ')} ${fullNarrationForContinuity}`
     );
-    const soundHits = detectSoundWordsInImagePrompt(body, allowSpectralForBible);
+    const allowMaterializedSoundForBible = isMaterializedSoundContext(
+      `${bible.era || ''} ${bible.colorPalette || ''} ${(bible.paletteAccents || []).map((a) => a.element).join(' ')} ${(bible.props || []).map((p) => p.name).join(' ')} ${fullNarrationForContinuity}`
+    );
+    const soundHits = detectSoundWordsInImagePrompt(body, allowSpectralForBible, allowMaterializedSoundForBible);
     if (soundHits.length > 0) {
       issues.push({
         sceneIndex: scene.index,
@@ -2847,8 +2863,8 @@ export function validateContinuityAndLedger(
         ) || Boolean(bible.colorScript?.find((c) => c.sceneIndex === scene.index && /\bflashes?\b/i.test(c.lightHue || '')));
       if (!hasLocSideSwitch && !narrShiftsLight) {
         const lightStates = scene.beats.map((b) => {
-          const underM = (b.imagePrompt || '').match(/\bunder\s+([a-z]+(?:\s+blue)?)\s+light\b/i);
-          return (b.lighting || underM?.[1] || '').trim().toLowerCase();
+          const underM = (b.imagePrompt || '').match(/\bunder\s+([a-z]+(?:\s+[a-z]+){0,3})\s+lights?\b/i);
+          return (underM?.[1] || b.lighting || '').trim().toLowerCase();
         });
         const nonEmptyLights = lightStates.filter(Boolean);
         const uniqueLights = new Set(nonEmptyLights);

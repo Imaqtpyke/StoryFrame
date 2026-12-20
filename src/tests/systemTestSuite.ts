@@ -22,6 +22,7 @@ import {
   scoreStoryboardHardChecks,
   type LiveEvalReport,
 } from '../services/pipeline/liveEvalHarness';
+import { healCompiledScenesDeterministically } from '../services/pipeline/repairEngine';
 import {
   analyzeFinalClauseOverlap,
   analyzeOppositeSidesNarrative,
@@ -18318,6 +18319,208 @@ async function runTests() {
       reportMd.includes('`[ir] exterior_indoor_light`: 1'),
     evalSuite,
     '58.3 Blended accuracy weighting (60/40) and Markdown scorecard formatting match contract'
+  );
+
+  // ============================================================================
+  // TEST SUITE 59: YAWNS (OFF) & SOUND-IS-PHYSICAL (ON) REGRESSIONS
+  // ============================================================================
+  const yawnSoundSuite = '59. Yawns & Sound-Is-Physical Regressions';
+
+  // 59.1 Materialized sound stories preserve sound/whisper/noise while still sanitizing hiss; noun-slot whisper stays intact even without flag
+  const soundPremiseLine = sanitizeSoundWordsForImagePrompt(
+    'Translucent violet sound filaments coil around a loom while a frozen scream emits a faint geometric hiss.',
+    false,
+    true
+  );
+  const whisperNounLine = sanitizeSoundWordsForImagePrompt(
+    'The carving mimics the shape of a frozen whisper carved into the brick.',
+    false,
+    false
+  );
+  assert(
+    soundPremiseLine.includes('sound filaments') &&
+      !soundPremiseLine.includes('stillness filaments') &&
+      !soundPremiseLine.includes('visible movement') &&
+      !/\bhiss\b/i.test(soundPremiseLine) &&
+      whisperNounLine.includes('frozen whisper') &&
+      !whisperNounLine.includes('leans close with parted lips'),
+    yawnSoundSuite,
+    '59.1 Materialized-sound premises preserve literal sound nouns, protect noun-slot whisper, and sanitize geometric hiss'
+  );
+
+  // 59.2 False-positive elimination: geometric "intersection" zone_conflict, off-frame ECU pocket state marker, stale b.lighting flip
+  const yawnBible: StoryBible = {
+    worldStyle: 'low poly retro ps1 3d rendering',
+    styleTag: 'low poly retro ps1 3d rendering',
+    colorPalette: 'muted blue, clinical white, cool blue, hot red',
+    lighting: 'constant studio flat lighting',
+    era: 'modern scientific era',
+    events: [],
+    withheld: [],
+    forbidden: [],
+    styleFamily: 'stylized_3d',
+    assumptions: [],
+    cast: [
+      {
+        id: 'scavenger',
+        name: 'Scavenger',
+        role: 'protagonist',
+        visualLock: '24-year-old male, tan skin, short brown hair, goggles, worn grey tunic',
+        shortLock: '24-year-old male, tan skin, short brown hair, goggles, worn grey tunic',
+      },
+    ],
+    locations: [
+      {
+        id: 'meeting_room',
+        name: 'Meeting Room',
+        locationType: 'interior',
+        visualLock: 'grey walls, rectangular table',
+        interiorLock: 'grey walls, rectangular table',
+      },
+    ],
+    props: [],
+    stateTimeline: [
+      {
+        castId: 'scavenger',
+        fromSceneIndex: 1,
+        condition: 'gathering noise',
+        visibleMarkers: ['glowing filaments in pockets'],
+      },
+    ],
+  };
+  const yawnGraphIssues = collectStateGraphErrorIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'Synaptic lines meet at a table point.',
+        estimatedSeconds: 3.4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Synaptic lines meet',
+            estimatedSeconds: 1.7,
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'meeting_room',
+            view: 'interior',
+            lighting: 'cool fluorescent lighting reflecting off surfaces',
+            castIds: ['scavenger'],
+            imagePrompt:
+              'Close-Up, eye-level, Inside Meeting Room under cool fluorescent ceiling lights, angled to capture the intersection of two primary synaptic lines on the grey table. Details: Meeting Room: grey walls, rectangular table. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'at a table point.',
+            estimatedSeconds: 1.7,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'overhead',
+            locationId: 'meeting_room',
+            view: 'interior',
+            lighting: 'cool fluorescent lighting casting soft glow',
+            castIds: ['scavenger'],
+            imagePrompt:
+              'Extreme Close-Up, overhead, Inside Meeting Room under cool fluorescent ceiling lights, Scavenger examines two crossing glowing nodes on the table. Details: Meeting Room: grey walls, rectangular table. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    yawnBible,
+    'image'
+  );
+  const yawnAuditIssues = validateContinuityAndLedger(
+    [
+      {
+        index: 1,
+        narratorLine: 'Synaptic lines meet at a table point.',
+        estimatedSeconds: 3.4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Synaptic lines meet',
+            estimatedSeconds: 1.7,
+            shotType: 'Close-Up',
+            cameraAngle: 'eye-level',
+            locationId: 'meeting_room',
+            view: 'interior',
+            lighting: 'cool fluorescent lighting reflecting off surfaces',
+            castIds: ['scavenger'],
+            imagePrompt:
+              'Close-Up, eye-level, Inside Meeting Room under cool fluorescent ceiling lights, Scavenger inspects the intersection of two primary synaptic lines. Details: Meeting Room: grey walls, rectangular table. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'at a table point.',
+            estimatedSeconds: 1.7,
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'overhead',
+            locationId: 'meeting_room',
+            view: 'interior',
+            lighting: 'cool fluorescent lighting casting soft glow',
+            castIds: ['scavenger'],
+            imagePrompt:
+              'Extreme Close-Up, overhead, Inside Meeting Room under cool fluorescent ceiling lights, Scavenger holds a glowing filament beside the table edge. Details: Meeting Room: grey walls, rectangular table. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    yawnBible,
+    'image'
+  );
+  assert(
+    !yawnGraphIssues.some((i) => i.code === 'wrong_view_lock' || /Exterior framing described/i.test(i.message)) &&
+      !yawnAuditIssues.some((i) => i.code === 'missing_persistent_state') &&
+      !yawnAuditIssues.some((i) => i.code === 'scene_lighting_flip'),
+    yawnSoundSuite,
+    '59.2 Eliminates false zone_conflict on geometric intersection, skips off-frame ECU pocket markers, and checks compiled prompt lighting first'
+  );
+
+  // 59.3 Negative rewrites, surreal slicing effect ceiling, and step-10 micro-prose/Details polish
+  const negA = rewriteNegativeEvidenceToPositive('displaying no exhaustion');
+  const negB = rewriteNegativeEvidenceToPositive('without any sign of decay or cessation');
+  const slicedLevel = inferMaxSceneEffectLevel(
+    {
+      index: 10,
+      narratorLine: 'It is dense enough to cut through any existing structure.',
+      estimatedSeconds: 4.3,
+      beats: [],
+    },
+    yawnBible
+  );
+  const polished = healCompiledScenesDeterministically(
+    [
+      {
+        index: 1,
+        narratorLine: 'He presses the crystal against the steel surface.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'He presses the crystal',
+            estimatedSeconds: 3,
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            locationId: 'meeting_room',
+            view: 'interior',
+            lighting: 'cool fluorescent ceiling lights',
+            castIds: ['scavenger'],
+            imagePrompt:
+              'Medium Shot, eye-level, Inside Meeting Room under cool fluorescent ceiling lights, midground center, on the grey walls brain model centered while he presses it directly, iron-wrought surface.. Details: Scavenger: blue jacket, navy blue suit. low poly retro ps1 3d rendering. Vertical 9:16 portrait composition. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    yawnBible
+  )[0].beats[0].imagePrompt;
+  assert(
+    negA === 'appearing alert and focused' &&
+      negB === 'maintaining constant bright intensity' &&
+      slicedLevel >= 4 &&
+      !polished.includes('..') &&
+      !polished.includes('on the grey walls brain model') &&
+      polished.includes('directly against the iron-wrought surface') &&
+      !polished.includes('blue jacket, navy blue suit'),
+    yawnSoundSuite,
+    '59.3 Rewrites negative phrasing, lifts slicing climax effect ceiling, and polishes double periods, wall leaks, missing prepositions, and jacket/suit dupes'
   );
 
   // ============================================================================

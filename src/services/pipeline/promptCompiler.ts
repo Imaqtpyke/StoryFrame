@@ -282,6 +282,8 @@ const NEGATIVE_EVIDENCE_POSITIVE_REWRITES: Array<[RegExp, string]> = [
   [/\bwithout\s+any\s+signs?\s+of\s+rain\b/gi, 'dry and sunlit'],
   [/\bwithout\s+any\s+signs?\s+of\s+(?:clouds?|storms?)\b/gi, 'under a clear, dry sky'],
   [/\bwithout\s+any\s+signs?\s+of\s+(?:smoke|damage)\b/gi, 'clean and intact'],
+  [/\bdisplaying\s+no\s+(?:exhaustion|fatigue|weariness)\b/gi, 'appearing alert and focused'],
+  [/\bwithout\s+any\s+sign\s+of\s+(?:decay|cessation|fading|stopping)(?:\s+or\s+(?:decay|cessation|fading|stopping))?\b/gi, 'maintaining constant bright intensity'],
 ];
 
 /**
@@ -2982,6 +2984,7 @@ import {
   detectMentalStateWords,
   detectSoundWordsInImagePrompt,
   dropRestatedFinalClauseIfLongEnough,
+  isMaterializedSoundContext,
   MENTAL_STATE_WORDS_RE,
   sanitizeEraAnachronisms,
   sanitizeMentalStatesToVisibleCues,
@@ -2995,6 +2998,7 @@ export {
   detectMentalStateWords,
   detectSoundWordsInImagePrompt,
   dropRestatedFinalClauseIfLongEnough,
+  isMaterializedSoundContext,
   MENTAL_STATE_WORDS_RE,
   sanitizeEraAnachronisms,
   sanitizeMentalStatesToVisibleCues,
@@ -4657,7 +4661,10 @@ export function validateAndSanitizeBeat(
       const allowSpectralForBeat = /\b(?:ghost|ghosts|ghostly|spectral|spirit|spirits|phantom|phantoms|apparition|haunted|poltergeist|wraith|specter|spectre)\b/i.test(
         `${bible.worldStyle || ''} ${bible.styleTag || ''} ${bible.colorPalette || ''} ${(bible.paletteAccents || []).map((a) => a.element).join(' ')} ${bible.cast.map((c) => c.name).join(' ')} ${options.sceneNarration || ''} ${options.fullNarration || ''}`
       );
-      body = sanitizeSoundWordsForImagePrompt(body, allowSpectralForBeat);
+      const allowMaterializedSoundForBeat = isMaterializedSoundContext(
+        `${bible.era || ''} ${bible.colorPalette || ''} ${(bible.paletteAccents || []).map((a) => a.element).join(' ')} ${(bible.props || []).map((p) => p.name).join(' ')} ${options.sceneNarration || ''} ${options.fullNarration || ''}`
+      );
+      body = sanitizeSoundWordsForImagePrompt(body, allowSpectralForBeat, allowMaterializedSoundForBeat);
       body = sanitizeEraAnachronisms(body, bible.era);
       body = sanitizeMentalStatesToVisibleCues(body, isCartoonOrAnimatedStyle(bible.worldStyle));
       body = scrubBannedStyleVocabulary(body, bible);
@@ -5604,7 +5611,11 @@ export function validateAndSanitizeBeat(
         nextLock = collapseDoubleColorModifiers(
           rewriteNegativeEvidenceToPositive(
             sanitizeMentalStatesToVisibleCues(
-              sanitizeSoundWordsForImagePrompt(nextLock, allowSpectralForBeat)
+              sanitizeSoundWordsForImagePrompt(
+                nextLock,
+                allowSpectralForBeat,
+                allowMaterializedSoundForBeat
+              )
                 .replace(/\bgrinch[-\s]?like\b/gi, 'unsettling'),
               isCartoonOrAnimatedStyle(bible.worldStyle)
             )
@@ -6654,7 +6665,7 @@ export function inferMaxSceneEffectLevel(scene: Scene, bible: StoryBible): numbe
   const fromBible = bible.sceneEffectLevels?.find((s) => s.sceneIndex === scene.index);
   const line = (scene.narratorLine || '').toLowerCase();
   const inferredSurrealOrHigh =
-    /\b(?:dissolve|infinite|concert hall|transform|transforms|erupt|shatter|explod|grenade|detonat|blast\s+force|shockwave|portal|dodecahedron|vertical\s+wall|hovering\s+on\s+the\s+ceiling|gravity\s+(?:only|corrects|fall)|physics\s+engine|plaid\s+sky|shade\s+of\s+plaid)\b/.test(
+    /\b(?:dissolve|infinite|concert hall|transform|transforms|erupt|shatter|explod|grenade|detonat|blast\s+force|shockwave|portal|dodecahedron|vertical\s+wall|hovering\s+on\s+the\s+ceiling|gravity\s+(?:only|corrects|fall)|physics\s+engine|plaid\s+sky|shade\s+of\s+plaid|cut(?:s|ting)?\s+through\s+any|slices?\s+cleanly\s+through|frozen\s+scream|solidified\s+sound)\b/.test(
       line
     )
       ? 4

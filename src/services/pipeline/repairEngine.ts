@@ -1370,6 +1370,34 @@ export function healCompiledScenesDeterministically(
           .replace(/\.\s*He\s+stands\s+up\s+to\s+test\s+the\s+fit,/i, ', testing the fit,');
       }
 
+      // 10. Micro-prose & Details polish: accidental double periods, placement wall leaks, missing "against the", overlapping jacket/suit locks
+      nextPrompt = nextPrompt
+        .replace(/(?<!\.)\.\.(?!\.)/g, '.')
+        .replace(
+          /,\s*(?:on|against)\s+the\s+(?:light\s+|dark\s+)?(?:grey|gray|white|beige)\s+walls\s+(?=[a-z])/gi,
+          ', '
+        )
+        .replace(
+          /\bdirectly,\s+([a-z-]+(?:-[a-z]+)?\s+surface)\b/gi,
+          'directly against the $1'
+        )
+        .replace(
+          /\b([A-Za-z]+)\s+with\s+(glowing\s+filaments\s+in\s+pockets)\./gi,
+          (_m, _name: string, state: string) => `with ${state}.`
+        )
+        .replace(/,\s*with\s+(glowing\s+filaments\s+in\s+pockets)\.\s+with\s+/gi, ', with ')
+        .replace(
+          /\b(blue\s+jacket),\s*navy\s+blue\s+suit\b/gi,
+          '$1'
+        )
+        .replace(/\s{2,}/g, ' ');
+      if (nextDetailsEntries) {
+        nextDetailsEntries = nextDetailsEntries.map((entry) => ({
+          ...entry,
+          lock: entry.lock.replace(/\b(blue\s+jacket),\s*navy\s+blue\s+suit\b/gi, '$1'),
+        }));
+      }
+
       if (
         nextPrompt === beat.imagePrompt &&
         nextLocationId === beat.locationId &&
