@@ -564,7 +564,8 @@ export const SCENE_BATCH_SCHEMA = {
                 },
                 cameraAngle: {
                   type: 'STRING',
-                  description: 'Lowercase angle: eye-level, low-angle, high-angle, overhead, dutch-angle, or over-the-shoulder.',
+                  enum: ['eye-level', 'low-angle', 'high-angle', 'overhead', 'dutch-angle', 'over-the-shoulder'],
+                  description: 'Lowercase camera angle enum.',
                 },
                 cameraMovement: { type: 'STRING', description: 'Static Crisp Frame for still images, or smooth camera move for video' },
                 view: {

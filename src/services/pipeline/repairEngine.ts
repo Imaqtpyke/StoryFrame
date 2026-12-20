@@ -24,6 +24,7 @@ import {
 } from "./continuityAuditor";
 import {
   buildBeatRepairPrompt,
+  buildScopedSceneBatchSchema,
   SCENE_BATCH_SCHEMA,
 } from "./schemasAndPrompts";
 import { RawSceneBatchResponseSchema } from "./boundarySchemas";
@@ -297,11 +298,12 @@ export async function repairFlaggedStoryboardBeats(
         isDynamicRepairStory,
       });
       try {
+        const scopedRepairSchema = buildScopedSceneBatchSchema(bible, [currRef.scene]) || SCENE_BATCH_SCHEMA;
         const raw = await executeGeminiSchemaCall<RawSceneBatch>({
           apiKey,
           prompt: repairPrompt,
           modelQuality: req.modelQuality || 'standard',
-          responseSchema: SCENE_BATCH_SCHEMA,
+          responseSchema: scopedRepairSchema,
           zodSchema: RawSceneBatchResponseSchema,
           temperature: 0.25,
           thinkingLevel: 'low',

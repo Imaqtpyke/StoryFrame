@@ -319,7 +319,7 @@ async function generateStoryBible(
     responseSchema: STORY_BIBLE_SCHEMA,
     zodSchema: RawStoryBibleResponseSchema,
     temperature: 0.2,
-    thinkingLevel: 'low',
+    thinkingLevel: 'medium',
     errorContext: 'Story Bible generation',
     userSignal,
     onStatusMessage,
@@ -953,6 +953,146 @@ export async function ensureMissingBibleLocations(
   }).bible;
 }
 
+function runBiblePreflight(
+  bible: StoryBible,
+  plannedScenes: PlannedClipScene[],
+  yearStampEnabled: boolean
+): StoryBible {
+  const GARMENT_NOUNS = ['hoodie', 'jacket', 'coat', 'shirt', 'sweater', 'vest', 'apron', 'tunic', 'jeans', 'pants', 'trousers', 'shorts', 'dress'];
+  const SHADE_COLORS = ['navy', 'charcoal', 'crimson', 'burgundy', 'emerald', 'olive', 'khaki', 'slate', 'indigo', 'cobalt', 'maroon', 'teal', 'blue', 'red', 'green', 'brown', 'gray', 'grey', 'black', 'white', 'tan', 'yellow', 'orange', 'purple'];
+  const SPECIFIC_SHADE_RX = /^(?:navy|charcoal|crimson|burgundy|emerald|olive|khaki|slate|indigo|cobalt|maroon|teal)$/;
+
+  // 1) Normalize garment shade drift across every lock field of each cast member
+  const normalizedCast = (bible.cast || []).map((member) => {
+    const allFields = [member.visualLock, member.shortLock, member.exteriorLock, member.interiorLock, member.detailLock]
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+    if (allFields.length <= 1) return member;
+    const joined = allFields.join(' | ');
+    const canonicalColorByGarment = new Map<string, string>();
+    for (const noun of GARMENT_NOUNS) {
+      const rx = new RegExp(`\\b(${SHADE_COLORS.join('|')})\\s+(?:[a-z-]+\\s+)?${noun}\\b`, 'gi');
+      const found: string[] = [];
+      let m: RegExpExecArray | null;
+      while ((m = rx.exec(joined)) !== null) {
+        found.push(m[1].toLowerCase());
+      }
+      if (found.length < 2) continue;
+      const unique = Array.from(new Set(found));
+      if (unique.length <= 1) continue;
+      // Prefer the more specific shade when paired with a bare primary shade (e.g. navy over blue)
+      const specific = unique.find((c) => SPECIFIC_SHADE_RX.test(c));
+      canonicalColorByGarment.set(noun, specific || unique[0]);
+    }
+    if (canonicalColorByGarment.size === 0) return member;
+    const harmonize = (val?: string): string | undefined => {
+      if (!val) return val;
+      let out = val;
+      for (const [noun, canon] of canonicalColorByGarment.entries()) {
+        const rx = new RegExp(`\\b(${SHADE_COLORS.join('|')})(\\s+(?:[a-z-]+\\s+)?${noun}\\b)`, 'gi');
+        out = out.replace(rx, (full, oldColor: string, tail: string) => {
+          const oldLow = oldColor.toLowerCase();
+          // Only collapse matching color family (e.g. blue<->navy, gray/grey<->charcoal, red<->crimson/maroon)
+          const sameFamily =
+            (oldLow === 'blue' && (canon === 'navy' || canon === 'cobalt' || canon === 'indigo')) ||
+            ((oldLow === 'gray' || oldLow === 'grey') && (canon === 'charcoal' || canon === 'slate')) ||
+            (oldLow === 'red' && (canon === 'crimson' || canon === 'maroon' || canon === 'burgundy')) ||
+            (oldLow === 'green' && (canon === 'emerald' || canon === 'olive'));
+          if (!sameFamily) return full;
+          return `${canon}${tail}`;
+        });
+      }
+      return out;
+    };
+    return {
+      ...member,
+      visualLock: harmonize(member.visualLock) || member.visualLock,
+      ...(member.shortLock ? { shortLock: harmonize(member.shortLock) } : {}),
+      ...(member.exteriorLock ? { exteriorLock: harmonize(member.exteriorLock) } : {}),
+      ...(member.interiorLock ? { interiorLock: harmonize(member.interiorLock) } : {}),
+      ...(member.detailLock ? { detailLock: harmonize(member.detailLock) } : {}),
+    };
+  });
+
+  // 2) Pre-route beatLedger entries away from Skyline exteriors on indoor/workstation/sleep narration,
+  //    and lock Scene 1 Beat 1 to a Medium Shot hero-prop hook when it names a concrete Bible prop.
+  const yearTargets = yearStampEnabled ? resolveYearStampTargets(plannedScenes, true) : [];
+  const hasS1B1YearStamp = yearTargets.some((t) => t.sceneIndex === 1 && t.beatIndex === 1);
+  const locById = new Map((bible.locations || []).map((l) => [l.id, l]));
+
+  const nextLedger = Array.isArray(bible.beatLedger)
+    ? bible.beatLedger.map((entry) => {
+        const scene = plannedScenes.find((s) => s.index === entry.sceneIndex);
+        const beat = scene?.beats.find((b) => b.beatIndex === entry.beatIndex);
+        const spanLow = `${beat?.textSpan || ''} ${scene?.narratorLine || ''}`.toLowerCase();
+        let nextEntry = entry;
+
+        const currLoc = entry.locationId ? locById.get(entry.locationId) : undefined;
+        if (
+          currLoc &&
+          /\bskyline\b/i.test(currLoc.name) &&
+          /\b(?:workstation|editing|timeline|sleep(?:ing)?|asleep|neural[-\s]?link|bedroom|pillow|blanket|mattress|apartment|carpet|rug|ceiling)\b/.test(spanLow) &&
+          !/\b(?:rooftop|balcony|outside|street|plaza|cityscape)\b/.test((beat?.textSpan || '').toLowerCase())
+        ) {
+          const isBedroom = /\b(?:sleep(?:ing)?|asleep|bed|bedroom|pillow|blanket|mattress|dreaming|neural[-\s]?link)\b/.test(spanLow);
+          const isWork = /\b(?:workstation|editing|timeline|monitor|keyboard|console|desk)\b/.test(spanLow);
+          const bestInterior =
+            (isBedroom
+              ? (bible.locations || []).find((l) => inferLocationType(l, bible) === 'interior' && /\b(?:bedroom|sleep|pod|apartment|room)\b/i.test(l.name))
+              : undefined) ||
+            (isWork
+              ? (bible.locations || []).find((l) => inferLocationType(l, bible) === 'interior' && /\b(?:workstation|studio|office|editing|lab|desk|bay)\b/i.test(l.name))
+              : undefined) ||
+            (bible.locations || []).find((l) => inferLocationType(l, bible) === 'interior');
+          if (bestInterior) {
+            nextEntry = { ...nextEntry, locationId: bestInterior.id, view: 'interior' };
+          }
+        }
+
+        if (entry.sceneIndex === 1 && entry.beatIndex === 1 && !hasS1B1YearStamp && beat?.textSpan) {
+          const beatSpanLow = beat.textSpan.toLowerCase();
+          const heroProp = (bible.props || []).find((p) => {
+            const pName = (p.name || '').toLowerCase().trim();
+            return pName.length >= 4 && beatSpanLow.includes(pName);
+          });
+          if (heroProp) {
+            const existingVis = Array.isArray(nextEntry.visibleIds) ? nextEntry.visibleIds : [];
+            const nextVis = existingVis.includes(heroProp.id) ? existingVis : [...existingVis, heroProp.id];
+            nextEntry = {
+              ...nextEntry,
+              shotType: nextEntry.shotType === 'Wide Establishing' || !nextEntry.shotType ? 'Medium Shot' : nextEntry.shotType,
+              visibleIds: nextVis,
+            };
+          }
+        }
+
+        return nextEntry;
+      })
+    : bible.beatLedger;
+
+  // Ensure scopedBatchSchema allows any interior room that pre-flight re-routed from a Skyline location
+  const nextContracts = Array.isArray(bible.sceneContracts) && Array.isArray(nextLedger)
+    ? bible.sceneContracts.map((contract) => {
+        const sceneLedger = nextLedger.filter((e) => e.sceneIndex === contract.sceneIndex && e.locationId);
+        if (sceneLedger.length === 0) return contract;
+        const currLoc = locById.get(contract.locationId);
+        if (currLoc && /\bskyline\b/i.test(currLoc.name)) {
+          const allMovedToSame = sceneLedger.every((e) => e.locationId && e.locationId !== contract.locationId);
+          if (allMovedToSame) {
+            return { ...contract, locationId: sceneLedger[0].locationId! };
+          }
+        }
+        return contract;
+      })
+    : bible.sceneContracts;
+
+  return {
+    ...bible,
+    cast: normalizedCast,
+    ...(nextLedger ? { beatLedger: nextLedger } : {}),
+    ...(nextContracts ? { sceneContracts: nextContracts } : {}),
+  };
+}
+
 async function generateSceneBatch(
   batchScenes: PlannedClipScene[],
   bible: StoryBible,
@@ -1293,7 +1433,7 @@ Locations: ${locationSummary}
 
 Return JSON scenes array containing sceneIndex ${planned.index} and beatIndex ${currBeat.beatIndex} with distinct slots (subjectPlacement, physicalAction, beatCue), shotType, and cameraAngle.`,
             modelQuality: req.modelQuality || 'standard',
-            responseSchema: SCENE_BATCH_SCHEMA,
+            responseSchema: buildScopedSceneBatchSchema(bible, [planned]) || SCENE_BATCH_SCHEMA,
             zodSchema: RawSceneBatchResponseSchema,
             temperature: 0.45,
             thinkingLevel: 'low',
@@ -1752,6 +1892,7 @@ export async function executeDirectPipeline(
     bible = ensureImpliedAgentsInBible(bible, plannedScenes);
     plannedScenes = attachBeatNotesToPlannedScenes(plannedScenes, bible);
     bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false, activeAdaptationProfile);
+    bible = runBiblePreflight(bible, plannedScenes, !isVideo && req.yearStamp !== false);
     saveGroundedCheckpoint({
       key: checkpointKey,
       totalWords: plan.totalWords,
@@ -1764,6 +1905,7 @@ export async function executeDirectPipeline(
 
   if (!Array.isArray(bible.beatLedger) || bible.beatLedger.length === 0) {
     bible = compileStoryBeatLedger(bible, plannedScenes, req.yearStamp !== false, activeAdaptationProfile);
+    bible = runBiblePreflight(bible, plannedScenes, !isVideo && req.yearStamp !== false);
   }
 
   if (onPartialResult && !userSignal?.aborted) {

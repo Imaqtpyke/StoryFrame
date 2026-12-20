@@ -96,6 +96,11 @@ export const ADVISORY_WARNING_ISSUE_CODES = new Set<ContinuityIssueRecord['code'
   'repeated_placement',
   'placement_cap_exceeded',
   'details_too_long',
+  'subsecond_nonclause_beat',
+  'restated_final_clause',
+  'duplicate_light_word',
+  'repeated_lighting_phrase',
+  'duplicate_action_run',
 ]);
 
 export function isErrorSeverityIssue(issue: ContinuityIssueRecord): boolean {

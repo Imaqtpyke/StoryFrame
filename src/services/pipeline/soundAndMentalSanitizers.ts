@@ -453,11 +453,16 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
       /\b(?:a\s+(?:moment\s+of\s+)?(?:sudden|quiet|slow|bizarre|sharp|dawning)\s+)?realization(?:\s+dawning\s+on\s+(?:his|her|their)\s+(?:face|expression))?\b/gi,
       (_m, offset: number, full: string) => {
         const before = full.slice(Math.max(0, offset - 35), offset);
+        const after = full.slice(offset + _m.length);
         if (/\bdawning\s+on\b/i.test(_m)) {
           return 'tensed brow and parted lips';
         }
         if (/\beyes\b/i.test(before)) {
           return 'furrowed brow and parted lips';
+        }
+        // Avoid splicing a plural noun phrase directly into an arbitrary singular subject slot ("the <X> fades/hits")
+        if (/^\s+(?:is|was|has|hits?|strikes?|fades?|grows?|deepens?|lingers?|settles?)\b/i.test(after)) {
+          return _m;
         }
         return 'widened eyes and lowered brow';
       }
@@ -489,7 +494,15 @@ export function sanitizeMentalStatesToVisibleCues(text: string, isCartoon = fals
     .replace(/\b(?:the\s+)?acceptance\s+in\s+his\s+eyes\b/gi, 'relaxed eyelids and lowered jaw')
     .replace(/\bin\s+(quiet|calm|steady|silent|solemn|weary|resigned)\s+acceptance\s+of\b/gi, 'in $1 acknowledgment of')
     .replace(/\bin\s+acceptance\s+of\b/gi, 'in acknowledgment of')
-    .replace(/\bacceptance\b/gi, 'relaxed shoulders and steady exhale')
+    .replace(/\bacceptance\b/gi, (m, offset: number, full: string) => {
+      const before = full.slice(Math.max(0, offset - 25), offset);
+      const after = full.slice(offset + m.length);
+      // Never splice "relaxed shoulders and steady exhale" right before "of/for/to" or verb predicates
+      if (/^\s+(?:of|for|to|from|that|is|was)\b/i.test(after) || /\b(?:his|her|their|an?)\s+[a-z-]+\s+$/i.test(before)) {
+        return 'acknowledgment';
+      }
+      return 'relaxed shoulders and steady exhale';
+    })
     .replace(/\b(?:accepts?|accepted|accepting)\b/gi, (match: string, offset: number, full: string) => {
       const after = full.slice(offset + match.length);
       if (TRANSACTIONAL_ACCEPT_AFTER_RE.test(after)) {
