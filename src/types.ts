@@ -111,6 +111,7 @@ export interface StoryBibleLocation {
   locationScale?: 'microscopic' | 'interior_room' | 'exterior_landmark' | 'orbital_space' | 'abstract_void';
   fixedElements?: string[];
   lightingVariants?: StoryBibleLocationLightingVariant[];
+  firstSceneIndex?: number;
 }
 
 export type ObjectLedgerStatus =

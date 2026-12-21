@@ -510,6 +510,19 @@ const TRAILING_ADJECTIVES = new Set([
   'linen',
   'denim',
   'chrome',
+  'dense',
+  'sole',
+  'annual',
+  'vital',
+  'survival',
+  'life-saving',
+  'zoologist',
+  'christmas',
+  'peruvian',
+  'arctic',
+  'remote',
+  'frozen',
+  'icy',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -845,6 +858,24 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'shows',
   'showed',
   'showing',
+  'board',
+  'boards',
+  'boarded',
+  'strike',
+  'strikes',
+  'struck',
+  'remember',
+  'remembers',
+  'remembered',
+  'brave',
+  'braves',
+  'braved',
+  'deliver',
+  'delivers',
+  'delivered',
+  'lead',
+  'leads',
+  'led',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
@@ -1029,6 +1060,12 @@ export function isParticipleIng(cleanWord: string): boolean {
 export function isAdjectiveLike(cleanWord: string): boolean {
   if (TRAILING_ADJECTIVES.has(cleanWord)) return true;
   if (NON_ADJECTIVE_SUFFIX_NOUNS.has(cleanWord)) return false;
+  if (/^\d+(?:\.\d+)?-(?:mile|foot|feet|inch|meter|kilometer|hour|minute|second|day|week|month|year|story|floor|person|man|dog)s?$/i.test(cleanWord)) {
+    return true;
+  }
+  if (/^[a-z]+-(?:saving|infested|driven|powered|built|made|based|free|old|long|wide|deep|high|low|lined|beaten|filled|shaded|drawn|motion)$/i.test(cleanWord)) {
+    return true;
+  }
   return /^[a-z]{4,}(?:ous|ful|less|able|ible)$/.test(cleanWord);
 }
 
@@ -1039,7 +1076,11 @@ export function isAdverbLike(cleanWord: string): boolean {
 }
 
 function cleanWordToken(token: string): string {
-  return token.toLowerCase().replace(/^[^a-z0-9'-]+|[^a-z0-9'-]+$/g, '');
+  // Handle em-dash / en-dash glued tokens such as "delivery—an" so trailing articles/modifiers are detected
+  const dashSplit = token.split(/[\u2014\u2013]|--/);
+  const tail = dashSplit.length > 1 ? dashSplit[dashSplit.length - 1] : token;
+  const candidate = tail.trim() || token;
+  return candidate.toLowerCase().replace(/^[^a-z0-9'-]+|[^a-z0-9'-]+$/g, '');
 }
 
 function hasClausePunctuation(token: string): boolean {
@@ -1128,6 +1169,28 @@ export function hasInvalidSplitEnding(
   }
   if (nextBeatText && UNIT_TOKENS.has(nextClean) && /^\d+$/.test(lastClean)) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits across number and unit' };
+  }
+  if (nextBeatText && !endsWithClausePunct && lastClean === 'nothing' && nextClean === 'but') {
+    return { invalid: true, token: 'nothing but', reason: 'splits "nothing but"' };
+  }
+  if (
+    nextBeatText &&
+    !endsWithClausePunct &&
+    QUANTITY_NUMBER_WORD_RE.test(lastClean) &&
+    !/^(?:and|or|but|in|on|at|to|from|for|of|by|with|into|over|under|was|were|is|are|had|has)$/i.test(nextClean)
+  ) {
+    return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits number from following noun' };
+  }
+  if (
+    nextBeatText &&
+    !endsWithClausePunct &&
+    lastClean === 'five' &&
+    nextClean === 'and'
+  ) {
+    return { invalid: true, token: 'five and', reason: 'splits fractional quantity phrase' };
+  }
+  if (nextBeatText && !endsWithClausePunct && isPossessiveEnding(nextClean) && !STRANDED_FUNCTION_WORDS.has(lastClean)) {
+    return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits modifier from possessive noun' };
   }
   return { invalid: false, token: lastClean, reason: '' };
 }
@@ -1431,6 +1494,15 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2000;
           } else if (lastClean === 'sent' && !CONJUNCTIONS.has(nextClean)) {
             chunkCost += 650;
+          } else if (lastClean === 'nothing' && nextClean === 'but') {
+            chunkCost += 2400;
+          } else if (
+            QUANTITY_NUMBER_WORD_RE.test(lastClean) &&
+            (nextClean === 'and' || !/^(?:or|but|in|on|at|to|from|for|of|by|with|into|over|under|was|were|is|are|had|has)$/i.test(nextClean))
+          ) {
+            chunkCost += 2400;
+          } else if (isPossessiveEnding(nextClean) && !STRANDED_FUNCTION_WORDS.has(lastClean)) {
+            chunkCost += 2200;
           }
         }
 

@@ -15,6 +15,7 @@ import {
   resolveGeminiModelId,
   sanitizeGeminiErrorMessage,
 } from './geminiApi';
+import { stripPromptBuzzwords } from './imageStoryboardPipeline';
 import {
   classifyVisualStyleFamily,
   getStyleNativeRenderCue,
@@ -128,25 +129,51 @@ export function buildSingleBeatRewritePrompt(params: {
     result.styleProfile?.artStyle || bible.worldStyle
   );
 
+  const isWideShot = /\bwide\b|\bestablishing\b/i.test(beat.shotType || '');
   const castLines =
     bible.cast.length > 0
       ? bible.cast
-          .map((c) => `- ${c.name} (${c.role}): ${c.visualLock}`)
+          .map((c) => {
+            const preferredLock = isWideShot && c.shortLock ? `Wide: ${c.shortLock}` : `Close: ${c.visualLock}`;
+            const firstSceneTag = c.firstSceneIndex ? ` [firstScene: ${c.firstSceneIndex}]` : '';
+            return `- ${c.name} (${c.role})${firstSceneTag}: ${preferredLock}`;
+          })
           .join('\n')
       : Object.entries(result.characterSheet || {})
           .map(([name, desc]) => `- ${name}: ${desc}`)
           .join('\n') || 'None locked.';
 
+  const castNameById = new Map(bible.cast.map((c) => [c.id, c.name]));
+  const activeStateLines = (bible.stateTimeline || [])
+    .filter(
+      (st) =>
+        st.fromSceneIndex <= scene.index &&
+        (!st.untilSceneIndex || scene.index <= st.untilSceneIndex)
+    )
+    .map((st) => `- ${castNameById.get(st.castId) || st.castId}: ${st.condition}`)
+    .join('\n');
+
   const locationLines =
     bible.locations.length > 0
-      ? bible.locations.map((l) => `- ${l.name}: ${l.visualLock}`).join('\n')
+      ? bible.locations
+          .map((l) => {
+            const locType = l.locationType ? ` [${l.locationType.toUpperCase()}]` : '';
+            const keyLight = l.moodTag ? ` | Key-Light: ${l.moodTag}` : '';
+            const lock = isWideShot ? l.exteriorLock || l.interiorLock || l.visualLock : l.visualLock;
+            return `- ${l.name}${locType}${keyLight}: ${lock}`;
+          })
+          .join('\n')
       : Object.entries(result.locationSheet || {})
           .map(([name, desc]) => `- ${name}: ${desc}`)
           .join('\n') || 'None locked.';
 
+  const currentLoc = beat.locationId
+    ? bible.locations.find((l) => l.id === beat.locationId)
+    : undefined;
   const lightingContext = [
     scene.timeOfDay ? `Time of Day: ${scene.timeOfDay}` : '',
     scene.lightingState ? `Scene Lighting: ${scene.lightingState}` : '',
+    currentLoc?.moodTag ? `Locked Key-Light: ${currentLoc.moodTag}` : '',
     result.styleProfile?.lighting ? `Base Lighting: ${result.styleProfile.lighting}` : '',
   ]
     .filter(Boolean)
@@ -206,8 +233,9 @@ ${bible.storyGist ? `- Story Gist: ${bible.storyGist}` : ''}${archetype ? `\n- S
 - Color Palette: ${result.styleProfile?.colorPalette || bible.colorPalette || 'Consistent with style profile'}
 - Lighting State: ${lightingContext || 'Natural directional lighting'}
 - Style-Native Craft: ${renderCue}
-- Cast Visual Locks:
+- Cast Visual Locks (${isWideShot ? 'use concise Wide lock' : 'use fuller Close lock'}):
 ${castLines}
+${activeStateLines ? `- Active Post-Event State Changes (keep visible at Scene ${scene.index}):\n${activeStateLines}` : ''}
 - Location Locks:
 ${locationLines}
 ${bible.withheld.length > 0 ? `- Withheld Secrets (NEVER reveal prematurely): ${bible.withheld.join('; ')}` : ''}
@@ -215,10 +243,10 @@ ${bible.forbidden.length > 0 ? `- Forbidden Elements: ${bible.forbidden.join('; 
 
 STRICT REVISION RULES:
 1. Apply the user's rewrite instruction faithfully while keeping the beat aligned to "${beat.textSpan || 'this moment'}".
-2. Write clear, complete natural sentences starting directly with framing and angle, followed by subject, pose/expression, setting, lighting, and world style.
+2. Write clear, complete natural sentences starting directly with framing and angle, followed by subject, pose/expression, setting, lighting, and world style. Keep empty AI quality buzzwords OUT (no 8K, 4K, masterpiece, ultra-detailed, hyperrealistic, trending on artstation).
 3. ZERO captions/text overlays (except the requested Year Stamp title card if active), ZERO Kelvin/percentage math, ZERO square-bracketed templates like [SFX], ZERO em dashes, and ZERO snake_case IDs.
-4. Honor ${styleFamily} craft natively: never inject photoreal lens jargon (no 85mm, bokeh, film grain) onto stickman/2D/minimalist styles unless photoreal. Never add gloves, watches, or accessories not in the cast locks.
-5. Make framing/pose clearly distinct from both neighboring beats.
+4. Honor ${styleFamily} craft natively: never inject photoreal lens jargon (no 85mm, bokeh, film grain) onto stickman/2D/minimalist/low-poly styles unless photoreal. Never add gloves, watches, or accessories not in the cast locks.
+5. Make framing/pose clearly distinct from both neighboring beats while maintaining consistent 180-degree screen direction (travel direction and left/right character facing) and the locked Key-Light direction.
 6. If the rewrite shifts framing or angle, update shotType and cameraAngle so metadata matches the prompt.${yearStampRule}${cartoonVocabRule}${adapterRule}
 ${modeRules}`;
 }
@@ -250,6 +278,30 @@ export function normalizeRewrittenBeat(params: {
   const isI2V = isVideoMode;
   const bible = buildFallbackBibleFromResult(result);
 
+  if (!isVideoMode) {
+    const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
+    const styleFamily = bible.styleFamily || result.styleProfile?.styleFamily;
+    let cleanPrompt = sanitizeMotionForStillFrame(normalizeUnicodeAndDashes(rawPrompt));
+    cleanPrompt = cleanPrompt.replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
+    cleanPrompt = stripPromptBuzzwords(cleanPrompt, styleFamily)
+      .replace(/,\s*,+/g, ',')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    cleanPrompt = cleanPrompt
+      ? `${cleanPrompt.replace(/[.,;:\s]+$/, '')}. ${arFlag}`
+      : originalBeat.imagePrompt;
+
+    return {
+      ...originalBeat,
+      imagePrompt: cleanPrompt,
+      shotType: rawShotType?.trim() || originalBeat.shotType || 'Medium Shot',
+      cameraAngle: rawCameraAngle?.trim() || originalBeat.cameraAngle || 'eye-level',
+      cameraMovement: 'Static Crisp Frame',
+      ...(originalBeat.yearStamp && result.yearStamp !== false ? { yearStamp: originalBeat.yearStamp } : {}),
+      userRewritten: true,
+    };
+  }
+
   const sanitized = validateAndSanitizeBeat(
     {
       imagePrompt: rawPrompt,
@@ -257,9 +309,7 @@ export function normalizeRewrittenBeat(params: {
       i2vMotionPrompt: rawI2vMotionPrompt,
       shotType: rawShotType?.trim() || originalBeat.shotType || 'Medium Shot',
       cameraAngle: rawCameraAngle?.trim() || originalBeat.cameraAngle || 'eye-level',
-      cameraMovement: isVideoMode
-        ? rawCameraMovement?.trim() || originalBeat.cameraMovement || 'Smooth Push-In'
-        : 'Static Crisp Frame',
+      cameraMovement: rawCameraMovement?.trim() || originalBeat.cameraMovement || 'Smooth Push-In',
       soundCue: originalBeat.soundCue,
     },
     {
@@ -283,7 +333,7 @@ export function normalizeRewrittenBeat(params: {
     ...(sanitized.startFramePrompt
       ? { startFramePrompt: sanitizeMotionForStillFrame(sanitized.startFramePrompt) }
       : {}),
-    cameraMovement: isVideoMode ? sanitized.cameraMovement : 'Static Crisp Frame',
+    cameraMovement: sanitized.cameraMovement,
     ...(originalBeat.yearStamp && result.yearStamp !== false ? { yearStamp: originalBeat.yearStamp } : {}),
     userRewritten: true,
   };

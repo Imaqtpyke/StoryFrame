@@ -512,7 +512,7 @@ export function planNarrationClips(req: GenerateStoryRequest): {
     // spans 26+ words across distinct causal/participial/comma clauses that belong in separate scenes.
     const splitLongMultiClauseSentenceForScenes = (sent: string, totalSentences: number): string[] => {
       const words = sent.split(/\s+/).filter(Boolean);
-      const minThreshold = totalSentences === 1 ? 24 : 32;
+      const minThreshold = totalSentences === 1 ? 24 : 42;
       if (words.length < minThreshold) return [sent];
 
       const rawSegments = sent
