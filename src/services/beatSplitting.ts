@@ -523,6 +523,19 @@ const TRAILING_ADJECTIVES = new Set([
   'remote',
   'frozen',
   'icy',
+  'german',
+  'british',
+  'chinese',
+  'american',
+  'french',
+  'norwegian',
+  'cargo',
+  'underwater',
+  'pressurized',
+  'explosive',
+  'initial',
+  'near-complete',
+  'deep-sea',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -876,6 +889,13 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'lead',
   'leads',
   'led',
+  'knocked',
+  'torpedoed',
+  'rescued',
+  'survived',
+  'sank',
+  'trapped',
+  'spotted',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
@@ -998,6 +1018,15 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'turned:around',
   'sound:of',
   'edge:of',
+  'mess:steward',
+  'cargo:ship',
+  'explosive:decompression',
+  'diving:bell',
+  'pressure:chamber',
+  'living:chamber',
+  'life:raft',
+  'water:tank',
+  'rain:water',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -1060,7 +1089,7 @@ export function isParticipleIng(cleanWord: string): boolean {
 export function isAdjectiveLike(cleanWord: string): boolean {
   if (TRAILING_ADJECTIVES.has(cleanWord)) return true;
   if (NON_ADJECTIVE_SUFFIX_NOUNS.has(cleanWord)) return false;
-  if (/^\d+(?:\.\d+)?-(?:mile|foot|feet|inch|meter|kilometer|hour|minute|second|day|week|month|year|story|floor|person|man|dog)s?$/i.test(cleanWord)) {
+  if (/^\d+(?:\.\d+)?-(?:mile|foot|feet|inch|meter|kilometer|hour|minute|second|day|week|month|year|story|floor|person|man|dog)s?(?:-old)?$/i.test(cleanWord)) {
     return true;
   }
   if (/^[a-z]+-(?:saving|infested|driven|powered|built|made|based|free|old|long|wide|deep|high|low|lined|beaten|filled|shaded|drawn|motion)$/i.test(cleanWord)) {

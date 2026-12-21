@@ -10,6 +10,7 @@ import {
   findImageContinuityIssues,
   normalizeCompactBible,
   stripPromptBuzzwords,
+  stripPromptMetaLeaksAndIds,
   validateAndPolishImageScenes,
 } from '../services/imageStoryboardPipeline';
 import { normalizeRewrittenBeat } from '../services/beatRewriteService';
@@ -571,6 +572,231 @@ runTest('normalizeRewrittenBeat strips empty buzzwords in Text-to-Image mode', (
   assert.ok(!/\b(?:8K|masterpiece|ultra-detailed|hyperrealistic)\b/i.test(updated.imagePrompt));
   assert.ok(updated.imagePrompt.includes('foggy mountain pass'));
   assert.ok(updated.imagePrompt.endsWith('--ar 9:16'));
+});
+
+// 12. Regression: stripPromptMetaLeaksAndIds cleans Wide:/Close:/Palette:/Base Lighting:/instruction leaks & snake_case IDs
+runTest('validateAndPolishImageScenes strips meta labels and replaces leaked snake_case IDs', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1942, Poon Lim was torpedoed and survived on a wooden raft.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Poon Lim',
+      archetype: 'historical_documentary',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'teal ocean and faded beige',
+      lighting: 'bright midday sun',
+      era: '1942',
+      setting: 'South Atlantic Ocean',
+      worldStyle: 'PS1 retro 3D',
+      cast: [
+        {
+          id: 'poon_lim',
+          name: 'Poon Lim',
+          role: 'Survivor',
+          visualLock: 'Young Chinese man in frayed white shirt.',
+          shortLock: 'Man in white shirt.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'wooden_raft',
+          name: 'Wooden Raft',
+          locationType: 'exterior',
+          visualLock: 'Square weathered wooden raft.',
+          shortLock: 'Wooden raft.',
+          keyLightDirection: 'bright midday sun from upper-right',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        {
+          id: 'diving_bell',
+          name: 'diving bell',
+          shortLock: 'heavy steel diving bell',
+          firstSceneIndex: 1,
+        },
+      ],
+      stateChanges: [
+        {
+          castId: 'poon_lim',
+          fromSceneIndex: 3,
+          untilSceneIndex: 5,
+          visibleChange: 'sunburned shoulders and salt-crusted shirt',
+        },
+      ],
+    },
+    req
+  );
+
+  assert.equal(bible.stateTimeline?.[0].untilSceneIndex, 5);
+
+  const cleanedDirect = stripPromptMetaLeaksAndIds(
+    'Wide: poon_lim clings to wooden_raft beside the diving_bell. Palette: teal ocean and faded beige. Base Lighting: harsh midday sun and dim moonlight. Close: Title-card lettering reads 1942 directly inside the imagePrompt.',
+    bible
+  );
+  assert.ok(!/\b(?:Wide|Close|Palette|Base Lighting):/i.test(cleanedDirect));
+  assert.ok(!/directly inside the imagePrompt/i.test(cleanedDirect));
+  assert.ok(!/\b(?:poon_lim|wooden_raft|diving_bell)\b/i.test(cleanedDirect));
+  assert.ok(cleanedDirect.includes('Poon Lim'));
+  assert.ok(cleanedDirect.includes('Wooden Raft'));
+  assert.ok(cleanedDirect.includes('diving bell'));
+
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'In 1942, Poon Lim was torpedoed.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'wooden_raft',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide: poon_lim sits on wooden_raft. Palette: teal ocean. Base Lighting: sun and moonlight. Title-card 1942 directly inside the imagePrompt. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'In 1942, Poon Lim was torpedoed.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'In 1942, Poon Lim was torpedoed.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  const p = polished[0].beats[0].imagePrompt;
+  assert.ok(p.includes('Poon Lim') && !p.includes('poon_lim'));
+  assert.ok(!/\b(?:Wide|Palette|Base Lighting):/i.test(p));
+  assert.ok(!/directly inside the imagePrompt/i.test(p));
+});
+
+// 13. Regression: style-aware duplicate detection avoids false positives & flags snake_case_leak
+runTest('findImageContinuityIssues ignores shared style boilerplate on duplicate check and flags snake_case_leak', () => {
+  const req: GenerateStoryRequest = {
+    story: 'He opened a tin and caught rainwater.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible } = normalizeCompactBible(
+    {
+      title: 'Survival Tools',
+      archetype: 'historical_documentary',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'teal Atlantic ocean faded beige canvas rusty orange',
+      lighting: 'bright harsh overcast midday daylight shadows',
+      era: '1942',
+      setting: 'Wooden raft',
+      worldStyle: 'PS1 retro low-poly 3D faceted textures vertex shading',
+      cast: [],
+      locations: [
+        {
+          id: 'raft',
+          name: 'Wooden Raft',
+          locationType: 'exterior',
+          visualLock: 'Weathered timber raft on rolling sea.',
+          keyLightDirection: 'bright overcast daylight from upper-right',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 3,
+        narratorLine: 'He carved a hook from a tin and caught rainwater with canvas.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'from a tin,',
+            imagePrompt:
+              'Close-Up of hands bending a rusty metal biscuit tin lid into a fishhook. PS1 retro low-poly 3D faceted textures vertex shading, teal Atlantic ocean faded beige canvas rusty orange, bright harsh overcast midday daylight shadows. --ar 9:16',
+            estimatedSeconds: 2,
+            locationId: 'raft',
+            shotType: 'Close-Up',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'catching rainwater with canvas.',
+            imagePrompt:
+              'Close-Up of raindrops pooling inside a stretched fabric tarp funnel into a canteen. PS1 retro low-poly 3D faceted textures vertex shading, teal Atlantic ocean faded beige canvas rusty orange, bright harsh overcast midday daylight shadows. --ar 9:16',
+            estimatedSeconds: 2,
+            locationId: 'raft',
+            shotType: 'Close-Up',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'watching the horizon.',
+            imagePrompt:
+              'Medium shot of edwin_coward staring past the wet wooden railing across flat waves. --ar 9:16',
+            estimatedSeconds: 2,
+            locationId: 'raft',
+            shotType: 'Medium Shot',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+
+  assert.equal(
+    issues.some((i) => i.code === 'duplicate_consecutive_beat' && i.beatIndex === 2),
+    false,
+    'Distinct subjects sharing art style boilerplate should NOT be flagged as duplicate'
+  );
+  assert.ok(
+    issues.some((i) => i.code === 'snake_case_leak' && i.beatIndex === 3),
+    'Unresolved snake_case ID must be flagged'
+  );
+});
+
+// 14. Regression: Poon Lim & Byford Dolphin beat split fixes
+runTest('Does not produce broken adjective/noun or verb splits on Poon Lim and Byford Dolphin lines', () => {
+  const cases = [
+    'A German submarine torpedoed a British cargo ship in the South Atlantic.',
+    'A 24-year-old Chinese mess steward survived alone on a wooden life raft for 133 days.',
+    'Commercial divers finished underwater welding inside a pressurized chamber connected to a diving bell.',
+    'An explosive decompression blast knocked one survivor unconscious inside the living chamber.',
+    'He made a near-complete recovery after the initial blast.',
+  ];
+
+  for (const sentence of cases) {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assert.ok(verifySceneBeatsJoinToNarration(sentence, beats).valid, `Exact narration lost on: ${sentence}`);
+    for (let i = 0; i < beats.length - 1; i++) {
+      const check = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Bad split in "${sentence}" between "${beats[i]}" | "${beats[i + 1]}" (${check.reason})`
+      );
+    }
+  }
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');
