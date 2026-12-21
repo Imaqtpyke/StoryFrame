@@ -26,34 +26,22 @@ const SINGLE_MODEL_INFO: Record<string, SingleModelInfo> = {
     supportsThinking: true,
     allowedThinkingLevels: ['low', 'medium', 'high'],
   },
-  'gemini-3.8-flash': {
-    displayName: 'Gemini 3.8 Flash',
-    supportsThinking: true,
-    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
-  },
   'gemini-3.5-flash-lite': {
     displayName: 'Gemini 3.5 Flash Lite',
     supportsThinking: true,
     allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
   },
-  'gemini-3.1-flash-lite': {
-    displayName: 'Gemini 3.1 Flash Lite',
-    supportsThinking: true,
-    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
-  },
-  'gemini-3.1-pro-preview': {
-    displayName: 'Gemini 3.1 Pro Preview',
+  'gemini-4-neon': {
+    displayName: 'Gemini 4 Neon',
     supportsThinking: true,
     allowedThinkingLevels: ['low', 'medium', 'high'],
   },
 };
 
 export function resolveGeminiModelId(modelQuality?: GeminiModelQuality): string {
-  if (modelQuality === 'high') return 'gemini-3.1-pro-preview';
+  if (modelQuality === 'high') return 'gemini-4-neon';
   if (modelQuality === 'hydrogen') return 'gemini-4-hydrogen';
-  if (modelQuality === 'lite') return 'gemini-3.1-flash-lite';
-  if (modelQuality === 'flash35lite') return 'gemini-3.5-flash-lite';
-  if (modelQuality === 'flash38') return 'gemini-3.8-flash';
+  if (modelQuality === 'lite' || modelQuality === 'flash35lite') return 'gemini-3.5-flash-lite';
   return 'gemini-helium';
 }
 
@@ -66,7 +54,7 @@ export function resolveThinkingLevelForModel(
   if (info && info.allowedThinkingLevels.length > 0 && !info.allowedThinkingLevels.includes(level)) {
     return info.allowedThinkingLevels[0];
   }
-  if ((modelId === 'gemini-3.1-pro-preview' || modelId === 'gemini-4-hydrogen') && level === 'minimal') {
+  if ((modelId === 'gemini-4-neon' || modelId === 'gemini-4-hydrogen') && level === 'minimal') {
     return 'low';
   }
   return level;
@@ -512,15 +500,15 @@ export function formatGemini429Error(cleanedText: string, modelId?: string): str
   const isTokenLimit = /(?:TokensPerMinute|TPM|input_token|token_count)/i.test(combinedQuotaMeta);
 
   if (isZeroLimit) {
-    return `Gemini quota is 0 for ${modelLabel} (429). This model does not have active Free Tier quota on your project. Switch Gemini Model to Gemini 3.1 Flash Lite or Gemini Helium in Settings, or check billing at https://aistudio.google.com/usage.`;
+    return `Gemini quota is 0 for ${modelLabel} (429). This model does not have active Free Tier quota on your project. Switch Gemini Model to Gemini 3.5 Flash Lite or Gemini Helium in Settings, or check billing at https://aistudio.google.com/usage.`;
   }
   if (isDailyLimit) {
-    return `Gemini daily quota exhausted for ${modelLabel} (429). Daily quotas reset at midnight Pacific Time. Switch to Gemini 3.1 Flash Lite in Settings or check usage at https://aistudio.google.com/usage.`;
+    return `Gemini daily quota exhausted for ${modelLabel} (429). Daily quotas reset at midnight Pacific Time. Switch to Gemini 3.5 Flash Lite in Settings or check usage at https://aistudio.google.com/usage.`;
   }
   if (isTokenLimit) {
-    return `Gemini tokens-per-minute limit reached for ${modelLabel} (429).${waitSentence} Wait briefly or switch to Gemini 3.1 Flash Lite in Settings.`;
+    return `Gemini tokens-per-minute limit reached for ${modelLabel} (429).${waitSentence} Wait briefly or switch to Gemini 3.5 Flash Lite in Settings.`;
   }
-  return `Gemini rate limit exceeded (429) on ${modelLabel}.${waitSentence} Wait briefly or switch to Gemini 3.1 Flash Lite in Settings.`;
+  return `Gemini rate limit exceeded (429) on ${modelLabel}.${waitSentence} Wait briefly or switch to Gemini 3.5 Flash Lite in Settings.`;
 }
 
 export function sanitizeGeminiErrorMessage(

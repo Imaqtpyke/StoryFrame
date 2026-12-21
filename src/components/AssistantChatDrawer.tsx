@@ -102,6 +102,10 @@ export default function AssistantChatDrawer({
   const [appliedStyleRevisions, setAppliedStyleRevisions] = useState<
     Record<string, { previousStyle: string }>
   >({});
+  const [pendingStyleConfirm, setPendingStyleConfirm] = useState<{
+    tagId: string;
+    style: string;
+  } | null>(null);
 
   const prevStorySignatureRef = useRef<string>('');
   useEffect(() => {
@@ -608,8 +612,12 @@ export default function AssistantChatDrawer({
     });
   };
 
-  const handleApplyCharacterStyleRevision = (tagId: string, newStyle: string) => {
+  const handleApplyCharacterStyleRevision = (tagId: string, newStyle: string, force = false) => {
     if (!onApplyCharacterStyle) return;
+    if (hasLoadedStory && !force) {
+      setPendingStyleConfirm({ tagId, style: newStyle });
+      return;
+    }
     const previousStyle = currentCharacterStyle || '';
     onApplyCharacterStyle(newStyle);
     setAppliedStyleRevisions((prev) => ({
@@ -618,6 +626,7 @@ export default function AssistantChatDrawer({
         previousStyle,
       },
     }));
+    setPendingStyleConfirm(null);
     onClose();
   };
 
@@ -1038,12 +1047,12 @@ export default function AssistantChatDrawer({
                                   <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
                                     <div className="flex items-center gap-1.5">
                                       <Palette size={13} className="text-white shrink-0" />
-                                      <span className="font-editorial-meta text-[10px] text-white uppercase tracking-wider font-semibold">
+                                      <span className="font-display text-xs text-white font-semibold">
                                         Character and Visual Style Lock
                                       </span>
                                     </div>
                                     {isApplied && (
-                                      <span className="inline-flex items-center gap-1 text-[9px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-1.5 py-0.5 rounded-[1px]">
+                                      <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-1.5 py-0.5 rounded-[2px]">
                                         <Check size={10} />
                                         <span>Applied to Generator</span>
                                       </span>
@@ -1054,52 +1063,79 @@ export default function AssistantChatDrawer({
                                     {seg.style}
                                   </div>
 
-                                  <div className="flex items-center flex-wrap gap-2 pt-1">
-                                    {onApplyCharacterStyle && (
-                                      <>
-                                        {!isApplied ? (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleApplyCharacterStyleRevision(seg.tagId, seg.style)
-                                            }
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[2px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"
-                                          >
-                                            <Check size={12} />
-                                            <span>Use Character &amp; Style</span>
-                                          </button>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleUndoCharacterStyleRevision(seg.tagId)}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#222220] text-[#D4D4CE] border border-white/20 text-xs rounded-[2px] hover:text-white hover:border-white transition-colors cursor-pointer"
-                                          >
-                                            <RotateCcw size={12} />
-                                            <span>Undo Change</span>
-                                          </button>
-                                        )}
-                                      </>
-                                    )}
-
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyText(seg.tagId, seg.style)}
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#1C1C1A] text-[#B0B0A8] hover:text-white border border-white/10 text-xs rounded-[2px] transition-colors cursor-pointer"
-                                      title="Copy character and visual style"
-                                    >
-                                      {copiedId === seg.tagId ? (
+                                  {pendingStyleConfirm?.tagId === seg.tagId ? (
+                                    <div className="p-2.5 bg-[#18150D] border border-amber-500/40 rounded-[3px] space-y-2">
+                                      <p className="text-xs text-amber-200 leading-relaxed">
+                                        Applying this style will return to the generator and close the currently open storyboard.
+                                      </p>
+                                      <div className="flex items-center gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleApplyCharacterStyleRevision(seg.tagId, seg.style, true)
+                                          }
+                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[3px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"
+                                        >
+                                          <Check size={12} />
+                                          <span>Apply Style</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setPendingStyleConfirm(null)}
+                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#222220] text-[#D4D4CE] border border-white/20 text-xs rounded-[3px] hover:text-white hover:border-white transition-colors cursor-pointer"
+                                        >
+                                          <span>Cancel</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center flex-wrap gap-2 pt-1">
+                                      {onApplyCharacterStyle && (
                                         <>
-                                          <Check size={12} className="text-emerald-400" />
-                                          <span className="text-emerald-400">Copied</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Copy size={12} />
-                                          <span>Copy Style</span>
+                                          {!isApplied ? (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleApplyCharacterStyleRevision(seg.tagId, seg.style)
+                                              }
+                                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black text-xs font-semibold rounded-[3px] hover:bg-[#EAEAE5] transition-colors cursor-pointer"
+                                            >
+                                              <Check size={12} />
+                                              <span>Use Character &amp; Style</span>
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleUndoCharacterStyleRevision(seg.tagId)}
+                                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#222220] text-[#D4D4CE] border border-white/20 text-xs rounded-[3px] hover:text-white hover:border-white transition-colors cursor-pointer"
+                                            >
+                                              <RotateCcw size={12} />
+                                              <span>Undo Change</span>
+                                            </button>
+                                          )}
                                         </>
                                       )}
-                                    </button>
-                                  </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyText(seg.tagId, seg.style)}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#1C1C1A] text-[#B0B0A8] hover:text-white border border-white/10 text-xs rounded-[3px] transition-colors cursor-pointer"
+                                        title="Copy character and visual style"
+                                      >
+                                        {copiedId === seg.tagId ? (
+                                          <>
+                                            <Check size={12} className="text-emerald-400" />
+                                            <span className="text-emerald-400">Copied</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy size={12} />
+                                            <span>Copy Style</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               );
                             }

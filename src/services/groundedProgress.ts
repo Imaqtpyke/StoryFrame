@@ -44,6 +44,7 @@ function buildRequestCheckpointKey(req: GenerateStoryRequest): string | null {
       platform: req.platform,
       durationMode: req.durationMode,
       durationSeconds: req.durationSeconds,
+      quotaSaverMode: req.quotaSaverMode,
     }
   );
 }

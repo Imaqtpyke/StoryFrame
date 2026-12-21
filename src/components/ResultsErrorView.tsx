@@ -157,7 +157,7 @@ export default function ResultsErrorView({
               className="inline-flex items-center px-4 py-2 bg-[#1A1A18] text-white border border-white/20 hover:border-white text-xs font-display rounded-[3px] transition-colors cursor-pointer"
             >
               <Zap size={13} className="mr-1.5 text-amber-400" />
-              Switch To Flash Lite And Retry
+              Switch to Flash Lite and Retry
             </button>
           )}
 

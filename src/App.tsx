@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import BackgroundEffect from './components/BackgroundEffect';
@@ -7,6 +7,7 @@ import ResultsSkeleton from './components/ResultsSkeleton';
 import ResultsErrorView from './components/ResultsErrorView';
 import Forbidden403View from './components/Forbidden403View';
 import ScrollToTopButton from './components/ScrollToTopButton';
+import Toast, { ToastNotice } from './components/Toast';
 import { ApiKeyProvider, useApiKey } from './context/ApiKeyContext';
 
 const ResultsView = lazy(() => import('./components/ResultsView'));
@@ -36,6 +37,24 @@ import {
   StoryGenerationResult,
 } from './types';
 
+const PAGE_TO_PATH: Record<ActivePage, string> = {
+  generator: '/',
+  guide: '/guide',
+  terms: '/terms',
+  privacy: '/privacy',
+  'byok-security': '/byok-security',
+  'ai-usage': '/ai-usage',
+};
+
+function resolvePageFromLocation(): ActivePage {
+  if (typeof window === 'undefined') return 'generator';
+  const rawPath = window.location.pathname.replace(/\/+$/, '') || '/';
+  const match = (Object.entries(PAGE_TO_PATH) as Array<[ActivePage, string]>).find(
+    ([, path]) => path === rawPath
+  );
+  return match ? match[0] : 'generator';
+}
+
 function isForbiddenError(msg: string | null): boolean {
   if (!msg) return false;
   const lower = msg.toLowerCase();
@@ -49,7 +68,7 @@ function isForbiddenError(msg: string | null): boolean {
 
 function StoryFrameMain() {
   const { apiKey, modelQuality, setModelQuality, quotaSaverMode, setQuotaSaverMode } = useApiKey();
-  const [activePage, setActivePage] = useState<ActivePage>('generator');
+  const [activePage, setActivePage] = useState<ActivePage>(() => resolvePageFromLocation());
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<StoryGenerationResult | null>(null);
@@ -59,6 +78,7 @@ function StoryFrameMain() {
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [openModelOptionsTrigger, setOpenModelOptionsTrigger] = useState(0);
   const [generationStatusMessage, setGenerationStatusMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
   const [assistantCharacterStyleOverride, setAssistantCharacterStyleOverride] = useState<{
     style: string;
     nonce: number;
@@ -68,10 +88,36 @@ function StoryFrameMain() {
   const activeHistoryIdRef = useRef<string | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const showToast = useCallback((message: string, tone: ToastNotice['tone'] = 'success') => {
+    setToast({ id: Date.now() + Math.floor(Math.random() * 1000), message, tone });
+  }, []);
+
+  const navigateToPage = useCallback((nextPage: ActivePage, options?: { replace?: boolean }) => {
+    setActivePage(nextPage);
+    if (typeof window !== 'undefined') {
+      const targetPath = PAGE_TO_PATH[nextPage] || '/';
+      if (window.location.pathname !== targetPath) {
+        if (options?.replace) {
+          window.history.replaceState({ page: nextPage }, '', targetPath);
+        } else {
+          window.history.pushState({ page: nextPage }, '', targetPath);
+        }
+      }
+    }
+  }, []);
+
   const setResultAndSync = (next: StoryGenerationResult | null) => {
     resultRef.current = next;
     setResult(next);
   };
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setActivePage(resolvePageFromLocation());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     setHistoryItems(getHistoryItems());
@@ -163,6 +209,7 @@ function StoryFrameMain() {
       const updatedHistory = addHistoryItem(data, responseData);
       activeHistoryIdRef.current = updatedHistory[0]?.id || null;
       setHistoryItems(updatedHistory);
+      showToast('Storyboard generated and saved to History.');
 
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: unknown) {
@@ -217,7 +264,7 @@ function StoryFrameMain() {
     setResultAndSync(item.result);
     activeHistoryIdRef.current = item.id;
     setErrorMessage(null);
-    setActivePage('generator');
+    navigateToPage('generator');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -232,7 +279,8 @@ function StoryFrameMain() {
     setResultAndSync(null);
     activeHistoryIdRef.current = null;
     setErrorMessage(null);
-    setActivePage('generator');
+    navigateToPage('generator');
+    showToast('Story loaded in Generator.');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -242,12 +290,14 @@ function StoryFrameMain() {
       activeHistoryIdRef.current = null;
     }
     setHistoryItems(updated);
+    showToast('Removed from History.', 'info');
   };
 
   const handleClearAllHistory = () => {
     const updated = clearAllHistory();
     activeHistoryIdRef.current = null;
     setHistoryItems(updated);
+    showToast('History cleared.', 'info');
   };
 
   const handleBackToEdit = () => {
@@ -260,7 +310,7 @@ function StoryFrameMain() {
     setResultAndSync(null);
     activeHistoryIdRef.current = null;
     setErrorMessage(null);
-    setActivePage('generator');
+    navigateToPage('generator');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -276,7 +326,7 @@ function StoryFrameMain() {
     setLastRequest(null);
     setAssistantCharacterStyleOverride(null);
     setErrorMessage(null);
-    setActivePage('generator');
+    navigateToPage('generator');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -395,7 +445,8 @@ function StoryFrameMain() {
 
       <Header
         activePage={activePage}
-        onNavigate={setActivePage}
+        onNavigate={navigateToPage}
+        onLogoClick={handleBackToEdit}
         onOpenHistory={() => setIsHistoryOpen(true)}
         onOpenAssistant={() => setIsAssistantOpen(true)}
         historyCount={historyItems.length}
@@ -432,9 +483,9 @@ function StoryFrameMain() {
                 if (lastRequest) handleGenerateStory(lastRequest);
               }}
               onSwitchToFlashLiteRetry={() => {
-                setModelQuality('lite');
+                setModelQuality('flash35lite');
                 if (lastRequest) {
-                  handleGenerateStory({ ...lastRequest, modelQuality: 'lite' });
+                  handleGenerateStory({ ...lastRequest, modelQuality: 'flash35lite' });
                 }
               }}
               onRetryQuotaSaver={() => {
@@ -484,7 +535,7 @@ function StoryFrameMain() {
               onSubmit={handleGenerateStory}
               isLoading={isLoading}
               errorMessage={errorMessage}
-              onNavigate={setActivePage}
+              onNavigate={navigateToPage}
               initialValues={lastRequest}
               openModelOptionsTrigger={openModelOptionsTrigger}
               externalCharacterStyle={assistantCharacterStyleOverride}
@@ -493,9 +544,9 @@ function StoryFrameMain() {
         ) : activePage === 'ai-usage' ? (
           <Suspense fallback={null}>
             <AiUsageView
-              onBack={() => setActivePage('generator')}
+              onBack={() => navigateToPage('generator')}
               onOpenModelOptions={() => {
-                setActivePage('generator');
+                navigateToPage('generator');
                 setOpenModelOptionsTrigger((prev) => prev + 1);
               }}
             />
@@ -504,10 +555,10 @@ function StoryFrameMain() {
           <Suspense fallback={null}>
             <LegalView
               page={activePage}
-              onBack={() => setActivePage('generator')}
-              onNavigate={setActivePage}
+              onBack={() => navigateToPage('generator')}
+              onNavigate={navigateToPage}
               onOpenModelOptions={() => {
-                setActivePage('generator');
+                navigateToPage('generator');
                 setOpenModelOptionsTrigger((prev) => prev + 1);
               }}
             />
@@ -515,7 +566,7 @@ function StoryFrameMain() {
         )}
       </main>
 
-      <Footer onNavigate={setActivePage} />
+      <Footer onNavigate={navigateToPage} />
 
       <Suspense fallback={null}>
         <HistoryModal
@@ -539,19 +590,20 @@ function StoryFrameMain() {
           onApplyCharacterStyle={(style) => {
             setIsAssistantOpen(false);
             const wasAwayFromGeneratorForm = resultRef.current !== null || activePage !== 'generator';
-            setActivePage('generator');
+            navigateToPage('generator');
             setResultAndSync(null);
             activeHistoryIdRef.current = null;
             setAssistantCharacterStyleOverride({ style, nonce: Date.now() });
             if (wasAwayFromGeneratorForm) {
               setLastRequest((prev) => (prev ? { ...prev, characterStyle: style } : prev));
             }
+            showToast('Character and style applied to Generator.');
             scheduleFocusElement('character-prompt-input');
           }}
           onUpdateBeatPrompt={handleUpdateBeatPrompt}
           onApplyStoryIdea={(idea) => {
             setIsAssistantOpen(false);
-            setActivePage('generator');
+            navigateToPage('generator');
             setResultAndSync(null);
             activeHistoryIdRef.current = null;
             setLastRequest((prev) => ({
@@ -567,15 +619,17 @@ function StoryFrameMain() {
               videoVoiceoverAudio: prev?.generationMode === 'video' ? prev.videoVoiceoverAudio : undefined,
               targetVideoDuration: prev?.generationMode === 'video' ? prev.targetVideoDuration : undefined,
             }));
+            showToast('Story idea applied to Generator.');
             scheduleFocusElement('story-input-box');
           }}
           onOpenModelOptions={() => {
-            setActivePage('generator');
+            navigateToPage('generator');
             setOpenModelOptionsTrigger((prev) => prev + 1);
           }}
         />
       </Suspense>
 
+      <Toast notice={toast} onDismiss={() => setToast(null)} />
       <ScrollToTopButton />
     </div>
   );

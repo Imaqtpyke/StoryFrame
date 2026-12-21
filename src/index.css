@@ -44,27 +44,25 @@
 }
 
 .font-editorial-meta {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-family: "Newsreader", "Times New Roman", Georgia, serif;
+  letter-spacing: 0.01em;
 }
 
 .font-narrative {
   font-family: "Times New Roman", Times, Georgia, serif;
 }
 
-/* Editorial stamped chip/badge: text-[9px] px-1.5 py-0.5 on mobile, text-[10px] px-2 py-0.5 on desktop */
+/* Editorial badge chip */
 .stamp-chip {
   display: inline-flex;
   align-items: center;
-  border-radius: 0px;
+  border-radius: 3px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 9px;
-  line-height: 1;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  padding: 2px 6px;
+  font-family: "Newsreader", "Times New Roman", Georgia, serif;
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  padding: 2px 7px;
   background-color: #121211;
   color: #D4D4D0;
   white-space: nowrap;
@@ -72,9 +70,8 @@
 
 @media (min-width: 640px) {
   .stamp-chip {
-    font-size: 10px;
-    letter-spacing: 0.16em;
-    padding: 2px 8px;
+    font-size: 11px;
+    padding: 3px 8px;
   }
 }
 

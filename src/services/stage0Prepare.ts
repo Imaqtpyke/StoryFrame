@@ -78,7 +78,7 @@ export function stripInlineBeatMarkers(input: string, stripNumericMarkers = fals
 /**
  * Parses optional SRT subtitle text to extract timed spans
  */
-export function parseSrtTiming(srtContent: string): TimingSpan[] {
+function parseSrtTiming(srtContent: string): TimingSpan[] {
   const spans: TimingSpan[] = [];
   const srtBlockRegex = /(?:\d+\s+)?(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*\r?\n([\s\S]*?)(?=\n\s*\r?\n|\n*$)/g;
   let match;
@@ -106,7 +106,7 @@ export function parseSrtTiming(srtContent: string): TimingSpan[] {
 /**
  * Parses optional VTT subtitle text to extract timed spans
  */
-export function parseVttTiming(vttContent: string): TimingSpan[] {
+function parseVttTiming(vttContent: string): TimingSpan[] {
   const spans: TimingSpan[] = [];
   const vttBlockRegex = /(?:(\d{2}):)?(\d{2}):(\d{2})[.](\d{3})\s*-->\s*(?:(\d{2}):)?(\d{2}):(\d{2})[.](\d{3})\s*\r?\n([\s\S]*?)(?=\n\s*\r?\n|\n*$)/g;
   let match;
@@ -138,7 +138,7 @@ export function parseVttTiming(vttContent: string): TimingSpan[] {
 /**
  * Parses optional JSON word timing (ElevenLabs, Whisper, or CapCut export)
  */
-export function parseJsonWordTiming(jsonContent: string): TimingSpan[] {
+function parseJsonWordTiming(jsonContent: string): TimingSpan[] {
   try {
     const parsed = JSON.parse(jsonContent);
     const wordsList = Array.isArray(parsed)

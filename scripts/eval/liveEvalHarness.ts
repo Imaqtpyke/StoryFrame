@@ -6,16 +6,16 @@ import type {
   Scene,
   StoryBible,
   StoryGenerationResult,
-} from '../../types';
-import { executeDirectPipeline } from '../directPipeline';
-import { executeGeminiSchemaCall } from '../geminiApi';
-import { isErrorSeverityIssue, validateContinuityAndLedger } from './continuityAuditor';
-import { isSentenceBrokenOrCutoff } from './lockSanitizers';
+} from '../../src/types';
+import { executeDirectPipeline } from '../../src/services/directPipeline';
+import { executeGeminiSchemaCall } from '../../src/services/geminiApi';
+import { isErrorSeverityIssue, validateContinuityAndLedger } from '../../src/services/pipeline/continuityAuditor';
+import { isSentenceBrokenOrCutoff } from '../../src/services/pipeline/lockSanitizers';
 import {
   assertSceneGraphIRInvariants,
   buildCumulativeStateLedger,
   extractSceneGraphIRFromBeat,
-} from './sceneGraphIR';
+} from '../../src/services/pipeline/sceneGraphIR';
 
 export type EvalMode = 'on' | 'off';
 export type EvalModeSelection = 'on' | 'off' | 'both';

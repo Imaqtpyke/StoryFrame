@@ -1,26 +1,10 @@
-import { useEffect, useState } from 'react';
 import { ActivePage } from '../types';
-import {
-  AiUsageSnapshot,
-  formatCompactTokenCount,
-  getAiUsageSnapshot,
-  subscribeAiUsage,
-} from '../services/aiUsageStorage';
 
 interface FooterProps {
   onNavigate: (page: ActivePage) => void;
 }
 
 export default function Footer({ onNavigate }: FooterProps) {
-  const [usage, setUsage] = useState<AiUsageSnapshot>(() => getAiUsageSnapshot());
-
-  useEffect(() => {
-    setUsage(getAiUsageSnapshot());
-    return subscribeAiUsage((next) => setUsage(next));
-  }, []);
-
-  const hasUsage = usage.allTime.requests > 0 || usage.session.requests > 0;
-
   const handleOpenPage = (page: ActivePage) => {
     onNavigate(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -43,14 +27,9 @@ export default function Footer({ onNavigate }: FooterProps) {
               id="footer-ai-usage-btn"
               onClick={() => handleOpenPage('ai-usage')}
               className="min-h-[32px] inline-flex items-center gap-1.5 text-[#9C9C96] hover:text-white hover:underline underline-offset-4 transition-colors py-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[2px] whitespace-nowrap shrink-0 cursor-pointer"
-              title="Open AI Token and Request Usage page"
+              title="Open AI Usage page"
             >
               <span>AI Usage</span>
-              {hasUsage && (
-                <span className="text-[11px] font-mono tabular-nums text-[#7C7C76]">
-                  · {formatCompactTokenCount(usage.session.totalTokens)} tok
-                </span>
-              )}
             </button>
 
             <button

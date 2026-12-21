@@ -21,7 +21,7 @@ import {
   formatEvalReportMarkdown,
   scoreStoryboardHardChecks,
   type LiveEvalReport,
-} from '../services/pipeline/liveEvalHarness';
+} from '../../scripts/eval/liveEvalHarness';
 import { healCompiledScenesDeterministically, isStubActionBody } from '../services/pipeline/repairEngine';
 import {
   analyzeFinalClauseOverlap,
@@ -680,12 +680,11 @@ async function runTests() {
   // ============================================================================
   console.log('--- Running Test Suite 4: Gemini API Helpers & Errors ---');
 
-  assert(resolveGeminiModelId('lite') === 'gemini-3.1-flash-lite', 'Gemini API', 'Maps lite tier to Gemini 3.1 Flash Lite');
+  assert(resolveGeminiModelId('lite') === 'gemini-3.5-flash-lite', 'Gemini API', 'Maps lite tier to Gemini 3.5 Flash Lite');
   assert(resolveGeminiModelId('flash35lite') === 'gemini-3.5-flash-lite', 'Gemini API', 'Maps flash35lite tier to Gemini 3.5 Flash Lite');
-  assert(resolveGeminiModelId('flash38') === 'gemini-3.8-flash', 'Gemini API', 'Maps flash38 tier to Gemini 3.8 Flash');
+  assert(resolveGeminiModelId('high') === 'gemini-4-neon', 'Gemini API', 'Maps high tier to Gemini 4 Neon');
   assert(resolveGeminiModelId('hydrogen') === 'gemini-4-hydrogen', 'Gemini API', 'Maps hydrogen tier to Gemini 4 Hydrogen');
   assert(resolveGeminiModelId('standard') === 'gemini-helium', 'Gemini API', 'Maps standard tier to Gemini Helium');
-  assert(resolveGeminiModelId('high') === 'gemini-3.1-pro-preview', 'Gemini API', 'Maps high tier to Gemini 3.1 Pro Preview');
 
   const chain = getGeminiExecutionChain('standard');
   const liteChain = getGeminiExecutionChain('flash35lite');
@@ -2907,7 +2906,7 @@ async function runTests() {
 
   {
     assert(
-      resolveThinkingLevelForModel('gemini-3.8-flash', 'minimal') === 'minimal' &&
+      resolveThinkingLevelForModel('gemini-helium', 'minimal') === 'minimal' &&
         resolveThinkingLevelForModel('gemini-4-hydrogen', 'minimal') === 'low',
       'Gemini API',
       'Applies model-specific thinking level constraints cleanly'

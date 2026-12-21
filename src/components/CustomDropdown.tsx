@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect, ReactNode } from 'react';
+import { useState, useRef, useEffect, useMemo, ReactNode } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ChevronDown, Check } from 'lucide-react';
+import { ChevronDown, Check, Search } from 'lucide-react';
 
 export interface DropdownOption {
   value: string;
@@ -32,9 +32,24 @@ export default function CustomDropdown({
 }: CustomDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
+  const [filterQuery, setFilterQuery] = useState('');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const showFilter = options.length >= 6;
+
+  const filteredOptions = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    if (!showFilter || !q) return options;
+    return options.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(q) ||
+        (opt.sublabel && opt.sublabel.toLowerCase().includes(q)) ||
+        (opt.badge && opt.badge.toLowerCase().includes(q))
+    );
+  }, [options, filterQuery, showFilter]);
 
   const selectedIndex = Math.max(
     0,
@@ -43,13 +58,22 @@ export default function CustomDropdown({
   const selectedOption = options.find((opt) => opt.value === selectedValue) || options[0];
 
   const openMenu = (targetIndex = selectedIndex) => {
+    setFilterQuery('');
     setIsOpen(true);
-    setFocusedIndex(options.length > 0 ? Math.min(Math.max(targetIndex, 0), options.length - 1) : -1);
+    setFocusedIndex(
+      options.length > 0 ? Math.min(Math.max(targetIndex, 0), options.length - 1) : -1
+    );
+    if (showFilter) {
+      window.requestAnimationFrame(() => {
+        filterInputRef.current?.focus({ preventScroll: true });
+      });
+    }
   };
 
   const closeMenu = (restoreFocus = false) => {
     setIsOpen(false);
     setFocusedIndex(-1);
+    setFilterQuery('');
     if (restoreFocus) {
       window.requestAnimationFrame(() => {
         buttonRef.current?.focus({ preventScroll: true });
@@ -58,7 +82,7 @@ export default function CustomDropdown({
   };
 
   useEffect(() => {
-    if (!isOpen || focusedIndex < 0) return;
+    if (!isOpen || focusedIndex < 0 || showFilter) return;
     const frame = window.requestAnimationFrame(() => {
       const targetOption = optionRefs.current[focusedIndex];
       if (targetOption) {
@@ -67,7 +91,7 @@ export default function CustomDropdown({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isOpen, focusedIndex]);
+  }, [isOpen, focusedIndex, showFilter]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -104,19 +128,29 @@ export default function CustomDropdown({
   };
 
   const handleListboxKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (options.length === 0) return;
+    if (filteredOptions.length === 0) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu(true);
+      }
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setFocusedIndex((prev) => (prev + 1) % options.length);
+      setFocusedIndex((prev) => (prev + 1) % filteredOptions.length);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setFocusedIndex((prev) => (prev <= 0 ? options.length - 1 : prev - 1));
-    } else if (event.key === 'Home') {
+      setFocusedIndex((prev) => (prev <= 0 ? filteredOptions.length - 1 : prev - 1));
+    } else if (event.key === 'Enter' && showFilter && focusedIndex >= 0 && filteredOptions[focusedIndex]) {
+      event.preventDefault();
+      onSelect(filteredOptions[focusedIndex].value);
+      closeMenu(true);
+    } else if (event.key === 'Home' && !showFilter) {
       event.preventDefault();
       setFocusedIndex(0);
-    } else if (event.key === 'End') {
+    } else if (event.key === 'End' && !showFilter) {
       event.preventDefault();
-      setFocusedIndex(options.length - 1);
+      setFocusedIndex(filteredOptions.length - 1);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       closeMenu(true);
@@ -139,8 +173,8 @@ export default function CustomDropdown({
   };
 
   const activeDescendantId =
-    isOpen && focusedIndex >= 0 && options[focusedIndex]
-      ? `dropdown-item-${id}-${options[focusedIndex].value}`
+    isOpen && focusedIndex >= 0 && filteredOptions[focusedIndex]
+      ? `dropdown-item-${id}-${filteredOptions[focusedIndex].value}`
       : undefined;
 
   return (
@@ -148,12 +182,12 @@ export default function CustomDropdown({
       <div className="flex items-center justify-between mb-1.5 sm:mb-2 gap-1.5 min-w-0">
         <label
           htmlFor={`dropdown-btn-${id}`}
-          className="block font-editorial-meta text-[10px] sm:text-[11px] text-[#9C9C96] whitespace-nowrap truncate"
+          className="block font-display text-xs font-medium text-[#C4C4BE] whitespace-nowrap truncate"
         >
-          {label.toUpperCase()}
+          {label}
         </label>
         {headerBadge && (
-          <span className="font-editorial-meta text-[9px] text-emerald-400 tracking-wider">
+          <span className="font-display text-[11px] text-emerald-400">
             {headerBadge}
           </span>
         )}
@@ -169,8 +203,8 @@ export default function CustomDropdown({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={isOpen ? `dropdown-listbox-${id}` : undefined}
-        className={`w-full flex items-center justify-between px-3 sm:px-4 py-2.5 min-h-[46px] bg-[#0E0E0D] hover:bg-[#151513] text-[#F5F5F0] border transition-all text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[3px] disabled:opacity-50 text-xs sm:text-sm font-narrative shadow-sm ${
-          isOpen ? 'border-white bg-[#161614] ring-1 ring-white/10' : 'border-white/15 hover:border-white/30'
+        className={`w-full flex items-center justify-between px-3 sm:px-4 py-2.5 min-h-[46px] bg-[#0E0E0D] hover:bg-[#151513] text-[#F5F5F0] border transition-colors text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[3px] disabled:opacity-50 text-xs sm:text-sm font-narrative cursor-pointer ${
+          isOpen ? 'border-white bg-[#161614]' : 'border-white/15 hover:border-white/30'
         }`}
       >
         <div className="flex items-center space-x-2.5 truncate min-w-0 pr-1">
@@ -182,7 +216,7 @@ export default function CustomDropdown({
           </span>
           {selectedOption?.badge && (
             <span
-              className={`shrink-0 text-[9px] font-editorial-meta font-medium px-1.5 py-0.5 rounded-[2px] tracking-wider ${getBadgeClass(
+              className={`shrink-0 text-[10px] font-display font-medium px-1.5 py-0.5 rounded-[2px] ${getBadgeClass(
                 selectedOption.badgeColor
               )}`}
             >
@@ -190,14 +224,14 @@ export default function CustomDropdown({
             </span>
           )}
           {selectedOption?.sublabel && (
-            <span className="ml-1 font-editorial-meta text-[9px] sm:text-[10px] text-[#9C9C96] hidden md:inline">
+            <span className="ml-1 text-xs text-[#9C9C96] hidden md:inline">
               ({selectedOption.sublabel})
             </span>
           )}
         </div>
         <ChevronDown
           size={14}
-          className={`ml-1.5 sm:ml-2 text-[#9C9C96] transition-transform duration-200 shrink-0 ${
+          className={`ml-1.5 sm:ml-2 text-[#9C9C96] transition-transform duration-150 shrink-0 ${
             isOpen ? 'rotate-180 text-white' : ''
           }`}
         />
@@ -206,76 +240,104 @@ export default function CustomDropdown({
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, y: -4, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.99 }}
-            transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-[#121211] border border-white/20 shadow-2xl rounded-[3px] overflow-hidden py-1.5 max-h-80 overflow-y-auto font-narrative"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.14, ease: 'easeOut' }}
+            className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-[#121211] border border-white/20 shadow-2xl rounded-[3px] overflow-hidden font-narrative"
             role="listbox"
             id={`dropdown-listbox-${id}`}
             aria-activedescendant={activeDescendantId}
             onKeyDown={handleListboxKeyDown}
           >
-            {options.map((opt, idx) => {
-              const isSelected = opt.value === selectedValue;
-              const isFocused = idx === focusedIndex;
-              return (
-                <button
-                  ref={(el) => {
-                    optionRefs.current[idx] = el;
-                  }}
-                  type="button"
-                  key={opt.value}
-                  id={`dropdown-item-${id}-${opt.value}`}
-                  role="option"
-                  aria-selected={isSelected}
-                  onMouseEnter={() => setFocusedIndex(idx)}
-                  onClick={() => {
-                    onSelect(opt.value);
-                    closeMenu(true);
-                  }}
-                  className={`w-full flex items-start justify-between px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm text-left transition-colors focus:outline-none ${
-                    isSelected
-                      ? 'bg-[#1F1F1C] text-white'
-                      : isFocused
-                        ? 'bg-[#1A1A18] text-white'
-                        : 'text-[#D4D4D0] hover:bg-[#1A1A18] hover:text-white'
-                  } ${isFocused ? 'ring-1 ring-inset ring-white/35' : ''}`}
-                >
-                  <div className="flex items-start space-x-2.5 min-w-0 pr-2">
-                    {opt.icon && (
-                      <span className="shrink-0 mt-0.5 text-white/80">{opt.icon}</span>
-                    )}
-                    <div className="flex flex-col min-w-0">
-                      <div className="flex items-center space-x-2 flex-wrap">
-                        <span className={`font-narrative ${isSelected ? 'font-semibold text-white' : 'font-medium'}`}>
-                          {opt.label}
-                        </span>
-                        {opt.badge && (
-                          <span
-                            className={`text-[8.5px] font-editorial-meta font-medium px-1.5 py-0.5 rounded-[2px] tracking-wider shrink-0 ${getBadgeClass(
-                              opt.badgeColor
-                            )}`}
-                          >
-                            {opt.badge}
-                          </span>
+            {showFilter && (
+              <div className="p-2 border-b border-white/10 bg-[#0E0E0D]">
+                <div className="relative flex items-center">
+                  <Search size={13} className="absolute left-2.5 text-[#8E8E88] pointer-events-none" />
+                  <input
+                    ref={filterInputRef}
+                    type="text"
+                    value={filterQuery}
+                    onChange={(e) => {
+                      setFilterQuery(e.target.value);
+                      setFocusedIndex(0);
+                    }}
+                    placeholder="Filter options..."
+                    aria-label={`Filter ${label}`}
+                    className="w-full pl-8 pr-2.5 py-1.5 bg-[#161614] text-[#F5F5F0] placeholder:text-[#787872] border border-white/15 focus:border-white rounded-[3px] text-xs focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="py-1.5 max-h-72 overflow-y-auto">
+              {filteredOptions.length === 0 ? (
+                <div className="px-4 py-3 text-xs text-[#8E8E88]">
+                  No matching options.
+                </div>
+              ) : (
+                filteredOptions.map((opt, idx) => {
+                  const isSelected = opt.value === selectedValue;
+                  const isFocused = idx === focusedIndex;
+                  return (
+                    <button
+                      ref={(el) => {
+                        optionRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      key={opt.value}
+                      id={`dropdown-item-${id}-${opt.value}`}
+                      role="option"
+                      aria-selected={isSelected}
+                      onMouseEnter={() => setFocusedIndex(idx)}
+                      onClick={() => {
+                        onSelect(opt.value);
+                        closeMenu(true);
+                      }}
+                      className={`w-full flex items-start justify-between px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm text-left transition-colors focus:outline-none cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#1F1F1C] text-white'
+                          : isFocused
+                            ? 'bg-[#1A1A18] text-white'
+                            : 'text-[#D4D4D0] hover:bg-[#1A1A18] hover:text-white'
+                      } ${isFocused ? 'ring-1 ring-inset ring-white/35' : ''}`}
+                    >
+                      <div className="flex items-start space-x-2.5 min-w-0 pr-2">
+                        {opt.icon && (
+                          <span className="shrink-0 mt-0.5 text-white/80">{opt.icon}</span>
                         )}
-                        {opt.sublabel && (
-                          <span className="font-editorial-meta text-[9px] text-[#8E8E88]">
-                            ({opt.sublabel})
-                          </span>
-                        )}
+                        <div className="flex flex-col min-w-0">
+                          <div className="flex items-center space-x-2 flex-wrap">
+                            <span className={`font-narrative ${isSelected ? 'font-semibold text-white' : 'font-medium'}`}>
+                              {opt.label}
+                            </span>
+                            {opt.badge && (
+                              <span
+                                className={`text-[10px] font-display font-medium px-1.5 py-0.5 rounded-[2px] shrink-0 ${getBadgeClass(
+                                  opt.badgeColor
+                                )}`}
+                              >
+                                {opt.badge}
+                              </span>
+                            )}
+                            {opt.sublabel && (
+                              <span className="text-xs text-[#8E8E88]">
+                                ({opt.sublabel})
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                  {isSelected && (
-                    <span className="shrink-0 text-white mt-1 ml-2">
-                      <Check size={14} className="stroke-[2.5]" />
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                      {isSelected && (
+                        <span className="shrink-0 text-white mt-1 ml-2">
+                          <Check size={14} className="stroke-[2.5]" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

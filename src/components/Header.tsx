@@ -4,6 +4,7 @@ import { History as HistoryIcon } from 'lucide-react';
 interface HeaderProps {
   activePage: ActivePage;
   onNavigate: (page: ActivePage) => void;
+  onLogoClick?: () => void;
   onOpenHistory: () => void;
   onOpenAssistant: () => void;
   historyCount?: number;
@@ -22,6 +23,7 @@ const PAGE_BREADCRUMB: Record<Exclude<ActivePage, 'generator'>, string> = {
 export default function Header({
   activePage,
   onNavigate,
+  onLogoClick,
   onOpenHistory,
   onOpenAssistant,
   historyCount = 0,
@@ -37,7 +39,7 @@ export default function Header({
           <button
             type="button"
             id="logo-brand-button"
-            onClick={() => onNavigate('generator')}
+            onClick={() => (onLogoClick ? onLogoClick() : onNavigate('generator'))}
             aria-current={activePage === 'generator' ? 'page' : undefined}
             className="flex items-center space-x-2.5 text-left group focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[2px] min-h-[40px] py-1 px-1 -ml-1 cursor-pointer shrink-0"
           >

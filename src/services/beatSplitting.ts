@@ -490,6 +490,26 @@ const TRAILING_ADJECTIVES = new Set([
   'own',
   'live',
   'crystal',
+  'copper',
+  'steel',
+  'oak',
+  'mahogany',
+  'cedar',
+  'brick',
+  'concrete',
+  'ceramic',
+  'porcelain',
+  'leather',
+  'marble',
+  'granite',
+  'limestone',
+  'sandstone',
+  'slate',
+  'bamboo',
+  'canvas',
+  'linen',
+  'denim',
+  'chrome',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -1510,10 +1530,59 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       fallback.push(tokens.slice(pos, pos + step).join(' '));
       pos += step;
     }
-    return mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(fallback));
+    return repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(fallback)));
   }
 
-  return mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(beats));
+  return repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(beats)));
+}
+
+/**
+ * Lightweight post-pass: if any non-final beat still ends on a determiner, adjective,
+ * preposition, or orphaned transitive verb, shift 1-2 tokens right (or merge adjacent beats
+ * if combined length <= 10 words) without losing or reordering any narration word.
+ */
+function repairInvalidSplitBoundaries(beats: string[]): string[] {
+  if (!Array.isArray(beats) || beats.length <= 1) return beats;
+  const out = [...beats];
+  let i = 0;
+  let guard = 0;
+  while (i < out.length - 1 && guard < 30) {
+    guard++;
+    const check = hasInvalidSplitEnding(out[i], out[i + 1]);
+    if (!check.invalid) {
+      i++;
+      continue;
+    }
+
+    const leftTokens = out[i].split(/\s+/).filter(Boolean);
+    const rightTokens = out[i + 1].split(/\s+/).filter(Boolean);
+
+    // Try borrowing up to 2 tokens from the start of the next beat to complete the phrase cleanly
+    let shifted = false;
+    for (let borrow = 1; borrow <= Math.min(2, rightTokens.length - 2); borrow++) {
+      const candLeft = [...leftTokens, ...rightTokens.slice(0, borrow)].join(' ');
+      const candRight = rightTokens.slice(borrow).join(' ');
+      if (!hasInvalidSplitEnding(candLeft, candRight).invalid && candLeft.split(/\s+/).length <= 9) {
+        out[i] = candLeft;
+        out[i + 1] = candRight;
+        shifted = true;
+        break;
+      }
+    }
+    if (shifted) {
+      i++;
+      continue;
+    }
+
+    // Otherwise merge when the combined beat stays comfortably readable (<= 10 words)
+    if (leftTokens.length + rightTokens.length <= 10) {
+      out.splice(i, 2, `${out[i]} ${out[i + 1]}`.trim());
+      continue;
+    }
+
+    i++;
+  }
+  return out;
 }
 
 /**

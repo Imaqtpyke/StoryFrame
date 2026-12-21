@@ -63,9 +63,9 @@ export const ResultsExportStrip: React.FC<ResultsExportStripProps> = ({
       <div className="pt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center gap-2">
         <label
           htmlFor="markdown-filename-input"
-          className="font-editorial-meta text-[10px] text-[#8C8C86] shrink-0"
+          className="font-display text-xs font-medium text-[#C4C4BE] shrink-0"
         >
-          FILE NAME
+          File Name
         </label>
         <div className="flex-1 flex items-center min-w-0 bg-[#0C0C0B] border border-white/15 focus-within:border-white rounded-[3px] transition-colors">
           <input

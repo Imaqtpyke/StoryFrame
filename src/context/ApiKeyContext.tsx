@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { GeminiModelQuality } from '../types';
 
 const GEMINI_STORAGE_KEY = 'byok_gemini_key';
@@ -32,11 +32,21 @@ const ApiKeyContext = createContext<ApiKeyContextType>({
 const VALID_SINGLE_MODEL_TIERS: GeminiModelQuality[] = [
   'standard',
   'hydrogen',
-  'flash38',
   'flash35lite',
   'lite',
   'high',
 ];
+
+function normalizeStoredModelTier(raw: string | null): GeminiModelQuality | null {
+  if (!raw) return null;
+  if (raw === 'lite') return 'flash35lite';
+  if (raw === 'flash38' || raw === 'flash36' || raw === 'neon' || raw === 'carbon' || raw === 'auto') {
+    return 'standard';
+  }
+  return VALID_SINGLE_MODEL_TIERS.includes(raw as GeminiModelQuality)
+    ? (raw as GeminiModelQuality)
+    : null;
+}
 
 export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const viteEnv =
@@ -63,15 +73,10 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setApiKey(envGeminiKey);
       }
 
-      const storedQuality = sessionStorage.getItem(MODEL_QUALITY_STORAGE_KEY);
-      if (storedQuality === 'flash36') {
-        setModelQualityState('flash38');
-        sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, 'flash38');
-      } else if (storedQuality === 'neon' || storedQuality === 'carbon') {
-        setModelQualityState('standard');
-        sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, 'standard');
-      } else if (storedQuality && VALID_SINGLE_MODEL_TIERS.includes(storedQuality as GeminiModelQuality)) {
-        setModelQualityState(storedQuality as GeminiModelQuality);
+      const normalized = normalizeStoredModelTier(sessionStorage.getItem(MODEL_QUALITY_STORAGE_KEY));
+      if (normalized) {
+        setModelQualityState(normalized);
+        sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, normalized);
       }
 
       const storedQuotaSaver = sessionStorage.getItem(QUOTA_SAVER_STORAGE_KEY);
@@ -83,17 +88,17 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [envGeminiKey]);
 
-  const setModelQuality = (quality: GeminiModelQuality) => {
-    const nextQuality = VALID_SINGLE_MODEL_TIERS.includes(quality) ? quality : 'standard';
+  const setModelQuality = useCallback((quality: GeminiModelQuality) => {
+    const nextQuality = normalizeStoredModelTier(quality) || 'standard';
     setModelQualityState(nextQuality);
     try {
       sessionStorage.setItem(MODEL_QUALITY_STORAGE_KEY, nextQuality);
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
 
-  const setQuotaSaverMode = (enabled: boolean) => {
+  const setQuotaSaverMode = useCallback((enabled: boolean) => {
     setQuotaSaverModeState(enabled);
     try {
       if (enabled) {
@@ -104,9 +109,9 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
 
-  const setCustomApiKey = (newKey: string, remember: boolean) => {
+  const setCustomApiKey = useCallback((newKey: string, remember: boolean) => {
     const trimmed = newKey.trim();
     setRememberInSession(remember);
     setApiKey(trimmed);
@@ -119,9 +124,9 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
 
-  const clearCustomApiKey = () => {
+  const clearCustomApiKey = useCallback(() => {
     setApiKey('');
     setRememberInSession(false);
     try {
@@ -129,25 +134,33 @@ export const ApiKeyProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
 
-  return (
-    <ApiKeyContext.Provider
-      value={{
-        apiKey,
-        hasCustomKey: Boolean(apiKey && apiKey.trim().length > 0),
-        rememberInSession,
-        modelQuality,
-        setModelQuality,
-        quotaSaverMode,
-        setQuotaSaverMode,
-        setCustomApiKey,
-        clearCustomApiKey,
-      }}
-    >
-      {children}
-    </ApiKeyContext.Provider>
+  const value = useMemo<ApiKeyContextType>(
+    () => ({
+      apiKey,
+      hasCustomKey: Boolean(apiKey && apiKey.trim().length > 0),
+      rememberInSession,
+      modelQuality,
+      setModelQuality,
+      quotaSaverMode,
+      setQuotaSaverMode,
+      setCustomApiKey,
+      clearCustomApiKey,
+    }),
+    [
+      apiKey,
+      rememberInSession,
+      modelQuality,
+      setModelQuality,
+      quotaSaverMode,
+      setQuotaSaverMode,
+      setCustomApiKey,
+      clearCustomApiKey,
+    ]
   );
+
+  return <ApiKeyContext.Provider value={value}>{children}</ApiKeyContext.Provider>;
 };
 
 export function useApiKey(): ApiKeyContextType {

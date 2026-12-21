@@ -23,6 +23,7 @@ import {
   VisualStyleFamily,
 } from "../types";
 import { executeGeminiSchemaCall, paceGeminiStep } from "./geminiApi";
+import { executeImageStoryboardPipeline } from "./imageStoryboardPipeline";
 import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
@@ -1983,6 +1984,12 @@ export async function executeDirectPipeline(
     throw new DOMException('Cancelled by user', 'AbortError');
   }
 
+  // Easy / Light Path: Text-to-Image uses the clean 2-stage natural-language pipeline.
+  // Text-to-Video remains on the existing pipeline untouched.
+  if (req.generationMode !== 'video') {
+    return executeImageStoryboardPipeline(req, apiKey, userSignal, onStatusMessage, onPartialResult);
+  }
+
   onStatusMessage?.('Step 1: Splitting script to fit pacing & clip duration...');
   const plan = planNarrationClips(req);
   if (plan.totalWords === 0 || plan.plannedScenes.length === 0) {
@@ -2010,6 +2017,7 @@ export async function executeDirectPipeline(
       platform: req.platform,
       durationMode: req.durationMode,
       durationSeconds: req.durationSeconds,
+      quotaSaverMode: req.quotaSaverMode,
     }
   );
 

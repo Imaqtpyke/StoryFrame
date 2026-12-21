@@ -747,9 +747,9 @@ export default function ResultsView({
             {result.resolvedArchetype
               ? ` · ${
                   result.resolvedArchetype === 'what_if_speculative'
-                    ? 'What-If Adapter'
+                    ? 'What-If'
                     : result.resolvedArchetype === 'science_anatomy_explainer'
-                      ? 'Science Adapter'
+                      ? 'Science'
                       : result.resolvedArchetype === 'listicle_fact_shorts'
                         ? 'Faceless Facts'
                         : result.resolvedArchetype === 'historical_documentary'
@@ -998,11 +998,11 @@ export default function ResultsView({
                   title="Checked locally with zero Gemini API calls"
                 >
                   {flaggedBeatsCount > 0 ? (
-                    <span>Offline check: {flaggedBeatsCount} to review</span>
+                    <span>{flaggedBeatsCount} {flaggedBeatsCount === 1 ? 'beat' : 'beats'} to review</span>
                   ) : (
                     <>
                       <Check size={11} />
-                      <span>Offline check: All clear</span>
+                      <span>All beats ready</span>
                     </>
                   )}
                 </span>
@@ -1148,8 +1148,8 @@ export default function ResultsView({
                           Narration
                         </span>
                         <div className="bg-[#0C0C0B] px-4 py-3 border border-white/[0.08] rounded-[3px]">
-                          <p className="text-sm sm:text-base leading-relaxed text-[#F5F5F0] font-narrative italic selection:bg-white selection:text-black">
-                            &ldquo;{scene.narratorLine}&rdquo;
+                          <p className="text-sm sm:text-base leading-relaxed text-[#F5F5F0] font-narrative selection:bg-white selection:text-black">
+                            {scene.narratorLine}
                           </p>
                         </div>
                       </div>
@@ -1254,8 +1254,8 @@ export default function ResultsView({
                                 </div>
 
                                 <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between gap-1.5">
-                                  <p className="text-xs text-[#D4D4CE] italic font-narrative truncate">
-                                    &ldquo;{getPreviewText(beat.textSpan, 7)}&rdquo;
+                                  <p className="text-xs text-[#D4D4CE] font-narrative truncate">
+                                    {getPreviewText(beat.textSpan, 7)}
                                   </p>
                                   <ChevronRight size={13} className="text-[#7D7D76] group-hover:text-white transition-colors shrink-0" />
                                 </div>
@@ -1434,11 +1434,11 @@ export default function ResultsView({
                           )}
                         </button>
                       </div>
-                      <div className="p-3 bg-[#0C0C0B] border border-white/10 rounded-[3px] text-sm text-[#F5F5F0] italic leading-relaxed">
+                      <div className="p-3 bg-[#0C0C0B] border border-white/10 rounded-[3px] text-sm text-[#F5F5F0] leading-relaxed">
                         {inspBeat.textSpan && inspBeat.textSpan.trim().length > 0 ? (
-                          <>&ldquo;{inspBeat.textSpan}&rdquo;</>
+                          <>{inspBeat.textSpan}</>
                         ) : (
-                          <span className="not-italic font-mono text-xs text-amber-400">
+                          <span className="font-mono text-xs text-amber-400">
                             [Silent Beat]
                           </span>
                         )}

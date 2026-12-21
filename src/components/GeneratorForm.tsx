@@ -103,31 +103,21 @@ const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
   {
     value: 'hydrogen',
     label: 'Gemini 4 Hydrogen',
-    sublabel: 'Previous balanced tier',
+    sublabel: 'Balanced Gemini 4 tier',
     badge: 'Gemini 4',
-    badgeColor: 'default',
-  },
-  {
-    value: 'flash38',
-    label: 'Gemini 3.8 Flash',
-    badge: 'Single Flash',
     badgeColor: 'default',
   },
   {
     value: 'flash35lite',
     label: 'Gemini 3.5 Flash Lite',
-    badge: 'Single Lite',
-    badgeColor: 'default',
-  },
-  {
-    value: 'lite',
-    label: 'Gemini 3.1 Flash Lite',
-    badge: 'Single Lite',
+    sublabel: 'High-quota lightweight tier',
+    badge: 'Flash Lite',
     badgeColor: 'default',
   },
   {
     value: 'high',
-    label: 'Gemini 3.1 Pro Preview',
+    label: 'Gemini 4 Neon',
+    sublabel: 'Higher reasoning tier',
     badge: 'Pro Reasoning',
     badgeColor: 'amber',
   },
@@ -228,8 +218,11 @@ export default function GeneratorForm({
     }
   }, [openModelOptionsTrigger]);
 
+  const appliedInitialValuesRef = useRef<GenerateStoryRequest | null>(null);
+
   useEffect(() => {
-    if (initialValues) {
+    if (initialValues && initialValues !== appliedInitialValuesRef.current) {
+      appliedInitialValuesRef.current = initialValues;
       setStory(initialValues.story ?? '');
       setCharacterStyle(initialValues.characterStyle ?? '');
       setFormat(initialValues.format ?? 'short');
@@ -251,9 +244,9 @@ export default function GeneratorForm({
       }
       const loadedQuality = initialValues.modelQuality as string | undefined;
       setModelQuality(
-        loadedQuality === 'flash36'
-          ? 'flash38'
-          : loadedQuality && loadedQuality !== 'auto' && loadedQuality !== 'neon' && loadedQuality !== 'carbon'
+        loadedQuality === 'lite'
+          ? 'flash35lite'
+          : loadedQuality === 'hydrogen' || loadedQuality === 'flash35lite' || loadedQuality === 'high'
             ? (loadedQuality as GeminiModelQuality)
             : 'standard'
       );
@@ -568,7 +561,7 @@ export default function GeneratorForm({
             return {
               id: `beat-${idx + 1}`,
               textSpan: pb.text,
-              shotType: idx === 0 ? 'Establishing Shot' : idx % 2 === 0 ? 'Close-Up' : 'Medium Shot',
+              shotType: idx === 0 ? 'Wide Establishing' : idx % 2 === 0 ? 'Close-Up' : 'Medium Shot',
               userGuidance: `Camera shot dedicated exclusively to this clause: "${pb.text}"`,
             };
           });
@@ -633,16 +626,12 @@ export default function GeneratorForm({
       : `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
   const activeModelSummary =
     modelQuality === 'high'
-      ? 'Gemini 3.1 Pro Preview'
+      ? 'Gemini 4 Neon'
       : modelQuality === 'hydrogen'
         ? 'Gemini 4 Hydrogen'
-        : modelQuality === 'flash38'
-          ? 'Gemini 3.8 Flash'
-          : modelQuality === 'flash35lite'
-            ? 'Gemini 3.5 Flash Lite'
-            : modelQuality === 'lite'
-              ? 'Gemini 3.1 Flash Lite'
-              : 'Gemini Helium';
+        : modelQuality === 'flash35lite' || modelQuality === 'lite'
+          ? 'Gemini 3.5 Flash Lite'
+          : 'Gemini Helium';
 
   return (
     <div className="w-full space-y-5 lg:space-y-6">
@@ -814,7 +803,7 @@ export default function GeneratorForm({
                 htmlFor="character-prompt-input"
                 className="block font-display text-sm font-medium text-white"
               >
-                Character &amp; Visual Style
+                Character &amp; Visual Style <span className="text-xs font-normal text-[#8E8E88]">(Optional)</span>
               </label>
               <button
                 type="button"
@@ -843,8 +832,8 @@ export default function GeneratorForm({
             {stylePresets.length > 0 && (
               <div id="saved-style-presets-strip" className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="block font-editorial-meta text-[10px] text-[#8E8E88]">
-                    SAVED STYLE PRESETS ({stylePresets.length})
+                  <span className="block font-display text-xs text-[#9C9C96]">
+                    Saved Style Presets ({stylePresets.length})
                   </span>
                   {stylePresets.length > 4 && (
                     <button
@@ -1075,9 +1064,9 @@ export default function GeneratorForm({
                           <div className="pt-1 space-y-1.5">
                             <label
                               htmlFor="custom-video-numeric-input"
-                              className="block font-editorial-meta text-[10px] text-[#9C9C96]"
+                              className="block font-display text-xs text-[#9C9C96]"
                             >
-                              CUSTOM CLIP DURATION (3 - 15 SECONDS FOR FLOW I2V)
+                              Custom Clip Duration (3-15 seconds for Flow I2V)
                             </label>
                             <input
                               type="number"
@@ -1096,8 +1085,8 @@ export default function GeneratorForm({
                       </div>
 
                       <div className="space-y-1.5">
-                        <label className="block font-editorial-meta text-[10px] text-[#9C9C96]">
-                          VIDEO WORKFLOW
+                        <label className="block font-display text-xs text-[#9C9C96]">
+                          Video Workflow
                         </label>
                         <div
                           id="video-workflow-i2v-badge"
@@ -1191,12 +1180,10 @@ export default function GeneratorForm({
                   onSelect={(val: string) => setModelQuality(val as GeminiModelQuality)}
                   headerBadge={
                     modelQuality === 'high'
-                      ? 'PRO REASONING'
+                      ? 'Pro Reasoning'
                       : modelQuality === 'lite' || modelQuality === 'flash35lite'
-                        ? 'SINGLE LITE'
-                        : modelQuality === 'flash38'
-                          ? 'SINGLE FLASH'
-                          : 'SINGLE STANDARD'
+                        ? 'Flash Lite'
+                        : 'Standard'
                   }
                 />
 

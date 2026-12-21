@@ -6,12 +6,11 @@ import {
   formatEvalReportMarkdown,
   runLiveEvalSuite,
   type EvalModeSelection,
-} from '../src/services/pipeline/liveEvalHarness';
+} from './eval/liveEvalHarness';
 
 const VALID_MODELS = new Set<GeminiModelQuality>([
   'lite',
   'flash35lite',
-  'flash38',
   'hydrogen',
   'standard',
   'high',
