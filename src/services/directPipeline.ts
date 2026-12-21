@@ -24,6 +24,7 @@ import {
 } from "../types";
 import { executeGeminiSchemaCall, paceGeminiStep } from "./geminiApi";
 import { executeImageStoryboardPipeline } from "./imageStoryboardPipeline";
+import { executeVideoStoryboardPipeline } from "./videoStoryboardPipeline";
 import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
@@ -1984,12 +1985,21 @@ export async function executeDirectPipeline(
     throw new DOMException('Cancelled by user', 'AbortError');
   }
 
-  // Easy / Light Path: Text-to-Image uses the clean 2-stage natural-language pipeline.
-  // Text-to-Video remains on the existing pipeline untouched.
+  // Easy / Light Path: Both Text-to-Image and Text-to-Video use clean natural-language pipelines.
   if (req.generationMode !== 'video') {
     return executeImageStoryboardPipeline(req, apiKey, userSignal, onStatusMessage, onPartialResult);
   }
+  return executeVideoStoryboardPipeline(req, apiKey, userSignal, onStatusMessage, onPartialResult);
+}
 
+/** @deprecated Legacy pipeline kept temporarily for reference. */
+export async function executeLegacyDirectPipeline(
+  req: GenerateStoryRequest,
+  apiKey: string,
+  userSignal?: AbortSignal,
+  onStatusMessage?: (msg: string) => void,
+  onPartialResult?: OnPartialStoryCallback
+): Promise<StoryGenerationResult> {
   onStatusMessage?.('Step 1: Splitting script to fit pacing & clip duration...');
   const plan = planNarrationClips(req);
   if (plan.totalWords === 0 || plan.plannedScenes.length === 0) {

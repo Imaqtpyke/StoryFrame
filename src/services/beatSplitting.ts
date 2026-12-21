@@ -1098,6 +1098,8 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'one:by',
   'peanut:cluster',
   'microwave:radiation',
+  'burdock:burrs',
+  'burdock:burr',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =

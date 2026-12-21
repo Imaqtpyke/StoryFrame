@@ -48,7 +48,7 @@ export function formatEntityDisplayName(rawId: string): string {
       const preserved = PRESERVED_MIXED_CASE_TOKENS[token.toLowerCase()];
       if (preserved) return [preserved];
       return token
-        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
         .split(' ')
         .filter(Boolean)
         .map((word) => {

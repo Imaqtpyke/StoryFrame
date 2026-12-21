@@ -37,9 +37,9 @@ const ALLOWED_ARCHETYPES: ReadonlySet<StoryArchetype> = new Set([
   'character_narrative',
 ]);
 
-const YEAR_TOKEN_RE = /\b(1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))\b/i;
+export const YEAR_TOKEN_RE = /\b(1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))\b/i;
 
-const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
+export const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
   type: 'OBJECT',
   properties: {
     title: { type: 'STRING' },
@@ -191,7 +191,7 @@ const DIRECT_BATCH_SCHEMA: Record<string, unknown> = {
   required: ['scenes'],
 };
 
-interface RawBible {
+export interface RawBible {
   title?: string;
   archetype?: string;
   artStyle?: string;
@@ -252,7 +252,7 @@ interface RawBatch {
   }>;
 }
 
-function cleanText(val: unknown, fallback = ''): string {
+export function cleanText(val: unknown, fallback = ''): string {
   const s = typeof val === 'string' ? normalizeUnicodeAndDashes(val).trim() : '';
   return s || fallback;
 }
@@ -278,7 +278,7 @@ function inferLocationTypeSimple(name: string, lock: string, explicit?: string):
   return 'exterior';
 }
 
-function deduplicateSentences(text: string): string {
+export function deduplicateSentences(text: string): string {
   const parts = text
     .split(/(?<=[.!?])\s+/)
     .map((p) => p.trim())
@@ -545,7 +545,7 @@ export function normalizeCompactBible(
   return { bible, styleProfile, title, archetype };
 }
 
-function buildCompactBiblePrompt(
+export function buildCompactBiblePrompt(
   req: GenerateStoryRequest,
   plannedScenes: PlannedClipScene[],
   authorNotes?: string
@@ -690,7 +690,7 @@ function buildBatchPromptsRequest(
     .join('\n');
 }
 
-function splitScenesIntoBatches(plannedScenes: PlannedClipScene[], maxBeatsPerBatch = 16): PlannedClipScene[][] {
+export function splitScenesIntoBatches(plannedScenes: PlannedClipScene[], maxBeatsPerBatch = 16): PlannedClipScene[][] {
   const batches: PlannedClipScene[][] = [];
   let current: PlannedClipScene[] = [];
   let currentBeats = 0;
@@ -1295,14 +1295,14 @@ const PROMPT_STOPWORDS = new Set([
   'was', 'were', 'has', 'have', 'had', 'not', 'but', 'all', 'one', 'two', 'out', 'off', 'top',
 ]);
 
-const NON_PHOTOREAL_FAMILIES: ReadonlySet<VisualStyleFamily> = new Set([
+export const NON_PHOTOREAL_FAMILIES: ReadonlySet<VisualStyleFamily> = new Set([
   'minimalist_flat',
   'illustration_2d',
   'stop_motion',
   'stylized_3d',
 ]);
 
-const PHOTOREAL_CONTAMINATION_RE =
+export const PHOTOREAL_CONTAMINATION_RE =
   /\b(?:85mm|50mm|35mm|24mm|f\/1\.4|f\/1\.8|f\/2\.0|f\/2\.8|bokeh|shallow\s+depth\s+of\s+field|depth\s+of\s+field|skin\s+pores|dslr|raw\s+photo|film\s+grain|anamorphic\s+lens)\b/i;
 
 export function stripPhotorealContamination(prompt: string, styleFamily?: VisualStyleFamily): string {
@@ -1329,9 +1329,9 @@ export function stripPhotorealContamination(prompt: string, styleFamily?: Visual
     .trim();
 }
 
-const SNAKE_CASE_LEAK_RE = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/;
+export const SNAKE_CASE_LEAK_RE = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/;
 
-function collectSharedStyleWords(bible: StoryBible): Set<string> {
+export function collectSharedStyleWords(bible: StoryBible): Set<string> {
   const shared = new Set<string>();
   const sources = [
     bible.worldStyle,

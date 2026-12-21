@@ -361,6 +361,11 @@ function extractOverlaysFromText(
     const ctxEnd = Math.min(sourceText.length, match.index + match[0].length + 45);
     const context = sourceText.slice(ctxStart, ctxEnd);
 
+    const isSingleLowerWord = !/\s/.test(raw) && /^[a-z]+$/.test(raw);
+    const hasExplicitLabelCue = /\b(?:reads?|reading|labeled|labelled|saying|says|titled|written|scrawled|printed)\s*$/i.test(
+      sourceText.slice(Math.max(0, match.index - 20), match.index)
+    );
+    if (isSingleLowerWord && !hasExplicitLabelCue) continue;
     let kind: OverlayCueKind = 'quote';
     if (NOTE_CONTEXT_RE.test(context)) {
       kind = 'note';

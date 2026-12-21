@@ -424,42 +424,6 @@ export function planNarrationClips(req: GenerateStoryRequest): {
     sentences.push(prepared.cleanNarration.trim());
   }
 
-  const splitClauseByWordBudget = (text: string, maxWords: number): string[] => {
-    const words = text.split(/\s+/).filter(Boolean);
-    if (words.length <= maxWords) return [text];
-
-    // Prefer splitting cleanly at commas / semicolons / colons first
-    const clauseParts = text
-      .split(/(?<=[,;:])\s+/)
-      .map((p) => p.trim())
-      .filter(Boolean);
-
-    const chunks: string[] = [];
-    let current = '';
-    for (const part of clauseParts) {
-      const partWords = part.split(/\s+/).filter(Boolean);
-      const currWords = current ? current.split(/\s+/).filter(Boolean) : [];
-      if (currWords.length > 0 && currWords.length + partWords.length <= maxWords) {
-        current = `${current} ${part}`.trim();
-      } else {
-        if (current) chunks.push(current);
-        if (partWords.length <= maxWords) {
-          current = part;
-        } else {
-          // Balanced split on word count if a single clause is still too long
-          const numChunks = Math.ceil(partWords.length / maxWords);
-          const perChunk = Math.ceil(partWords.length / numChunks);
-          for (let i = 0; i < partWords.length; i += perChunk) {
-            chunks.push(partWords.slice(i, i + perChunk).join(' '));
-          }
-          current = '';
-        }
-      }
-    }
-    if (current) chunks.push(current);
-    return chunks.length > 0 ? chunks : [text];
-  };
-
   const plannedScenes: PlannedClipScene[] = [];
 
   if (isVideo) {
@@ -473,19 +437,77 @@ export function planNarrationClips(req: GenerateStoryRequest): {
             ? 14
             : Math.max(8, Math.round(targetClipSec * 2.5));
 
+    // Phrase-safe packing: split each sentence at real phrase boundaries first,
+    // then pack consecutive phrases into balanced clips fitting targetClipSec.
+    const countWords = (text: string): number => text.split(/\s+/).filter(Boolean).length;
+    const minWordsPerClip = Math.max(4, Math.floor(maxWordsPerClip * 0.55));
+
+    const packPhrasesIntoVideoClips = (sentence: string): string[] => {
+      const totalWords = countWords(sentence);
+      if (totalWords <= maxWordsPerClip) return [sentence];
+
+      const phrases = splitSentenceIntoPhraseBeats(sentence);
+      if (phrases.length <= 1) return [sentence];
+
+      // Balanced DP over phrase indices so every cut falls on a phrase boundary
+      const n = phrases.length;
+      const targetWords = Math.max(minWordsPerClip, Math.round(maxWordsPerClip * 0.85));
+      const dp: number[] = new Array(n + 1).fill(Number.POSITIVE_INFINITY);
+      const nextIdx: number[] = new Array(n + 1).fill(n);
+      dp[n] = 0;
+
+      for (let i = n - 1; i >= 0; i--) {
+        let words = 0;
+        for (let j = i + 1; j <= n; j++) {
+          words += countWords(phrases[j - 1]);
+          if (j > i + 1 && words > maxWordsPerClip + 3) break;
+          let cost = Math.pow(words - targetWords, 2);
+          if (words > maxWordsPerClip) {
+            cost += (words - maxWordsPerClip) * 45;
+          }
+          if (j < n && words < minWordsPerClip) {
+            cost += (minWordsPerClip - words) * 28;
+          }
+          if (j === n && n > 1 && words < 4) {
+            cost += 120;
+          }
+          const lastText = phrases[j - 1].trim();
+          if (j < n && /[,;:]["'”’)\]]*$/.test(lastText)) {
+            cost -= 10;
+          } else if (j < n && /^(?:and|but|so|yet|while|when|before|after|because|which|who)\b/i.test(phrases[j])) {
+            cost -= 6;
+          }
+          const total = cost + dp[j];
+          if (total < dp[i]) {
+            dp[i] = total;
+            nextIdx[i] = j;
+          }
+        }
+      }
+
+      const packed: string[] = [];
+      let cursor = 0;
+      while (cursor < n) {
+        const end = nextIdx[cursor];
+        packed.push(phrases.slice(cursor, end).join(' ').replace(/\s+/g, ' ').trim());
+        cursor = end;
+      }
+      return packed.filter(Boolean);
+    };
+
     const clipTexts: string[] = [];
     for (const sentence of sentences) {
-      clipTexts.push(...splitClauseByWordBudget(sentence, maxWordsPerClip));
+      clipTexts.push(...packPhrasesIntoVideoClips(sentence));
     }
 
-    // Merge tiny trailing fragments (< 3 words) into the previous clip if it still fits gently
+    // Merge tiny trailing fragments (< 4 words) into an adjacent clip when it fits cleanly
     const balancedClips: string[] = [];
     for (const clip of clipTexts) {
-      const cw = clip.split(/\s+/).filter(Boolean).length;
-      if (balancedClips.length > 0 && cw <= 2) {
+      const cw = countWords(clip);
+      if (balancedClips.length > 0 && cw <= 3) {
         const prev = balancedClips[balancedClips.length - 1];
-        const pw = prev.split(/\s+/).filter(Boolean).length;
-        if (pw + cw <= maxWordsPerClip + 2) {
+        const pw = countWords(prev);
+        if (pw + cw <= maxWordsPerClip + 3) {
           balancedClips[balancedClips.length - 1] = `${prev} ${clip}`.trim();
           continue;
         }
