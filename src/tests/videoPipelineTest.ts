@@ -6,6 +6,7 @@ import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import { formatEntityDisplayName } from '../services/textSanitizers';
 import {
   findVideoContinuityIssues,
+  splitVideoScenesEvenly,
   syncShotMetadataWithStartFrame,
   validateAndPolishVideoScenes,
 } from '../services/videoStoryboardPipeline';
@@ -191,7 +192,7 @@ runTest('validateAndPolishVideoScenes syncs headers, strips motion leaks, locks 
   assert.ok(beat.startFramePrompt?.includes('1941'), 'Expected embedded 1941 Year Stamp');
   assert.ok(!/smooth motion|85mm|bokeh/i.test(beat.startFramePrompt || ''), beat.startFramePrompt);
   assert.ok(beat.i2vMotionPrompt?.startsWith('(~5s clip) '), beat.i2vMotionPrompt);
-  assert.ok(!beat.i2vMotionPrompt?.includes('--ar'), 'Motion prompt must not contain --ar');
+  assert.ok(beat.i2vMotionPrompt?.endsWith(' --ar 9:16'), `Motion prompt must end with --ar 9:16: ${beat.i2vMotionPrompt}`);
   assert.ok(beat.i2vMotionPrompt?.includes('Inside 3M Laboratory'), 'Interior phrasing should say Inside');
   assert.ok(beat.i2vMotionPrompt?.includes('In 1941, George de Mestral examined burdock burrs under his microscope.'), 'Must lock exact voiceover line');
   assert.ok(!beat.i2vMotionPrompt?.includes('WRONG HALLUCINATED LINE'), 'Must replace hallucinated voiceover');
@@ -218,7 +219,7 @@ runTest('validateAndPolishVideoScenes syncs headers, strips motion leaks, locks 
     5,
     false
   );
-  assert.ok(silentScenes[0].beats[0].i2vMotionPrompt?.endsWith('no spoken dialogue.'));
+  assert.ok(silentScenes[0].beats[0].i2vMotionPrompt?.endsWith('no spoken dialogue. --ar 9:16'));
   assert.ok(!silentScenes[0].beats[0].i2vMotionPrompt?.includes('Should disappear'));
 });
 
@@ -270,6 +271,162 @@ runTest('findVideoContinuityIssues flags static motion, missing Audio, motion le
   assert.ok(issues.some((i) => i.code === 'missing_audio_cue'));
   assert.ok(issues.some((i) => i.code === 'motion_in_start_frame'));
   assert.ok(issues.some((i) => i.code === 'repeated_framing' && i.sceneIndex === 3));
+});
+
+// 6. Regression: framing sync, static motion fallback, even batching, and non-year monospace bar stripping
+runTest('Fixes framing sync, static camera grammar, even batching, and stray non-year year bars', () => {
+  assert.deepEqual(
+    syncShotMetadataWithStartFrame('Medium close-up, high-angle shot of Harry Coover.', 'Close-Up', 'High-Angle'),
+    { shotType: 'Medium Close-Up', cameraAngle: 'High-Angle' }
+  );
+  assert.deepEqual(
+    syncShotMetadataWithStartFrame('Macro eye-level shot of a translucent liquid.', 'Macro close-up', 'macro'),
+    { shotType: 'Macro Close-Up', cameraAngle: 'Eye-Level' }
+  );
+  assert.deepEqual(
+    syncShotMetadataWithStartFrame('Over-the-shoulder eye-level shot of Noah mixing putty.', 'Over-the-Shoulder', 'Over-the-Shoulder'),
+    { shotType: 'Over-the-Shoulder', cameraAngle: 'Eye-Level' }
+  );
+  assert.deepEqual(
+    syncShotMetadataWithStartFrame('Close-up of a tin on a desk.', 'Close-Up', 'macro'),
+    { shotType: 'Close-Up', cameraAngle: 'Eye-Level' }
+  );
+
+  // Even batch splitting (10 -> 5 + 5, 9 -> 5 + 4, 8 -> 8, 12 -> 6 + 6)
+  const makeScenes = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      index: i + 1,
+      narratorLine: `Clip ${i + 1}.`,
+      estimatedSeconds: 5,
+      beats: [{ beatIndex: 1, textSpan: `Clip ${i + 1}.`, estimatedSeconds: 5 }],
+    }));
+  assert.deepEqual(splitVideoScenesEvenly(makeScenes(10), 8).map((b) => b.length), [5, 5]);
+  assert.deepEqual(splitVideoScenesEvenly(makeScenes(9), 8).map((b) => b.length), [5, 4]);
+  assert.deepEqual(splitVideoScenesEvenly(makeScenes(8), 8).map((b) => b.length), [8]);
+  assert.deepEqual(splitVideoScenesEvenly(makeScenes(12), 8).map((b) => b.length), [6, 6]);
+
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Super Glue',
+      archetype: 'science_mechanism',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'cool gray and glass blue',
+      lighting: 'overhead lab fluorescents',
+      era: '1951',
+      setting: 'Kodak Laboratory',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [{ id: 'lab', name: 'Kodak Laboratory', locationType: 'interior', visualLock: 'a Kodak research laboratory', firstSceneIndex: 1 }],
+    },
+    {
+      story: 'Nine years later, while supervising a team developing heat-resistant polymers.',
+      characterStyle: 'PS1 retro low-poly 3D',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      videoVoiceoverAudio: true,
+      targetVideoDuration: 5,
+    }
+  );
+
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        shotType: 'Medium Shot',
+        cameraAngle: 'Eye-Level',
+        cameraMovement: 'Static',
+        locationId: 'lab',
+        startFramePrompt:
+          'Medium eye-level shot inside a Kodak research laboratory. White 1951 text in monospace pixel font on a black rectangular background bar at the bottom. PS1 retro low-poly 3D. --ar 9:16',
+        i2vMotionPrompt:
+          'A static shot of the scientist staring down at the two glued glass prisms in disbelief.',
+        ambientSfx: 'fluorescent light hum',
+      },
+      {
+        sceneIndex: 2,
+        shotType: 'Medium Shot',
+        cameraAngle: 'Eye-Level',
+        cameraMovement: 'Static',
+        locationId: 'lab',
+        startFramePrompt: 'Medium eye-level shot of a prism on a bench. PS1 retro low-poly 3D. --ar 9:16',
+        i2vMotionPrompt: 'Dust settles softly over the glass prisms on the metal bench.',
+        ambientSfx: 'quiet room hum',
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Nine years later, while supervising a team developing heat-resistant polymers.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'Nine years later, while supervising a team developing heat-resistant polymers.', estimatedSeconds: 5 }],
+      },
+      {
+        index: 2,
+        narratorLine: 'The prisms never moved again.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'The prisms never moved again.', estimatedSeconds: 5 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    5,
+    true
+  );
+
+  assert.equal(polished[0].beats[0].yearStamp, undefined);
+  assert.ok(!/1951|monospace|rectangular/i.test(polished[0].beats[0].startFramePrompt || ''), polished[0].beats[0].startFramePrompt);
+  assert.ok(!/performs a static/i.test(polished[0].beats[0].i2vMotionPrompt || ''), polished[0].beats[0].i2vMotionPrompt);
+  assert.ok(!/performs a static/i.test(polished[1].beats[0].i2vMotionPrompt || ''), polished[1].beats[0].i2vMotionPrompt);
+  assert.ok(/camera holds steady for 5 seconds/i.test(polished[1].beats[0].i2vMotionPrompt || ''), polished[1].beats[0].i2vMotionPrompt);
+});
+
+// 7. Regression: Play-Doh & Super Glue exact narration preservation and cleaner splits
+runTest('planNarrationClips avoids Play-Doh and Super Glue dangling splits', () => {
+  const playDoh =
+    "Play-Doh started out in the 1930s as a wallpaper cleaner designed to scrub soot left behind by coal furnaces. Made by Kutol Products in Cincinnati and developed with help from Noah McVicker, the putty was a soft, non-toxic blend of flour, water, salt, borax, and mineral oil. Most homes heated rooms by burning coal, leaving thick soot across walls; rolling the tacky dough over wallpaper lifted the grime cleanly away instead of smearing it like a wet rag. After World War II, however, families switched to cleaner gas and electric heating and washable vinyl wallpaper—causing Kutol's sales to plummet toward bankruptcy.";
+  const superGlue =
+    "Super Glue was invented completely by accident—twice—by Dr. Harry Coover while working as a chemist at Eastman Kodak, first in 1942 and again in 1951. In 1942, Coover was trying to mold clear plastic gunsights for Allied soldiers and experimented with chemicals called cyanoacrylates. His team quickly rejected the formula as a failure because it stuck aggressively to everything it touched inside the lab. Nine years later, while supervising a team developing heat-resistant polymers for jet cockpit canopies, colleague Fred Joyner spread a thin film of ethyl cyanoacrylate between two glass refractometer prisms to measure how it bent light—and instantly cemented the pricey prisms shut.";
+
+  for (const [label, story] of [
+    ['Play-Doh', playDoh],
+    ['Super Glue', superGlue],
+  ] as const) {
+    const plan = planNarrationClips({
+      story,
+      characterStyle: 'PS1 retro low-poly 3D',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+    });
+    const lines = plan.plannedScenes.map((s) => s.narratorLine);
+    console.log(`  [${label} clips]: ${lines.map((l, i) => `S${i + 1}="${l}"`).join(' | ')}`);
+    const joined = lines
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .replace(/([—–])\s+/g, '$1')
+      .trim();
+    const expected = story
+      .replace(/\s+/g, ' ')
+      .replace(/([—–])\s+/g, '$1')
+      .trim();
+    assert.equal(joined, expected, `${label} must preserve exact narration`);
+
+    for (let i = 0; i < lines.length - 1; i++) {
+      const cur = lines[i];
+      const next = lines[i + 1];
+      assert.ok(!/\bdesigned$/i.test(cur), `${label} split after "designed": "${cur}" | "${next}"`);
+      assert.ok(!/\bstuck$/i.test(cur), `${label} split after "stuck": "${cur}" | "${next}"`);
+      assert.ok(!/\bspread$/i.test(cur), `${label} split after "spread": "${cur}" | "${next}"`);
+      assert.ok(!/\bgas$/i.test(cur) || !/^and\s+electric/i.test(next), `${label} split "gas | and electric": "${cur}" | "${next}"`);
+    }
+  }
 });
 
 console.log('\nAll Text-to-Video pipeline tests passed!');

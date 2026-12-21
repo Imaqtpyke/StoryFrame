@@ -946,6 +946,12 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'crashed',
   'capsized',
   'flipped',
+  'designed',
+  'spread',
+  'spreads',
+  'stick',
+  'sticks',
+  'stuck',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([

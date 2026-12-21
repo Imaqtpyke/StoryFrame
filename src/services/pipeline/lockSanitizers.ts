@@ -19,6 +19,7 @@ import {
 import { PlannedClipScene } from "../groundedCheckpoint";
 import { stage0PrepareNarration } from "../stage0Prepare";
 import {
+  hasInvalidSplitEnding,
   isStandaloneDatePhrase,
   splitSentenceIntoPhraseBeats,
   splitTextIntoSentences,
@@ -446,15 +447,59 @@ export function planNarrationClips(req: GenerateStoryRequest): {
       const totalWords = countWords(sentence);
       if (totalWords <= maxWordsPerClip) return [sentence];
 
-      const phrases = splitSentenceIntoPhraseBeats(sentence);
+      // Split on unspaced em/en dashes first (while preserving exact visible text)
+      const dashParts = sentence
+        .split(/(?<=\S)(?=[—–])|(?<=[—–])(?=\S)/)
+        .reduce<string[]>((acc, chunk) => {
+          const trimmed = chunk.trim();
+          if (!trimmed) return acc;
+          if (/^[—–]+$/.test(trimmed) && acc.length > 0) {
+            acc[acc.length - 1] = `${acc[acc.length - 1]}${trimmed}`;
+          } else {
+            acc.push(trimmed);
+          }
+          return acc;
+        }, []);
+
+      // Also break before general contrast phrases ("instead of", "rather than") when not already after punctuation
+      const refinedParts = (dashParts.length > 1 ? dashParts : [sentence]).flatMap((part) =>
+        part
+          .split(/\s+(?=(?:instead\s+of|rather\s+than)\b)/i)
+          .map((p) => p.trim())
+          .filter(Boolean)
+      );
+
+      // Build phrase units and avoid stranding short "X and Y" modifiers across a split when a later clause break exists
+      const rawPhrases = refinedParts.flatMap((part) => splitSentenceIntoPhraseBeats(part));
+      const phrases: string[] = [];
+      for (const ph of rawPhrases) {
+        const sub = ph.split(/\s+(?=and\s+\S+\s+\S+\s+\S+)/i).map((p) => p.trim()).filter(Boolean);
+        // Merge a lone trailing "gas" onto the following "and electric heating" fragment so the coordinate pair stays together
+        if (
+          phrases.length > 0 &&
+          sub.length >= 2 &&
+          /^and\s+[a-z-]+\s+[a-z-]+$/i.test(sub[0])
+        ) {
+          phrases[phrases.length - 1] = `${phrases[phrases.length - 1]} ${sub[0]}`.trim();
+          phrases.push(...sub.slice(1));
+        } else {
+          phrases.push(...sub);
+        }
+      }
       if (phrases.length <= 1) return [sentence];
 
-      // Balanced DP over phrase indices so every cut falls on a phrase boundary
+      // Balanced DP over phrase indices so every cut prefers real punctuation & clause boundaries
       const n = phrases.length;
       const targetWords = Math.max(minWordsPerClip, Math.round(maxWordsPerClip * 0.85));
       const dp: number[] = new Array(n + 1).fill(Number.POSITIVE_INFINITY);
       const nextIdx: number[] = new Array(n + 1).fill(n);
       dp[n] = 0;
+
+      const ATTACHMENT_HEAD_RE =
+        /^(?:of|to|for|with|from|at|in|on|by|as|called|named|known|designed|built|made|used|into|across|between)\b/i;
+      const CLAUSE_CONJ_RE =
+        /^(?:but|so|yet|while|when|before|after|because|which|who|although|though|however)\b/i;
+      const MANNER_ADVERB_HEAD_RE = /^[a-z]{4,}ly\b/i;
 
       for (let i = n - 1; i >= 0; i--) {
         let words = 0;
@@ -471,11 +516,32 @@ export function planNarrationClips(req: GenerateStoryRequest): {
           if (j === n && n > 1 && words < 4) {
             cost += 120;
           }
-          const lastText = phrases[j - 1].trim();
-          if (j < n && /[,;:]["'”’)\]]*$/.test(lastText)) {
-            cost -= 10;
-          } else if (j < n && /^(?:and|but|so|yet|while|when|before|after|because|which|who)\b/i.test(phrases[j])) {
-            cost -= 6;
+          if (j < n) {
+            const lastText = phrases[j - 1].trim();
+            const nextText = phrases[j].trim();
+            const endsStrongPunct = /[;:—–]["'”’)\]]*$/.test(lastText);
+            const endsComma = /,["'”’)\]]*$/.test(lastText);
+            if (endsStrongPunct) {
+              cost -= 36;
+            } else if (endsComma) {
+              cost -= 22;
+            } else {
+              if (hasInvalidSplitEnding(lastText, nextText).invalid) {
+                cost += 180;
+              }
+              if (ATTACHMENT_HEAD_RE.test(nextText)) {
+                cost += 80;
+              }
+              if (MANNER_ADVERB_HEAD_RE.test(nextText)) {
+                cost += 80;
+              }
+              if (CLAUSE_CONJ_RE.test(nextText)) {
+                cost -= 10;
+              } else if (/^and\b/i.test(nextText)) {
+                // Only slightly avoid splitting mid-noun-phrase "gas | and electric heating"
+                cost += 18;
+              }
+            }
           }
           const total = cost + dp[j];
           if (total < dp[i]) {
@@ -489,7 +555,12 @@ export function planNarrationClips(req: GenerateStoryRequest): {
       let cursor = 0;
       while (cursor < n) {
         const end = nextIdx[cursor];
-        packed.push(phrases.slice(cursor, end).join(' ').replace(/\s+/g, ' ').trim());
+        let joined = phrases[cursor];
+        for (let k = cursor + 1; k < end; k++) {
+          const prevEndsDash = /[—–]$/.test(joined.trim());
+          joined = prevEndsDash ? `${joined.trim()}${phrases[k].trim()}` : `${joined.trim()} ${phrases[k].trim()}`;
+        }
+        packed.push(joined.replace(/\s+/g, ' ').trim());
         cursor = end;
       }
       return packed.filter(Boolean);
