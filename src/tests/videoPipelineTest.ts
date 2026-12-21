@@ -429,4 +429,106 @@ runTest('planNarrationClips avoids Play-Doh and Super Glue dangling splits', () 
   }
 });
 
+// 8. Regression: Kevlar 3s lighting-angle immunity, non-duplicate OTS, Title Case cameraMovement, split guards, and 3s word cap
+runTest('Prevents Kevlar 3s angle hijack, duplicate OTS, lowercase movement, bad splits, and >8-word 3s clips', () => {
+  // Lighting phrase must NOT hijack cameraAngle
+  assert.deepEqual(
+    syncShotMetadataWithStartFrame(
+      'Medium shot, eye-level view of a chemist standing at a lab bench with overhead diffuse lighting.',
+      'Medium Shot',
+      'Eye-Level'
+    ),
+    { shotType: 'Medium Shot', cameraAngle: 'Eye-Level' }
+  );
+  // Over-the-Shoulder shot without explicit tilt must NOT duplicate OTS into cameraAngle
+  assert.deepEqual(
+    syncShotMetadataWithStartFrame(
+      'Medium over-the-shoulder shot of a glass beaker on a metal counter.',
+      'Over-the-Shoulder',
+      'Over-the-Shoulder'
+    ),
+    { shotType: 'Over-the-Shoulder', cameraAngle: 'Eye-Level' }
+  );
+  // Actual overhead framing still works
+  assert.deepEqual(
+    syncShotMetadataWithStartFrame(
+      'Overhead shot of beakers arranged on a metal bench.',
+      'Wide Shot',
+      'Eye-Level'
+    ),
+    { shotType: 'Wide Shot', cameraAngle: 'Overhead' }
+  );
+
+  // Split guards for throw/out, times/stronger, and useful
+  assert.equal(hasInvalidSplitEnding('refusing to throw', 'out the cloudy mix').invalid, true);
+  assert.equal(hasInvalidSplitEnding('five times', 'stronger than steel').invalid, true);
+  assert.equal(hasInvalidSplitEnding('useful', 'chemistry in the lab').invalid, true);
+
+  // Title Case cameraMovement normalization
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Kevlar',
+      archetype: 'science_mechanism',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'yellow and slate gray',
+      lighting: 'overhead diffuse lighting',
+      era: '1965',
+      setting: 'DuPont Lab',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [{ id: 'lab', name: 'DuPont Lab', locationType: 'interior', visualLock: 'a DuPont chemistry lab', firstSceneIndex: 1 }],
+    },
+    {
+      story: 'Test.',
+      characterStyle: 'PS1 retro low-poly 3D',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 3,
+    }
+  );
+  const res = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        shotType: 'Medium Shot',
+        cameraAngle: 'Eye-Level',
+        cameraMovement: 'slow push-in',
+        locationId: 'lab',
+        startFramePrompt: 'Medium eye-level shot inside a DuPont chemistry lab with overhead diffuse lighting. PS1 retro low-poly 3D. --ar 9:16',
+        i2vMotionPrompt: 'Hands lift a glass flask as the camera pushes in slowly.',
+        ambientSfx: 'soft glass clink',
+      },
+    ],
+    [{ index: 1, narratorLine: 'She tested the solution.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'She tested the solution.', estimatedSeconds: 3 }] }],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+  assert.equal(res[0].beats[0].cameraMovement, 'Slow Push-In');
+  assert.equal(res[0].beats[0].cameraAngle, 'Eye-Level');
+
+  // 3s video clips must stay <= 8 words so pacing warnings stay clear
+  const kevlarStyle =
+    'In 1965, Stephanie Kwolek discovered Kevlar at DuPont, refusing to throw out a cloudy liquid mixture that turned into a fiber five times stronger than steel and transformed useful chemistry into life-saving body armor.';
+  const plan3s = planNarrationClips({
+    story: kevlarStyle,
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+    targetVideoDuration: 3,
+  });
+  for (const sc of plan3s.plannedScenes) {
+    const wc = sc.narratorLine.split(/\s+/).filter(Boolean).length;
+    assert.ok(wc <= 8, `3s clip exceeded 8 words (${wc}): "${sc.narratorLine}"`);
+  }
+});
+
 console.log('\nAll Text-to-Video pipeline tests passed!');

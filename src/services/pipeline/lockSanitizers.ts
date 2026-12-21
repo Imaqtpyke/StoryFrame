@@ -501,14 +501,15 @@ export function planNarrationClips(req: GenerateStoryRequest): {
         /^(?:but|so|yet|while|when|before|after|because|which|who|although|though|however)\b/i;
       const MANNER_ADVERB_HEAD_RE = /^[a-z]{4,}ly\b/i;
 
+      const hardMaxWords = targetClipSec <= 3 ? 8 : maxWordsPerClip + 3;
       for (let i = n - 1; i >= 0; i--) {
         let words = 0;
         for (let j = i + 1; j <= n; j++) {
           words += countWords(phrases[j - 1]);
-          if (j > i + 1 && words > maxWordsPerClip + 3) break;
+          if (j > i + 1 && words > hardMaxWords) break;
           let cost = Math.pow(words - targetWords, 2);
           if (words > maxWordsPerClip) {
-            cost += (words - maxWordsPerClip) * 45;
+            cost += (words - maxWordsPerClip) * (targetClipSec <= 3 ? 300 : 45);
           }
           if (j < n && words < minWordsPerClip) {
             cost += (minWordsPerClip - words) * 28;
@@ -575,10 +576,11 @@ export function planNarrationClips(req: GenerateStoryRequest): {
     const balancedClips: string[] = [];
     for (const clip of clipTexts) {
       const cw = countWords(clip);
+      const hardMaxMerge = targetClipSec <= 3 ? 8 : maxWordsPerClip + 3;
       if (balancedClips.length > 0 && cw <= 3) {
         const prev = balancedClips[balancedClips.length - 1];
         const pw = countWords(prev);
-        if (pw + cw <= maxWordsPerClip + 3) {
+        if (pw + cw <= hardMaxMerge) {
           balancedClips[balancedClips.length - 1] = `${prev} ${clip}`.trim();
           continue;
         }

@@ -149,31 +149,53 @@ function normalizeCameraAngleLabel(value: string): string {
   return 'Eye-Level';
 }
 
+function formatCameraMovementTitleCase(value?: string): string {
+  const raw = cleanText(value, 'Slow Push-In');
+  return raw
+    .split(/\s+/)
+    .map((word) =>
+      word
+        .split('-')
+        .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase() : part))
+        .join('-')
+    )
+    .join(' ');
+}
+
 export function syncShotMetadataWithStartFrame(
   startFramePrompt: string,
   rawShotType?: string,
   rawCameraAngle?: string
 ): { shotType: string; cameraAngle: string } {
-  const lead = (startFramePrompt || '').slice(0, 95).toLowerCase();
+  const rawLead = (startFramePrompt || '').slice(0, 95).toLowerCase();
+  // Isolate the opening framing clause so lighting phrases ("overhead diffuse lighting") never hijack cameraAngle
+  const framingClause = rawLead
+    .split(/\b(?:of|inside|at|in|with|under|depicting|showing|featuring)\b|[.!?;]/)[0]
+    .slice(0, 65)
+    .trim();
+  const angleText = framingClause.replace(
+    /\b(?:overhead|top[- ]down)\s+(?:[a-z-]+\s+){0,2}(?:light(?:ing)?|fluorescent|lamp|sun(?:light)?|glow|bulb|fixture)s?\b/g,
+    ''
+  );
 
   let shotType = cleanText(rawShotType, 'Medium Shot');
   if (
-    /\b(?:macro\s+(?:close[- ]up|shot|view|eye[- ]level|high[- ]angle|low[- ]angle)|microscopic\s+(?:close[- ]up|view|shot))\b/.test(lead)
+    /\b(?:macro\s+(?:close[- ]up|shot|view|eye[- ]level|high[- ]angle|low[- ]angle)|microscopic\s+(?:close[- ]up|view|shot))\b/.test(framingClause)
   ) {
     shotType = 'Macro Close-Up';
-  } else if (/\bextreme\s+close[- ]up\b/.test(lead)) {
+  } else if (/\bextreme\s+close[- ]up\b/.test(framingClause)) {
     shotType = 'Extreme Close-Up';
-  } else if (/\bmedium\s+close[- ]up\b/.test(lead)) {
+  } else if (/\bmedium\s+close[- ]up\b/.test(framingClause)) {
     shotType = 'Medium Close-Up';
-  } else if (/\bclose[- ]up\b/.test(lead)) {
+  } else if (/\bclose[- ]up\b/.test(framingClause)) {
     shotType = 'Close-Up';
-  } else if (/\bover[- ]the[- ]shoulder\b/.test(lead)) {
+  } else if (/\bover[- ]the[- ]shoulder\b/.test(framingClause)) {
     shotType = 'Over-the-Shoulder';
-  } else if (/\bwide\s+establishing\b/.test(lead)) {
+  } else if (/\bwide\s+establishing\b/.test(framingClause)) {
     shotType = 'Wide Establishing';
-  } else if (/\b(?:wide|full)\s+(?:[a-z-]+\s+){0,2}shot\b/.test(lead)) {
+  } else if (/\b(?:wide|full)\s+(?:[a-z-]+\s+){0,2}shot\b/.test(framingClause)) {
     shotType = 'Wide Shot';
-  } else if (/\bmedium\s+(?:[a-z-]+\s+){0,2}shot\b/.test(lead)) {
+  } else if (/\bmedium\s+(?:[a-z-]+\s+){0,2}shot\b/.test(framingClause)) {
     shotType = 'Medium Shot';
   }
 
@@ -186,15 +208,17 @@ export function syncShotMetadataWithStartFrame(
     cameraAngle = normalizeCameraAngleLabel(cameraAngle);
   }
 
-  if (/\b(?:overhead|top[- ]down|bird'?s[- ]eye)\b/.test(lead)) {
+  if (/\b(?:overhead|top[- ]down|bird'?s[- ]eye)\b/.test(angleText)) {
     cameraAngle = 'Overhead';
-  } else if (/\blow[- ]angle\b/.test(lead)) {
+  } else if (/\blow[- ]angle\b/.test(angleText)) {
     cameraAngle = 'Low-Angle';
-  } else if (/\bhigh[- ]angle\b/.test(lead)) {
+  } else if (/\bhigh[- ]angle\b/.test(angleText)) {
     cameraAngle = 'High-Angle';
-  } else if (/\beye[- ]level\b/.test(lead)) {
+  } else if (/\beye[- ]level\b/.test(angleText)) {
     cameraAngle = 'Eye-Level';
-  } else if (/\bover[- ]the[- ]shoulder\b/.test(lead)) {
+  } else if (shotType === 'Over-the-Shoulder' && cameraAngle === 'Over-the-Shoulder') {
+    cameraAngle = 'Eye-Level';
+  } else if (/\bover[- ]the[- ]shoulder\b/.test(angleText) && shotType !== 'Over-the-Shoulder') {
     cameraAngle = 'Over-the-Shoulder';
   }
 
@@ -318,9 +342,9 @@ function buildVideoBatchPrompt(params: {
     `2. i2vMotionPrompt (CONTINUOUS ${clipSec}s MOTION, 30-45 words, consistent across all clips): Always start with "(~${clipSec}s clip) " and describe continuous physical action evolving directly from the exact prop, character, outfit, and setting in startFramePrompt, PLUS one smooth camera movement paced for ${clipSec} seconds (e.g. slow push-in, gentle pan right, subtle drift, static locked-off frame). Keep lighting consistent. Do NOT write an Audio: line inside i2vMotionPrompt if you fill ambientSfx, or write a clean ambient-only SFX. The pipeline appends the Audio line and ${aspectFlag}.`,
     `3. ambientSfx: 4-10 concrete words describing realistic foley/room tone ONLY (no spoken words, no square brackets). ${includeVoiceover ? 'The pipeline automatically appends the exact spoken Voiceover line.' : 'No spoken dialogue.'}`,
     '4. EXACT VISUAL MATCH: Every visual detail MUST fit the shot size (do NOT claim microscopic hooks are visible in a wide shot across a room). Never show future inventions or unintroduced characters before their firstScene. Always match the exact prop in the narration (and continuation context when provided).',
-    '5. HEADER SYNC: shotType and cameraAngle MUST match the opening framing words of startFramePrompt exactly. Always use valid cameraAngle labels (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder) - never put "macro" or "tracking" in cameraAngle. Vary shotType and cameraAngle across consecutive clips so no 3 clips in a row repeat the same static framing.',
-    `6. YEAR STAMP: ONLY when a clip's own narration line explicitly contains a 4-digit year (e.g. 1941, 1968), set yearStamp and include title-card lettering reading that exact year in ${typoText} inside startFramePrompt. NEVER add year bars, black rectangular plates, monospace pixel dates, or title cards on clips without an explicit 4-digit year in their own line (even after phrases like "Nine years later").`,
-    '7. Keep brand/alphanumeric names intact (e.g. "3M", never "3 M"). Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes.',
+    '5. HEADER SYNC: shotType and cameraAngle MUST match the opening framing words of startFramePrompt exactly. Always use valid cameraAngle labels (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder) - never put "macro" or "tracking" in cameraAngle, and never duplicate Over-the-Shoulder in both shotType and cameraAngle (use Eye-Level when no tilt is stated). Keep background walls and palette consistent across batches unless the location changes. Vary shotType and cameraAngle across consecutive clips so no 3 clips in a row repeat the same static framing.',
+    `6. YEAR STAMP: ONLY when a clip's own narration line explicitly contains a 4-digit year (e.g. 1941, 1968), set yearStamp and include crisp foreground title-card overlay lettering (never painted on background walls) reading that exact year in ${typoText} inside startFramePrompt. NEVER add year bars, black rectangular plates, monospace pixel dates, or title cards on clips without an explicit 4-digit year in their own line (even after phrases like "Nine years later").`,
+    '7. Keep brand/alphanumeric names intact (e.g. "3M", never "3 M"). Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes. Format cameraMovement in Title Case (e.g. "Slow Push-In", "Static").',
     '',
     'CLIPS TO WRITE:',
     sceneLines,
@@ -452,7 +476,7 @@ export function validateAndPolishVideoScenes(
       includeVoiceover,
     });
 
-    const cameraMovement = cleanText(raw?.cameraMovement, 'Slow Push-In');
+    const cameraMovement = formatCameraMovementTitleCase(raw?.cameraMovement);
     let motionBody = deduplicateSentences(bodyWithoutAudio).trim();
     if (!motionBody) {
       motionBody = /\b(?:static|locked[\s-]?off|still|hold\s+steady)\b/i.test(cameraMovement)

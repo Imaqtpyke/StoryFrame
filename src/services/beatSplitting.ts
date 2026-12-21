@@ -304,6 +304,7 @@ const WEAK_TRAILING_MODIFIERS = new Set([
 
 const TRAILING_ADJECTIVES = new Set([
   'abandoned',
+  'useful',
   'old',
   'new',
   'historical',
@@ -1106,6 +1107,10 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'microwave:radiation',
   'burdock:burrs',
   'burdock:burr',
+  'throw:out',
+  'threw:out',
+  'throws:out',
+  'throwing:out',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -1314,6 +1319,14 @@ export function hasInvalidSplitEnding(
   }
   if (nextBeatText && UNIT_TOKENS.has(nextClean) && /^(?:\d{1,3}(?:,\d{3})+|\d+)$/.test(lastClean)) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits across number and unit' };
+  }
+  if (
+    nextBeatText &&
+    !endsWithClausePunct &&
+    lastClean === 'times' &&
+    (COMPARATIVE_TOKENS.has(nextClean) || /^(?:stronger|weaker|faster|slower|bigger|smaller|heavier|lighter|longer|shorter|wider|deeper|higher|lower|harder|softer|brighter|darker|hotter|colder|tougher)$/i.test(nextClean))
+  ) {
+    return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits multiplier from comparative' };
   }
   if (nextBeatText && !endsWithClausePunct && lastClean === 'nothing' && nextClean === 'but') {
     return { invalid: true, token: 'nothing but', reason: 'splits "nothing but"' };
