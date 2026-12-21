@@ -1,4 +1,4 @@
-export const WEB3FORMS_ENDPOINT = 'https://api.web3forms.com/submit';
+export const FEEDBACK_API_ENDPOINT = '/api/feedback';
 export const MAX_STORYBOARD_FEEDBACK_BYTES = 200 * 1024;
 export const STORYBOARD_HEADER_MARKER = '# Production Storyboard & Shot List';
 export const STORYBOARD_FILENAME_RE = /^[a-z0-9][a-z0-9._-]*-storyboard\.md$/i;

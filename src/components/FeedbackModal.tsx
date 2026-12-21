@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X, MessageSquare, Upload, FileText, Trash2, AlertCircle, Send } from 'lucide-react';
 import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 import {
-  WEB3FORMS_ENDPOINT,
+  FEEDBACK_API_ENDPOINT,
   validateFeedbackMessage,
   validateStoryboardMarkdownFile,
 } from '../utils/feedbackValidation';
@@ -13,8 +13,6 @@ interface FeedbackModalProps {
   onClose: () => void;
   onSuccess?: () => void;
 }
-
-const DEFAULT_WEB3FORMS_ACCESS_KEY = '84b75552-ef1a-41aa-bd96-9b277a79258d';
 
 const FEEDBACK_CATEGORIES = [
   'Flagged Beat / Bug',
@@ -29,18 +27,6 @@ interface AttachedStoryboard {
   name: string;
   size: number;
   content: string;
-}
-
-function resolveWeb3FormsAccessKey(): string {
-  const viteEnv =
-    typeof import.meta !== 'undefined'
-      ? (import.meta as unknown as { env?: Record<string, unknown> }).env
-      : undefined;
-  const fromEnv =
-    typeof viteEnv?.VITE_WEB3FORMS_ACCESS_KEY === 'string'
-      ? viteEnv.VITE_WEB3FORMS_ACCESS_KEY.trim()
-      : '';
-  return fromEnv || DEFAULT_WEB3FORMS_ACCESS_KEY;
 }
 
 export default function FeedbackModal({ isOpen, onClose, onSuccess }: FeedbackModalProps) {
@@ -139,31 +125,21 @@ export default function FeedbackModal({ isOpen, onClose, onSuccess }: FeedbackMo
       }
     }
 
-    const accessKey = resolveWeb3FormsAccessKey();
-    if (!accessKey) {
-      setSubmitError('Feedback is not configured right now. Please try again later.');
-      return;
-    }
-
     setIsSubmitting(true);
     try {
       const payload: Record<string, string> = {
-        access_key: accessKey,
-        subject: `StoryFrame Feedback: ${category}`,
-        from_name: 'StoryFrame Feedback Form',
         category,
         message: message.trim(),
       };
       if (trimmedEmail) {
-        payload.replyto = trimmedEmail;
-        payload.email = trimmedEmail;
+        payload.replyEmail = trimmedEmail;
       }
       if (attachedFile) {
-        payload.storyboard_filename = attachedFile.name;
-        payload.storyboard_markdown = attachedFile.content;
+        payload.storyboardFilename = attachedFile.name;
+        payload.storyboardContent = attachedFile.content;
       }
 
-      const res = await fetch(WEB3FORMS_ENDPOINT, {
+      const res = await fetch(FEEDBACK_API_ENDPOINT, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -172,9 +148,9 @@ export default function FeedbackModal({ isOpen, onClose, onSuccess }: FeedbackMo
         body: JSON.stringify(payload),
       });
 
-      const data = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string };
+      const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
       if (!res.ok || !data.success) {
-        throw new Error(data.message || 'Could not send feedback right now.');
+        throw new Error(data.error || 'Could not send feedback right now.');
       }
 
       resetForm();
@@ -182,7 +158,11 @@ export default function FeedbackModal({ isOpen, onClose, onSuccess }: FeedbackMo
       onClose();
     } catch (err) {
       console.error('Feedback submission failed:', err);
-      setSubmitError('Could not send your feedback right now. Your message is still here, please try again.');
+      const friendly =
+        err instanceof Error && err.message && err.message.length < 140
+          ? err.message
+          : 'Could not send your feedback right now. Your message is still here, please try again.';
+      setSubmitError(friendly);
     } finally {
       setIsSubmitting(false);
     }
