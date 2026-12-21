@@ -351,7 +351,7 @@ function extractOverlaysFromText(
   QUOTED_TEXT_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = QUOTED_TEXT_RE.exec(sourceText)) !== null) {
-    const raw = (match[1] || '').trim();
+    const raw = (match[1] || '').trim().replace(/[,.;:]+$/, '').trim();
     if (raw.length < 2) continue;
     const lower = raw.toLowerCase();
     if (seen.has(lower)) continue;

@@ -305,6 +305,12 @@ const WEAK_TRAILING_MODIFIERS = new Set([
 const TRAILING_ADJECTIVES = new Set([
   'abandoned',
   'useful',
+  'failed',
+  'bumpy',
+  'automated',
+  'liquid',
+  'metal',
+  'independent',
   'old',
   'new',
   'historical',
@@ -953,6 +959,10 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'stick',
   'sticks',
   'stuck',
+  'ship',
+  'ships',
+  'shipped',
+  'shipping',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([

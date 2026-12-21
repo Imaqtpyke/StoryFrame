@@ -39,6 +39,31 @@ const ALLOWED_ARCHETYPES: ReadonlySet<StoryArchetype> = new Set([
 
 export const YEAR_TOKEN_RE = /\b(1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))\b/i;
 
+const YEAR_PREP_STOPWORDS = new Set([
+  'IN', 'ON', 'AT', 'BY', 'OF', 'TO', 'FROM', 'FOR', 'UNTIL', 'SINCE', 'AFTER', 'BEFORE',
+  'CIRCA', 'YEAR', 'THE', 'AND', 'OR', 'BUT', 'WAS', 'WERE', 'ARE', 'IS', 'AROUND', 'ABOUT',
+  'BY', 'UNTIL', 'DURING', 'MID', 'EARLY', 'LATE', 'BETWEEN',
+]);
+
+export function extractExplicitYearStamp(text: string): string | undefined {
+  if (!text) return undefined;
+  const re = new RegExp(YEAR_TOKEN_RE.source, 'gi');
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const before = text.slice(Math.max(0, match.index - 24), match.index);
+    // Ignore product/model numbers like "IBM 1401", "Model 1900", "Series 2000", "Type 1950"
+    if (/\b(?:model|series|type|mark|mk|version|ver|no\.?|number|num|code|unit)\s+$/i.test(before)) {
+      continue;
+    }
+    const brandPrefix = before.match(/\b([A-Z]{2,6})\s+$/);
+    if (brandPrefix && !YEAR_PREP_STOPWORDS.has(brandPrefix[1])) {
+      continue;
+    }
+    return match[1].replace(/\s+/g, ' ').trim();
+  }
+  return undefined;
+}
+
 export const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
   type: 'OBJECT',
   properties: {

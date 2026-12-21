@@ -579,8 +579,9 @@ export function planNarrationClips(req: GenerateStoryRequest): {
       const hardMaxMerge = targetClipSec <= 3 ? 8 : maxWordsPerClip + 3;
       if (balancedClips.length > 0 && cw <= 3) {
         const prev = balancedClips[balancedClips.length - 1];
+        const prevEndsSentence = /[.!?]["'”’)\]]*$/.test(prev.trim());
         const pw = countWords(prev);
-        if (pw + cw <= hardMaxMerge) {
+        if (!prevEndsSentence && pw + cw <= hardMaxMerge) {
           balancedClips[balancedClips.length - 1] = `${prev} ${clip}`.trim();
           continue;
         }

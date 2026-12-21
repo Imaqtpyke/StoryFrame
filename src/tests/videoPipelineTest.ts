@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { hasInvalidSplitEnding } from '../services/beatSplitting';
-import { normalizeCompactBible } from '../services/imageStoryboardPipeline';
+import { extractExplicitYearStamp, normalizeCompactBible } from '../services/imageStoryboardPipeline';
 import { planNarrationClips } from '../services/pipeline/lockSanitizers';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import { formatEntityDisplayName } from '../services/textSanitizers';
 import {
+  clampVideoBibleFirstScenes,
   findVideoContinuityIssues,
   splitVideoScenesEvenly,
   syncShotMetadataWithStartFrame,
@@ -529,6 +530,137 @@ runTest('Prevents Kevlar 3s angle hijack, duplicate OTS, lowercase movement, bad
     const wc = sc.narratorLine.split(/\s+/).filter(Boolean).length;
     assert.ok(wc <= 8, `3s clip exceeded 8 words (${wc}): "${sc.narratorLine}"`);
   }
+});
+
+// 9. Regression: Potato Chips, Art of Glass & Bubble Wrap fixes
+runTest('Ignores IBM 1401 year stamp, clamps multi-clip firstSceneIndex, prevents cross-sentence merges, catches camera remains static, and trims quote commas', () => {
+  // Model numbers must NOT trigger Year Stamp, real years MUST trigger Year Stamp
+  assert.equal(extractExplicitYearStamp('its fragile new IBM 1401 business computer—'), undefined);
+  assert.equal(extractExplicitYearStamp('using the new Model 1900 press'), undefined);
+  assert.equal(extractExplicitYearStamp('In 1957, they tried selling it.'), '1957');
+  assert.equal(extractExplicitYearStamp('Back in 1853, George Crum served fries.'), '1853');
+
+  // clampVideoBibleFirstScenes snaps multi-clip sentences back to sentence start & sole location to Scene 1
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Bubble Wrap',
+      archetype: 'science_mechanism',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'cool plastic blue and warm wood',
+      lighting: 'overhead workshop bulb',
+      era: '1957',
+      setting: 'Hawthorne Garage Workshop',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [{ id: 'chavannes', name: 'Marc Chavannes', role: 'Engineer', visualLock: 'Man in cardigan', firstSceneIndex: 3 }],
+      locations: [
+        { id: 'garage', name: 'Hawthorne Garage Workshop', locationType: 'interior', visualLock: 'a cluttered garage', firstSceneIndex: 4 },
+        { id: 'ibm', name: 'IBM Shipping Office', locationType: 'interior', visualLock: 'a clean shipping office', firstSceneIndex: 6 },
+      ],
+    },
+    {
+      story: 'Test.',
+      characterStyle: 'PS1 retro low-poly 3D',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 3,
+    }
+  );
+  const planned = [
+    { index: 1, narratorLine: 'Bubble Wrap began as a failed attempt', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'Bubble Wrap began as a failed attempt', estimatedSeconds: 3 }] },
+    { index: 2, narratorLine: 'to make textured wallpaper', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'to make textured wallpaper', estimatedSeconds: 3 }] },
+    { index: 3, narratorLine: 'by engineer Marc Chavannes', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'by engineer Marc Chavannes', estimatedSeconds: 3 }] },
+    { index: 4, narratorLine: 'inside Hawthorne Garage Workshop.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'inside Hawthorne Garage Workshop.', estimatedSeconds: 3 }] },
+    { index: 5, narratorLine: 'Later, IBM needed a safe way', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'Later, IBM needed a safe way', estimatedSeconds: 3 }] },
+    { index: 6, narratorLine: 'to ship its IBM 1401.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'to ship its IBM 1401.', estimatedSeconds: 3 }] },
+  ];
+  const clamped = clampVideoBibleFirstScenes(bible, planned);
+  assert.equal(clamped.locations[0].firstSceneIndex, 1);
+  assert.equal(clamped.cast[0].firstSceneIndex, 1);
+  assert.equal(clamped.locations[1].firstSceneIndex, 5);
+
+  // "camera remains static" must NOT double-append "The camera holds steady for 3 seconds."
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 6,
+        shotType: 'Medium Shot',
+        cameraAngle: 'Eye-Level',
+        cameraMovement: 'Static',
+        locationId: 'ibm',
+        startFramePrompt: 'Medium eye-level shot inside a clean shipping office. PS1 retro low-poly 3D. --ar 9:16',
+        i2vMotionPrompt: 'The camera remains completely static as dust settles on the crate.',
+        ambientSfx: 'quiet office hum',
+      },
+    ],
+    [planned[5]],
+    clamped,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+  assert.equal(polished[0].beats[0].yearStamp, undefined);
+  assert.ok(!/holds steady/i.test(polished[0].beats[0].i2vMotionPrompt || ''), polished[0].beats[0].i2vMotionPrompt);
+
+  // Cross-sentence merge guard: "molds using compressed air." must NOT merge with "Modern plants"
+  const glassPlan = planNarrationClips({
+    story: 'Bottles are blown into iron molds using compressed air. Modern plants rely on automated lines to form liquid glass inside metal molds.',
+    characterStyle: '3D explainer',
+    format: 'long',
+    platform: 'YouTube',
+    durationMode: 'automatic',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+    targetVideoDuration: 3,
+  });
+  for (const sc of glassPlan.plannedScenes) {
+    assert.ok(!/\.\s+[A-Z]/.test(sc.narratorLine), `Cross-sentence merge leaked in: "${sc.narratorLine}"`);
+  }
+
+  // New modifier & verb split guards
+  assert.equal(hasInvalidSplitEnding('a failed', 'attempt at wallpaper').invalid, true);
+  assert.equal(hasInvalidSplitEnding('the bumpy', 'sheet protected glass').invalid, true);
+  assert.equal(hasInvalidSplitEnding('to ship', 'its fragile computer').invalid, true);
+  assert.equal(hasInvalidSplitEnding('rely on automated', 'lines every hour').invalid, true);
+  assert.equal(hasInvalidSplitEnding('hot liquid', 'glass flows fast').invalid, true);
+  assert.equal(hasInvalidSplitEnding('heavy metal', 'molds close tight').invalid, true);
+  assert.equal(hasInvalidSplitEnding('several independent', 'molding stations').invalid, true);
+
+  // Quote comma cleanup: "gobs," ignored as single lowercase word; "Epsicle," trimmed to "Epsicle"
+  const quoteGraph = buildSceneStateGraph({
+    title: 'Glass & Popsicle',
+    totalDurationSeconds: 6,
+    generationMode: 'video',
+    targetVideoDuration: 3,
+    styleProfile,
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: clamped,
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'Droplets called "gobs," fall down, and later Frank called it an "Epsicle," in 1924.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Droplets called "gobs," fall down, and later Frank called it an "Epsicle," in 1924.',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            startFramePrompt: 'Medium eye-level shot.',
+            i2vMotionPrompt: '(~3s clip) Glass falls.',
+            imagePrompt: '(~3s clip) Glass falls.',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+    ],
+  });
+  assert.ok(!quoteGraph.overlayCues.some((c) => c.text.toLowerCase().includes('gob')));
+  assert.ok(quoteGraph.overlayCues.some((c) => c.text === 'Epsicle'));
 });
 
 console.log('\nAll Text-to-Video pipeline tests passed!');
