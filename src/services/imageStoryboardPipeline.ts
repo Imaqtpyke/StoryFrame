@@ -833,9 +833,10 @@ export function validateAndPolishImageScenes(
         );
         prompt = prompt
           .replace(
-            /,?\s*(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+|clean\s+|minimal\s+)?(?:digital\s+)?title[-\s]card(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
+            /,?\s*(?:(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?,?\s*)?(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+|clean\s+|minimal\s+)?(?:digital\s+)?title[-\s]card(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
             ''
           )
+          .replace(/(^|[.!?]\s+)(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?\s*[.,;:]?(?=\s|$)/gi, '$1')
           .replace(/([.!?])\s*[.!?]+/g, '$1')
           .replace(/,\s*\./g, '.')
           .replace(/,\s*,+/g, ',')

@@ -1878,4 +1878,89 @@ runTest('Clamps firstSceneIndex across all scenes, strips photoreal/title-card l
   );
 });
 
+// 26. Regression: dangling corner placement after non-year title-card strip + Penicillin / Microwave splits
+runTest('Strips dangling corner phrase left after non-year title card and protects science splits', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1945, Percy Spencer stood beside bulky electronic equipment.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Microwave Accident',
+      archetype: 'science_mechanism',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'industrial gray and warm amber',
+      lighting: 'overhead fluorescent laboratory lighting',
+      era: '1945',
+      setting: 'Radar Lab',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [
+        { id: 'radar_lab', name: 'Radar Lab', locationType: 'interior', visualLock: 'a cluttered radar laboratory bench', firstSceneIndex: 1 },
+      ],
+    },
+    req
+  );
+
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 2,
+        narratorLine: 'During World War II, he worked beside bulky electronic equipment.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 4,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'radar_lab',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide eye-level shot of a cluttered radar laboratory bench with bulky electronic equipment. In the bottom corner, title-card lettering reads World War II. PS1 retro low-poly 3D. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 2,
+        narratorLine: 'During World War II, he worked beside bulky electronic equipment.',
+        estimatedSeconds: 4,
+        beats: [{ beatIndex: 4, textSpan: 'beside bulky electronic equipment.', estimatedSeconds: 2 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  const p = polished[0].beats[0].imagePrompt;
+  assert.ok(!/bottom corner/i.test(p), `Dangling corner phrase should be stripped, got: ${p}`);
+  assert.ok(p.includes('equipment. PS1 retro low-poly 3D'), `Expected clean punctuation before style, got: ${p}`);
+
+  const splitCases = [
+    'The mold was secreting a chemical defense against bacteria.',
+    'He reached for a peanut cluster bar inside his coat pocket.',
+    'He stood right beside an active radar vacuum tube.',
+    'The stray microwave radiation gently warmed the chocolate.',
+  ];
+  for (const sentence of splitCases) {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assert.ok(verifySceneBeatsJoinToNarration(sentence, beats).valid, `Exact narration lost on: ${sentence}`);
+    for (let i = 0; i < beats.length - 1; i++) {
+      const check = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Bad split in "${sentence}" between "${beats[i]}" | "${beats[i + 1]}" (${check.reason})`
+      );
+    }
+  }
+});
+
 console.log('\nAll Text-to-Image behavior tests passed!');

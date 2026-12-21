@@ -563,6 +563,8 @@ const TRAILING_ADJECTIVES = new Set([
   'canned',
   'industrial',
   'custom',
+  'chemical',
+  'active',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -1094,6 +1096,8 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'years:old',
   'shift:foreman',
   'one:by',
+  'peanut:cluster',
+  'microwave:radiation',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
