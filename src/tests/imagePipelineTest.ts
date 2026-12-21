@@ -11,10 +11,12 @@ import {
   findImageContinuityIssues,
   mergePolishedBeats,
   normalizeCompactBible,
+  stripPhotorealContamination,
   stripPromptBuzzwords,
   stripPromptMetaLeaksAndIds,
   validateAndPolishImageScenes,
 } from '../services/imageStoryboardPipeline';
+import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import { normalizeRewrittenBeat } from '../services/beatRewriteService';
 import { generateProductionMarkdown } from '../services/markdownExport';
 import {
@@ -22,6 +24,12 @@ import {
   getGeminiModelDisplayName,
   resolveGeminiModelId,
 } from '../services/geminiApi';
+import {
+  MAX_STORYBOARD_FEEDBACK_BYTES,
+  STORYBOARD_HEADER_MARKER,
+  validateFeedbackMessage,
+  validateStoryboardMarkdownFile,
+} from '../utils/feedbackValidation';
 import { GenerateStoryRequest } from '../types';
 
 function runTest(name: string, fn: () => void) {
@@ -1706,6 +1714,168 @@ runTest('Registers Gemini 3.1 Flash Lite, syncs polish prompt lighting/framing, 
       );
     }
   }
+});
+
+// 25. Regression: random-story flag prevention + feedback validation helpers
+runTest('Clamps firstSceneIndex across all scenes, strips photoreal/title-card leaks, ignores overhead sunlight contradiction, and validates feedback', () => {
+  const req: GenerateStoryRequest = {
+    story: 'A crew sailed south. Later Dr. Patel checked the radio in the cabin.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Random Story Hardening',
+      archetype: 'character_narrative',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'cold blue and steel gray',
+      lighting: 'bright midday sunlight from directly above',
+      era: '1972',
+      setting: 'Antarctic Ice',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'patel',
+          name: 'Dr. Patel',
+          role: 'Radio Officer',
+          visualLock: 'Woman in a navy parka.',
+          firstSceneIndex: 4,
+        },
+      ],
+      locations: [
+        {
+          id: 'radio_cabin',
+          name: 'Radio Cabin',
+          locationType: 'interior',
+          visualLock: 'a cramped wooden radio cabin',
+          firstSceneIndex: 5,
+        },
+      ],
+    },
+    req,
+    'A crew sailed south.',
+    ['A crew sailed south.', 'Later Dr. Patel checked the radio cabin.', 'The storm cleared.']
+  );
+
+  // A. Multi-scene firstSceneIndex clamping
+  assert.equal(bible.cast[0].firstSceneIndex, 2);
+  assert.equal(bible.locations[0].firstSceneIndex, 2);
+
+  // B. Auto-strip photoreal contamination on stylized styles
+  const cleanedStylized = stripPhotorealContamination(
+    'Close-up shot of a sailor, shot on 85mm with creamy bokeh, skin pores, and film grain, rendered in PS1 retro low-poly 3D.',
+    'stylized_3d'
+  );
+  assert.ok(!/\b(?:85mm|bokeh|skin pores|film grain)\b/i.test(cleanedStylized), cleanedStylized);
+  assert.ok(cleanedStylized.includes('PS1 retro low-poly 3D'));
+
+  // C. Non-year space-separated "digital title card reads 1972" stripped cleanly
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'On December 12, they set out.',
+        estimatedSeconds: 2.5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'radio_cabin',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide eye-level shot of a wooden radio desk inside a cramped wooden radio cabin. A clean digital title card reads "1972". Rendered in PS1 retro low-poly 3D. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'On December 12, they set out.',
+        estimatedSeconds: 2.5,
+        beats: [{ beatIndex: 1, textSpan: 'On December 12,', estimatedSeconds: 1.5 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(!/title card/i.test(polished[0].beats[0].imagePrompt), polished[0].beats[0].imagePrompt);
+
+  // D. Overhead sunlight phrase must NOT falsely trigger camera_contradiction with low-angle
+  const graph = buildSceneStateGraph({
+    title: 'Endurance Test',
+    totalDurationSeconds: 3,
+    generationMode: 'image',
+    styleProfile,
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: bible,
+    scenes: [
+      {
+        index: 1,
+        narratorLine: 'The ship sat trapped in pack ice.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The ship sat trapped in pack ice.',
+            locationId: 'radio_cabin',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt:
+              'Wide low-angle shot of the wooden hull trapped in sea ice under bright midday sunlight from directly above, rendered in PS1 retro low-poly 3D. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    graph.anomalies.some((a) => a.code === 'camera_contradiction'),
+    false,
+    'Sunlight from directly above must not falsely flag camera_contradiction'
+  );
+
+  // E. Feedback message profanity filter and strict *-storyboard.md file validator
+  assert.equal(validateFeedbackMessage('Scene 4 had a minor framing issue.').valid, true);
+  assert.equal(validateFeedbackMessage('This app is total f*cking garbage.').valid, false);
+  assert.equal(validateFeedbackMessage('Too short').valid, false);
+
+  assert.equal(
+    validateStoryboardMarkdownFile(
+      { name: 'the-endurance-tiktok-image-storyboard.md', size: 1024 },
+      `${STORYBOARD_HEADER_MARKER}\n## Scene 1`
+    ).valid,
+    true
+  );
+  assert.equal(
+    validateStoryboardMarkdownFile(
+      { name: 'random-notes.md', size: 512 },
+      `${STORYBOARD_HEADER_MARKER}\n## Scene 1`
+    ).valid,
+    false
+  );
+  assert.equal(
+    validateStoryboardMarkdownFile(
+      { name: 'fake-storyboard.md', size: 512 },
+      '# Totally unrelated markdown file'
+    ).valid,
+    false
+  );
+  assert.equal(
+    validateStoryboardMarkdownFile(
+      { name: 'huge-storyboard.md', size: MAX_STORYBOARD_FEEDBACK_BYTES + 1 },
+      `${STORYBOARD_HEADER_MARKER}\n## Scene 1`
+    ).valid,
+    false
+  );
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');

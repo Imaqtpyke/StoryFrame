@@ -535,7 +535,11 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
       }
 
       const cameraCombined = `${beat.cameraAngle || ''} ${prompt}`;
-      if (LOW_ANGLE_RE.test(cameraCombined) && HIGH_OVERHEAD_RE.test(cameraCombined)) {
+      const cameraWithoutLightingOverhead = cameraCombined.replace(
+        /\b(?:sunlight|daylight|moonlight|starlight|fluorescent(?:\s+tubes?)?|lanterns?|lights?|lighting|lamps?|beams?|glare|glow|fixture|sky)\b[^.;,]{0,40}\b(?:directly\s+overhead|from\s+directly\s+above)\b/gi,
+        ''
+      );
+      if (LOW_ANGLE_RE.test(cameraCombined) && HIGH_OVERHEAD_RE.test(cameraWithoutLightingOverhead)) {
         pushAnomaly(node, {
           code: 'camera_contradiction',
           severity: 'error',

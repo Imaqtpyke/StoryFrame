@@ -354,12 +354,30 @@ function mentionedInOpening(name: string, openingLow: string): boolean {
   return false;
 }
 
+function findEarliestMentionScene(
+  name: string,
+  sceneTextsLow: string[],
+  fallbackOpeningLow: string
+): number | undefined {
+  if (sceneTextsLow.length > 0) {
+    for (let i = 0; i < sceneTextsLow.length; i++) {
+      if (mentionedInOpening(name, sceneTextsLow[i])) return i + 1;
+    }
+    return undefined;
+  }
+  return mentionedInOpening(name, fallbackOpeningLow) ? 1 : undefined;
+}
+
 export function normalizeCompactBible(
   raw: RawBible,
   req: GenerateStoryRequest,
-  openingSceneText?: string
+  openingSceneText?: string,
+  allSceneTexts?: string[]
 ): { bible: StoryBible; styleProfile: StyleProfile; title: string; archetype: StoryArchetype } {
   const openingLow = (openingSceneText || '').toLowerCase();
+  const sceneTextsLow = Array.isArray(allSceneTexts)
+    ? allSceneTexts.map((t) => (t || '').toLowerCase())
+    : [];
   const requestedStyle = cleanStyleDescription(req.characterStyle || '');
   const artStyle = requestedStyle || cleanStyleDescription(raw.artStyle || '') || 'Cinematic editorial illustration';
   const styleFamily: VisualStyleFamily = classifyVisualStyleFamily(artStyle);
@@ -396,9 +414,10 @@ export function normalizeCompactBible(
       const visualLock = normalizeAgeShorthand(cleanText(c.visualLock, name));
       const shortLock = normalizeAgeShorthand(cleanText(c.shortLock) || deriveShortLock(visualLock, name));
       const rawFirstScene = sanitizeFirstScene(c.firstSceneIndex);
+      const earliestMention = findEarliestMentionScene(name, sceneTextsLow, openingLow);
       const firstSceneIndex =
-        rawFirstScene && rawFirstScene > 1 && mentionedInOpening(name, openingLow)
-          ? 1
+        rawFirstScene && earliestMention && earliestMention < rawFirstScene
+          ? earliestMention
           : rawFirstScene;
       return {
         id: slugId(c.id || name, 'char', idx),
@@ -418,9 +437,10 @@ export function normalizeCompactBible(
       const shortLock = cleanText(l.shortLock) || deriveShortLock(visualLock, name);
       const locationType = inferLocationTypeSimple(name, visualLock, l.locationType);
       const rawFirstScene = sanitizeFirstScene(l.firstSceneIndex);
+      const earliestMention = findEarliestMentionScene(name, sceneTextsLow, openingLow);
       const firstSceneIndex =
-        rawFirstScene && rawFirstScene > 1 && mentionedInOpening(name, openingLow)
-          ? 1
+        rawFirstScene && earliestMention && earliestMention < rawFirstScene
+          ? earliestMention
           : rawFirstScene;
       const keyLight = cleanText(l.keyLightDirection).split(';')[0].trim();
       const baseMood = cleanText(l.moodTag).split(';')[0].trim();
@@ -769,6 +789,7 @@ export function validateAndPolishImageScenes(
       prompt = prompt.replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
       prompt = stripPromptMetaLeaksAndIds(prompt, bible);
       prompt = stripPromptBuzzwords(prompt, bible.styleFamily);
+      prompt = stripPhotorealContamination(prompt, bible.styleFamily);
 
       if (!prompt) {
         const placeClause = loc ? `${loc.name} (${locType}), ${loc.visualLock}` : styleProfile.setting;
@@ -806,13 +827,13 @@ export function validateAndPolishImageScenes(
       const finalYearStamp = yearMatch ? detectedYear : undefined;
       if (finalYearStamp && !new RegExp(escapeRegExp(finalYearStamp), 'i').test(prompt)) {
         prompt = `${prompt.replace(/\.+$/, '')}. Title-card lettering reads "${finalYearStamp}" in ${typoDesc}.`;
-      } else if (!finalYearStamp && /title[-\s]card\s+lettering/i.test(prompt)) {
+      } else if (!finalYearStamp && /(?:digital\s+)?title[-\s]card(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card\s+lettering/i.test(prompt)) {
         const hasArtStyleBefore = Boolean(
           styleProfile.artStyle && new RegExp(escapeRegExp(styleProfile.artStyle), 'i').test(prompt)
         );
         prompt = prompt
           .replace(
-            /,?\s*(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+)?title[-\s]card\s+lettering\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
+            /,?\s*(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+|clean\s+|minimal\s+)?(?:digital\s+)?title[-\s]card(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
             ''
           )
           .replace(/([.!?])\s*[.!?]+/g, '$1')
@@ -1044,7 +1065,8 @@ export async function executeImageStoryboardPipeline(
     const normalized = normalizeCompactBible(
       rawBible,
       normalizedReq,
-      plan.plannedScenes[0]?.narratorLine
+      plan.plannedScenes[0]?.narratorLine,
+      plan.plannedScenes.map((s) => s.narratorLine)
     );
     bible = normalized.bible;
     styleProfile = normalized.styleProfile;
@@ -1281,6 +1303,30 @@ const NON_PHOTOREAL_FAMILIES: ReadonlySet<VisualStyleFamily> = new Set([
 
 const PHOTOREAL_CONTAMINATION_RE =
   /\b(?:85mm|50mm|35mm|24mm|f\/1\.4|f\/1\.8|f\/2\.0|f\/2\.8|bokeh|shallow\s+depth\s+of\s+field|depth\s+of\s+field|skin\s+pores|dslr|raw\s+photo|film\s+grain|anamorphic\s+lens)\b/i;
+
+export function stripPhotorealContamination(prompt: string, styleFamily?: VisualStyleFamily): string {
+  if (!prompt || !styleFamily || !NON_PHOTOREAL_FAMILIES.has(styleFamily)) return prompt;
+  if (!PHOTOREAL_CONTAMINATION_RE.test(prompt)) return prompt;
+  return prompt
+    .replace(
+      /,?\s*(?:shot\s+on\s+|captured\s+on\s+|with\s+|featuring\s+|showing\s+|using\s+)?(?:an?\s+)?(?:subtle\s+|fine\s+|heavy\s+|soft\s+|visible\s+)?(?:85mm|50mm|35mm|24mm)(?:\s+lens)?\b/gi,
+      ''
+    )
+    .replace(
+      /,?\s*(?:at\s+)?(?:f\/1\.4|f\/1\.8|f\/2\.0|f\/2\.8)\b/gi,
+      ''
+    )
+    .replace(
+      /,?\s*(?:with\s+|and\s+|featuring\s+|showing\s+|subtle\s+|soft\s+|fine\s+|visible\s+|creamy\s+|natural\s+|heavy\s+|detailed\s+)*(?:bokeh|shallow\s+depth\s+of\s+field|depth\s+of\s+field|skin\s+pores|dslr(?:\s+photo|\s+camera)?|raw\s+photo|film\s+grain|anamorphic\s+lens)\b/gi,
+      ''
+    )
+    .replace(/,\s*([.!?])/g, '$1')
+    .replace(/,\s*,+/g, ',')
+    .replace(/\s+([.!?,;:])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[,\s]+/, '')
+    .trim();
+}
 
 const SNAKE_CASE_LEAK_RE = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/;
 

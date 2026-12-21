@@ -2,9 +2,10 @@ import { ActivePage } from '../types';
 
 interface FooterProps {
   onNavigate: (page: ActivePage) => void;
+  onOpenFeedback?: () => void;
 }
 
-export default function Footer({ onNavigate }: FooterProps) {
+export default function Footer({ onNavigate, onOpenFeedback }: FooterProps) {
   const handleOpenPage = (page: ActivePage) => {
     onNavigate(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -22,6 +23,18 @@ export default function Footer({ onNavigate }: FooterProps) {
             aria-label="Footer navigation"
             className="flex flex-wrap items-center justify-center gap-x-5 sm:gap-x-6 gap-y-2 font-display text-xs sm:text-sm"
           >
+            {onOpenFeedback && (
+              <button
+                type="button"
+                id="footer-feedback-btn"
+                onClick={onOpenFeedback}
+                className="min-h-[32px] inline-flex items-center text-[#9C9C96] hover:text-white hover:underline underline-offset-4 transition-colors py-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[2px] whitespace-nowrap shrink-0 cursor-pointer"
+                title="Send feedback or report a flagged beat"
+              >
+                Feedback
+              </button>
+            )}
+
             <button
               type="button"
               id="footer-ai-usage-btn"

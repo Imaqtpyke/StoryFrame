@@ -14,6 +14,7 @@ const ResultsView = lazy(() => import('./components/ResultsView'));
 const LegalView = lazy(() => import('./components/LegalViews'));
 const AiUsageView = lazy(() => import('./components/AiUsageView'));
 const HistoryModal = lazy(() => import('./components/HistoryModal'));
+const FeedbackModal = lazy(() => import('./components/FeedbackModal'));
 const AssistantChatDrawer = lazy(() => import('./components/AssistantChatDrawer'));
 import {
   getGroundedProgressForRequest,
@@ -75,6 +76,7 @@ function StoryFrameMain() {
   const [lastRequest, setLastRequest] = useState<GenerateStoryRequest | null>(null);
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [openModelOptionsTrigger, setOpenModelOptionsTrigger] = useState(0);
   const [generationStatusMessage, setGenerationStatusMessage] = useState<string | null>(null);
@@ -566,7 +568,15 @@ function StoryFrameMain() {
         )}
       </main>
 
-      <Footer onNavigate={navigateToPage} />
+      <Footer onNavigate={navigateToPage} onOpenFeedback={() => setIsFeedbackOpen(true)} />
+
+      <Suspense fallback={null}>
+        <FeedbackModal
+          isOpen={isFeedbackOpen}
+          onClose={() => setIsFeedbackOpen(false)}
+          onSuccess={() => showToast('Feedback sent. Thank you!')}
+        />
+      </Suspense>
 
       <Suspense fallback={null}>
         <HistoryModal
