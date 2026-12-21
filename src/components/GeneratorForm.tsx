@@ -182,6 +182,9 @@ export default function GeneratorForm({
   const [loopEndingToHook, setLoopEndingToHook] = useState<boolean>(
     Boolean(initialValues?.loopEndingToHook)
   );
+  const [autoSubtitles, setAutoSubtitles] = useState<boolean>(
+    Boolean(initialValues?.autoSubtitles)
+  );
   const [showDirectorControls, setShowDirectorControls] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(!hasCustomKey);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -262,6 +265,7 @@ export default function GeneratorForm({
       );
       setVideoVoiceoverAudio(initialValues.videoVoiceoverAudio ?? true);
       setLoopEndingToHook(Boolean(initialValues.loopEndingToHook));
+      setAutoSubtitles(Boolean(initialValues.autoSubtitles));
     }
   }, [initialValues, setModelQuality]);
 
@@ -491,7 +495,7 @@ export default function GeneratorForm({
         const num = parseFloat(customVideoSeconds);
         if (!num || isNaN(num) || num < 3 || num > 15) {
           setFormValidationNotice(
-            'Flow I2V clip duration must be between 3 and 15 seconds for Google Flow.'
+            'Clip duration must be between 3 and 15 seconds.'
           );
           return;
         }
@@ -618,6 +622,7 @@ export default function GeneratorForm({
       beatMode: effectiveBeatMode,
       customScenes: parsedCustomScenes,
       yearStamp: generationMode === 'video' ? undefined : true,
+      autoSubtitles: autoSubtitles || undefined,
       storyMode: 'auto',
       loopEndingToHook: loopEndingToHook || undefined,
       quotaSaverMode: quotaSaverMode || undefined,
@@ -632,7 +637,7 @@ export default function GeneratorForm({
       : Number(videoDurationValue) || 5;
   const directorControlsSummary =
     generationMode === 'video'
-      ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s Flow I2V`
+      ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s Clips`
       : `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${platform}`;
   const activeModelSummary =
     modelQuality === 'high'
@@ -1078,7 +1083,7 @@ export default function GeneratorForm({
                               htmlFor="custom-video-numeric-input"
                               className="block font-display text-xs text-[#9C9C96]"
                             >
-                              Custom Clip Duration (3-15 seconds for Flow I2V)
+                              Custom Clip Duration (3-15 seconds)
                             </label>
                             <input
                               type="number"
@@ -1094,18 +1099,6 @@ export default function GeneratorForm({
                             />
                           </div>
                         )}
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="block font-display text-xs text-[#9C9C96]">
-                          Video Workflow
-                        </label>
-                        <div
-                          id="video-workflow-i2v-badge"
-                          className="w-full flex items-center justify-center px-3 h-[40px] bg-amber-400/15 border border-amber-400/40 rounded-[3px] text-xs font-display font-semibold text-amber-300"
-                        >
-                          Flow I2V (Start + Motion)
-                        </div>
                       </div>
                     </div>
                   ) : null}
@@ -1130,6 +1123,29 @@ export default function GeneratorForm({
                         />
                       </label>
                     )}
+
+                    <label
+                      htmlFor="auto-subtitles-checkbox"
+                      title="Embeds each beat's exact narration line into the prompt using one locked font, size, and safe-zone position matched to your platform and aspect ratio."
+                      className="flex items-start justify-between gap-3 px-3 py-2 bg-[#0C0C0B] hover:bg-[#141412] border border-white/15 rounded-[3px] cursor-pointer select-none transition-colors"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <span className="block text-xs font-display font-medium text-white">
+                          Auto-Embed Subtitles
+                        </span>
+                        <span className="block text-[11px] text-[#8E8E88] leading-snug">
+                          Locks one font, size, and safe-zone position per platform and aspect ratio.
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        id="auto-subtitles-checkbox"
+                        checked={autoSubtitles}
+                        onChange={(e) => setAutoSubtitles(e.target.checked)}
+                        disabled={isLoading}
+                        className="editorial-checkbox shrink-0 mt-0.5"
+                      />
+                    </label>
 
                     <label
                       htmlFor="loop-ending-checkbox"

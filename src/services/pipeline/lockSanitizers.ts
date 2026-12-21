@@ -486,7 +486,29 @@ export function planNarrationClips(req: GenerateStoryRequest): {
           phrases.push(...sub);
         }
       }
-      if (phrases.length <= 1) return [sentence];
+      const splitLongSinglePhrase = (text: string): string[] => {
+        const cap = targetClipSec <= 3 ? Math.min(maxWordsPerClip, 8) : maxWordsPerClip;
+        const words = text.trim().split(/\s+/).filter(Boolean);
+        if (targetClipSec > 3 || words.length <= cap) return [text.trim()];
+        const mid = Math.floor(words.length / 2);
+        let bestIdx = mid;
+        let bestScore = Number.POSITIVE_INFINITY;
+        const GOOD_PREPS = /^(?:in|with|from|across|into|on|at|to|over|under|through|against|beside|around|for|by|as)$/i;
+        for (let k = Math.max(2, words.length - cap); k <= Math.min(cap, words.length - 2); k++) {
+          const left = words.slice(0, k).join(' ');
+          const right = words.slice(k).join(' ');
+          let score = Math.abs(k - mid) * 2;
+          if (hasInvalidSplitEnding(left, right).invalid) score += 120;
+          if (GOOD_PREPS.test(words[k])) score -= 10;
+          if (score < bestScore) {
+            bestScore = score;
+            bestIdx = k;
+          }
+        }
+        return [words.slice(0, bestIdx).join(' '), words.slice(bestIdx).join(' ')];
+      };
+
+      if (phrases.length <= 1) return splitLongSinglePhrase(sentence);
 
       // Balanced DP over phrase indices so every cut prefers real punctuation & clause boundaries
       const n = phrases.length;
@@ -561,46 +583,46 @@ export function planNarrationClips(req: GenerateStoryRequest): {
           const prevEndsDash = /[—–]$/.test(joined.trim());
           joined = prevEndsDash ? `${joined.trim()}${phrases[k].trim()}` : `${joined.trim()} ${phrases[k].trim()}`;
         }
-        packed.push(joined.replace(/\s+/g, ' ').trim());
+        const cleanedJoined = joined.replace(/\s+/g, ' ').trim();
+        packed.push(...splitLongSinglePhrase(cleanedJoined));
         cursor = end;
       }
       return packed.filter(Boolean);
     };
 
-    const clipTexts: string[] = [];
-    for (const sentence of sentences) {
-      clipTexts.push(...packPhrasesIntoVideoClips(sentence));
-    }
-
-    // Merge tiny trailing fragments (< 4 words) into an adjacent clip when it fits cleanly
-    const balancedClips: string[] = [];
-    for (const clip of clipTexts) {
-      const cw = countWords(clip);
+    const mergeTinyFragmentsInSentence = (rawClips: string[]): string[] => {
+      const merged: string[] = [];
       const hardMaxMerge = targetClipSec <= 3 ? 8 : maxWordsPerClip + 3;
-      if (balancedClips.length > 0 && cw <= 3) {
-        const prev = balancedClips[balancedClips.length - 1];
-        const prevEndsSentence = /[.!?]["'”’)\]]*$/.test(prev.trim());
-        const pw = countWords(prev);
-        if (!prevEndsSentence && pw + cw <= hardMaxMerge) {
-          balancedClips[balancedClips.length - 1] = `${prev} ${clip}`.trim();
-          continue;
+      for (const clip of rawClips) {
+        const cw = countWords(clip);
+        if (merged.length > 0 && cw <= 3) {
+          const prev = merged[merged.length - 1];
+          const prevEndsSentence = /[.!?]["'”’)\]]*$/.test(prev.trim());
+          const pw = countWords(prev);
+          if (!prevEndsSentence && pw + cw <= hardMaxMerge) {
+            merged[merged.length - 1] = `${prev} ${clip}`.trim();
+            continue;
+          }
         }
+        merged.push(clip);
       }
-      balancedClips.push(clip);
-    }
+      return merged;
+    };
 
-    balancedClips.forEach((line, idx) => {
-      plannedScenes.push({
-        index: idx + 1,
-        narratorLine: line,
+    // Group video clips by sentence so each Scene holds Beat 1, Beat 2, Beat 3... like Text-to-Image
+    sentences.forEach((sentence, sIdx) => {
+      const sentenceClips = mergeTinyFragmentsInSentence(packPhrasesIntoVideoClips(sentence));
+      if (sentenceClips.length === 0) return;
+      const beats = sentenceClips.map((line, bIdx) => ({
+        beatIndex: bIdx + 1,
+        textSpan: line,
         estimatedSeconds: targetClipSec,
-        beats: [
-          {
-            beatIndex: 1,
-            textSpan: line,
-            estimatedSeconds: targetClipSec,
-          },
-        ],
+      }));
+      plannedScenes.push({
+        index: sIdx + 1,
+        narratorLine: sentence.trim(),
+        estimatedSeconds: beats.length * targetClipSec,
+        beats,
       });
     });
   } else {

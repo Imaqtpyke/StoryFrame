@@ -255,6 +255,9 @@ export function generateProductionMarkdown(
   } else if (result.yearStamp !== undefined) {
     lines.push(`- **Year Stamp:** ${result.yearStamp ? 'On' : 'Off'}`);
   }
+  if (result.autoSubtitles) {
+    lines.push(`- **Auto-Embed Subtitles:** On`);
+  }
   const isSoftBeatNote = (note: string): boolean => {
     const clean = (note || '').toLowerCase();
     return /\b(?:under\s+\d+\s+words|word[- ]count|body\/hand\s+pose|gaze\/facing\s+direction|light\s+direction|frame\s+position|prior[- ]beat\s+setup|introduce\s+[^.]+\s+in\s+beat|split[- ]verb|time[- ]cue|year[- ]stamp\s+reminder|consider\s+(?:adding|showing|varying)|soft\s+note|minor)\b/.test(
@@ -281,7 +284,7 @@ export function generateProductionMarkdown(
     lines.push('');
     for (const scene of scenes) {
       const clipSec = isVideo
-        ? result.targetVideoDuration || scene.estimatedSeconds || 5
+        ? scene.estimatedSeconds || (scene.beats?.length || 1) * (result.targetVideoDuration || 5)
         : scene.estimatedSeconds;
       lines.push(`- **Scene ${scene.index} (${clipSec}s):** "${scene.narratorLine}"`);
     }

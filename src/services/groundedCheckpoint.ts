@@ -48,7 +48,7 @@ export interface GroundedCheckpointProgress {
   updatedAt: number;
 }
 
-export const PLANNER_VERSION = 'p2';
+export const PLANNER_VERSION = 'p3';
 const STORAGE_PREFIX = 'storyframe_direct_ckpt_v2_';
 const CHECKPOINT_TTL_MS = 24 * 60 * 60 * 1000;
 const memoryFallbackStore = new Map<string, GroundedPipelineCheckpoint>();
@@ -88,6 +88,7 @@ export function buildCheckpointKey(
     durationSeconds?: number;
     styleImageKey?: string;
     quotaSaverMode?: boolean;
+    autoSubtitles?: boolean;
   }
 ): string {
   const baseHash = hashText(`${cleanNarration}::${authorNotes || ''}::${characterStyle || ''}`);
@@ -108,7 +109,8 @@ export function buildCheckpointKey(
   const workflowTag = generationMode === 'video' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
   const lowCallTag = options?.quotaSaverMode ? '_lowcall' : '';
-  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${yearTag}${modeTag}${loopTag}${platformTag}${durTag}${imgTag}${workflowTag}${voiceoverTag}${lowCallTag}`;
+  const subtitleTag = options?.autoSubtitles ? '_sub' : '';
+  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${yearTag}${modeTag}${loopTag}${platformTag}${durTag}${imgTag}${workflowTag}${voiceoverTag}${lowCallTag}${subtitleTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {

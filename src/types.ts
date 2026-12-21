@@ -346,6 +346,7 @@ export interface StoryGenerationResult {
   videoVoiceoverAudio?: boolean;
   targetVideoDuration?: number;
   yearStamp?: boolean;
+  autoSubtitles?: boolean;
   storyMode?: StoryAdaptationMode;
   resolvedArchetype?: StoryArchetype;
   loopEndingToHook?: boolean;
@@ -394,6 +395,7 @@ export interface GenerateStoryRequest {
   beatMode?: 'automatic' | 'custom';
   customScenes?: CustomSceneDefinition[];
   yearStamp?: boolean;
+  autoSubtitles?: boolean;
   storyMode?: StoryAdaptationMode;
   loopEndingToHook?: boolean;
   quotaSaverMode?: boolean;

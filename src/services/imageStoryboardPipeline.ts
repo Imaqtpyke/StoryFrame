@@ -64,6 +64,31 @@ export function extractExplicitYearStamp(text: string): string | undefined {
   return undefined;
 }
 
+export interface SubtitleStyleSpec {
+  styleLine: string;
+  imageDirective: (text: string) => string;
+  videoMotionDirective: (text: string) => string;
+}
+
+export function buildSubtitleStyleSpec(
+  platform: string | undefined,
+  aspectFlag: '--ar 9:16' | '--ar 16:9'
+): SubtitleStyleSpec {
+  const isVertical = aspectFlag === '--ar 9:16';
+  const plat = (platform || '').trim();
+  const baseStyle = isVertical
+    ? 'bold clean white geometric sans-serif font, medium-large readable size, crisp black outline and soft drop shadow, centered in the lower-middle safe zone above the bottom app UI bar'
+    : 'clean medium white geometric sans-serif font, subtle black outline and soft translucent dark bottom bar shadow, centered horizontally along the lower bottom third';
+  const formatText = (t: string) => t.trim().replace(/\s+/g, ' ').replace(/"/g, "'");
+  return {
+    styleLine: plat ? `${baseStyle} (${plat} ${isVertical ? '9:16' : '16:9'})` : baseStyle,
+    imageDirective: (text: string) =>
+      `Embedded subtitle overlay reading "${formatText(text)}" in ${baseStyle}.`,
+    videoMotionDirective: (text: string) =>
+      `Keep the embedded subtitle "${formatText(text)}" sharp, legible, and completely stationary in the exact same position, font, and size throughout the clip.`,
+  };
+}
+
 export const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
   type: 'OBJECT',
   properties: {
@@ -786,7 +811,8 @@ export function validateAndPolishImageScenes(
   plannedScenes: PlannedClipScene[],
   bible: StoryBible,
   styleProfile: StyleProfile,
-  aspectFlag: '--ar 9:16' | '--ar 16:9'
+  aspectFlag: '--ar 9:16' | '--ar 16:9',
+  subtitleSpec?: SubtitleStyleSpec
 ): Scene[] {
   const locById = new Map<string, StoryBibleLocation>();
   for (const loc of bible.locations) {
@@ -906,7 +932,10 @@ export function validateAndPolishImageScenes(
         .replace(/,\s*,+/g, ',')
         .replace(/\s{2,}/g, ' ')
         .trim();
-      prompt = `${prompt.replace(/[.,;:\s]+$/, '')}. ${aspectFlag}`;
+      const cleanedPrompt = prompt.replace(/[.,;:\s]+$/, '');
+      prompt = subtitleSpec
+        ? `${cleanedPrompt}. ${subtitleSpec.imageDirective(pb.textSpan)} ${aspectFlag}`
+        : `${cleanedPrompt}. ${aspectFlag}`;
       const visualJob = cleanText(generatedBeat?.visualJob);
       const rawAngle = cleanText(generatedBeat?.cameraAngle, 'Eye-Level');
       const cameraAngle =
@@ -977,6 +1006,7 @@ function buildResultObject(params: {
     scenes,
     generationMode: 'image',
     yearStamp: true,
+    autoSubtitles: req.autoSubtitles || undefined,
     storyMode: 'auto',
     resolvedArchetype: archetype,
     loopEndingToHook: req.loopEndingToHook || undefined,
@@ -1041,8 +1071,12 @@ export async function executeImageStoryboardPipeline(
       durationMode: normalizedReq.durationMode,
       durationSeconds: normalizedReq.durationSeconds,
       quotaSaverMode: normalizedReq.quotaSaverMode,
+      autoSubtitles: normalizedReq.autoSubtitles,
     }
   );
+  const subtitleSpec = normalizedReq.autoSubtitles
+    ? buildSubtitleStyleSpec(normalizedReq.platform, aspectFlag)
+    : undefined;
 
   const existingCkpt = getGroundedCheckpoint(checkpointKey);
   let bible: StoryBible;
@@ -1210,7 +1244,8 @@ export async function executeImageStoryboardPipeline(
       batch,
       bible,
       styleProfile,
-      aspectFlag
+      aspectFlag,
+      subtitleSpec
     );
 
     completedScenes.push(...polishedBatch);
@@ -1271,7 +1306,8 @@ export async function executeImageStoryboardPipeline(
           bible,
           styleProfile,
           aspectFlag,
-          detectedIssues
+          detectedIssues,
+          subtitleSpec
         );
       } catch {
         // Keep the original valid storyboard if the optional polish call fails (e.g. transient quota error)
@@ -1671,7 +1707,8 @@ export function mergePolishedBeats(
   bible: StoryBible,
   styleProfile: StyleProfile,
   aspectFlag: '--ar 9:16' | '--ar 16:9',
-  issues: ImageContinuityIssue[] = []
+  issues: ImageContinuityIssue[] = [],
+  subtitleSpec?: SubtitleStyleSpec
 ): Scene[] {
   const whiplashTargets = new Map<string, string>();
   for (const iss of issues) {
@@ -1737,5 +1774,5 @@ export function mergePolishedBeats(
     }),
   }));
 
-  return validateAndPolishImageScenes(mergedRaw, plannedScenes, bible, styleProfile, aspectFlag);
+  return validateAndPolishImageScenes(mergedRaw, plannedScenes, bible, styleProfile, aspectFlag, subtitleSpec);
 }

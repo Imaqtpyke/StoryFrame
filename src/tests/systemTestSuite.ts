@@ -981,12 +981,12 @@ async function runTests() {
   const loadedCkpt = getGroundedCheckpoint(ckKey);
   const ckptSum = summarizeGroundedCheckpoint(ckKey);
   assert(
-    PLANNER_VERSION === 'p2' &&
-      ckKey.includes('_p2_') &&
+    PLANNER_VERSION === 'p3' &&
+      ckKey.includes('_p3_') &&
       Boolean(loadedCkpt?.bible) &&
       ckptSum?.hasBible === true,
     'Checkpoint',
-    'Includes planner version p2 in checkpoint key, saves, and summarizes checkpoint'
+    'Includes planner version p3 in checkpoint key, saves, and summarizes checkpoint'
   );
   assert(
     arePlannedScenesCompatible(planImg.plannedScenes, planImg.plannedScenes) &&

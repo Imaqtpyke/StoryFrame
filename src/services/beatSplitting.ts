@@ -311,6 +311,11 @@ const TRAILING_ADJECTIVES = new Set([
   'liquid',
   'metal',
   'independent',
+  'human',
+  'borrowed',
+  'gentle',
+  'exact',
+  'steady',
   'old',
   'new',
   'historical',
@@ -963,6 +968,10 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'ships',
   'shipped',
   'shipping',
+  'cure',
+  'cures',
+  'cured',
+  'curing',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
@@ -1121,6 +1130,10 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'threw:out',
   'throws:out',
   'throwing:out',
+  'traffic:jams',
+  'traffic:jam',
+  'flour:bin',
+  'flour:bins',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =

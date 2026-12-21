@@ -1,4 +1,5 @@
 import {
+  Beat,
   GenerateStoryRequest,
   OnPartialStoryCallback,
   Scene,
@@ -17,6 +18,7 @@ import {
 } from './groundedCheckpoint';
 import {
   buildCompactBiblePrompt,
+  buildSubtitleStyleSpec,
   cleanStyleDescription,
   cleanText,
   COMPACT_BIBLE_SCHEMA,
@@ -30,6 +32,7 @@ import {
   stripPhotorealContamination,
   stripPromptBuzzwords,
   stripPromptMetaLeaksAndIds,
+  SubtitleStyleSpec,
 } from './imageStoryboardPipeline';
 import { escapeRegExp, planNarrationClips, resolveTargetVideoDuration } from './pipeline/lockSanitizers';
 import { sanitizeMotionForStillFrame } from './textSanitizers';
@@ -43,26 +46,43 @@ const VIDEO_BATCH_SCHEMA: Record<string, unknown> = {
         type: 'OBJECT',
         properties: {
           sceneIndex: { type: 'INTEGER' },
-          shotType: { type: 'STRING' },
-          cameraAngle: { type: 'STRING' },
-          cameraMovement: { type: 'STRING' },
-          locationId: { type: 'STRING' },
-          castIds: { type: 'ARRAY', items: { type: 'STRING' } },
-          yearStamp: { type: 'STRING' },
-          visualJob: { type: 'STRING' },
-          startFramePrompt: { type: 'STRING' },
-          i2vMotionPrompt: { type: 'STRING' },
-          ambientSfx: { type: 'STRING' },
+          beats: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                beatIndex: { type: 'INTEGER' },
+                shotType: { type: 'STRING' },
+                cameraAngle: { type: 'STRING' },
+                cameraMovement: { type: 'STRING' },
+                locationId: { type: 'STRING' },
+                castIds: { type: 'ARRAY', items: { type: 'STRING' } },
+                yearStamp: { type: 'STRING' },
+                visualJob: { type: 'STRING' },
+                startFramePrompt: { type: 'STRING' },
+                i2vMotionPrompt: { type: 'STRING' },
+                ambientSfx: { type: 'STRING' },
+              },
+              required: [
+                'beatIndex',
+                'shotType',
+                'cameraAngle',
+                'cameraMovement',
+                'startFramePrompt',
+                'i2vMotionPrompt',
+              ],
+            },
+          },
         },
-        required: ['sceneIndex', 'shotType', 'cameraAngle', 'cameraMovement', 'startFramePrompt', 'i2vMotionPrompt'],
+        required: ['sceneIndex', 'beats'],
       },
     },
   },
   required: ['scenes'],
 };
 
-interface RawVideoScene {
-  sceneIndex?: number;
+export interface RawVideoBeat {
+  beatIndex?: number;
   shotType?: string;
   cameraAngle?: string;
   cameraMovement?: string;
@@ -73,6 +93,11 @@ interface RawVideoScene {
   startFramePrompt?: string;
   i2vMotionPrompt?: string;
   ambientSfx?: string;
+}
+
+export interface RawVideoScene {
+  sceneIndex?: number;
+  beats?: RawVideoBeat[];
 }
 
 interface RawVideoBatch {
@@ -95,7 +120,7 @@ export interface VideoContinuityIssue {
 }
 
 const CAMERA_MOVE_VERB_RE =
-  /\b(?:push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?back|zoom(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|dolly|track(?:s|ing)?|drift(?:s|ing)?|glide(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|crane(?:s|ing)?|rise(?:s|ing)?|descend(?:s|ing)?|hold(?:s|ing)?\s+steady|camera\s+(?:is|remains?|stays?)\s+(?:completely\s+|entirely\s+|perfectly\s+)?(?:static|still|locked|steady|motionless|fixed)|static\s+(?:locked|frame|camera|shot)|locked[\s-]off|still\s+camera|motionless\s+camera|handheld\s+drift)\b/i;
+  /\b(?:push(?:es|ing)?\s+(?:in|into)|push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?back|zoom(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|doll(?:y|ies|ying)|track(?:s|ing)?|drift(?:s|ing)?|glide(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|crane(?:s|ing)?|rise(?:s|ing)?|descend(?:s|ing)?|hold(?:s|ing)?\s+(?:a\s+)?(?:steady|static|still)|maintains?\s+(?:a\s+)?(?:rigid,?\s*)?(?:steady|static|still)|remaining\s+(?:completely\s+|rigidly\s+|entirely\s+)?(?:static|still|steady|locked|fixed)|frame\s+(?:stays|remains?|is)\s+(?:completely\s+|rigidly\s+|entirely\s+|perfectly\s+)?(?:static|still|steady|locked|fixed)|camera\s+(?:is|remains?|stays?)\s+(?:completely\s+|entirely\s+|perfectly\s+)?(?:static|still|locked|steady|motionless|fixed)|static\s+(?:locked|frame|camera|shot)|locked[\s-]off|still\s+camera|motionless\s+camera|handheld\s+drift)\b/i;
 
 const ACTION_VERB_RE =
   /\b(?:walk(?:s|ing)?|step(?:s|ping)?|turn(?:s|ing)?|look(?:s|ing)?|glanc(?:e|es|ing)|blink(?:s|ing)?|breathe(?:s|ing)?|lean(?:s|ing)?|reach(?:es|ing)?|pick(?:s|ing)?|lift(?:s|ing)?|set(?:s|ting)?|pour(?:s|ing)?|stir(?:s|ring)?|peel(?:s|ing)?|press(?:es|ing)?|stick(?:s|ing)?|tug(?:s|ging)?|pull(?:s|ing)?|brush(?:es|ing)?|examin(?:e|es|ing)|adjust(?:s|ing)?|nod(?:s|ding)?|smil(?:e|es|ing)|frown(?:s|ing)?|squint(?:s|ing)?|writ(?:e|es|ing)|plac(?:e|es|ing)|slid(?:e|es|ing)|open(?:s|ing)?|clos(?:e|es|ing)|sway(?:s|ing)?|rippl(?:e|es|ing)|shimmer(?:s|ing)?|flutter(?:s|ing)?|swirl(?:s|ing)?|flow(?:s|ing)?|pool(?:s|ing)?|spread(?:s|ing)?|snag(?:s|ging)?|cling(?:s|ing)?|roll(?:s|ing)?|fall(?:s|ing)?|drift(?:s|ing)?|shift(?:s|ing)?|mov(?:e|es|ing))\b/i;
@@ -119,19 +144,40 @@ function stripVideoMotionLeaksFromStartFrame(prompt: string): string {
 
 export function splitVideoScenesEvenly(
   scenes: PlannedClipScene[],
-  maxPerBatch = 8
+  maxBeatsPerBatch = 8
 ): PlannedClipScene[][] {
   if (scenes.length === 0) return [];
-  const batchCount = Math.ceil(scenes.length / maxPerBatch);
-  const baseSize = Math.floor(scenes.length / batchCount);
-  const remainder = scenes.length % batchCount;
+  const beatCountOf = (sc: PlannedClipScene) => Math.max(1, sc.beats?.length || 1);
+  const totalBeats = scenes.reduce((sum, sc) => sum + beatCountOf(sc), 0);
+  if (totalBeats <= maxBeatsPerBatch) return [scenes];
+
+  const targetBatches = Math.ceil(totalBeats / maxBeatsPerBatch);
   const batches: PlannedClipScene[][] = [];
-  let cursor = 0;
-  for (let i = 0; i < batchCount; i++) {
-    const size = baseSize + (i < remainder ? 1 : 0);
-    batches.push(scenes.slice(cursor, cursor + size));
-    cursor += size;
+  let current: PlannedClipScene[] = [];
+  let currentBeats = 0;
+  let remainingBeats = totalBeats;
+
+  for (const sc of scenes) {
+    const scBeats = beatCountOf(sc);
+    if (current.length > 0) {
+      const remainingBatches = targetBatches - batches.length;
+      const ideal = remainingBatches > 0 ? remainingBeats / remainingBatches : maxBeatsPerBatch;
+      const exceedsMax = currentBeats + scBeats > maxBeatsPerBatch;
+      const closerToFlush =
+        remainingBatches > 1 &&
+        currentBeats + scBeats > Math.ceil(ideal) &&
+        Math.abs(currentBeats - ideal) <= Math.abs(currentBeats + scBeats - ideal);
+      if (exceedsMax || closerToFlush) {
+        batches.push(current);
+        remainingBeats -= currentBeats;
+        current = [];
+        currentBeats = 0;
+      }
+    }
+    current.push(sc);
+    currentBeats += scBeats;
   }
+  if (current.length > 0) batches.push(current);
   return batches;
 }
 
@@ -273,9 +319,18 @@ function buildVideoBatchPrompt(params: {
   clipSec: number;
   includeVoiceover: boolean;
   priorEndingSummary?: string;
+  subtitleSpec?: SubtitleStyleSpec;
 }): string {
-  const { batchScenes, allPlannedScenes, bible, styleProfile, aspectFlag, clipSec, includeVoiceover, priorEndingSummary } = params;
-  const fullList = allPlannedScenes && allPlannedScenes.length > 0 ? allPlannedScenes : batchScenes;
+  const {
+    batchScenes,
+    bible,
+    styleProfile,
+    aspectFlag,
+    clipSec,
+    includeVoiceover,
+    priorEndingSummary,
+    subtitleSpec,
+  } = params;
 
   const castLines =
     bible.cast.length > 0
@@ -307,21 +362,28 @@ function buildVideoBatchPrompt(params: {
 
   const sceneLines = batchScenes
     .map((sc) => {
-      const base = `Scene ${sc.index} (~${clipSec}s clip): "${sc.narratorLine}"`;
-      const endsSentence = /[.!?]["'”’)\]]*$/.test(sc.narratorLine.trim());
-      if (!endsSentence) {
-        const nextScene = fullList.find((candidate) => candidate.index === sc.index + 1);
-        if (nextScene) {
-          return `${base}\n  (Read-only sentence continuation in Scene ${nextScene.index} - use ONLY to avoid inventing wrong props, do NOT narrate or depict its future action early: "${nextScene.narratorLine}")`;
+      const totalSec = sc.estimatedSeconds || (sc.beats.length || 1) * clipSec;
+      const header = `Scene ${sc.index} (~${totalSec}s total, ${sc.beats.length} beat${sc.beats.length === 1 ? '' : 's'}): "${sc.narratorLine}"`;
+      const beatLines = sc.beats.map((bt, bIdx) => {
+        const line = `  Beat ${bt.beatIndex} (~${bt.estimatedSeconds || clipSec}s clip): "${bt.textSpan}"`;
+        const nextBeat = sc.beats[bIdx + 1];
+        if (nextBeat) {
+          return `${line}\n    (Read-only next beat in Scene ${sc.index} - use ONLY to avoid inventing wrong props, do NOT depict its future action early: "${nextBeat.textSpan}")`;
         }
-      }
-      return base;
+        return line;
+      });
+      return [header, ...beatLines].join('\n');
     })
     .join('\n');
 
   return [
-    `Write paired Google Flow Image-to-Video prompts for every ${clipSec}-second clip below.`,
+    `Write paired Google Flow Image-to-Video prompts for every Beat inside every Scene below (each Beat is one ${clipSec}-second video clip). Return JSON matching { scenes: [{ sceneIndex, beats: [{ beatIndex, ... }] }] }.`,
     `Locked Art Style: ${styleProfile.artStyle}. Palette: ${styleProfile.colorPalette}. Global Lighting: ${styleProfile.lighting}.`,
+    ...(subtitleSpec
+      ? [
+          `SUBTITLE SAFE ZONE: Embedded subtitles will be placed automatically along the lower safe zone (${subtitleSpec.styleLine}). Keep key visual action and subjects framed comfortably above the bottom subtitle area, and do NOT write your own subtitle text inside startFramePrompt or i2vMotionPrompt (the pipeline appends the exact locked subtitle directive).`,
+        ]
+      : []),
     '',
     'CAST (never show before firstScene):',
     castLines,
@@ -335,18 +397,18 @@ function buildVideoBatchPrompt(params: {
           stateLines,
         ]
       : []),
-    ...(priorEndingSummary ? ['', `PREVIOUS CLIP HANDOFF: ${priorEndingSummary}`] : []),
+    ...(priorEndingSummary ? ['', `PREVIOUS SCENE HANDOFF: ${priorEndingSummary}`] : []),
     '',
     'CRITICAL RULES:',
-    `1. startFramePrompt (100% FROZEN STILL OPENING KEYFRAME, 40-55 words, consistent across all clips): Open Subject-First with Shot Framing + Camera Angle + Subject & Starting Pose (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."), then Setting & that location's locked Lighting, then reuse the exact Locked Art Style wording LAST (${styleProfile.artStyle}), ending with ${aspectFlag}. Never substitute a different style phrase (like "hyper-realistic photography"). Zero motion words, zero camera movement verbs, zero audio cues, zero meta labels like "Details:" or "Palette:".`,
+    `1. startFramePrompt (100% FROZEN STILL OPENING KEYFRAME, 40-55 words, consistent across all clips): Open Subject-First with Shot Framing + Camera Angle + Subject & Starting Pose (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."), then Setting & that location's locked Lighting, then end with the exact style name LAST (${styleProfile.artStyle}), followed by ${aspectFlag}. Never write the phrase "locked art style" or substitute a different style phrase (like "hyper-realistic photography"). Zero motion words, zero camera movement verbs, zero audio cues, zero meta labels like "Details:" or "Palette:".`,
     `2. i2vMotionPrompt (CONTINUOUS ${clipSec}s MOTION, 30-45 words, consistent across all clips): Always start with "(~${clipSec}s clip) " and describe continuous physical action evolving directly from the exact prop, character, outfit, and setting in startFramePrompt, PLUS one smooth camera movement written inside a full natural sentence paced for ${clipSec} seconds (never a bare fragment like "Static." or "Slow Push-In."). Keep lighting consistent. Do NOT write an Audio: line inside i2vMotionPrompt if you fill ambientSfx, or write a clean ambient-only SFX. The pipeline appends the Audio line and ${aspectFlag}.`,
     `3. ambientSfx: 4-10 concrete words describing realistic foley/room tone ONLY (no spoken words, no square brackets). ${includeVoiceover ? 'The pipeline automatically appends the exact spoken Voiceover line.' : 'No spoken dialogue.'}`,
-    '4. EXACT VISUAL MATCH: Every visual detail MUST fit the shot size (do NOT claim microscopic hooks are visible in a wide shot across a room). Never show future inventions or unintroduced characters before their firstScene. Always match the exact prop in the narration (and continuation context when provided).',
-    '5. HEADER SYNC: shotType and cameraAngle MUST match the opening framing words of startFramePrompt exactly. Always use valid cameraAngle labels (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder) - never put "macro" or "tracking" in cameraAngle, and never duplicate Over-the-Shoulder in both shotType and cameraAngle (use Eye-Level when no tilt is stated). Keep background walls and palette consistent across batches unless the location changes. Vary shotType and cameraAngle across consecutive clips so no 3 clips in a row repeat the same static framing.',
-    `6. YEAR STAMP: ONLY when a clip's own narration line explicitly contains a 4-digit year (e.g. 1941, 1968), set yearStamp and include crisp foreground title-card overlay lettering (never painted on background walls) reading that exact year in ${typoText} inside startFramePrompt. NEVER add year bars, black rectangular plates, monospace pixel dates, or title cards on clips without an explicit 4-digit year in their own line (even after phrases like "Nine years later").`,
-    '7. Keep brand/alphanumeric names intact (e.g. "3M", never "3 M"). Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes. Format cameraMovement in Title Case (e.g. "Slow Push-In", "Static").',
+    '4. EXACT VISUAL MATCH: Every visual detail MUST fit the shot size (do NOT claim microscopic hooks are visible in a wide shot across a room). Never show future inventions or unintroduced characters before their firstScene. Always match the exact prop in the beat line (and read-only next beat context when provided).',
+    '5. HEADER SYNC: shotType and cameraAngle MUST match the opening framing words of startFramePrompt exactly. Always use valid cameraAngle labels (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder) - never put "macro" or "tracking" in cameraAngle, and never duplicate Over-the-Shoulder in both shotType and cameraAngle (use Eye-Level when no tilt is stated). Keep background walls and palette consistent across batches unless the location changes. Vary shotType and cameraAngle across consecutive beats (within and across scenes) so no 3 clips in a row repeat the same static framing.',
+    `6. YEAR STAMP: ONLY when a beat's own textSpan explicitly contains a 4-digit year (e.g. 1941, 1968), set yearStamp and include crisp foreground title-card overlay lettering (never painted on background walls) reading that exact year in ${typoText} inside startFramePrompt. NEVER add year bars, black rectangular plates, monospace pixel dates, or title cards on beats without an explicit 4-digit year in their own line (even after phrases like "Nine years later").`,
+    '7. Keep brand/alphanumeric names intact (e.g. "3M", never "3 M"). Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes. Format the cameraMovement JSON field in Title Case (e.g. "Slow Push-In", "Static"), while keeping camera wording natural lowercase inside i2vMotionPrompt prose.',
     '',
-    'CLIPS TO WRITE:',
+    'SCENES & BEATS TO WRITE:',
     sceneLines,
   ].join('\n');
 }
@@ -358,7 +420,8 @@ export function validateAndPolishVideoScenes(
   styleProfile: StyleProfile,
   aspectFlag: '--ar 9:16' | '--ar 16:9',
   clipSec: number,
-  includeVoiceover: boolean
+  includeVoiceover: boolean,
+  subtitleSpec?: SubtitleStyleSpec
 ): Scene[] {
   const locById = new Map(bible.locations.map((l) => [l.id, l]));
   const fallbackLoc = bible.locations[0];
@@ -367,151 +430,172 @@ export function validateAndPolishVideoScenes(
     : 'clean bold ivory serif lettering';
 
   return plannedScenes.map((planned, sIdx) => {
-    const raw =
+    const rawScene =
       generatedScenes.find((g) => g.sceneIndex === planned.index) ||
       generatedScenes[sIdx];
-    const loc = (raw?.locationId && locById.get(raw.locationId)) || fallbackLoc;
-    const locType = loc?.locationType || 'exterior';
+    const rawBeats = Array.isArray(rawScene?.beats) ? rawScene.beats : [];
 
-    // 1. Clean frozen Start Frame prompt
-    let startFrame = stripVideoMotionLeaksFromStartFrame(raw?.startFramePrompt || '');
-    startFrame = startFrame.replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
-    startFrame = stripPromptMetaLeaksAndIds(startFrame, bible);
-    startFrame = stripPromptBuzzwords(startFrame, bible.styleFamily);
-    startFrame = stripPhotorealContamination(startFrame, bible.styleFamily);
-    startFrame = startFrame.replace(/\bDetails\s*:.*$/i, '').trim();
+    let sceneLighting = styleProfile.lighting;
 
-    if (!startFrame) {
-      const placeClause = loc
-        ? `${locType === 'interior' ? 'inside' : 'at'} ${loc.visualLock}`
-        : `at ${styleProfile.setting}`;
-      startFrame = `Medium eye-level shot depicting ${planned.narratorLine} ${placeClause} under ${loc?.moodTag || styleProfile.lighting}, rendered in ${styleProfile.artStyle}.`;
-    }
-
-    // Exterior vs interior preposition guard
-    if (loc && locType === 'exterior' && loc.name) {
-      const escaped = escapeRegExp(loc.name);
-      startFrame = startFrame.replace(
-        new RegExp(`\\b(?:inside|indoors?\\s+(?:in|at)|interior\\s+of)\\s+(?:the\\s+)?${escaped}(?=$|[\\s.,;:!?)'"])`, 'gi'),
-        `outside at ${loc.name}`
-      );
-    }
-    if (loc && locType === 'interior' && loc.name) {
-      const escaped = escapeRegExp(loc.name);
-      startFrame = startFrame.replace(
-        new RegExp(`\\b(?:outside\\s+in\\s+the\\s+open\\s+air\\s+of|outdoors?\\s+at)\\s+(?:the\\s+)?${escaped}(?=$|[\\s.,;:!?)'"])`, 'gi'),
-        `inside ${loc.name}`
-      );
-    }
-
-    // 4-digit Year Stamp enforcement & non-year title-card stripping (ignores model numbers like IBM 1401)
-    const finalYearStamp = extractExplicitYearStamp(planned.narratorLine);
-    if (finalYearStamp && !new RegExp(escapeRegExp(finalYearStamp), 'i').test(startFrame)) {
-      startFrame = `${startFrame.replace(/[.,;:\s]+$/, '')}. Title-card lettering reads "${finalYearStamp}" in ${typoDesc}.`;
-    } else if (!finalYearStamp) {
-      if (
-        /(?:digital\s+)?title[-\s]card(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card\s+lettering/i.test(
-          startFrame
-        )
-      ) {
-        startFrame = startFrame
-          .replace(
-            /,?\s*(?:(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?,?\s*)?(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+|clean\s+|minimal\s+)?(?:digital\s+)?title[-\s]card(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
-            ''
-          )
-          .replace(
-            /(^|[.!?]\s+)(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?\s*[.,;:]?(?=\s|$)/gi,
-            '$1'
-          );
+    const beats: Beat[] = planned.beats.map((pb, bIdx) => {
+      const beatClipSec = pb.estimatedSeconds || clipSec;
+      const raw =
+        rawBeats.find((g) => g.beatIndex === pb.beatIndex) ||
+        rawBeats[bIdx];
+      const loc = (raw?.locationId && locById.get(raw.locationId)) || fallbackLoc;
+      const locType = loc?.locationType || 'exterior';
+      if (bIdx === 0 && loc?.moodTag) {
+        sceneLighting = loc.moodTag;
       }
-      // Also strip stray non-year monospace/pixel year bars (e.g. "white 1951 text in monospace pixel font on a black rectangular bar")
-      if (/\b(?:monospace\s+pixel|pixel\s+font|black\s+rectangular\s+(?:background\s+)?bar)\b/i.test(startFrame)) {
-        startFrame = startFrame
-          .replace(
-            /,?\s*(?:(?:with|featuring|showing|displaying)\s+)?(?:a\s+)?(?:bright\s+|bold\s+|crisp\s+)?(?:white|ivory|yellow|amber|black)?\s*["“]?\d{4}["”]?\s*(?:text\s+)?(?:in\s+)?(?:monospace\s+|retro\s+)?(?:pixel\s+)?font\s+(?:on|over)\s+(?:a\s+)?black\s+rectangular(?:\s+background)?\s+bar(?:\s+(?:at|in|near)\s+the\s+(?:bottom|top|upper|lower)(?:\s+(?:corner|edge|frame))?)?/gi,
-            ''
-          )
-          .replace(
-            /\.?\s*(?:Bright\s+)?(?:White|Ivory|Yellow|Amber)?\s*["“]?\d{4}["”]?\s+text\s+in\s+(?:monospace\s+)?pixel\s+font[^.!?]*[.!?]?/gi,
-            ''
-          );
+
+      // 1. Clean frozen Start Frame prompt
+      let startFrame = stripVideoMotionLeaksFromStartFrame(raw?.startFramePrompt || '');
+      startFrame = startFrame.replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
+      startFrame = stripPromptMetaLeaksAndIds(startFrame, bible);
+      startFrame = stripPromptBuzzwords(startFrame, bible.styleFamily);
+      startFrame = stripPhotorealContamination(startFrame, bible.styleFamily);
+      startFrame = startFrame.replace(/\bDetails\s*:.*$/i, '').trim();
+      startFrame = startFrame.replace(/\blocked\s+art\s+style\s*(?::\s*)?/gi, '').replace(/\s{2,}/g, ' ').trim();
+
+      if (!startFrame) {
+        const placeClause = loc
+          ? `${locType === 'interior' ? 'inside' : 'at'} ${loc.visualLock}`
+          : `at ${styleProfile.setting}`;
+        startFrame = `Medium eye-level shot depicting ${pb.textSpan} ${placeClause} under ${loc?.moodTag || styleProfile.lighting}, rendered in ${styleProfile.artStyle}.`;
       }
-      startFrame = startFrame
-        .replace(/([.!?])\s*[.!?]+/g, '$1')
-        .replace(/,\s*\./g, '.')
-        .replace(/\s{2,}/g, ' ')
-        .trim();
-    }
 
-    startFrame = deduplicateSentences(startFrame).replace(/[.,;:\s]+$/, '').trim();
-    startFrame = `${startFrame}. ${aspectFlag}`;
+      // Exterior vs interior preposition guard
+      if (loc && locType === 'exterior' && loc.name) {
+        const escaped = escapeRegExp(loc.name);
+        startFrame = startFrame.replace(
+          new RegExp(`\\b(?:inside|indoors?\\s+(?:in|at)|interior\\s+of)\\s+(?:the\\s+)?${escaped}(?=$|[\\s.,;:!?)'"])`, 'gi'),
+          `outside at ${loc.name}`
+        );
+      }
+      if (loc && locType === 'interior' && loc.name) {
+        const escaped = escapeRegExp(loc.name);
+        startFrame = startFrame.replace(
+          new RegExp(`\\b(?:outside\\s+in\\s+the\\s+open\\s+air\\s+of|outdoors?\\s+at)\\s+(?:the\\s+)?${escaped}(?=$|[\\s.,;:!?)'"])`, 'gi'),
+          `inside ${loc.name}`
+        );
+      }
 
-    // 2. Sync shotType and cameraAngle directly from the Start Frame opening text
-    const { shotType, cameraAngle } = syncShotMetadataWithStartFrame(
-      startFrame,
-      raw?.shotType,
-      raw?.cameraAngle
-    );
+      // 4-digit Year Stamp enforcement & non-year title-card stripping (ignores model numbers like IBM 1401)
+      const finalYearStamp = extractExplicitYearStamp(pb.textSpan);
+      if (finalYearStamp && !new RegExp(escapeRegExp(finalYearStamp), 'i').test(startFrame)) {
+        startFrame = `${startFrame.replace(/[.,;:\s]+$/, '')}. Title-card lettering reads "${finalYearStamp}" in ${typoDesc}.`;
+      } else if (!finalYearStamp) {
+        if (
+          /(?:digital\s+)?title[-\s]card(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card\s+lettering/i.test(
+            startFrame
+          )
+        ) {
+          startFrame = startFrame
+            .replace(
+              /,?\s*(?:(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?,?\s*)?(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+|clean\s+|minimal\s+)?(?:digital\s+)?title[-\s]card(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
+              ''
+            )
+            .replace(
+              /(^|[.!?]\s+)(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?\s*[.,;:]?(?=\s|$)/gi,
+              '$1'
+            );
+        }
+        // Also strip stray non-year monospace/pixel year bars
+        if (/\b(?:monospace\s+pixel|pixel\s+font|black\s+rectangular\s+(?:background\s+)?bar)\b/i.test(startFrame)) {
+          startFrame = startFrame
+            .replace(
+              /,?\s*(?:(?:with|featuring|showing|displaying)\s+)?(?:a\s+)?(?:bright\s+|bold\s+|crisp\s+)?(?:white|ivory|yellow|amber|black)?\s*["“]?\d{4}["”]?\s*(?:text\s+)?(?:in\s+)?(?:monospace\s+|retro\s+)?(?:pixel\s+)?font\s+(?:on|over)\s+(?:a\s+)?black\s+rectangular(?:\s+background)?\s+bar(?:\s+(?:at|in|near)\s+the\s+(?:bottom|top|upper|lower)(?:\s+(?:corner|edge|frame))?)?/gi,
+              ''
+            )
+            .replace(
+              /\.?\s*(?:Bright\s+)?(?:White|Ivory|Yellow|Amber)?\s*["“]?\d{4}["”]?\s+text\s+in\s+(?:monospace\s+)?pixel\s+font[^.!?]*[.!?]?/gi,
+              ''
+            );
+        }
+        startFrame = startFrame
+          .replace(/([.!?])\s*[.!?]+/g, '$1')
+          .replace(/,\s*\./g, '.')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+      }
 
-    // 3. Clean & structure Flow Motion prompt
-    let motionRaw = (raw?.i2vMotionPrompt || '').replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
-    motionRaw = stripPromptMetaLeaksAndIds(motionRaw, bible);
-    motionRaw = stripPromptBuzzwords(motionRaw, bible.styleFamily);
-    motionRaw = stripPhotorealContamination(motionRaw, bible.styleFamily);
-    motionRaw = motionRaw.replace(/^\(\s*~?\s*\d+\s*s(?:\s+clip)?\s*\)\s*/i, '').trim();
+      startFrame = deduplicateSentences(startFrame).replace(/[.,;:\s]+$/, '').trim();
+      const subtitleStartDirective = subtitleSpec ? ` ${subtitleSpec.imageDirective(pb.textSpan)}` : '';
+      startFrame = `${startFrame}.${subtitleStartDirective} ${aspectFlag}`;
 
-    if (loc && locType === 'interior' && loc.name) {
-      const escaped = escapeRegExp(loc.name);
-      motionRaw = motionRaw.replace(
-        new RegExp(`\\bAt\\s+(?:the\\s+)?${escaped}\\b`, 'gi'),
-        `Inside ${loc.name}`
+      // 2. Sync shotType and cameraAngle directly from the Start Frame opening text
+      const { shotType, cameraAngle } = syncShotMetadataWithStartFrame(
+        startFrame,
+        raw?.shotType,
+        raw?.cameraAngle
       );
-    }
 
-    const { bodyWithoutAudio, audioLine } = normalizeAudioSuffix({
-      rawMotion: motionRaw,
-      ambientSfx: raw?.ambientSfx,
-      narratorLine: planned.narratorLine,
-      includeVoiceover,
+      // 3. Clean & structure Flow Motion prompt
+      let motionRaw = (raw?.i2vMotionPrompt || '').replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
+      motionRaw = stripPromptMetaLeaksAndIds(motionRaw, bible);
+      motionRaw = stripPromptBuzzwords(motionRaw, bible.styleFamily);
+      motionRaw = stripPhotorealContamination(motionRaw, bible.styleFamily);
+      motionRaw = motionRaw.replace(/^\(\s*~?\s*\d+\s*s(?:\s+clip)?\s*\)\s*/i, '').trim();
+
+      if (loc && locType === 'interior' && loc.name) {
+        const escaped = escapeRegExp(loc.name);
+        motionRaw = motionRaw.replace(
+          new RegExp(`\\bAt\\s+(?:the\\s+)?${escaped}\\b`, 'gi'),
+          `Inside ${loc.name}`
+        );
+      }
+
+      const { bodyWithoutAudio, audioLine } = normalizeAudioSuffix({
+        rawMotion: motionRaw,
+        ambientSfx: raw?.ambientSfx,
+        narratorLine: pb.textSpan,
+        includeVoiceover,
+      });
+
+      const cameraMovement = formatCameraMovementTitleCase(raw?.cameraMovement);
+      let motionBody = deduplicateSentences(bodyWithoutAudio).trim();
+      if (!motionBody) {
+        motionBody = /\b(?:static|locked[\s-]?off|still|hold\s+steady)\b/i.test(cameraMovement)
+          ? `Subtle continuous movement unfolds across the frame while the camera holds steady for ${beatClipSec} seconds.`
+          : `Subtle continuous movement unfolds across the frame with a ${cameraMovement.toLowerCase()} while lighting remains steady.`;
+      } else if (!CAMERA_MOVE_VERB_RE.test(motionBody)) {
+        motionBody = /\b(?:static|locked[\s-]?off|still|hold\s+steady)\b/i.test(cameraMovement)
+          ? `${motionBody.replace(/[.,;:\s]+$/, '')}. The camera holds steady for ${beatClipSec} seconds.`
+          : `${motionBody.replace(/[.,;:\s]+$/, '')}. Camera performs a ${cameraMovement.toLowerCase()} over ${beatClipSec} seconds.`;
+      }
+
+      const subtitleMotionDirective = subtitleSpec
+        ? ` ${subtitleSpec.videoMotionDirective(pb.textSpan)}`
+        : '';
+      const i2vMotionPrompt = `(~${beatClipSec}s clip) ${motionBody.replace(/[.,;:\s]+$/, '')}.${subtitleMotionDirective} ${audioLine} ${aspectFlag}`;
+
+      return {
+        beatIndex: pb.beatIndex,
+        textSpan: pb.textSpan,
+        startFramePrompt: startFrame,
+        i2vMotionPrompt,
+        imagePrompt: i2vMotionPrompt,
+        estimatedSeconds: beatClipSec,
+        shotType,
+        cameraAngle,
+        cameraMovement,
+        locationId: loc?.id,
+        castIds: Array.isArray(raw?.castIds) ? raw.castIds : [],
+        view: locType === 'interior' ? 'interior' : 'exterior',
+        ...(raw?.visualJob ? { visualJob: cleanText(raw.visualJob) } : {}),
+        ...(finalYearStamp ? { yearStamp: finalYearStamp } : {}),
+      };
     });
 
-    const cameraMovement = formatCameraMovementTitleCase(raw?.cameraMovement);
-    let motionBody = deduplicateSentences(bodyWithoutAudio).trim();
-    if (!motionBody) {
-      motionBody = /\b(?:static|locked[\s-]?off|still|hold\s+steady)\b/i.test(cameraMovement)
-        ? `Subtle continuous movement unfolds across the frame while the camera holds steady for ${clipSec} seconds.`
-        : `Subtle continuous movement unfolds across the frame with a ${cameraMovement.toLowerCase()} while lighting remains steady.`;
-    } else if (!CAMERA_MOVE_VERB_RE.test(motionBody)) {
-      motionBody = /\b(?:static|locked[\s-]?off|still|hold\s+steady)\b/i.test(cameraMovement)
-        ? `${motionBody.replace(/[.,;:\s]+$/, '')}. The camera holds steady for ${clipSec} seconds.`
-        : `${motionBody.replace(/[.,;:\s]+$/, '')}. Camera performs a ${cameraMovement.toLowerCase()} over ${clipSec} seconds.`;
-    }
-
-    const i2vMotionPrompt = `(~${clipSec}s clip) ${motionBody.replace(/[.,;:\s]+$/, '')}. ${audioLine} ${aspectFlag}`;
+    const totalSceneSec =
+      Math.round(beats.reduce((sum, bt) => sum + (bt.estimatedSeconds || clipSec), 0) * 10) / 10;
 
     return {
       index: planned.index,
       narratorLine: planned.narratorLine,
-      estimatedSeconds: clipSec,
-      lightingState: loc?.moodTag || styleProfile.lighting,
-      beats: [
-        {
-          beatIndex: 1,
-          textSpan: planned.narratorLine,
-          startFramePrompt: startFrame,
-          i2vMotionPrompt,
-          imagePrompt: i2vMotionPrompt,
-          estimatedSeconds: clipSec,
-          shotType,
-          cameraAngle,
-          cameraMovement,
-          locationId: loc?.id,
-          castIds: Array.isArray(raw?.castIds) ? raw.castIds : [],
-          view: locType === 'interior' ? 'interior' : 'exterior',
-          ...(raw?.visualJob ? { visualJob: cleanText(raw.visualJob) } : {}),
-          ...(finalYearStamp ? { yearStamp: finalYearStamp } : {}),
-        },
-      ],
+      estimatedSeconds: totalSceneSec,
+      lightingState: sceneLighting,
+      beats,
     };
   });
 }
@@ -525,10 +609,15 @@ export function findVideoContinuityIssues(
   const locById = new Map(bible.locations.map((l) => [l.id, l]));
   const isStylized = Boolean(bible.styleFamily && NON_PHOTOREAL_FAMILIES.has(bible.styleFamily));
 
-  for (let sIdx = 0; sIdx < scenes.length; sIdx++) {
-    const sc = scenes[sIdx];
-    const b = sc.beats?.[0];
-    if (!b) continue;
+  const flatBeats: Array<{ sceneIndex: number; beat: Beat }> = [];
+  for (const sc of scenes) {
+    for (const b of sc.beats || []) {
+      flatBeats.push({ sceneIndex: sc.index, beat: b });
+    }
+  }
+
+  for (let i = 0; i < flatBeats.length; i++) {
+    const { sceneIndex, beat: b } = flatBeats[i];
     const startFrame = b.startFramePrompt || '';
     const motion = b.i2vMotionPrompt || '';
     const motionBody = motion
@@ -539,9 +628,9 @@ export function findVideoContinuityIssues(
     // 1. Spoilers before firstSceneIndex
     for (const cid of b.castIds || []) {
       const m = castById.get(cid);
-      if (m && m.firstSceneIndex && sc.index < m.firstSceneIndex) {
+      if (m && m.firstSceneIndex && sceneIndex < m.firstSceneIndex) {
         issues.push({
-          sceneIndex: sc.index,
+          sceneIndex,
           beatIndex: b.beatIndex,
           code: 'early_cast_spoiler',
           message: `${m.name} appears before Scene ${m.firstSceneIndex}.`,
@@ -549,9 +638,9 @@ export function findVideoContinuityIssues(
       }
     }
     const loc = b.locationId ? locById.get(b.locationId) : undefined;
-    if (loc && loc.firstSceneIndex && sc.index < loc.firstSceneIndex) {
+    if (loc && loc.firstSceneIndex && sceneIndex < loc.firstSceneIndex) {
       issues.push({
-        sceneIndex: sc.index,
+        sceneIndex,
         beatIndex: b.beatIndex,
         code: 'early_location_spoiler',
         message: `${loc.name} appears before Scene ${loc.firstSceneIndex}.`,
@@ -562,7 +651,7 @@ export function findVideoContinuityIssues(
     const wordCount = motionBody.split(/\s+/).filter(Boolean).length;
     if (wordCount < 10 || (!ACTION_VERB_RE.test(motionBody) && !CAMERA_MOVE_VERB_RE.test(motionBody))) {
       issues.push({
-        sceneIndex: sc.index,
+        sceneIndex,
         beatIndex: b.beatIndex,
         code: 'static_motion_prompt',
         message: 'Flow Motion prompt lacks continuous physical action or camera movement.',
@@ -572,7 +661,7 @@ export function findVideoContinuityIssues(
     // 3. Missing Audio cue
     if (!/\bAudio\s*:/i.test(motion)) {
       issues.push({
-        sceneIndex: sc.index,
+        sceneIndex,
         beatIndex: b.beatIndex,
         code: 'missing_audio_cue',
         message: 'Flow Motion prompt is missing its Audio: line.',
@@ -582,20 +671,18 @@ export function findVideoContinuityIssues(
     // 4. Leftover motion wording inside frozen Start Frame
     if (START_FRAME_MOTION_LEAK_RE.test(startFrame)) {
       issues.push({
-        sceneIndex: sc.index,
+        sceneIndex,
         beatIndex: b.beatIndex,
         code: 'motion_in_start_frame',
         message: 'Start Frame contains motion words; keep it 100% frozen.',
       });
     }
 
-    // 5. 3+ consecutive clips repeating identical location, shotType, and cameraAngle
-    if (sIdx >= 2) {
-      const p1 = scenes[sIdx - 1]?.beats?.[0];
-      const p2 = scenes[sIdx - 2]?.beats?.[0];
+    // 5. 3+ consecutive clips repeating identical location, shotType, and cameraAngle (spans scene boundaries)
+    if (i >= 2) {
+      const p1 = flatBeats[i - 1].beat;
+      const p2 = flatBeats[i - 2].beat;
       if (
-        p1 &&
-        p2 &&
         b.locationId === p1.locationId &&
         p1.locationId === p2.locationId &&
         (b.shotType || '').toLowerCase() === (p1.shotType || '').toLowerCase() &&
@@ -604,7 +691,7 @@ export function findVideoContinuityIssues(
         (p1.cameraAngle || '').toLowerCase() === (p2.cameraAngle || '').toLowerCase()
       ) {
         issues.push({
-          sceneIndex: sc.index,
+          sceneIndex,
           beatIndex: b.beatIndex,
           code: 'repeated_framing',
           message: `Repeats ${b.shotType} (${b.cameraAngle}) for 3 consecutive clips in the same location.`,
@@ -615,7 +702,7 @@ export function findVideoContinuityIssues(
     // 6. Photoreal contamination on stylized art
     if (isStylized && (PHOTOREAL_CONTAMINATION_RE.test(startFrame) || PHOTOREAL_CONTAMINATION_RE.test(motion))) {
       issues.push({
-        sceneIndex: sc.index,
+        sceneIndex,
         beatIndex: b.beatIndex,
         code: 'style_contamination',
         message: 'Photoreal lens or skin term clashes with the locked stylized art mode.',
@@ -626,7 +713,7 @@ export function findVideoContinuityIssues(
     const snakeMatch = `${startFrame} ${motion}`.match(SNAKE_CASE_LEAK_RE);
     if (snakeMatch) {
       issues.push({
-        sceneIndex: sc.index,
+        sceneIndex,
         beatIndex: b.beatIndex,
         code: 'snake_case_leak',
         message: `Raw identifier "${snakeMatch[0]}" leaked into the prompt.`,
@@ -659,25 +746,25 @@ export function buildVideoPolishPrompt(
   aspectFlag: string,
   clipSec: number
 ): string {
-  const byScene = new Map<number, { scene: Scene; messages: string[] }>();
+  const byBeat = new Map<string, { sceneIndex: number; beat: Beat; messages: string[] }>();
   for (const iss of issues) {
     const sc = scenes.find((s) => s.index === iss.sceneIndex);
-    if (!sc) continue;
-    const existing = byScene.get(sc.index);
+    const bt = sc?.beats?.find((b) => b.beatIndex === iss.beatIndex);
+    if (!sc || !bt) continue;
+    const key = `${sc.index}:${bt.beatIndex}`;
+    const existing = byBeat.get(key);
     if (existing) existing.messages.push(iss.message);
-    else byScene.set(sc.index, { scene: sc, messages: [iss.message] });
+    else byBeat.set(key, { sceneIndex: sc.index, beat: bt, messages: [iss.message] });
   }
 
-  const flaggedBlocks = Array.from(byScene.values())
-    .map(({ scene, messages }) => {
-      const b = scene.beats?.[0];
-      return (
-        `Scene ${scene.index} (~${clipSec}s): "${scene.narratorLine}"\n` +
+  const flaggedBlocks = Array.from(byBeat.values())
+    .map(
+      ({ sceneIndex, beat, messages }) =>
+        `Scene ${sceneIndex} Beat ${beat.beatIndex} (~${beat.estimatedSeconds || clipSec}s): "${beat.textSpan}"\n` +
         `  Issues: ${messages.join(' ')}\n` +
-        `  Current startFramePrompt: ${b?.startFramePrompt || ''}\n` +
-        `  Current i2vMotionPrompt: ${b?.i2vMotionPrompt || ''}`
-      );
-    })
+        `  Current startFramePrompt: ${beat.startFramePrompt || ''}\n` +
+        `  Current i2vMotionPrompt: ${beat.i2vMotionPrompt || ''}`
+    )
     .join('\n\n');
 
   const locLines = bible.locations
@@ -685,7 +772,7 @@ export function buildVideoPolishPrompt(
     .join('\n');
 
   return [
-    `Rewrite ONLY the flagged ${clipSec}s Google Flow video clips below to fix their issues.`,
+    `Rewrite ONLY the flagged ${clipSec}s Google Flow video beats below to fix their issues. Return JSON matching { scenes: [{ sceneIndex, beats: [{ beatIndex, ... }] }] }.`,
     `Style: ${styleProfile.artStyle}. Palette: ${styleProfile.colorPalette}. Lighting: ${styleProfile.lighting}.`,
     'Rules:',
     `- startFramePrompt: 100% frozen still opening frame, Subject-First with explicit shot framing & angle, location lighting, art style last (${styleProfile.artStyle}), ending with ${aspectFlag}.`,
@@ -696,7 +783,7 @@ export function buildVideoPolishPrompt(
     'Locations:',
     locLines,
     '',
-    'Flagged Clips:',
+    'Flagged Beats:',
     flaggedBlocks,
   ].join('\n');
 }
@@ -755,6 +842,7 @@ function buildVideoResult(params: {
     storyMode: req.storyMode || 'auto',
     resolvedArchetype: archetype,
     loopEndingToHook: req.loopEndingToHook || undefined,
+    autoSubtitles: req.autoSubtitles || undefined,
     storyBible: bible,
     timingSource,
     ...(isPartial
@@ -775,10 +863,15 @@ export function clampVideoBibleFirstScenes(
   plannedScenes: PlannedClipScene[]
 ): StoryBible {
   if (plannedScenes.length === 0) return bible;
+  const isMultiBeat = plannedScenes.some((sc) => (sc.beats?.length || 0) > 1);
   const sentenceStartByScene = new Map<number, number>();
   let currentSentenceStart = plannedScenes[0].index;
   for (let i = 0; i < plannedScenes.length; i++) {
     const sc = plannedScenes[i];
+    if (isMultiBeat) {
+      sentenceStartByScene.set(sc.index, sc.index);
+      continue;
+    }
     if (i > 0) {
       const prevLine = (plannedScenes[i - 1].narratorLine || '').trim();
       if (/[.!?]["'”’)\]]*$/.test(prevLine)) {
@@ -788,19 +881,22 @@ export function clampVideoBibleFirstScenes(
     sentenceStartByScene.set(sc.index, currentSentenceStart);
   }
 
+  const maxIdx = plannedScenes[plannedScenes.length - 1].index;
   const locations = bible.locations.map((loc, idx) => {
     if (bible.locations.length === 1) {
       return { ...loc, firstSceneIndex: 1 };
     }
     if (!loc.firstSceneIndex || loc.firstSceneIndex <= 1) return loc;
-    const snapped = sentenceStartByScene.get(loc.firstSceneIndex) ?? loc.firstSceneIndex;
+    const clamped = Math.min(loc.firstSceneIndex, maxIdx);
+    const snapped = sentenceStartByScene.get(clamped) ?? clamped;
     const finalIdx = idx === 0 && snapped === 1 ? 1 : snapped;
     return finalIdx !== loc.firstSceneIndex ? { ...loc, firstSceneIndex: finalIdx } : loc;
   });
 
   const cast = bible.cast.map((member) => {
     if (!member.firstSceneIndex || member.firstSceneIndex <= 1) return member;
-    const snapped = sentenceStartByScene.get(member.firstSceneIndex) ?? member.firstSceneIndex;
+    const clamped = Math.min(member.firstSceneIndex, maxIdx);
+    const snapped = sentenceStartByScene.get(clamped) ?? clamped;
     return snapped !== member.firstSceneIndex ? { ...member, firstSceneIndex: snapped } : member;
   });
 
@@ -821,8 +917,11 @@ export async function executeVideoStoryboardPipeline(
   const clipSec = resolveTargetVideoDuration(req) || 5;
   const includeVoiceover = Boolean(req.videoVoiceoverAudio);
   const aspectFlag: '--ar 9:16' | '--ar 16:9' = req.format === 'long' ? '--ar 16:9' : '--ar 9:16';
+  const subtitleSpec = req.autoSubtitles
+    ? buildSubtitleStyleSpec(req.platform, aspectFlag)
+    : undefined;
 
-  onStatusMessage?.(`Splitting script into phrase-safe ${clipSec}s video clips...`);
+  onStatusMessage?.(`Splitting script into scenes & phrase-safe ${clipSec}s video beats...`);
   const plan = planNarrationClips({ ...req, generationMode: 'video', targetVideoDuration: clipSec });
   if (plan.totalWords === 0 || plan.plannedScenes.length === 0) {
     throw new Error('Story script cannot be empty.');
@@ -848,6 +947,7 @@ export async function executeVideoStoryboardPipeline(
       durationMode: req.durationMode,
       durationSeconds: req.durationSeconds,
       quotaSaverMode: req.quotaSaverMode,
+      autoSubtitles: req.autoSubtitles,
     }
   );
 
@@ -879,7 +979,7 @@ export async function executeVideoStoryboardPipeline(
       completedScenes.push(...existingCkpt.completedScenes);
     }
     onStatusMessage?.(
-      `Resuming from saved Story Bible (${completedScenes.length}/${plan.plannedScenes.length} clips done)...`
+      `Resuming from saved Story Bible (${completedScenes.length}/${plan.plannedScenes.length} scenes done)...`
     );
   } else {
     if (existingCkpt) clearGroundedCheckpoint(checkpointKey);
@@ -933,11 +1033,15 @@ export async function executeVideoStoryboardPipeline(
     }
 
     const lastCompleted = completedScenes[completedScenes.length - 1];
-    const priorEndingSummary = lastCompleted?.beats?.[0]
-      ? `Scene ${lastCompleted.index} ended on ${lastCompleted.beats[0].shotType} (${lastCompleted.beats[0].cameraAngle}) at ${lastCompleted.beats[0].locationId || 'setting'}.`
+    const lastBeat =
+      lastCompleted?.beats && lastCompleted.beats.length > 0
+        ? lastCompleted.beats[lastCompleted.beats.length - 1]
+        : undefined;
+    const priorEndingSummary = lastBeat
+      ? `Scene ${lastCompleted.index} Beat ${lastBeat.beatIndex} ended on ${lastBeat.shotType} (${lastBeat.cameraAngle}) at ${lastBeat.locationId || 'setting'}.`
       : undefined;
 
-    onStatusMessage?.(`Writing Google Flow video prompts (Clips ${startNum}-${endNum})...`);
+    onStatusMessage?.(`Writing Google Flow video prompts (Scenes ${startNum}-${endNum})...`);
     const rawBatch = await executeGeminiSchemaCall<RawVideoBatch>({
       apiKey,
       prompt: buildVideoBatchPrompt({
@@ -949,12 +1053,13 @@ export async function executeVideoStoryboardPipeline(
         clipSec,
         includeVoiceover,
         priorEndingSummary,
+        subtitleSpec,
       }),
       modelQuality: req.modelQuality,
       responseSchema: VIDEO_BATCH_SCHEMA,
       temperature: 0.3,
       thinkingLevel: 'low',
-      errorContext: `Writing Video Clips ${startNum}-${endNum}`,
+      errorContext: `Writing Video Scenes ${startNum}-${endNum}`,
       userSignal,
       onStatusMessage,
     });
@@ -966,7 +1071,8 @@ export async function executeVideoStoryboardPipeline(
       styleProfile,
       aspectFlag,
       clipSec,
-      includeVoiceover
+      includeVoiceover,
+      subtitleSpec
     );
     completedScenes.push(...polishedBatch);
     completedScenes.sort((a, b) => a.index - b.index);
@@ -993,7 +1099,7 @@ export async function executeVideoStoryboardPipeline(
         timingSource: plan.timingSource,
         totalPlannedScenes: plan.plannedScenes.length,
         isPartial: completedScenes.length < plan.plannedScenes.length,
-        stageLabel: `Wrote Clips ${startNum}-${endNum}`,
+        stageLabel: `Wrote Scenes ${startNum}-${endNum}`,
       })
     );
   }
@@ -1005,7 +1111,7 @@ export async function executeVideoStoryboardPipeline(
   if (detectedIssues.length > 0 && !req.quotaSaverMode) {
     try {
       await paceGeminiStep({ apiKey, userSignal, onStatusMessage });
-      onStatusMessage?.(`Polishing ${detectedIssues.length} flagged video clip(s)...`);
+      onStatusMessage?.(`Polishing ${detectedIssues.length} flagged video beat(s)...`);
       const rawPolish = await executeGeminiSchemaCall<RawVideoBatch>({
         apiKey,
         prompt: buildVideoPolishPrompt(
@@ -1020,13 +1126,16 @@ export async function executeVideoStoryboardPipeline(
         responseSchema: VIDEO_BATCH_SCHEMA,
         temperature: 0.25,
         thinkingLevel: 'low',
-        errorContext: 'Polishing Flagged Video Clips',
+        errorContext: 'Polishing Flagged Video Beats',
         userSignal,
         onStatusMessage,
       });
 
       const polishItems = Array.isArray(rawPolish?.scenes) ? rawPolish.scenes : [];
       if (polishItems.length > 0) {
+        const flaggedBeatKeys = new Set(
+          detectedIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)
+        );
         const polishSceneIdxSet = new Set(polishItems.map((p) => p.sceneIndex).filter(Boolean));
         const plannedToPolish = plan.plannedScenes.filter((s) => polishSceneIdxSet.has(s.index));
         const repolished = validateAndPolishVideoScenes(
@@ -1036,10 +1145,33 @@ export async function executeVideoStoryboardPipeline(
           styleProfile,
           aspectFlag,
           clipSec,
-          includeVoiceover
+          includeVoiceover,
+          subtitleSpec
         );
-        const byIndex = new Map(repolished.map((s) => [s.index, s]));
-        finalScenes = finalScenes.map((s) => byIndex.get(s.index) || s);
+        const rawPolishBeatKeys = new Set<string>();
+        for (const pScene of polishItems) {
+          for (const pBeat of pScene.beats || []) {
+            if (pScene.sceneIndex && pBeat.beatIndex) {
+              const key = `${pScene.sceneIndex}:${pBeat.beatIndex}`;
+              if (flaggedBeatKeys.has(key)) rawPolishBeatKeys.add(key);
+            }
+          }
+        }
+        const repolishedByScene = new Map(repolished.map((s) => [s.index, s]));
+        finalScenes = finalScenes.map((existingScene) => {
+          const repScene = repolishedByScene.get(existingScene.index);
+          if (!repScene) return existingScene;
+          const mergedBeats = existingScene.beats.map((existingBeat) => {
+            const key = `${existingScene.index}:${existingBeat.beatIndex}`;
+            if (!rawPolishBeatKeys.has(key)) return existingBeat;
+            const replacement = repScene.beats.find((rb) => rb.beatIndex === existingBeat.beatIndex);
+            return replacement || existingBeat;
+          });
+          return {
+            ...existingScene,
+            beats: mergedBeats,
+          };
+        });
         detectedIssues = findVideoContinuityIssues(finalScenes, bible);
       }
     } catch (err) {

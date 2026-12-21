@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { hasInvalidSplitEnding } from '../services/beatSplitting';
-import { extractExplicitYearStamp, normalizeCompactBible } from '../services/imageStoryboardPipeline';
+import { buildSubtitleStyleSpec, extractExplicitYearStamp, normalizeCompactBible } from '../services/imageStoryboardPipeline';
 import { planNarrationClips } from '../services/pipeline/lockSanitizers';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import { formatEntityDisplayName } from '../services/textSanitizers';
@@ -39,10 +39,12 @@ runTest('planNarrationClips packs Velcro and Post-it Notes into phrase-safe 5s v
       videoWorkflow: 'i2v',
       targetVideoDuration: 5,
     });
-    assert.ok(plan.plannedScenes.length >= 2, `${label} should split into multiple clips`);
-    for (let i = 0; i < plan.plannedScenes.length - 1; i++) {
-      const cur = plan.plannedScenes[i].narratorLine;
-      const next = plan.plannedScenes[i + 1].narratorLine;
+    const lines = plan.plannedScenes.flatMap((s) => s.beats.map((b) => b.textSpan));
+    assert.ok(lines.length >= 2, `${label} should split into multiple clips`);
+    assert.ok(plan.plannedScenes.some((s) => s.beats.length > 1), `${label} should group beats into multi-beat scenes`);
+    for (let i = 0; i < lines.length - 1; i++) {
+      const cur = lines[i];
+      const next = lines[i + 1];
       const bad = hasInvalidSplitEnding(cur, next);
       assert.equal(
         bad.invalid,
@@ -50,7 +52,7 @@ runTest('planNarrationClips packs Velcro and Post-it Notes into phrase-safe 5s v
         `${label} clip ${i + 1} has bad split: "${cur}" | "${next}" (${bad.reason})`
       );
     }
-    const joined = plan.plannedScenes.map((s) => s.narratorLine).join(' ').replace(/\s+/g, ' ').trim();
+    const joined = lines.join(' ').replace(/\s+/g, ' ').trim();
     assert.equal(joined, story.replace(/\s+/g, ' ').trim(), `${label} must preserve exact narration`);
   }
 });
@@ -159,16 +161,21 @@ runTest('validateAndPolishVideoScenes syncs headers, strips motion leaks, locks 
     [
       {
         sceneIndex: 1,
-        shotType: 'Wide Shot', // intentionally mismatched
-        cameraAngle: 'Low-Angle', // intentionally mismatched
-        cameraMovement: 'Slow Push-In',
-        locationId: 'lab',
-        castIds: ['george'],
-        startFramePrompt:
-          'Macro close-up, eye-level shot of a brass microscope and burdock burr inside a cluttered 3M Laboratory desk, capturing the moment of discovery with smooth motion, shot on 85mm with bokeh, rendered in PS1 retro low-poly 3D. --ar 9:16',
-        i2vMotionPrompt:
-          'At 3M Laboratory, tweezers gently lift a burr under the lens. Audio: Voiceover says: "WRONG HALLUCINATED LINE FROM SCENE 8". --ar 9:16',
-        ambientSfx: 'soft brass click and quiet room hum',
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Wide Shot', // intentionally mismatched
+            cameraAngle: 'Low-Angle', // intentionally mismatched
+            cameraMovement: 'Slow Push-In',
+            locationId: 'lab',
+            castIds: ['george'],
+            startFramePrompt:
+              'Macro close-up, eye-level shot of a brass microscope and burdock burr inside a cluttered 3M Laboratory desk, capturing the moment of discovery with smooth motion, shot on 85mm with bokeh, rendered in PS1 retro low-poly 3D. --ar 9:16',
+            i2vMotionPrompt:
+              'At 3M Laboratory, tweezers gently lift a burr under the lens. Audio: Voiceover says: "WRONG HALLUCINATED LINE FROM SCENE 8". --ar 9:16',
+            ambientSfx: 'soft brass click and quiet room hum',
+          },
+        ],
       },
     ],
     [
@@ -205,12 +212,17 @@ runTest('validateAndPolishVideoScenes syncs headers, strips motion leaks, locks 
     [
       {
         sceneIndex: 1,
-        shotType: 'Medium Shot',
-        cameraAngle: 'Eye-Level',
-        cameraMovement: 'Slow Pan Right',
-        locationId: 'lab',
-        startFramePrompt: 'Medium eye-level shot inside a cluttered 3M Laboratory desk, rendered in PS1 retro low-poly 3D. --ar 9:16',
-        i2vMotionPrompt: 'Hands turn the brass focus knob while the camera pans slowly right. Audio: Voiceover says: "Should disappear". soft ticking.',
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Pan Right',
+            locationId: 'lab',
+            startFramePrompt: 'Medium eye-level shot inside a cluttered 3M Laboratory desk, rendered in PS1 retro low-poly 3D. --ar 9:16',
+            i2vMotionPrompt: 'Hands turn the brass focus knob while the camera pans slowly right. Audio: Voiceover says: "Should disappear". soft ticking.',
+          },
+        ],
       },
     ],
     [{ index: 1, narratorLine: 'He adjusted the focus knob.', estimatedSeconds: 5, beats: [{ beatIndex: 1, textSpan: 'He adjusted the focus knob.', estimatedSeconds: 5 }] }],
@@ -336,25 +348,35 @@ runTest('Fixes framing sync, static camera grammar, even batching, and stray non
     [
       {
         sceneIndex: 1,
-        shotType: 'Medium Shot',
-        cameraAngle: 'Eye-Level',
-        cameraMovement: 'Static',
-        locationId: 'lab',
-        startFramePrompt:
-          'Medium eye-level shot inside a Kodak research laboratory. White 1951 text in monospace pixel font on a black rectangular background bar at the bottom. PS1 retro low-poly 3D. --ar 9:16',
-        i2vMotionPrompt:
-          'A static shot of the scientist staring down at the two glued glass prisms in disbelief.',
-        ambientSfx: 'fluorescent light hum',
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static',
+            locationId: 'lab',
+            startFramePrompt:
+              'Medium eye-level shot inside a Kodak research laboratory. White 1951 text in monospace pixel font on a black rectangular background bar at the bottom. PS1 retro low-poly 3D. --ar 9:16',
+            i2vMotionPrompt:
+              'A static shot of the scientist staring down at the two glued glass prisms in disbelief.',
+            ambientSfx: 'fluorescent light hum',
+          },
+        ],
       },
       {
         sceneIndex: 2,
-        shotType: 'Medium Shot',
-        cameraAngle: 'Eye-Level',
-        cameraMovement: 'Static',
-        locationId: 'lab',
-        startFramePrompt: 'Medium eye-level shot of a prism on a bench. PS1 retro low-poly 3D. --ar 9:16',
-        i2vMotionPrompt: 'Dust settles softly over the glass prisms on the metal bench.',
-        ambientSfx: 'quiet room hum',
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static',
+            locationId: 'lab',
+            startFramePrompt: 'Medium eye-level shot of a prism on a bench. PS1 retro low-poly 3D. --ar 9:16',
+            i2vMotionPrompt: 'Dust settles softly over the glass prisms on the metal bench.',
+            ambientSfx: 'quiet room hum',
+          },
+        ],
       },
     ],
     [
@@ -406,8 +428,8 @@ runTest('planNarrationClips avoids Play-Doh and Super Glue dangling splits', () 
       videoWorkflow: 'i2v',
       targetVideoDuration: 5,
     });
-    const lines = plan.plannedScenes.map((s) => s.narratorLine);
-    console.log(`  [${label} clips]: ${lines.map((l, i) => `S${i + 1}="${l}"`).join(' | ')}`);
+    const lines = plan.plannedScenes.flatMap((s) => s.beats.map((b) => b.textSpan));
+    console.log(`  [${label} clips]: ${lines.map((l, i) => `C${i + 1}="${l}"`).join(' | ')}`);
     const joined = lines
       .join(' ')
       .replace(/\s+/g, ' ')
@@ -494,13 +516,18 @@ runTest('Prevents Kevlar 3s angle hijack, duplicate OTS, lowercase movement, bad
     [
       {
         sceneIndex: 1,
-        shotType: 'Medium Shot',
-        cameraAngle: 'Eye-Level',
-        cameraMovement: 'slow push-in',
-        locationId: 'lab',
-        startFramePrompt: 'Medium eye-level shot inside a DuPont chemistry lab with overhead diffuse lighting. PS1 retro low-poly 3D. --ar 9:16',
-        i2vMotionPrompt: 'Hands lift a glass flask as the camera pushes in slowly.',
-        ambientSfx: 'soft glass clink',
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'slow push-in',
+            locationId: 'lab',
+            startFramePrompt: 'Medium eye-level shot inside a DuPont chemistry lab with overhead diffuse lighting. PS1 retro low-poly 3D. --ar 9:16',
+            i2vMotionPrompt: 'Hands lift a glass flask as the camera pushes in slowly.',
+            ambientSfx: 'soft glass clink',
+          },
+        ],
       },
     ],
     [{ index: 1, narratorLine: 'She tested the solution.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'She tested the solution.', estimatedSeconds: 3 }] }],
@@ -527,8 +554,10 @@ runTest('Prevents Kevlar 3s angle hijack, duplicate OTS, lowercase movement, bad
     targetVideoDuration: 3,
   });
   for (const sc of plan3s.plannedScenes) {
-    const wc = sc.narratorLine.split(/\s+/).filter(Boolean).length;
-    assert.ok(wc <= 8, `3s clip exceeded 8 words (${wc}): "${sc.narratorLine}"`);
+    for (const bt of sc.beats) {
+      const wc = bt.textSpan.split(/\s+/).filter(Boolean).length;
+      assert.ok(wc <= 8, `3s clip exceeded 8 words (${wc}): "${bt.textSpan}"`);
+    }
   }
 });
 
@@ -586,13 +615,18 @@ runTest('Ignores IBM 1401 year stamp, clamps multi-clip firstSceneIndex, prevent
     [
       {
         sceneIndex: 6,
-        shotType: 'Medium Shot',
-        cameraAngle: 'Eye-Level',
-        cameraMovement: 'Static',
-        locationId: 'ibm',
-        startFramePrompt: 'Medium eye-level shot inside a clean shipping office. PS1 retro low-poly 3D. --ar 9:16',
-        i2vMotionPrompt: 'The camera remains completely static as dust settles on the crate.',
-        ambientSfx: 'quiet office hum',
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static',
+            locationId: 'ibm',
+            startFramePrompt: 'Medium eye-level shot inside a clean shipping office. PS1 retro low-poly 3D. --ar 9:16',
+            i2vMotionPrompt: 'The camera remains completely static as dust settles on the crate.',
+            ambientSfx: 'quiet office hum',
+          },
+        ],
       },
     ],
     [planned[5]],
@@ -617,7 +651,9 @@ runTest('Ignores IBM 1401 year stamp, clamps multi-clip firstSceneIndex, prevent
     targetVideoDuration: 3,
   });
   for (const sc of glassPlan.plannedScenes) {
-    assert.ok(!/\.\s+[A-Z]/.test(sc.narratorLine), `Cross-sentence merge leaked in: "${sc.narratorLine}"`);
+    for (const bt of sc.beats) {
+      assert.ok(!/\.\s+[A-Z]/.test(bt.textSpan), `Cross-sentence merge leaked in: "${bt.textSpan}"`);
+    }
   }
 
   // New modifier & verb split guards
@@ -661,6 +697,309 @@ runTest('Ignores IBM 1401 year stamp, clamps multi-clip firstSceneIndex, prevent
   });
   assert.ok(!quoteGraph.overlayCues.some((c) => c.text.toLowerCase().includes('gob')));
   assert.ok(quoteGraph.overlayCues.some((c) => c.text === 'Epsicle'));
+});
+
+// 10. Regression: Blink Ration, Memory Pawnshop & Shadow Baker final polish
+runTest('Catches dollies/holds static/maintains a steady, strips locked art style leak, and guards 6 tight 3s splits', () => {
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Final Polish',
+      archetype: 'character_narrative',
+      artStyle: 'stickman',
+      colorPalette: 'black ink and warm amber',
+      lighting: 'soft dusk glow',
+      era: 'modern',
+      setting: 'Bakery',
+      worldStyle: 'stickman',
+      cast: [],
+      locations: [{ id: 'bakery', name: 'Bakery', locationType: 'interior', visualLock: 'a cozy bakery', firstSceneIndex: 1 }],
+    },
+    {
+      story: 'Test.',
+      characterStyle: 'stickman',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 3,
+    }
+  );
+
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Dolly Out',
+            locationId: 'bakery',
+            startFramePrompt: 'Medium eye-level shot inside a cozy bakery, locked art style stickman. --ar 9:16',
+            i2vMotionPrompt: 'Warm bread steams as the camera dollies out smoothly.',
+            ambientSfx: 'soft oven crackle',
+          },
+        ],
+      },
+      {
+        sceneIndex: 2,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static',
+            locationId: 'bakery',
+            startFramePrompt: 'Close-up eye-level shot of the counter, stickman. --ar 9:16',
+            i2vMotionPrompt: 'Dust drifts gently while the camera holds static on the counter.',
+            ambientSfx: 'quiet room tone',
+          },
+        ],
+      },
+      {
+        sceneIndex: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static',
+            locationId: 'bakery',
+            startFramePrompt: 'Close-up eye-level shot of flour, stickman. --ar 9:16',
+            i2vMotionPrompt: 'Steam rises as the camera maintains a steady frame.',
+            ambientSfx: 'soft clock tick',
+          },
+        ],
+      },
+    ],
+    [1, 2, 3].map((index) => ({
+      index,
+      narratorLine: `Clip ${index}.`,
+      estimatedSeconds: 3,
+      beats: [{ beatIndex: 1, textSpan: `Clip ${index}.`, estimatedSeconds: 3 }],
+    })),
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+
+  assert.ok(!/locked\s+art\s+style/i.test(polished[0].beats[0].startFramePrompt || ''), polished[0].beats[0].startFramePrompt);
+  assert.ok(!/performs a dolly out/i.test(polished[0].beats[0].i2vMotionPrompt || ''), polished[0].beats[0].i2vMotionPrompt);
+  assert.ok(!/holds steady for 3 seconds/i.test(polished[1].beats[0].i2vMotionPrompt || ''), polished[1].beats[0].i2vMotionPrompt);
+  assert.ok(!/holds steady for 3 seconds/i.test(polished[2].beats[0].i2vMotionPrompt || ''), polished[2].beats[0].i2vMotionPrompt);
+
+  // 6 tight 3s split guards from Blink Ration, Memory Pawnshop & Shadow Baker
+  assert.equal(hasInvalidSplitEnding('normal human', 'blinking dropped sharply').invalid, true);
+  assert.equal(hasInvalidSplitEnding('massive traffic', 'jams blocked the road').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a borrowed', 'scar crossed his cheek').invalid, true);
+  assert.equal(hasInvalidSplitEnding('inside the flour', 'bin every morning').invalid, true);
+  assert.equal(hasInvalidSplitEnding('warm loaves cured', 'loneliness across town').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a gentle', 'autumn breeze blew past').invalid, true);
+});
+
+// 11. Multi-beat video grouping, autoSubtitles (9:16 & 16:9), beat-balanced batching, and Chronometer polish
+runTest('Groups video clips into multi-beat scenes, embeds locked subtitles, balances batches by beats, and applies Chronometer polish', () => {
+  // A. Multi-beat grouping: 3 sentences -> 3 scenes, each containing its own clip beats
+  const story =
+    'In 1842, a Halifax clockmaker tuned his brass marine chronometer beside the harbor fog window. He spent all night catching the newly polished brass in a bright gold flare. By sunrise every ship navigator trusted his exact timekeeping down to the steady tick.';
+  const plan = planNarrationClips({
+    story,
+    characterStyle: 'painterly oil illustration',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+    targetVideoDuration: 3,
+  });
+  assert.equal(plan.plannedScenes.length, 3, `Expected 3 sentence-grouped scenes, got ${plan.plannedScenes.length}`);
+  assert.ok(plan.plannedScenes.every((s) => s.beats.length >= 2), 'Each long sentence should contain multiple beats');
+  assert.equal(plan.plannedScenes[0].estimatedSeconds, plan.plannedScenes[0].beats.length * 3);
+  const allBeats = plan.plannedScenes.flatMap((s) => s.beats.map((b) => b.textSpan));
+  assert.equal(allBeats.join(' ').replace(/\s+/g, ' ').trim(), story);
+  for (const line of allBeats) {
+    const wc = line.split(/\s+/).filter(Boolean).length;
+    assert.ok(wc <= 8, `Chronometer 3s beat exceeded 8 words (${wc}): "${line}"`);
+  }
+
+  // Single 10-word phrase split check
+  const singlePhrasePlan = planNarrationClips({
+    story: 'catching the newly polished brass in a bright gold flare.',
+    characterStyle: 'painterly oil illustration',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+    targetVideoDuration: 3,
+  });
+  assert.ok(singlePhrasePlan.plannedScenes[0].beats.length >= 2, '10-word single phrase should split in 3s mode');
+  for (const bt of singlePhrasePlan.plannedScenes[0].beats) {
+    assert.ok(bt.textSpan.split(/\s+/).filter(Boolean).length <= 8, `Too long: "${bt.textSpan}"`);
+  }
+
+  // B. exact & steady split guards
+  assert.equal(hasInvalidSplitEnding('his exact', 'timekeeping saved ships').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a steady', 'hand turned the key').invalid, true);
+
+  // C. Beat-balanced batch splitting never splits a scene mid-way
+  const multiScenes = [3, 3, 3, 2].map((count, i) => ({
+    index: i + 1,
+    narratorLine: `Scene ${i + 1}.`,
+    estimatedSeconds: count * 3,
+    beats: Array.from({ length: count }, (_, b) => ({
+      beatIndex: b + 1,
+      textSpan: `S${i + 1} B${b + 1}.`,
+      estimatedSeconds: 3,
+    })),
+  }));
+  const multiBatches = splitVideoScenesEvenly(multiScenes, 8);
+  assert.deepEqual(
+    multiBatches.map((batch) => batch.reduce((sum, s) => sum + s.beats.length, 0)),
+    [6, 5]
+  );
+
+  // D. Locked autoSubtitles (9:16 & 16:9) + Chronometer camera-verb regexes
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Chronometer of Halifax',
+      archetype: 'historical_documentary',
+      artStyle: 'painterly oil illustration',
+      colorPalette: 'warm brass and foggy slate blue',
+      lighting: 'soft overcast harbor window light',
+      era: '1842',
+      setting: 'Clockmaker Workshop',
+      worldStyle: 'painterly oil illustration',
+      cast: [],
+      locations: [
+        { id: 'shop', name: 'Clockmaker Workshop', locationType: 'interior', visualLock: 'a wooden harbor workshop', firstSceneIndex: 1 },
+      ],
+    },
+    {
+      story,
+      characterStyle: 'painterly oil illustration',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      targetVideoDuration: 3,
+      autoSubtitles: true,
+    }
+  );
+
+  const sub916 = buildSubtitleStyleSpec('TikTok', '--ar 9:16');
+  const sub169 = buildSubtitleStyleSpec('YouTube', '--ar 16:9');
+  const cameraLines = [
+    'The brass pendulum ticks while the frame stays static.',
+    'Light glints off the dial as the lens maintains a rigid, static focus.',
+    'Harbor fog drifts outside with the camera remaining static.',
+    'Hands steady the gear while the camera holds a steady frame.',
+    'The camera gently pushes into the exposed escapement wheel.',
+  ];
+  const polished916 = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: cameraLines.map((motion, idx) => ({
+          beatIndex: idx + 1,
+          shotType: idx % 2 === 0 ? 'Close-Up' : 'Medium Shot',
+          cameraAngle: idx % 2 === 0 ? 'High-Angle' : 'Eye-Level',
+          cameraMovement: idx === 4 ? 'Slow Push-In' : 'Static',
+          locationId: 'shop',
+          startFramePrompt: `${idx % 2 === 0 ? 'Close-up high-angle' : 'Medium eye-level'} shot of brass gears inside a wooden harbor workshop, painterly oil illustration. --ar 9:16`,
+          i2vMotionPrompt: motion,
+          ambientSfx: 'soft brass gear ticking',
+        })),
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Sample multi-beat scene.',
+        estimatedSeconds: cameraLines.length * 3,
+        beats: cameraLines.map((_, idx) => ({
+          beatIndex: idx + 1,
+          textSpan: `Line number ${idx + 1}.`,
+          estimatedSeconds: 3,
+        })),
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    true,
+    sub916
+  );
+
+  assert.equal(polished916[0].beats.length, 5);
+  assert.equal(polished916[0].estimatedSeconds, 15);
+  for (let i = 0; i < 5; i++) {
+    const bt = polished916[0].beats[i];
+    const expectedLine = `Line number ${i + 1}.`;
+    assert.ok(
+      bt.startFramePrompt?.includes(`Embedded subtitle overlay reading "${expectedLine}"`) &&
+        bt.startFramePrompt?.includes('lower-middle safe zone') &&
+        bt.startFramePrompt?.endsWith(' --ar 9:16'),
+      `Bad 9:16 subtitle start frame: ${bt.startFramePrompt}`
+    );
+    assert.ok(
+      bt.i2vMotionPrompt?.includes(`Keep the embedded subtitle "${expectedLine}" sharp, legible, and completely stationary`) &&
+        bt.i2vMotionPrompt?.includes('Audio: Voiceover says:') &&
+        bt.i2vMotionPrompt?.endsWith(' --ar 9:16'),
+      `Bad 9:16 subtitle motion prompt: ${bt.i2vMotionPrompt}`
+    );
+    assert.ok(
+      !/The camera holds steady for 3 seconds|Camera performs a slow push-in/i.test(bt.i2vMotionPrompt || ''),
+      `Camera regex missed phrase in beat ${i + 1}: ${bt.i2vMotionPrompt}`
+    );
+  }
+
+  // 16:9 horizontal safe zone check
+  const polished169 = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static',
+            locationId: 'shop',
+            startFramePrompt: 'Wide eye-level shot inside a wooden harbor workshop, painterly oil illustration. --ar 16:9',
+            i2vMotionPrompt: 'Fog drifts past the window while the frame stays static.',
+            ambientSfx: 'soft harbor bell',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Wide frame test.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Wide frame test.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 16:9',
+    3,
+    false,
+    sub169
+  );
+  assert.ok(
+    polished169[0].beats[0].startFramePrompt?.includes('lower bottom third') &&
+      polished169[0].beats[0].startFramePrompt?.endsWith(' --ar 16:9'),
+    polished169[0].beats[0].startFramePrompt
+  );
+  // Check 3x repeated framing flags cleanly across multi-beat scenes
+  assert.equal(findVideoContinuityIssues(polished916, bible).length, 0);
 });
 
 console.log('\nAll Text-to-Video pipeline tests passed!');

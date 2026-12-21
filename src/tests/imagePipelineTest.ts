@@ -6,6 +6,7 @@ import {
 } from '../services/beatSplitting';
 import { buildCheckpointKey } from '../services/groundedCheckpoint';
 import {
+  buildSubtitleStyleSpec,
   buildTargetedPolishPrompt,
   cleanStyleDescription,
   findImageContinuityIssues,
@@ -1961,6 +1962,76 @@ runTest('Strips dangling corner phrase left after non-year title card and protec
       );
     }
   }
+});
+
+// 27. Locked auto-embedded subtitles in Text-to-Image mode (9:16 & 16:9)
+runTest('Embeds locked per-beat subtitle style before aspect flag when autoSubtitles is enabled', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1842, a clockmaker adjusted the brass gear.',
+    characterStyle: 'painterly oil illustration',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    autoSubtitles: true,
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Subtitle Check',
+      archetype: 'historical_documentary',
+      artStyle: 'painterly oil illustration',
+      colorPalette: 'warm brass and slate blue',
+      lighting: 'soft harbor window light',
+      era: '1842',
+      setting: 'Clock Shop',
+      worldStyle: 'painterly oil illustration',
+      cast: [],
+      locations: [{ id: 'shop', name: 'Clock Shop', locationType: 'interior', visualLock: 'a wooden workshop', firstSceneIndex: 1 }],
+    },
+    req
+  );
+  const sub916 = buildSubtitleStyleSpec('TikTok', '--ar 9:16');
+  const sub169 = buildSubtitleStyleSpec('YouTube', '--ar 16:9');
+  const planned = [
+    {
+      index: 1,
+      narratorLine: 'A clockmaker adjusted the brass gear.',
+      estimatedSeconds: 4,
+      beats: [
+        { beatIndex: 1, textSpan: 'A clockmaker adjusted', estimatedSeconds: 2 },
+        { beatIndex: 2, textSpan: 'the brass gear.', estimatedSeconds: 2 },
+      ],
+    },
+  ];
+  const raw = [
+    {
+      index: 1,
+      narratorLine: 'A clockmaker adjusted the brass gear.',
+      estimatedSeconds: 4,
+      beats: [
+        { beatIndex: 1, textSpan: '', estimatedSeconds: 0, locationId: 'shop', shotType: 'Medium Shot', imagePrompt: 'Medium eye-level shot inside a wooden workshop, painterly oil illustration. --ar 9:16' },
+        { beatIndex: 2, textSpan: '', estimatedSeconds: 0, locationId: 'shop', shotType: 'Close-Up', imagePrompt: 'Close-up high-angle shot of brass gears inside a wooden workshop, painterly oil illustration. --ar 9:16' },
+      ],
+    },
+  ];
+
+  const withSub916 = validateAndPolishImageScenes(raw, planned, bible, styleProfile, '--ar 9:16', sub916);
+  const p1 = withSub916[0].beats[0].imagePrompt;
+  const p2 = withSub916[0].beats[1].imagePrompt;
+  assert.ok(p1.includes('Embedded subtitle overlay reading "A clockmaker adjusted"') && p1.includes('lower-middle safe zone') && p1.endsWith(' --ar 9:16'), p1);
+  assert.ok(p2.includes('Embedded subtitle overlay reading "the brass gear."') && p2.includes('lower-middle safe zone') && p2.endsWith(' --ar 9:16'), p2);
+
+  // Exact same locked style string across beats
+  const style1 = p1.slice(p1.indexOf('" in ') + 5, p1.indexOf(' --ar 9:16'));
+  const style2 = p2.slice(p2.indexOf('" in ') + 5, p2.indexOf(' --ar 9:16'));
+  assert.equal(style1, style2);
+
+  const withSub169 = validateAndPolishImageScenes(raw, planned, bible, styleProfile, '--ar 16:9', sub169);
+  assert.ok(withSub169[0].beats[0].imagePrompt.includes('lower bottom third') && withSub169[0].beats[0].imagePrompt.endsWith(' --ar 16:9'));
+
+  // Without subtitleSpec, prompts must NOT contain subtitle overlay text
+  const withoutSub = validateAndPolishImageScenes(raw, planned, bible, styleProfile, '--ar 9:16');
+  assert.ok(!/Embedded subtitle overlay/i.test(withoutSub[0].beats[0].imagePrompt));
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');
