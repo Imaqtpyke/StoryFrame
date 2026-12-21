@@ -548,6 +548,16 @@ const TRAILING_ADJECTIVES = new Set([
   'midday',
   'dull',
   'strict',
+  'glacial',
+  'shattered',
+  'third',
+  'fourth',
+  'fifth',
+  'sixth',
+  'seventh',
+  'eighth',
+  'ninth',
+  'tenth',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -1052,6 +1062,7 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'dive:suit',
   'morning:dew',
   'slot:canyon',
+  'snow:anchor',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -1062,8 +1073,16 @@ const QUANTITY_UNIT_WORD_RE =
 function isCompoundNounSplit(lastClean: string, nextClean: string): boolean {
   if (!lastClean || !nextClean) return false;
   if (COMPOUND_NOUN_PAIRS.has(`${lastClean}:${nextClean}`)) return true;
+  if (lastClean === 'age' && /^\d+$/.test(nextClean)) return true;
   if (QUANTITY_NUMBER_WORD_RE.test(lastClean) && QUANTITY_UNIT_WORD_RE.test(nextClean)) return true;
   return false;
+}
+
+const ORDINAL_SECOND_NOUN_RE =
+  /^(?:day|night|man|woman|time|chance|floor|half|try|attempt|wave|storm|ship|boat|person|member|climber|hour|minute|week|month|year|step|round|shot|look|thought|breath|pair|leg|arm|hand)$/i;
+
+function isSplitSecondOrdinal(prevClean: string, lastClean: string, nextClean: string): boolean {
+  return lastClean === 'second' && prevClean !== 'split' && ORDINAL_SECOND_NOUN_RE.test(nextClean);
 }
 
 function isMultiWordPrepositionSplit(prevClean: string, lastClean: string, nextClean: string): boolean {
@@ -1199,7 +1218,7 @@ export function hasInvalidSplitEnding(
   if (nextBeatText && isMultiWordPrepositionSplit(prevClean, lastClean, nextClean)) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits multi-word preposition "${lastClean} ${nextClean}"` };
   }
-  if (nextBeatText && /^\d+(?:st|nd|rd|th)$/i.test(lastClean)) {
+  if (nextBeatText && (/^\d+(?:st|nd|rd|th)$/i.test(lastClean) || isSplitSecondOrdinal(prevClean, lastClean, nextClean))) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits ordinal modifier "${lastClean}" from noun` };
   }
   if (nextBeatText && isSplitMonthDayBeforeYear(prevClean, lastTok, nextTokens[0] || '')) {
@@ -1501,7 +1520,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
 
         if (isMultiWordPrepositionSplit(prevClean, lastClean, nextClean)) {
           chunkCost += 2500;
-        } else if (/^\d+(?:st|nd|rd|th)$/i.test(lastClean)) {
+        } else if (/^\d+(?:st|nd|rd|th)$/i.test(lastClean) || isSplitSecondOrdinal(prevClean, lastClean, nextClean)) {
           chunkCost += 2500;
         } else if (isSplitMonthDayBeforeYear(prevClean, lastToken, tokens[j])) {
           chunkCost += 2500;
@@ -1553,6 +1572,8 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2400;
           } else if (TRAILING_TRANSITIVE_VERBS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
             chunkCost += 2600;
+          } else if (COMPARATIVE_TOKENS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
+            chunkCost += 2500;
           } else if (
             lastClean === 'you' &&
             /^(?:are|were|have|had|will|would|can|could|should|must|do|did|need|want|might|may|shall|started|began|open|opens|opened|turn|read|see|find|hold|notice|realize|stitch|use|look)$/.test(nextClean)

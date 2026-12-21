@@ -1239,4 +1239,147 @@ runTest('Strips stray Title-card stamp on non-year beats, removes tracking from 
   }
 });
 
+// 22. Regression: Ada Blackjack inline Title-card truncation bug + Ada Blackjack / Touching the Void splits
+runTest('Strips inline Title-card clause without truncating art style and protects Ada Blackjack / Touching the Void splits', () => {
+  const req: GenerateStoryRequest = {
+    story: 'After Knight died in June 1923, Ada had only Vic for company.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Ada Blackjack Truncation Test',
+      archetype: 'historical_documentary',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'desaturated arctic blues and icy whites',
+      lighting: 'dim ambient light from entrance',
+      era: '1923',
+      setting: 'Expedition Tent Interior',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [
+        {
+          id: 'tent',
+          name: 'Expedition Tent Interior',
+          locationType: 'interior',
+          visualLock: 'a cramped canvas tent interior filled with supplies',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 5,
+        narratorLine: 'After Knight died in June 1923, Ada had only Vic for company.',
+        estimatedSeconds: 5.2,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'tent',
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            imagePrompt:
+              'Wide eye-level shot of a cramped canvas tent interior illuminated by dim ambient light from entrance, featuring a small title-card lettering reading 1923 in blocky pixelated monospace font, amber yellow text on a dark grey rectangular box, rendered in PS1 retro low-poly 3D. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'tent',
+            shotType: 'Medium Shot',
+            cameraAngle: 'eye-level',
+            imagePrompt:
+              'Medium eye-level shot of a cramped canvas tent interior, featuring a small title-card lettering reading 1923 in PS1 retro low-poly 3D. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'tent',
+            shotType: 'Wide Shot',
+            cameraAngle: 'eye-level',
+            imagePrompt:
+              'Wide eye-level shot of the tent interior. Title-card lettering reads 1923 in ivory serif. PS1 retro low-poly 3D. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 5,
+        narratorLine: 'After Knight died in June 1923, Ada had only Vic for company.',
+        estimatedSeconds: 5.2,
+        beats: [
+          { beatIndex: 1, textSpan: 'After Knight died', estimatedSeconds: 1.3 },
+          { beatIndex: 2, textSpan: 'Ada stayed quiet.', estimatedSeconds: 1.8 },
+          { beatIndex: 3, textSpan: 'Vic sat nearby.', estimatedSeconds: 2.1 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+
+  const p1 = polished[0].beats[0].imagePrompt;
+  assert.equal(
+    p1,
+    'Wide eye-level shot of a cramped canvas tent interior illuminated by dim ambient light from entrance, rendered in PS1 retro low-poly 3D. --ar 9:16'
+  );
+
+  const p2 = polished[0].beats[1].imagePrompt;
+  assert.ok(!/featuring a small\b/i.test(p2), `Lead-in should be removed, got: ${p2}`);
+  assert.ok(!/title[-\s]card\s+lettering/i.test(p2), `Stray clause should be removed, got: ${p2}`);
+  assert.ok(p2.includes('PS1 retro low-poly 3D'), `Art style should be preserved/restored, got: ${p2}`);
+
+  const p3 = polished[0].beats[2].imagePrompt;
+  assert.ok(!p3.includes('..'), `Should not leave double periods, got: ${p3}`);
+  assert.ok(!p3.includes('1923') && p3.includes('PS1 retro low-poly 3D'), `Standalone stamp removed cleanly, got: ${p3}`);
+
+  const splitCases = [
+    'He reached base camp late on the third night.',
+    'She stayed behind to care for the fourth man, Lorne Knight.',
+    'Hired at age 23 as a cook and seamstress to earn money.',
+    'Joe Simpson survived a 150-foot fall into a glacial crevasse.',
+    'He spent three days crawling with a shattered leg across the ice.',
+    'With his own snow anchor collapsing, Yates made the agonizing choice to cut the rope.',
+    'On the second day, the blizzard finally cleared.',
+  ];
+  for (const sentence of splitCases) {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assert.ok(verifySceneBeatsJoinToNarration(sentence, beats).valid, `Exact narration lost on: ${sentence}`);
+    for (let i = 0; i < beats.length - 1; i++) {
+      const check = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Bad split in "${sentence}" between "${beats[i]}" | "${beats[i + 1]}" (${check.reason})`
+      );
+    }
+  }
+  const realVoidSentence =
+    "Unable to see or hear Simpson over the howling storm—and with his own snow anchor collapsing after more than an hour of holding Simpson's full weight—Yates made the agonizing choice to cut the rope so he wouldn't be dragged to his death.";
+  const realVoidBeats = splitSentenceIntoPhraseBeats(realVoidSentence);
+  assert.ok(verifySceneBeatsJoinToNarration(realVoidSentence, realVoidBeats).valid);
+  assert.ok(
+    realVoidBeats.some((b) => /\bsnow anchor\b/i.test(b)),
+    `Expected "snow anchor" kept together, got: ${JSON.stringify(realVoidBeats)}`
+  );
+  assert.ok(
+    !realVoidBeats.some((b) => /\bmore$/i.test(b.trim())),
+    `Expected "more | than" not split, got: ${JSON.stringify(realVoidBeats)}`
+  );
+});
+
 console.log('\nAll Text-to-Image behavior tests passed!');

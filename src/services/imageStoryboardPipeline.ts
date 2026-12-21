@@ -546,7 +546,7 @@ function buildCompactBiblePrompt(
     '- Include EVERY distinct physical setting mentioned in the narration as its own location (for example: intact cabin/galley vs. flooded capsized wreck, sinking ship / open sea, underwater dive site, exterior rig/deck, pressure chamber interior, rescue boat, open canyon/trailhead exit when hikers leave a narrow canyon, mainland hospital, safe home/hospital recovery room when narration mentions months or years of recovery, or safe post-rescue shoreline). NEVER bake post-disaster damage ("flooded", "upside-down", "wreckage", "capsized") into a location used BEFORE the accident.',
     '- For every location, explicitly set locationType to "interior" or "exterior", write shortLock and visualLock as a SINGULAR noun phrase describing the place itself (e.g. "a narrow sandstone slot canyon with towering vertical walls", never plural "narrow towering vertical sandstone walls"), set keyLightDirection as a PURE directional lighting phrase ONLY (no mood adjectives after semicolons, e.g. "pale blue moonlight from upper-left", "harsh overhead fluorescent tubes from above" ONLY for interiors, "bright overcast daylight from upper-right" for daytime ocean), and set firstSceneIndex.',
     '- Keep global lighting concise and neutral; never mix contradictory time-of-day cues (like midday sun and moonlight together) in one lighting phrase.',
-    '- Include stateChanges ONLY for real physical changes starting at the EXACT scene where they visibly happen in the narration (do NOT start hospital bandages, medical monitors, or rescue gear until rescuers/doctors actually reach the character). When multiple survivors endure the same ordeal (crash, jungle trek, flood, shipwreck), add a stateChange entry for EVERY affected survivor (including children/infants), not just the main lead. Use optional untilSceneIndex when a temporary condition ends before recovery.',
+    '- Include stateChanges ONLY for real physical changes starting at the EXACT scene where they visibly happen in the narration (do NOT start hospital bandages, medical monitors, or rescue gear until rescuers/doctors actually reach the character). When multiple survivors endure the same ordeal (crash, jungle trek, flood, shipwreck), add a stateChange entry for EVERY affected survivor (including children/infants), not just the main lead. Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg", never "Joe\'s right leg is visibly injured"). Use optional untilSceneIndex when a temporary condition ends before recovery.',
     '- Include key recurring props with concise visible descriptions and accurate firstSceneIndex.',
     '- Provide cohesive yearStampTypography (fontStyle, color, plate) matching the story era and art style so any beat mentioning a year gets consistent title-card lettering.',
     '- Keep every description crisp and concrete.',
@@ -806,11 +806,29 @@ export function validateAndPolishImageScenes(
       const finalYearStamp = yearMatch ? detectedYear : undefined;
       if (finalYearStamp && !new RegExp(escapeRegExp(finalYearStamp), 'i').test(prompt)) {
         prompt = `${prompt.replace(/\.+$/, '')}. Title-card lettering reads "${finalYearStamp}" in ${typoDesc}.`;
-      } else if (!finalYearStamp) {
+      } else if (!finalYearStamp && /title[-\s]card\s+lettering/i.test(prompt)) {
+        const hasArtStyleBefore = Boolean(
+          styleProfile.artStyle && new RegExp(escapeRegExp(styleProfile.artStyle), 'i').test(prompt)
+        );
         prompt = prompt
-          .replace(/(?:^|\s)title[-\s]card\s+lettering\b[^.!?]*[.!?]?/gi, ' ')
+          .replace(
+            /,?\s*(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+)?title[-\s]card\s+lettering\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
+            ''
+          )
+          .replace(/([.!?])\s*[.!?]+/g, '$1')
+          .replace(/,\s*\./g, '.')
+          .replace(/,\s*,+/g, ',')
+          .replace(/\s+([.!?,;:])/g, '$1')
+          .replace(/^[.,;:\s]+/, '')
           .replace(/\s{2,}/g, ' ')
           .trim();
+        if (
+          hasArtStyleBefore &&
+          styleProfile.artStyle &&
+          !new RegExp(escapeRegExp(styleProfile.artStyle), 'i').test(prompt)
+        ) {
+          prompt = `${prompt.replace(/[.,;:\s]+$/, '')}, rendered in ${styleProfile.artStyle}.`;
+        }
       }
 
       // Deduplicate exact repeated sentences, clean spliced periods/doubled "under"/tracking verbs, and normalize single --ar flag
