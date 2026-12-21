@@ -546,7 +546,7 @@ function buildCompactBiblePrompt(
     '- Include EVERY distinct physical setting mentioned in the narration as its own location (for example: intact cabin/galley vs. flooded capsized wreck, sinking ship / open sea, underwater dive site, exterior rig/deck, pressure chamber interior, rescue boat, open canyon/trailhead exit when hikers leave a narrow canyon, mainland hospital, safe home/hospital recovery room when narration mentions months or years of recovery, or safe post-rescue shoreline). NEVER bake post-disaster damage ("flooded", "upside-down", "wreckage", "capsized") into a location used BEFORE the accident.',
     '- For every location, explicitly set locationType to "interior" or "exterior", write shortLock and visualLock as a SINGULAR noun phrase describing the place itself (e.g. "a narrow sandstone slot canyon with towering vertical walls", never plural "narrow towering vertical sandstone walls"), set keyLightDirection as a PURE directional lighting phrase ONLY (no mood adjectives after semicolons, e.g. "pale blue moonlight from upper-left", "harsh overhead fluorescent tubes from above" ONLY for interiors, "bright overcast daylight from upper-right" for daytime ocean), and set firstSceneIndex.',
     '- Keep global lighting concise and neutral; never mix contradictory time-of-day cues (like midday sun and moonlight together) in one lighting phrase.',
-    '- Include stateChanges ONLY for real physical changes starting at the EXACT scene where they visibly happen in the narration (do NOT start hospital bandages, medical monitors, or rescue gear until rescuers/doctors actually reach the character). When multiple survivors endure the same ordeal (crash, jungle trek, flood, shipwreck), add a stateChange entry for EVERY affected survivor (including children/infants), not just the main lead. Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg", never "Joe\'s right leg is visibly injured"). Use optional untilSceneIndex when a temporary condition ends before recovery.',
+    '- Include stateChanges ONLY for real physical changes starting at the EXACT scene where they visibly happen in the narration (do NOT start hospital bandages, medical monitors, or rescue gear until rescuers/doctors actually reach the character). When multiple survivors endure the same ordeal (crash, jungle trek, flood, shipwreck), add a stateChange entry for EVERY affected survivor (including children/infants), not just the main lead. Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg", never "Joe\'s right leg is visibly injured"). Set untilSceneIndex whenever an environmental or temporary state (like freezing/frost or being trapped) ends before warm rescue or splashdown.',
     '- Include key recurring props with concise visible descriptions and accurate firstSceneIndex.',
     '- Provide cohesive yearStampTypography (fontStyle, color, plate) matching the story era and art style so any beat mentioning a year gets consistent title-card lettering.',
     '- Keep every description crisp and concrete.',
@@ -638,13 +638,13 @@ function buildBatchPromptsRequest(
     '5. Respect Interior/Exterior location locks strictly! Never write "inside" or "indoor" for an [EXTERIOR] location (including phrases like "inside an open patch" or "inside a clearing"), and never write an open sky vista as the whole room for an [INTERIOR] location.',
     '6. NO SPOILERS / RESPECT enters Scene: NEVER depict or name any cast member, location, or prop in a scene number LOWER than its "enters Scene N". For general statements or advice (e.g. "leads to civilization", "twenty mushers"), use anonymous silhouettes or wide environmental cues instead of named future characters/shelters.',
     '7. STATE TIMELINE ON ALL SHOT SIZES: Keep cast in clean pre-event baseline BEFORE a state change range. During an active range, LAYER active stateChanges ON TOP OF the character\'s locked base outfit and hair (never drop their shirt, shorts, dress, or hair when adding sunburn, dirt, weathering, or injuries) on BOTH Wide AND Close shots, and revert after untilSceneIndex if specified. Do NOT show hospital bandages, medical monitors, or rescue gear until the beat where rescuers/doctors actually reach the survivor.',
-    '8. HOLD ONE LOCATION PER SCENE & ALLOW ONE-WAY ENTRY: Keep all beats inside the same scene at the same location unless the narration physically moves or enters a new space (a clean one-way A -> B transition into a cabin, wreck, diving bell, or chamber is good; NEVER ping-pong A -> B -> A). Match underwater narration with underwater views, ship-sinking beats with intact-to-sinking ship/water, and post-rescue/recovery beats with safe shoreline/hospital settings (never put distant crash wreckage behind a clearing miles away, or put a recovering survivor back inside the fatal chamber).',
+    '8. HOLD ONE LOCATION PER SCENE & NEVER BOUNCE (A -> B -> A): Keep all beats inside the same scene at the same location unless the narration physically moves or enters a new space (a clean one-way A -> B transition into a cabin, wreck, diving bell, or chamber is good; NEVER jump away for a single passing phrase like "and more monsoon storms" or "engineers in Houston" and jump right back A -> B -> A). Match underwater narration with underwater views, ship-sinking beats with intact-to-sinking ship/water, and post-rescue/recovery beats with safe shoreline/hospital settings (never put distant crash wreckage behind a clearing miles away, or put a recovering survivor back inside the fatal chamber).',
     '9. 180-DEGREE SCREEN DIRECTION: Maintain consistent travel direction (e.g. moving left-to-right across the frame) and consistent left/right character facing in two-character exchanges so cuts feel seamless.',
     '10. WIDE VS CLOSE DETAIL: On Wide Establishing and Wide Shot frames, use the shorter distant-shot character/location description (plain English, no shorthand like "13yo", no tiny buckle or eye details) while keeping active state changes visible. On Medium Shot, Close-Up, and Extreme Close-Up, use the fuller close-shot description.',
     '11. MODERN / COMMEMORATIVE BEATS: When narration mentions "today", "commemorated", "annual", or a modern-day race/memorial, depict modern daylight/commemorative visuals instead of reusing historical night characters.',
-    '12. CONCRETE VISUAL PLAN FIRST: For EVERY beat, write visualFocus BEFORE imagePrompt (1 crisp line naming the exact camera-capturable physical object/action — never abstract emotions or thoughts). Make consecutive beats visually distinct in framing, angle, or subject.',
+    '12. CONCRETE VISUAL PLAN FIRST & VARY CONSECUTIVE SHOTS: For EVERY beat, write visualFocus BEFORE imagePrompt (1 crisp line naming the exact camera-capturable physical object/action — never abstract emotions or thoughts). NEVER give two consecutive beats in the same location the exact same shotType AND cameraAngle — alternate framing (Wide/Medium/Close-Up) or angle (eye-level/low-angle/high-angle/over-shoulder).',
     '13. Still images only: ZERO camera motion verbs in imagePrompt OR cameraAngle (no pan, tilt, zoom, dolly, tracking shot, "Wide tracking angle", tracking left-to-right, push in — write "moving left-to-right" instead) and ZERO audio/SFX/dialogue directives. Depict elapsed time spans ("four hours", "five days") via lighting, fatigue, or rescue progress — NEVER invent literal digital timers, clocks, or stopwatches unless narration mentions one.',
-    `14. Embedded Year Stamp Rule: whenever a beat narration explicitly mentions a year or date (e.g. 1919, 1942, 1983, 865 AD), set yearStamp to that exact year string and include a sentence describing title-card lettering reading that exact year in ${typoText}. Do NOT add year text on beats that do not mention a year.`,
+    `14. Embedded Year Stamp Rule: whenever a beat narration explicitly mentions a 4-digit year (e.g. 1919, 1942, 1983, 865 AD), set yearStamp to that exact year string and include a sentence describing title-card lettering reading that exact year in ${typoText}. Do NOT add title-card lettering on beats without a 4-digit year (including month/day dates like "On July 2," or "on June 23,").`,
     `15. End EVERY imagePrompt with the exact flag: ${aspectFlag}`,
     loopOpeningHook
       ? `16. LOOP ENDING TO HOOK: On the VERY FINAL beat of the last scene, visually echo the opening hook motif/framing so the video loops cleanly back into Scene 1 Beat 1 (${loopOpeningHook}).`
@@ -822,7 +822,24 @@ export function validateAndPolishImageScenes(
           .replace(/^[.,;:\s]+/, '')
           .replace(/\s{2,}/g, ' ')
           .trim();
-        if (
+        const cleanedNoStyle = prompt
+          .replace(/,?\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\s+[^.!?]+[.!?]?$/i, '')
+          .replace(/[.,;:\s]+$/, '')
+          .trim();
+        const isStubAfterStrip =
+          !cleanedNoStyle ||
+          /\b(?:of|with|showing|featuring|displaying|for|at|on|in|from|under|by|near|to|and|a|an|the)$/i.test(
+            cleanedNoStyle
+          ) ||
+          cleanedNoStyle.split(/\s+/).length < 5;
+        if (isStubAfterStrip) {
+          const shotLabel = generatedBeat?.shotType || (bIdx === 0 ? 'Wide Establishing' : 'Medium Shot');
+          const placeText = loc
+            ? `${locType === 'interior' ? 'inside' : 'at'} ${loc.visualLock}`
+            : `at ${styleProfile.setting}`;
+          const lightText = loc?.moodTag || styleProfile.lighting;
+          prompt = `${shotLabel} showing ${placeText} under ${lightText}, rendered in ${styleProfile.artStyle}.`;
+        } else if (
           hasArtStyleBefore &&
           styleProfile.artStyle &&
           !new RegExp(escapeRegExp(styleProfile.artStyle), 'i').test(prompt)
@@ -1205,7 +1222,8 @@ export async function executeImageStoryboardPipeline(
           plan.plannedScenes,
           bible,
           styleProfile,
-          aspectFlag
+          aspectFlag,
+          detectedIssues
         );
       } catch {
         // Keep the original valid storyboard if the optional polish call fails (e.g. transient quota error)
@@ -1285,14 +1303,37 @@ function collectSharedStyleWords(bible: StoryBible): Set<string> {
   return shared;
 }
 
-function promptContentWords(prompt: string, sharedStyleWords?: Set<string>): Set<string> {
+function collectLocationLockWords(loc?: StoryBibleLocation): Set<string> {
+  const shared = new Set<string>();
+  if (!loc) return shared;
+  const sources = [loc.name, loc.visualLock, loc.exteriorLock, loc.interiorLock, loc.moodTag]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ');
+  for (const w of sources.split(/\s+/)) {
+    if (w.length >= 3) shared.add(w);
+  }
+  return shared;
+}
+
+function promptContentWords(
+  prompt: string,
+  sharedStyleWords?: Set<string>,
+  sharedLocationWords?: Set<string>
+): Set<string> {
   const cleaned = prompt
     .replace(/--ar\s+\d+:\d+/gi, ' ')
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ');
   const out = new Set<string>();
   for (const w of cleaned.split(/\s+/)) {
-    if (w.length >= 3 && !PROMPT_STOPWORDS.has(w) && !sharedStyleWords?.has(w)) {
+    if (
+      w.length >= 3 &&
+      !PROMPT_STOPWORDS.has(w) &&
+      !sharedStyleWords?.has(w) &&
+      !sharedLocationWords?.has(w)
+    ) {
       out.add(w);
     }
   }
@@ -1391,9 +1432,10 @@ export function findImageContinuityIssues(
           (curShot && prevShot && curShot === prevShot) ||
           (curShot.includes('close-up') && prevShot.includes('close-up'));
         if (sameLoc && sameShot) {
+          const sharedLocWords = collectLocationLockWords(loc);
           const sim = jaccardSimilarity(
-            promptContentWords(promptText, sharedStyleWords),
-            promptContentWords(prev.imagePrompt || '', sharedStyleWords)
+            promptContentWords(promptText, sharedStyleWords, sharedLocWords),
+            promptContentWords(prev.imagePrompt || '', sharedStyleWords, sharedLocWords)
           );
           if (sim >= 0.55) {
             issues.push({
@@ -1465,14 +1507,27 @@ function stampImageContinuityIssues(
   }));
 }
 
-function buildTargetedPolishPrompt(
+function getSurroundingLocationId(scene: Scene, beatIndex: number): string | undefined {
+  const beats = scene.beats || [];
+  const idx = beats.findIndex((b) => b.beatIndex === beatIndex);
+  if (idx > 0 && idx < beats.length - 1) {
+    const prevLoc = beats[idx - 1].locationId;
+    const nextLoc = beats[idx + 1].locationId;
+    if (prevLoc && nextLoc && prevLoc === nextLoc && prevLoc !== beats[idx].locationId) {
+      return prevLoc;
+    }
+  }
+  return undefined;
+}
+
+export function buildTargetedPolishPrompt(
   issues: ImageContinuityIssue[],
   scenes: Scene[],
   bible: StoryBible,
   styleProfile: StyleProfile,
   aspectFlag: string
 ): string {
-  const byBeat = new Map<string, { scene: Scene; beat: Beat; messages: string[] }>();
+  const byBeat = new Map<string, { scene: Scene; beat: Beat; messages: string[]; hasWhiplash: boolean }>();
   for (const iss of issues) {
     const sc = scenes.find((s) => s.index === iss.sceneIndex);
     const bt = sc?.beats?.find((b) => b.beatIndex === iss.beatIndex);
@@ -1481,19 +1536,32 @@ function buildTargetedPolishPrompt(
     const existing = byBeat.get(key);
     if (existing) {
       existing.messages.push(iss.message);
+      if (iss.code === 'location_whiplash') existing.hasWhiplash = true;
     } else {
-      byBeat.set(key, { scene: sc, beat: bt, messages: [iss.message] });
+      byBeat.set(key, {
+        scene: sc,
+        beat: bt,
+        messages: [iss.message],
+        hasWhiplash: iss.code === 'location_whiplash',
+      });
     }
   }
 
+  const locNameById = new Map(bible.locations.map((l) => [l.id, l.name]));
   const flaggedLines = Array.from(byBeat.values())
-    .map(
-      ({ scene, beat, messages }) =>
+    .map(({ scene, beat, messages, hasWhiplash }) => {
+      const targetLocId = hasWhiplash ? getSurroundingLocationId(scene, beat.beatIndex) : undefined;
+      const targetLocLine = targetLocId
+        ? `  Required locationId to fix whiplash: ${targetLocId} (${locNameById.get(targetLocId) || targetLocId})\n`
+        : '';
+      return (
         `Scene ${scene.index} Beat ${beat.beatIndex} ("${beat.textSpan}") [Scene narration: "${scene.narratorLine}"]\n` +
         `  Current locationId: ${beat.locationId || 'none'} | Current shotType: ${beat.shotType || 'Medium Shot'}\n` +
+        targetLocLine +
         `  Issues to fix: ${messages.join(' ')}\n` +
         `  Current prompt: ${beat.imagePrompt}`
-    )
+      );
+    })
     .join('\n\n');
 
   const validLocs = bible.locations
@@ -1520,14 +1588,26 @@ function buildTargetedPolishPrompt(
   ].join('\n');
 }
 
-function mergePolishedBeats(
+export function mergePolishedBeats(
   originalScenes: Scene[],
   rawPolish: RawBatch,
   plannedScenes: PlannedClipScene[],
   bible: StoryBible,
   styleProfile: StyleProfile,
-  aspectFlag: '--ar 9:16' | '--ar 16:9'
+  aspectFlag: '--ar 9:16' | '--ar 16:9',
+  issues: ImageContinuityIssue[] = []
 ): Scene[] {
+  const whiplashTargets = new Map<string, string>();
+  for (const iss of issues) {
+    if (iss.code !== 'location_whiplash') continue;
+    const sc = originalScenes.find((s) => s.index === iss.sceneIndex);
+    if (!sc) continue;
+    const targetLocId = getSurroundingLocationId(sc, iss.beatIndex);
+    if (targetLocId) {
+      whiplashTargets.set(`${iss.sceneIndex}:${iss.beatIndex}`, targetLocId);
+    }
+  }
+
   const replacementMap = new Map<
     string,
     {
@@ -1564,13 +1644,15 @@ function mergePolishedBeats(
   const mergedRaw: Scene[] = originalScenes.map((sc) => ({
     ...sc,
     beats: (sc.beats || []).map((b) => {
-      const rep = replacementMap.get(`${sc.index}:${b.beatIndex}`);
+      const key = `${sc.index}:${b.beatIndex}`;
+      const rep = replacementMap.get(key);
       if (!rep) return b;
+      const snappedLocationId = whiplashTargets.get(key) || rep.locationId || b.locationId;
       return {
         ...b,
         shotType: rep.shotType || b.shotType,
         cameraAngle: rep.cameraAngle || b.cameraAngle,
-        locationId: rep.locationId || b.locationId,
+        locationId: snappedLocationId,
         castIds: rep.castIds || b.castIds,
         yearStamp: rep.yearStamp || b.yearStamp,
         visualJob: rep.visualJob || b.visualJob,

@@ -6,8 +6,10 @@ import {
 } from '../services/beatSplitting';
 import { buildCheckpointKey } from '../services/groundedCheckpoint';
 import {
+  buildTargetedPolishPrompt,
   cleanStyleDescription,
   findImageContinuityIssues,
+  mergePolishedBeats,
   normalizeCompactBible,
   stripPromptBuzzwords,
   stripPromptMetaLeaksAndIds,
@@ -1380,6 +1382,227 @@ runTest('Strips inline Title-card clause without truncating art style and protec
     !realVoidBeats.some((b) => /\bmore$/i.test(b.trim())),
     `Expected "more | than" not split, got: ${JSON.stringify(realVoidBeats)}`
   );
+});
+
+// 23. Regression: Tham Luang stub rebuild, polish location_whiplash snap, location-lock-aware duplicate check, and Apollo 13 / Tham Luang splits
+runTest('Rebuilds stub after stripping non-year title-card, snaps location_whiplash, ignores location locks in duplicate check, and fixes Apollo 13 / Tham Luang splits', () => {
+  // A. Tham Luang Scene 4 Beat 1 ("On July 2,") empty-stub rebuild
+  const caveReq: GenerateStoryRequest = {
+    story: 'On July 2, two British cave divers emerged from the murky water.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible: caveBible, styleProfile: caveStyle } = normalizeCompactBible(
+    {
+      title: 'Tham Luang Cave Rescue',
+      archetype: 'historical_documentary',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'muted earth tones, dark blues, and muddy greens',
+      lighting: 'harsh flashlight beams from above',
+      era: '2018',
+      setting: 'Pattaya Beach Rock Shelf',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [
+        {
+          id: 'rock_shelf',
+          name: 'Pattaya Beach Rock Shelf',
+          locationType: 'interior',
+          visualLock: 'a narrow dark underground limestone ledge surrounded by water',
+          keyLightDirection: 'harsh flashlight beams from above',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    caveReq
+  );
+
+  const cavePolished = validateAndPolishImageScenes(
+    [
+      {
+        index: 4,
+        narratorLine: 'On July 2, two British cave divers emerged from the murky water.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'rock_shelf',
+            shotType: 'Wide Establishing',
+            cameraAngle: 'eye-level',
+            imagePrompt:
+              'Wide eye-level shot of title-card lettering reading July 2 in amber yellow text on a dark box, rendered in PS1 retro low-poly 3D. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 4,
+        narratorLine: 'On July 2, two British cave divers emerged from the murky water.',
+        estimatedSeconds: 4,
+        beats: [{ beatIndex: 1, textSpan: 'On July 2,', estimatedSeconds: 1.3 }],
+      },
+    ],
+    caveBible,
+    caveStyle,
+    '--ar 9:16'
+  );
+  const stubFixed = cavePolished[0].beats[0].imagePrompt;
+  assert.ok(!/shot of,\s*rendered/i.test(stubFixed), `Stub should be rebuilt, got: ${stubFixed}`);
+  assert.ok(stubFixed.includes('limestone ledge'), `Rebuilt prompt should include locked location, got: ${stubFixed}`);
+  assert.ok(stubFixed.includes('PS1 retro low-poly 3D'), `Rebuilt prompt should include art style, got: ${stubFixed}`);
+
+  // B. Location-lock-aware duplicate check: distinct divers on same rock shelf should NOT falsely flag
+  const caveIssues = findImageContinuityIssues(
+    [
+      {
+        index: 4,
+        narratorLine: 'John Volanthen and Rick Stanton emerged from the murky water.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'John Volanthen',
+            locationId: 'rock_shelf',
+            shotType: 'Medium Shot',
+            imagePrompt:
+              'Medium eye-level shot of a middle-aged man with short brown hair wearing a diving wetsuit emerging from water, inside a narrow dark underground limestone ledge surrounded by water under harsh flashlight beams from above, featuring muted earth tones, dark blues, and muddy greens, rendered in PS1 retro low-poly 3D. --ar 9:16',
+            estimatedSeconds: 2,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'and Rick Stanton',
+            locationId: 'rock_shelf',
+            shotType: 'Medium Shot',
+            imagePrompt:
+              'Medium eye-level shot of a middle-aged man with receding hair wearing a wetsuit standing beside water, inside a narrow dark underground limestone ledge surrounded by water under harsh flashlight beams from above, utilizing muted earth tones, dark blues, and muddy greens, built in PS1 retro low-poly 3D. --ar 9:16',
+            estimatedSeconds: 2,
+          },
+        ],
+      },
+    ],
+    caveBible
+  );
+  assert.equal(
+    caveIssues.some((i) => i.code === 'duplicate_consecutive_beat'),
+    false,
+    'Distinct subjects sharing mandatory location lock must not falsely flag duplicate_consecutive_beat'
+  );
+
+  // C. Polish prompt names required locationId & mergePolishedBeats snaps bounced location_whiplash
+  const apolloReq: GenerateStoryRequest = {
+    story: 'Engineers designed a makeshift adapter inside the lunar module.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible: apolloBible, styleProfile: apolloStyle } = normalizeCompactBible(
+    {
+      title: 'Apollo 13',
+      archetype: 'historical_documentary',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'muted space grays and stark blues',
+      lighting: 'dim overhead utility lights',
+      era: '1970',
+      setting: 'Lunar Module Interior',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [
+        { id: 'command_module_interior', name: 'Command Module Interior', locationType: 'interior', visualLock: 'a cramped cockpit', firstSceneIndex: 1 },
+        { id: 'lunar_module_interior', name: 'Lunar Module Interior', locationType: 'interior', visualLock: 'a cramped lunar module cabin with gold foil walls', firstSceneIndex: 1 },
+      ],
+    },
+    apolloReq
+  );
+  const apolloScenes = [
+    {
+      index: 7,
+      narratorLine: 'Engineers designed a makeshift adapter.',
+      estimatedSeconds: 4.3,
+      beats: [
+        { beatIndex: 3, textSpan: 'fit round sockets,', locationId: 'lunar_module_interior', shotType: 'Medium Shot', imagePrompt: 'Medium shot inside lunar module. --ar 9:16', estimatedSeconds: 1.5 },
+        { beatIndex: 4, textSpan: 'engineers in Houston', locationId: 'command_module_interior', shotType: 'Wide Shot', imagePrompt: 'Wide shot inside command module. --ar 9:16', estimatedSeconds: 1.3 },
+        { beatIndex: 5, textSpan: 'designed a makeshift adapter.', locationId: 'lunar_module_interior', shotType: 'Close-Up', imagePrompt: 'Close-up inside lunar module. --ar 9:16', estimatedSeconds: 1.5 },
+      ],
+    },
+  ];
+  const whiplashIssues = findImageContinuityIssues(apolloScenes, apolloBible);
+  assert.ok(whiplashIssues.some((i) => i.code === 'location_whiplash' && i.beatIndex === 4));
+  const polishPrompt = buildTargetedPolishPrompt(whiplashIssues, apolloScenes, apolloBible, apolloStyle, '--ar 9:16');
+  assert.ok(polishPrompt.includes('Required locationId to fix whiplash: lunar_module_interior'));
+
+  const merged = mergePolishedBeats(
+    apolloScenes,
+    {
+      scenes: [
+        {
+          sceneIndex: 7,
+          beats: [
+            {
+              beatIndex: 4,
+              shotType: 'Wide Shot',
+              locationId: 'command_module_interior', // model forgot to switch locationId back
+              visualFocus: 'Astronaut assembling cardboard adapter',
+              imagePrompt: 'Wide high-angle shot inside a cramped lunar module cabin with gold foil walls, rendered in PS1 retro low-poly 3D. --ar 9:16',
+            },
+          ],
+        },
+      ],
+    },
+    [
+      {
+        index: 7,
+        narratorLine: 'Engineers designed a makeshift adapter.',
+        estimatedSeconds: 4.3,
+        beats: [
+          { beatIndex: 3, textSpan: 'fit round sockets,', estimatedSeconds: 1.5 },
+          { beatIndex: 4, textSpan: 'engineers in Houston', estimatedSeconds: 1.3 },
+          { beatIndex: 5, textSpan: 'designed a makeshift adapter.', estimatedSeconds: 1.5 },
+        ],
+      },
+    ],
+    apolloBible,
+    apolloStyle,
+    '--ar 9:16',
+    whiplashIssues
+  );
+  assert.equal(merged[0].beats[1].locationId, 'lunar_module_interior');
+  assert.equal(findImageContinuityIssues(merged, apolloBible).length, 0);
+
+  // D. Apollo 13 & Tham Luang beat-split fixes
+  const splitCases = [
+    "Odyssey's square air-scrubber canisters wouldn't fit the round sockets.",
+    'Built to sustain two men for two days rather than three men for four.',
+    'Engineers in Houston designed a makeshift adapter mid-flight.',
+    "Completing what NASA's Apollo 13 mission overview calls a success.",
+    'Two British cave divers emerged from the murky water.',
+    'The group scrambled onto a small dark rock shelf underground.',
+    'When sudden monsoon rains flooded the tunnels and cut off their exit.',
+    'Each boy was fitted with a positive-pressure full-face breathing mask.',
+  ];
+  for (const sentence of splitCases) {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assert.ok(verifySceneBeatsJoinToNarration(sentence, beats).valid, `Exact narration lost on: ${sentence}`);
+    for (let i = 0; i < beats.length - 1; i++) {
+      const check = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Bad split in "${sentence}" between "${beats[i]}" | "${beats[i + 1]}" (${check.reason})`
+      );
+    }
+  }
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');

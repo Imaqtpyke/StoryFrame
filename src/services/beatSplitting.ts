@@ -558,6 +558,7 @@ const TRAILING_ADJECTIVES = new Set([
   'eighth',
   'ninth',
   'tenth',
+  'makeshift',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -591,6 +592,21 @@ const TRAILING_LINKING_OR_AUX_VERBS = new Set([
   'stay',
   'stays',
   'remain',
+  "wouldn't",
+  "couldn't",
+  "shouldn't",
+  "can't",
+  "won't",
+  "didn't",
+  "doesn't",
+  "don't",
+  "wasn't",
+  "weren't",
+  "isn't",
+  "aren't",
+  "hasn't",
+  "haven't",
+  "hadn't",
 ]);
 
 const TRAILING_ADVERBS = new Set([
@@ -1063,6 +1079,14 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'morning:dew',
   'slot:canyon',
   'snow:anchor',
+  'rather:than',
+  'cave:divers',
+  'cave:diver',
+  'rock:shelf',
+  'monsoon:rains',
+  'monsoon:rain',
+  'monsoon:storms',
+  'monsoon:storm',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -1083,6 +1107,12 @@ const ORDINAL_SECOND_NOUN_RE =
 
 function isSplitSecondOrdinal(prevClean: string, lastClean: string, nextClean: string): boolean {
   return lastClean === 'second' && prevClean !== 'split' && ORDINAL_SECOND_NOUN_RE.test(nextClean);
+}
+
+function isProperNameBeforeNumber(lastToken: string, nextClean: string): boolean {
+  if (!lastToken || !nextClean) return false;
+  const bare = lastToken.replace(/^["'“‘(\[]+/, '');
+  return /^[A-Z][a-z]+$/.test(bare) && /^\d+$/.test(nextClean);
 }
 
 function isMultiWordPrepositionSplit(prevClean: string, lastClean: string, nextClean: string): boolean {
@@ -1136,7 +1166,7 @@ export function isAdjectiveLike(cleanWord: string): boolean {
   if (/^(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty)-(?:mile|foot|feet|inch|meter|kilometer|hour|minute|second|day|week|month|year|story|floor|person|man|dog)s?(?:-old)?$/i.test(cleanWord)) {
     return true;
   }
-  if (/^[a-z]+-(?:saving|infested|driven|powered|built|made|based|free|old|long|wide|deep|high|low|lined|beaten|filled|shaded|drawn|motion|covered)$/i.test(cleanWord)) {
+  if (/^[a-z]+-(?:saving|infested|driven|powered|built|made|based|free|old|long|wide|deep|high|low|lined|beaten|filled|shaded|drawn|motion|covered|pressure)$/i.test(cleanWord)) {
     return true;
   }
   return /^[a-z]{4,}(?:ous|ful|less|able|ible)$/.test(cleanWord);
@@ -1220,6 +1250,9 @@ export function hasInvalidSplitEnding(
   }
   if (nextBeatText && (/^\d+(?:st|nd|rd|th)$/i.test(lastClean) || isSplitSecondOrdinal(prevClean, lastClean, nextClean))) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits ordinal modifier "${lastClean}" from noun` };
+  }
+  if (nextBeatText && isProperNameBeforeNumber(lastTok, nextClean)) {
+    return { invalid: true, token: `${lastTok} ${nextClean}`, reason: `splits proper name "${lastTok}" from number "${nextClean}"` };
   }
   if (nextBeatText && isSplitMonthDayBeforeYear(prevClean, lastTok, nextTokens[0] || '')) {
     return { invalid: true, token: `${lastTok} ${nextTokens[0] || ''}`.trim(), reason: 'splits month/day from year' };
@@ -1521,6 +1554,8 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
         if (isMultiWordPrepositionSplit(prevClean, lastClean, nextClean)) {
           chunkCost += 2500;
         } else if (/^\d+(?:st|nd|rd|th)$/i.test(lastClean) || isSplitSecondOrdinal(prevClean, lastClean, nextClean)) {
+          chunkCost += 2500;
+        } else if (isProperNameBeforeNumber(lastToken, nextClean)) {
           chunkCost += 2500;
         } else if (isSplitMonthDayBeforeYear(prevClean, lastToken, tokens[j])) {
           chunkCost += 2500;
