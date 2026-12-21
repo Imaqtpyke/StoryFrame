@@ -229,6 +229,7 @@ const STRANDED_FUNCTION_WORDS = new Set([
   'during',
   'before',
   'after',
+  'about',
   'without',
   'since',
   'beyond',
@@ -543,6 +544,10 @@ const TRAILING_ADJECTIVES = new Set([
   'flooded',
   'sunken',
   'single-engine',
+  'plastic',
+  'midday',
+  'dull',
+  'strict',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -1045,6 +1050,8 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'tug:boat',
   'air:bubbles',
   'dive:suit',
+  'morning:dew',
+  'slot:canyon',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -1107,10 +1114,10 @@ export function isParticipleIng(cleanWord: string): boolean {
 export function isAdjectiveLike(cleanWord: string): boolean {
   if (TRAILING_ADJECTIVES.has(cleanWord)) return true;
   if (NON_ADJECTIVE_SUFFIX_NOUNS.has(cleanWord)) return false;
-  if (/^\d+(?:\.\d+)?-(?:mile|foot|feet|inch|meter|kilometer|hour|minute|second|day|week|month|year|story|floor|person|man|dog)s?(?:-old)?$/i.test(cleanWord)) {
+  if (/^(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty)-(?:mile|foot|feet|inch|meter|kilometer|hour|minute|second|day|week|month|year|story|floor|person|man|dog)s?(?:-old)?$/i.test(cleanWord)) {
     return true;
   }
-  if (/^[a-z]+-(?:saving|infested|driven|powered|built|made|based|free|old|long|wide|deep|high|low|lined|beaten|filled|shaded|drawn|motion)$/i.test(cleanWord)) {
+  if (/^[a-z]+-(?:saving|infested|driven|powered|built|made|based|free|old|long|wide|deep|high|low|lined|beaten|filled|shaded|drawn|motion|covered)$/i.test(cleanWord)) {
     return true;
   }
   return /^[a-z]{4,}(?:ous|ful|less|able|ible)$/.test(cleanWord);
@@ -1128,6 +1135,18 @@ function cleanWordToken(token: string): string {
   const tail = dashSplit.length > 1 ? dashSplit[dashSplit.length - 1] : token;
   const candidate = tail.trim() || token;
   return candidate.toLowerCase().replace(/^[^a-z0-9'-]+|[^a-z0-9'-]+$/g, '');
+}
+
+const MONTH_NAMES_RE =
+  /^(?:january|february|march|april|may|june|july|august|september|october|november|december)$/i;
+
+function isSplitMonthDayBeforeYear(prevClean: string, lastToken: string, nextToken: string): boolean {
+  if (!prevClean || !lastToken || !nextToken) return false;
+  if (!MONTH_NAMES_RE.test(prevClean)) return false;
+  const dayClean = lastToken.replace(/^[^0-9]+|[^0-9a-z]+$/gi, '');
+  if (!/^\d{1,2}(?:st|nd|rd|th)?$/i.test(dayClean)) return false;
+  const nextBare = nextToken.replace(/^["'“‘(\[]+/, '');
+  return /^(?:1[0-9]{3}|20[0-9]{2})\b/.test(nextBare);
 }
 
 function hasClausePunctuation(token: string): boolean {
@@ -1183,6 +1202,9 @@ export function hasInvalidSplitEnding(
   if (nextBeatText && /^\d+(?:st|nd|rd|th)$/i.test(lastClean)) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits ordinal modifier "${lastClean}" from noun` };
   }
+  if (nextBeatText && isSplitMonthDayBeforeYear(prevClean, lastTok, nextTokens[0] || '')) {
+    return { invalid: true, token: `${lastTok} ${nextTokens[0] || ''}`.trim(), reason: 'splits month/day from year' };
+  }
   if (nextBeatText && isCompoundNounSplit(lastClean, nextClean)) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: `splits compound noun "${lastClean} ${nextClean}"` };
   }
@@ -1208,7 +1230,12 @@ export function hasInvalidSplitEnding(
   if (nextBeatText && TRAILING_LINKING_OR_AUX_VERBS.has(lastClean)) {
     return { invalid: true, token: lastClean, reason: 'ends on linking/auxiliary verb' };
   }
-  if (nextBeatText && TRAILING_TRANSITIVE_VERBS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
+  if (
+    nextBeatText &&
+    !endsWithClausePunct &&
+    TRAILING_TRANSITIVE_VERBS.has(lastClean) &&
+    !CONJUNCTIONS.has(nextClean)
+  ) {
     return { invalid: true, token: lastClean, reason: 'ends on verb whose object comes next' };
   }
   if (nextBeatText && COMPARATIVE_TOKENS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
@@ -1475,6 +1502,8 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
         if (isMultiWordPrepositionSplit(prevClean, lastClean, nextClean)) {
           chunkCost += 2500;
         } else if (/^\d+(?:st|nd|rd|th)$/i.test(lastClean)) {
+          chunkCost += 2500;
+        } else if (isSplitMonthDayBeforeYear(prevClean, lastToken, tokens[j])) {
           chunkCost += 2500;
         } else if (isCompoundNounSplit(lastClean, nextClean)) {
           chunkCost += 2500;

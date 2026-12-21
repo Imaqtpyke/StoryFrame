@@ -987,4 +987,256 @@ runTest('Does not produce broken splits on Amazon Jungle and Deep Air Pocket lin
   }
 });
 
+// 18. Regression: Scene 1 clamping prevents false spoiler flags on "Open Pacific Ocean"
+runTest('normalizeCompactBible clamps firstSceneIndex to 1 when Scene 1 mentions the entity', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 2012, José Salvador Alvarenga survived 438 days adrift in the Pacific Ocean.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible } = normalizeCompactBible(
+    {
+      title: '438 Days Adrift',
+      archetype: 'historical_documentary',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'deep blue and faded white',
+      lighting: 'bright overhead daylight',
+      era: '2012',
+      setting: 'Pacific Ocean',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'jose',
+          name: 'José Salvador Alvarenga',
+          role: 'Fisherman',
+          visualLock: 'Weathered man in faded blue shirt.',
+          shortLock: 'Man in blue shirt.',
+          firstSceneIndex: 2,
+        },
+      ],
+      locations: [
+        {
+          id: 'open_pacific_ocean',
+          name: 'Open Pacific Ocean',
+          locationType: 'exterior',
+          visualLock: 'Rolling dark blue ocean swells.',
+          shortLock: 'Open sea.',
+          keyLightDirection: 'bright overhead daylight from upper-right',
+          firstSceneIndex: 2,
+        },
+      ],
+    },
+    req,
+    'In 2012, José Salvador Alvarenga survived 438 days adrift in the Pacific Ocean.'
+  );
+
+  assert.equal(bible.cast[0].firstSceneIndex, 1);
+  assert.equal(bible.locations[0].firstSceneIndex, 1);
+});
+
+// 19. Regression: cleans spliced lock periods, doubled "under ... under ...", and "tracking left-to-right"
+runTest('validateAndPolishImageScenes cleans spliced periods, doubled under prepositions, and tracking verbs', () => {
+  const req: GenerateStoryRequest = {
+    story: 'He stood on the boat under a bright sky.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Clean Prose Test',
+      archetype: 'character_narrative',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'blue and orange',
+      lighting: 'bright daylight',
+      era: '2012',
+      setting: 'Pacific Ocean',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [
+        { id: 'sea', name: 'Pacific Ocean', locationType: 'exterior', visualLock: 'Rolling sea.', firstSceneIndex: 1 },
+      ],
+    },
+    req
+  );
+
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'He stood on the boat under a bright sky.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'sea',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide shot of a fisherman wearing a faded blue shirt. standing on the deck tracking left-to-right under a bright morning sky under bright overhead daylight from upper-right. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'He stood on the boat under a bright sky.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'He stood on the boat under a bright sky.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+
+  const p = polished[0].beats[0].imagePrompt;
+  assert.ok(p.includes('shirt, standing on'), `Expected spliced period fixed, got: ${p}`);
+  assert.ok(p.includes('moving left-to-right') && !p.includes('tracking left-to-right'));
+  assert.ok(p.includes('under a bright morning sky lit by bright overhead daylight'));
+});
+
+// 20. Regression: Mauro Prosperi & 438 Days Adrift beat splitting
+runTest('Does not produce broken splits on Mauro Prosperi and 438 Days Adrift lines', () => {
+  const cases = [
+    'He licked morning dew off desert stones to stay alive.',
+    'He hid from the lethal midday sun—and kept walking at night.',
+    'By the time he was found, he had lost about 35 pounds.',
+    'They stored fresh rainwater in plastic jugs beneath the bench.',
+    'After 438 days, he spotted a tiny palm-covered islet ahead.',
+  ];
+
+  for (const sentence of cases) {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assert.ok(verifySceneBeatsJoinToNarration(sentence, beats).valid, `Exact narration lost on: ${sentence}`);
+    for (let i = 0; i < beats.length - 1; i++) {
+      const check = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Bad split in "${sentence}" between "${beats[i]}" | "${beats[i + 1]}" (${check.reason})`
+      );
+    }
+  }
+});
+
+// 21. Regression: stray Title-card year stamp removal, static cameraAngle cleanup, and Aron Ralston / Steven Callahan splits
+runTest('Strips stray Title-card stamp on non-year beats, removes tracking from cameraAngle, and protects Aron Ralston / Steven Callahan splits', () => {
+  const req: GenerateStoryRequest = {
+    story: 'On April 21, 1982, fishermen spotted him. Later they pulled him aboard.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Final Polish Test',
+      archetype: 'historical_documentary',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'blue and orange',
+      lighting: 'bright daylight',
+      era: '1982',
+      setting: 'Atlantic Ocean',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [
+        { id: 'sea', name: 'Atlantic Ocean', locationType: 'exterior', visualLock: 'An open expanse of rolling blue sea.', firstSceneIndex: 1 },
+      ],
+    },
+    req
+  );
+
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'On April 21, 1982, fishermen spotted him.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'sea',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Wide tracking angle',
+            imagePrompt:
+              'Wide eye-level shot of a wooden fishing boat crossing rolling swells. Title-card lettering reads 1982 in clean bold ivory serif. PS1 retro low-poly 3D. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'sea',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Tracking',
+            imagePrompt:
+              'Medium shot of fishermen peering over the railing at the raft. Title-card lettering reads 1982 in clean bold ivory serif. PS1 retro low-poly 3D. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'On April 21, 1982, fishermen spotted him.',
+        estimatedSeconds: 4,
+        beats: [
+          { beatIndex: 1, textSpan: 'On April 21, 1982,', estimatedSeconds: 2 },
+          { beatIndex: 2, textSpan: 'fishermen spotted him.', estimatedSeconds: 2 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+
+  const b1 = polished[0].beats[0];
+  const b2 = polished[0].beats[1];
+  assert.equal(b1.yearStamp, '1982');
+  assert.ok(b1.imagePrompt.includes('1982'), 'Beat with year must keep year stamp');
+  assert.equal(b1.cameraAngle, 'Wide angle');
+
+  assert.equal(b2.yearStamp, undefined);
+  assert.ok(!/title[-\s]card\s+lettering/i.test(b2.imagePrompt), `Stray year stamp should be stripped, got: ${b2.imagePrompt}`);
+  assert.ok(!b2.imagePrompt.includes('1982'), `Non-year beat should not keep stray 1982 stamp, got: ${b2.imagePrompt}`);
+  assert.equal(b2.cameraAngle, 'Eye-Level');
+
+  const splitCases = [
+    'On April 21, 1982—after drifting roughly 1,800 miles—fishermen spotted him.',
+    'He survived for seventy-six days on a six-foot inflatable life raft.',
+    'He got trapped in a slot canyon in Utah.',
+    'He worked slowly with the dull blade of his multitool.',
+    'He settled into a strict daily routine to conserve fresh water.',
+  ];
+  for (const sentence of splitCases) {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assert.ok(verifySceneBeatsJoinToNarration(sentence, beats).valid, `Exact narration lost on: ${sentence}`);
+    for (let i = 0; i < beats.length - 1; i++) {
+      const check = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Bad split in "${sentence}" between "${beats[i]}" | "${beats[i + 1]}" (${check.reason})`
+      );
+    }
+  }
+});
+
 console.log('\nAll Text-to-Image behavior tests passed!');
