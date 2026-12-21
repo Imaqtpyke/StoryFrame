@@ -14,6 +14,7 @@ import {
   validateAndPolishImageScenes,
 } from '../services/imageStoryboardPipeline';
 import { normalizeRewrittenBeat } from '../services/beatRewriteService';
+import { generateProductionMarkdown } from '../services/markdownExport';
 import { GenerateStoryRequest } from '../types';
 
 function runTest(name: string, fn: () => void) {
@@ -783,6 +784,193 @@ runTest('Does not produce broken adjective/noun or verb splits on Poon Lim and B
     'Commercial divers finished underwater welding inside a pressurized chamber connected to a diving bell.',
     'An explosive decompression blast knocked one survivor unconscious inside the living chamber.',
     'He made a near-complete recovery after the initial blast.',
+  ];
+
+  for (const sentence of cases) {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assert.ok(verifySceneBeatsJoinToNarration(sentence, beats).valid, `Exact narration lost on: ${sentence}`);
+    for (let i = 0; i < beats.length - 1; i++) {
+      const check = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Bad split in "${sentence}" between "${beats[i]}" | "${beats[i + 1]}" (${check.reason})`
+      );
+    }
+  }
+});
+
+// 15. Regression: pure keyLightDirection (no semicolon mood suffixes), 13yo expansion, and exterior open-patch guard
+runTest('Strips semicolon mood-tag leaks, expands 13yo shorthand, and fixes "inside an open patch" on exteriors', () => {
+  const req: GenerateStoryRequest = {
+    story: 'A 13-year-old girl led her siblings through the jungle.',
+    characterStyle: 'low poly retro like ps1',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Amazon Jungle',
+      archetype: 'character_narrative',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'deep green and muddy brown',
+      lighting: 'diffuse overhead daylight',
+      era: '2023',
+      setting: 'Amazon jungle',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'lesly',
+          name: 'Lesly',
+          role: 'Elder sister',
+          visualLock: '13yo indigenous girl wearing a faded red t-shirt.',
+          shortLock: '13yo girl in red t-shirt.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'clearing',
+          name: 'Jungle Clearing',
+          locationType: 'exterior',
+          visualLock: 'Muddy patch under tall canopy.',
+          keyLightDirection: 'diffuse overhead daylight from above; mysterious',
+          moodTag: 'mysterious',
+          firstSceneIndex: 1,
+        },
+      ],
+      stateChanges: [
+        {
+          castId: 'lesly',
+          fromSceneIndex: 6,
+          untilSceneIndex: 7,
+          visibleChange: 'covered in dirt and torn clothes',
+        },
+      ],
+    },
+    req
+  );
+
+  assert.equal(bible.cast[0].shortLock, '13-year-old girl in red t-shirt.');
+  assert.equal(bible.locations[0].moodTag, 'diffuse overhead daylight from above');
+  assert.ok(!bible.locations[0].moodTag?.includes(';'));
+
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 7,
+        narratorLine: 'They rested inside a small clearing.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: '',
+            estimatedSeconds: 0,
+            locationId: 'clearing',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide shot of a 13yo girl sitting inside an open patch of dirt under diffuse overhead daylight from above; mysterious showing her torn shirt; relief. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 7,
+        narratorLine: 'They rested inside a small clearing.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'They rested inside a small clearing.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+
+  const p = polished[0].beats[0].imagePrompt;
+  assert.ok(!/\b13yo\b/i.test(p) && p.includes('13-year-old'));
+  assert.ok(!/;\s*(?:mysterious|relief)\b/i.test(p));
+  assert.ok(p.includes('in an open patch of dirt'));
+  assert.ok(!p.includes('inside an open patch'));
+});
+
+// 16. Regression: markdown export prints human name and avoids duplicated stateTimeline condition
+runTest('generateProductionMarkdown displays cast name and deduplicates stateTimeline marker text', () => {
+  const md = generateProductionMarkdown(
+    {
+      title: 'Amazon Jungle Survival',
+      totalDurationSeconds: 3,
+      generationMode: 'image',
+      yearStamp: true,
+      styleProfile: {
+        artStyle: 'PS1 retro low-poly 3D',
+        colorPalette: 'deep green and muddy brown',
+        lighting: 'diffuse daylight',
+        eraAndSetting: '2023 Amazon',
+        styleFamily: 'stylized_3d',
+      },
+      characterSheet: { Lesly: 'Elder sister: 13-year-old girl.' },
+      locationSheet: { 'Jungle Clearing': '[Exterior] Muddy patch.' },
+      storyBible: {
+        cast: [{ id: 'lesly', name: 'Lesly', role: 'Elder sister', visualLock: '13-year-old girl.' }],
+        locations: [{ id: 'clearing', name: 'Jungle Clearing', locationType: 'exterior', visualLock: 'Muddy patch.' }],
+        stateTimeline: [
+          {
+            castId: 'lesly',
+            fromSceneIndex: 6,
+            untilSceneIndex: 7,
+            condition: 'covered in dirt and torn clothes',
+            visibleMarkers: ['covered in dirt and torn clothes'],
+          },
+        ],
+        events: [],
+        withheld: [],
+        forbidden: [],
+        worldStyle: 'PS1 retro low-poly 3D',
+        colorPalette: 'deep green and muddy brown',
+        lighting: 'diffuse daylight',
+        styleFamily: 'stylized_3d',
+        assumptions: [],
+      },
+      scenes: [
+        {
+          index: 1,
+          narratorLine: 'They survived.',
+          estimatedSeconds: 3,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'They survived.',
+              imagePrompt: 'Wide shot of Lesly. --ar 9:16',
+              estimatedSeconds: 3,
+              shotType: 'Wide Shot',
+            },
+          ],
+        },
+      ],
+      timingSource: 'estimated',
+    },
+    'short',
+    'TikTok'
+  );
+
+  assert.ok(md.includes('**Lesly (Scenes 6-7):** covered in dirt and torn clothes'));
+  assert.ok(!md.includes('**lesly (Scenes'));
+  assert.ok(!md.includes('covered in dirt and torn clothes - covered in dirt and torn clothes'));
+});
+
+// 17. Regression: Amazon Jungle & Deep Air Pocket beat split fixes
+runTest('Does not produce broken splits on Amazon Jungle and Deep Air Pocket lines', () => {
+  const cases = [
+    'More than 1,600 miles away, searchers scanned the forest floor.',
+    'The children survived in the bush—before crews finally tracked them down.',
+    'A cook survived for sixty hours inside an air pocket aboard a capsized tugboat.',
+    'Freezing seawater rose up to his neck in the pitch dark.',
+    'Divers stumbled onto his outstretched hand inside the hull.',
   ];
 
   for (const sentence of cases) {

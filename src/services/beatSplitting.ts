@@ -227,6 +227,8 @@ const STRANDED_FUNCTION_WORDS = new Set([
   'than',
   'despite',
   'during',
+  'before',
+  'after',
   'without',
   'since',
   'beyond',
@@ -536,6 +538,11 @@ const TRAILING_ADJECTIVES = new Set([
   'initial',
   'near-complete',
   'deep-sea',
+  'capsized',
+  'overturned',
+  'flooded',
+  'sunken',
+  'single-engine',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -896,6 +903,12 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'sank',
   'trapped',
   'spotted',
+  'stumbled',
+  'stumble',
+  'stumbles',
+  'crashed',
+  'capsized',
+  'flipped',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
@@ -1027,10 +1040,15 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'life:raft',
   'water:tank',
   'rain:water',
+  'air:pocket',
+  'up:to',
+  'tug:boat',
+  'air:bubbles',
+  'dive:suit',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
-  /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand|million|billion|half|quarter|single|double|several|few)$/;
+  /^(?:\d{1,3}(?:,\d{3})+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand|million|billion|half|quarter|single|double|several|few)$/;
 const QUANTITY_UNIT_WORD_RE =
   /^(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|decades?|centuries|miles?|feet|foot|inches?|meters?|kilometers?|pounds?|tons?|dollars?|cents?|percent|degrees?|stars?|stories|floors?|am|pm)$/;
 
@@ -1196,7 +1214,7 @@ export function hasInvalidSplitEnding(
   if (nextBeatText && COMPARATIVE_TOKENS.has(lastClean) && !CONJUNCTIONS.has(nextClean)) {
     return { invalid: true, token: lastClean, reason: 'ends on comparative term' };
   }
-  if (nextBeatText && UNIT_TOKENS.has(nextClean) && /^\d+$/.test(lastClean)) {
+  if (nextBeatText && UNIT_TOKENS.has(nextClean) && /^(?:\d{1,3}(?:,\d{3})+|\d+)$/.test(lastClean)) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits across number and unit' };
   }
   if (nextBeatText && !endsWithClausePunct && lastClean === 'nothing' && nextClean === 'but') {

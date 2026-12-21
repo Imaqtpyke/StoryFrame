@@ -442,11 +442,19 @@ export function generateProductionMarkdown(
       lines.push('');
     }
     if (bibleStateTimeline.length > 0) {
+      const castNameById = new Map(
+        (result.storyBible?.cast || []).map((c) => [c.id, c.name])
+      );
       lines.push('### Character State Timeline');
       for (const st of bibleStateTimeline) {
-        const range = st.untilSceneIndex ? `Scenes ${st.fromSceneIndex}–${st.untilSceneIndex}` : `From Scene ${st.fromSceneIndex}`;
-        const markers = st.visibleMarkers.length > 0 ? ` — ${st.visibleMarkers.join(', ')}` : '';
-        lines.push(`- **${st.castId} (${range}):** ${st.condition}${markers}`);
+        const who = castNameById.get(st.castId) || st.castId;
+        const range = st.untilSceneIndex ? `Scenes ${st.fromSceneIndex}-${st.untilSceneIndex}` : `From Scene ${st.fromSceneIndex}`;
+        const condLow = st.condition.trim().toLowerCase();
+        const extraMarkers = st.visibleMarkers
+          .map((m) => m.trim())
+          .filter((m) => m && m.toLowerCase() !== condLow);
+        const markers = extraMarkers.length > 0 ? ` - ${extraMarkers.join(', ')}` : '';
+        lines.push(`- **${who} (${range}):** ${st.condition}${markers}`);
       }
       lines.push('');
     }
