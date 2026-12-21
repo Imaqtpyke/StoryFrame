@@ -33,6 +33,7 @@ const VALID_SINGLE_MODEL_TIERS: GeminiModelQuality[] = [
   'standard',
   'hydrogen',
   'flash35lite',
+  'flash31lite',
   'lite',
   'high',
 ];

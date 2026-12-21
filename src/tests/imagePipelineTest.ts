@@ -17,6 +17,11 @@ import {
 } from '../services/imageStoryboardPipeline';
 import { normalizeRewrittenBeat } from '../services/beatRewriteService';
 import { generateProductionMarkdown } from '../services/markdownExport';
+import {
+  getGeminiExecutionChain,
+  getGeminiModelDisplayName,
+  resolveGeminiModelId,
+} from '../services/geminiApi';
 import { GenerateStoryRequest } from '../types';
 
 function runTest(name: string, fn: () => void) {
@@ -1590,6 +1595,104 @@ runTest('Rebuilds stub after stripping non-year title-card, snaps location_whipl
     'The group scrambled onto a small dark rock shelf underground.',
     'When sudden monsoon rains flooded the tunnels and cut off their exit.',
     'Each boy was fitted with a positive-pressure full-face breathing mask.',
+  ];
+  for (const sentence of splitCases) {
+    const beats = splitSentenceIntoPhraseBeats(sentence);
+    assert.ok(verifySceneBeatsJoinToNarration(sentence, beats).valid, `Exact narration lost on: ${sentence}`);
+    for (let i = 0; i < beats.length - 1; i++) {
+      const check = hasInvalidSplitEnding(beats[i], beats[i + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Bad split in "${sentence}" between "${beats[i]}" | "${beats[i + 1]}" (${check.reason})`
+      );
+    }
+  }
+});
+
+// 24. Regression: Gemini 3.1 Flash Lite tier, targeted polish Subject-First + lighting, and final 7 beat splits
+runTest('Registers Gemini 3.1 Flash Lite, syncs polish prompt lighting/framing, and protects final 7 splits', () => {
+  assert.equal(resolveGeminiModelId('flash31lite'), 'gemini-3.1-flash-lite-preview');
+  assert.deepEqual(getGeminiExecutionChain('flash31lite'), ['gemini-3.1-flash-lite-preview']);
+  assert.equal(getGeminiModelDisplayName('gemini-3.1-flash-lite-preview'), 'Gemini 3.1 Flash Lite');
+
+  const yachtReq: GenerateStoryRequest = {
+    story: 'Then 23 years old, she woke inside the dark cabin.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible: yachtBible, styleProfile: yachtStyle } = normalizeCompactBible(
+    {
+      title: 'Tami Oldham Ashcraft',
+      archetype: 'character_narrative',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'stormy blues and weathered wood',
+      lighting: 'dim cabin lantern glow',
+      era: '1983',
+      setting: 'Yacht Cabin',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [],
+      locations: [
+        {
+          id: 'yacht_cabin',
+          name: 'Yacht Cabin',
+          locationType: 'interior',
+          visualLock: 'a flooded wooden yacht cabin',
+          keyLightDirection: 'dim amber lantern glow from below',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    yachtReq
+  );
+  const yachtScenes = [
+    {
+      index: 4,
+      narratorLine: 'Then 23 years old, she woke inside the dark cabin.',
+      estimatedSeconds: 3.5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Then 23 years old,',
+          locationId: 'yacht_cabin',
+          shotType: 'Medium Shot',
+          imagePrompt: 'Low-poly 3D interior of a cabin under harsh overhead daylight. --ar 9:16',
+          estimatedSeconds: 1.7,
+        },
+      ],
+    },
+  ];
+  const polishPrompt = buildTargetedPolishPrompt(
+    [
+      {
+        sceneIndex: 4,
+        beatIndex: 1,
+        code: 'duplicate_consecutive_beat',
+        message: 'Contrast framing.',
+      },
+    ],
+    yachtScenes,
+    yachtBible,
+    yachtStyle,
+    '--ar 9:16'
+  );
+  assert.ok(polishPrompt.includes('SUBJECT-FIRST WITH EXPLICIT FRAMING'));
+  assert.ok(polishPrompt.includes('[lighting: dim amber lantern glow from below]'));
+  assert.ok(polishPrompt.includes('never invent outdoor daylight inside an interior'));
+
+  const splitCases = [
+    'Then 23 years old, she regained consciousness inside the dark cabin.',
+    'Suffering from a severe head injury, she climbed up on deck.',
+    'They rationed small spoonfuls of canned tuna every two days.',
+    'Rescuers lowered an industrial water pump down the shaft.',
+    'Shift foreman Luis Urzua kept all thirty-three men calm.',
+    'They lifted the trapped men one by one to the surface.',
+    'Engineers built a custom metal capsule narrow enough for the hole.',
   ];
   for (const sentence of splitCases) {
     const beats = splitSentenceIntoPhraseBeats(sentence);

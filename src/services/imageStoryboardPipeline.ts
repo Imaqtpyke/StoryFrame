@@ -1565,13 +1565,17 @@ export function buildTargetedPolishPrompt(
     .join('\n\n');
 
   const validLocs = bible.locations
-    .map((l) => `- ${l.id} (${l.name}) [${(l.locationType || 'exterior').toUpperCase()}] [firstScene: ${l.firstSceneIndex || 1}]`)
+    .map(
+      (l) =>
+        `- ${l.id} (${l.name}) [${(l.locationType || 'exterior').toUpperCase()}] [lighting: ${l.moodTag || styleProfile.lighting}] [firstScene: ${l.firstSceneIndex || 1}]`
+    )
     .join('\n');
 
   return [
     'Rewrite ONLY the flagged beats below to resolve their continuity issues while preserving the locked art style and natural prose.',
     `Style: ${styleProfile.artStyle}. Palette: ${styleProfile.colorPalette}. Lighting: ${styleProfile.lighting}.`,
     'Rules:',
+    `- SUBJECT-FIRST WITH EXPLICIT FRAMING: Open EVERY rewritten prompt with Shot Framing + Camera Angle + Subject & Concrete Action (e.g. "Wide eye-level shot of...", "Medium shot of...", "Close-up of..."), then Setting & that location's locked Lighting (never invent outdoor daylight inside an interior), and place the locked Art Style LAST (${styleProfile.artStyle}).`,
     '- Remove any premature character or location named before its firstScene; replace with anonymous silhouettes or an already-introduced setting fitting the narration.',
     '- Fix location whiplash by keeping the beat at the same location as the surrounding beats in that scene.',
     '- Fix duplicate_consecutive_beat by changing the shot size, camera angle, or concrete physical subject so it clearly contrasts with the previous beat.',

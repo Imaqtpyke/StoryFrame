@@ -372,6 +372,7 @@ export interface CustomSceneDefinition {
 
 export type GeminiModelQuality =
   | 'lite'
+  | 'flash31lite'
   | 'flash35lite'
   | 'flash38'
   | 'hydrogen'

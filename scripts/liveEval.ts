@@ -10,6 +10,7 @@ import {
 
 const VALID_MODELS = new Set<GeminiModelQuality>([
   'lite',
+  'flash31lite',
   'flash35lite',
   'hydrogen',
   'standard',

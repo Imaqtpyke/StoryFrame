@@ -559,6 +559,10 @@ const TRAILING_ADJECTIVES = new Set([
   'ninth',
   'tenth',
   'makeshift',
+  'severe',
+  'canned',
+  'industrial',
+  'custom',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -1087,6 +1091,9 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'monsoon:rain',
   'monsoon:storms',
   'monsoon:storm',
+  'years:old',
+  'shift:foreman',
+  'one:by',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =

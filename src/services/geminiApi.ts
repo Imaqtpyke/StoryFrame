@@ -31,6 +31,11 @@ const SINGLE_MODEL_INFO: Record<string, SingleModelInfo> = {
     supportsThinking: true,
     allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
   },
+  'gemini-3.1-flash-lite-preview': {
+    displayName: 'Gemini 3.1 Flash Lite',
+    supportsThinking: true,
+    allowedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
+  },
   'gemini-4-neon': {
     displayName: 'Gemini 4 Neon',
     supportsThinking: true,
@@ -41,6 +46,7 @@ const SINGLE_MODEL_INFO: Record<string, SingleModelInfo> = {
 export function resolveGeminiModelId(modelQuality?: GeminiModelQuality): string {
   if (modelQuality === 'high') return 'gemini-4-neon';
   if (modelQuality === 'hydrogen') return 'gemini-4-hydrogen';
+  if (modelQuality === 'flash31lite') return 'gemini-3.1-flash-lite-preview';
   if (modelQuality === 'lite' || modelQuality === 'flash35lite') return 'gemini-3.5-flash-lite';
   return 'gemini-helium';
 }

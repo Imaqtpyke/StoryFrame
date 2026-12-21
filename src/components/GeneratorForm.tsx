@@ -115,6 +115,13 @@ const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
     badgeColor: 'default',
   },
   {
+    value: 'flash31lite',
+    label: 'Gemini 3.1 Flash Lite',
+    sublabel: 'Fast backup lightweight tier',
+    badge: 'Flash Lite',
+    badgeColor: 'default',
+  },
+  {
     value: 'high',
     label: 'Gemini 4 Neon',
     sublabel: 'Higher reasoning tier',
@@ -246,7 +253,10 @@ export default function GeneratorForm({
       setModelQuality(
         loadedQuality === 'lite'
           ? 'flash35lite'
-          : loadedQuality === 'hydrogen' || loadedQuality === 'flash35lite' || loadedQuality === 'high'
+          : loadedQuality === 'hydrogen' ||
+              loadedQuality === 'flash35lite' ||
+              loadedQuality === 'flash31lite' ||
+              loadedQuality === 'high'
             ? (loadedQuality as GeminiModelQuality)
             : 'standard'
       );
@@ -629,9 +639,11 @@ export default function GeneratorForm({
       ? 'Gemini 4 Neon'
       : modelQuality === 'hydrogen'
         ? 'Gemini 4 Hydrogen'
-        : modelQuality === 'flash35lite' || modelQuality === 'lite'
-          ? 'Gemini 3.5 Flash Lite'
-          : 'Gemini Helium';
+        : modelQuality === 'flash31lite'
+          ? 'Gemini 3.1 Flash Lite'
+          : modelQuality === 'flash35lite' || modelQuality === 'lite'
+            ? 'Gemini 3.5 Flash Lite'
+            : 'Gemini Helium';
 
   return (
     <div className="w-full space-y-5 lg:space-y-6">
@@ -1181,7 +1193,7 @@ export default function GeneratorForm({
                   headerBadge={
                     modelQuality === 'high'
                       ? 'Pro Reasoning'
-                      : modelQuality === 'lite' || modelQuality === 'flash35lite'
+                      : modelQuality === 'lite' || modelQuality === 'flash35lite' || modelQuality === 'flash31lite'
                         ? 'Flash Lite'
                         : 'Standard'
                   }
