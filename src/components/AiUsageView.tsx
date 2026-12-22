@@ -12,6 +12,7 @@ import {
 
 interface AiUsageViewProps {
   onBack: () => void;
+  backLabel?: string;
   onOpenModelOptions?: () => void;
 }
 
@@ -83,7 +84,11 @@ function UsageScopeCard({
   );
 }
 
-export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewProps) {
+export default function AiUsageView({
+  onBack,
+  backLabel = 'Back to Studio',
+  onOpenModelOptions,
+}: AiUsageViewProps) {
   const [usage, setUsage] = useState<AiUsageSnapshot>(() => getAiUsageSnapshot());
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -146,7 +151,7 @@ export default function AiUsageView({ onBack, onOpenModelOptions }: AiUsageViewP
           className="inline-flex items-center space-x-2 text-sm text-[#A8A8A2] hover:text-white transition-colors font-display min-h-[38px] px-1 -ml-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-white rounded-[3px] whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft size={16} />
-          <span>Back to Generator</span>
+          <span>{backLabel}</span>
         </button>
 
         <div className="flex items-center gap-4">

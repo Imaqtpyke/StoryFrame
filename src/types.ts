@@ -453,6 +453,7 @@ export interface PartialGenerationProgress {
 export type OnPartialStoryCallback = (partialResult: StoryGenerationResult) => void;
 
 export type ActivePage =
+  | 'landing'
   | 'generator'
   | 'ai-usage'
   | 'terms'

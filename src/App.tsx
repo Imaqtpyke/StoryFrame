@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import { MotionConfig } from 'motion/react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import BackgroundEffect from './components/BackgroundEffect';
+import LandingPage from './components/LandingPage';
 import GeneratorForm from './components/GeneratorForm';
 import ResultsSkeleton from './components/ResultsSkeleton';
 import ResultsErrorView from './components/ResultsErrorView';
@@ -39,7 +41,8 @@ import {
 } from './types';
 
 const PAGE_TO_PATH: Record<ActivePage, string> = {
-  generator: '/',
+  landing: '/',
+  generator: '/studio',
   guide: '/guide',
   terms: '/terms',
   privacy: '/privacy',
@@ -48,12 +51,12 @@ const PAGE_TO_PATH: Record<ActivePage, string> = {
 };
 
 function resolvePageFromLocation(): ActivePage {
-  if (typeof window === 'undefined') return 'generator';
+  if (typeof window === 'undefined') return 'landing';
   const rawPath = window.location.pathname.replace(/\/+$/, '') || '/';
   const match = (Object.entries(PAGE_TO_PATH) as Array<[ActivePage, string]>).find(
     ([, path]) => path === rawPath
   );
-  return match ? match[0] : 'generator';
+  return match ? match[0] : 'landing';
 }
 
 function isForbiddenError(msg: string | null): boolean {
@@ -70,6 +73,7 @@ function isForbiddenError(msg: string | null): boolean {
 function StoryFrameMain() {
   const { apiKey, modelQuality, setModelQuality, quotaSaverMode, setQuotaSaverMode } = useApiKey();
   const [activePage, setActivePage] = useState<ActivePage>(() => resolvePageFromLocation());
+  const [docReturnPage, setDocReturnPage] = useState<'landing' | 'generator'>('landing');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<StoryGenerationResult | null>(null);
@@ -86,15 +90,29 @@ function StoryFrameMain() {
     nonce: number;
   } | null>(null);
   const activeAbortControllerRef = useRef<AbortController | null>(null);
+  const activePageRef = useRef<ActivePage>(activePage);
   const resultRef = useRef<StoryGenerationResult | null>(null);
   const activeHistoryIdRef = useRef<string | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    activePageRef.current = activePage;
+  }, [activePage]);
 
   const showToast = useCallback((message: string, tone: ToastNotice['tone'] = 'success') => {
     setToast({ id: Date.now() + Math.floor(Math.random() * 1000), message, tone });
   }, []);
 
   const navigateToPage = useCallback((nextPage: ActivePage, options?: { replace?: boolean }) => {
+    const prevPage = activePageRef.current;
+    if (
+      (prevPage === 'landing' || prevPage === 'generator') &&
+      nextPage !== 'landing' &&
+      nextPage !== 'generator'
+    ) {
+      setDocReturnPage(prevPage);
+    }
+    activePageRef.current = nextPage;
     setActivePage(nextPage);
     if (typeof window !== 'undefined') {
       const targetPath = PAGE_TO_PATH[nextPage] || '/';
@@ -107,6 +125,11 @@ function StoryFrameMain() {
       }
     }
   }, []);
+
+  const handleOpenStudio = useCallback(() => {
+    navigateToPage('generator');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [navigateToPage]);
 
   const setResultAndSync = (next: StoryGenerationResult | null) => {
     resultRef.current = next;
@@ -316,6 +339,15 @@ function StoryFrameMain() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleLogoClick = () => {
+    if (activePage === 'generator' && (result || isLoading || errorMessage)) {
+      handleBackToEdit();
+      return;
+    }
+    navigateToPage('landing');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleReset = () => {
     if (activeAbortControllerRef.current) {
       activeAbortControllerRef.current.abort();
@@ -448,7 +480,8 @@ function StoryFrameMain() {
       <Header
         activePage={activePage}
         onNavigate={navigateToPage}
-        onLogoClick={handleBackToEdit}
+        onLogoClick={handleLogoClick}
+        onOpenStudio={handleOpenStudio}
         onOpenHistory={() => setIsHistoryOpen(true)}
         onOpenAssistant={() => setIsAssistantOpen(true)}
         historyCount={historyItems.length}
@@ -465,6 +498,11 @@ function StoryFrameMain() {
               handleBackToEdit();
               setOpenModelOptionsTrigger((prev) => prev + 1);
             }}
+          />
+        ) : activePage === 'landing' ? (
+          <LandingPage
+            onOpenStudio={handleOpenStudio}
+            onNavigate={navigateToPage}
           />
         ) : activePage === 'generator' ? (
           isLoading && !result ? (
@@ -546,7 +584,8 @@ function StoryFrameMain() {
         ) : activePage === 'ai-usage' ? (
           <Suspense fallback={null}>
             <AiUsageView
-              onBack={() => navigateToPage('generator')}
+              onBack={() => navigateToPage(docReturnPage)}
+              backLabel={docReturnPage === 'landing' ? 'Back to Home' : 'Back to Studio'}
               onOpenModelOptions={() => {
                 navigateToPage('generator');
                 setOpenModelOptionsTrigger((prev) => prev + 1);
@@ -557,7 +596,8 @@ function StoryFrameMain() {
           <Suspense fallback={null}>
             <LegalView
               page={activePage}
-              onBack={() => navigateToPage('generator')}
+              onBack={() => navigateToPage(docReturnPage)}
+              backLabel={docReturnPage === 'landing' ? 'Back to Home' : 'Back to Studio'}
               onNavigate={navigateToPage}
               onOpenModelOptions={() => {
                 navigateToPage('generator');
@@ -568,7 +608,12 @@ function StoryFrameMain() {
         )}
       </main>
 
-      <Footer onNavigate={navigateToPage} onOpenFeedback={() => setIsFeedbackOpen(true)} />
+      <Footer
+        activePage={activePage}
+        onNavigate={navigateToPage}
+        onOpenStudio={handleOpenStudio}
+        onOpenFeedback={() => setIsFeedbackOpen(true)}
+      />
 
       <Suspense fallback={null}>
         <FeedbackModal
@@ -647,8 +692,10 @@ function StoryFrameMain() {
 
 export default function App() {
   return (
-    <ApiKeyProvider>
-      <StoryFrameMain />
-    </ApiKeyProvider>
+    <MotionConfig reducedMotion="user">
+      <ApiKeyProvider>
+        <StoryFrameMain />
+      </ApiKeyProvider>
+    </MotionConfig>
   );
 }

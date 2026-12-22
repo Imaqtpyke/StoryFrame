@@ -6,6 +6,7 @@ import {
 } from '../services/beatSplitting';
 import { buildCheckpointKey } from '../services/groundedCheckpoint';
 import {
+  buildCompactBiblePrompt,
   buildSubtitleStyleSpec,
   buildTargetedPolishPrompt,
   cleanStyleDescription,
@@ -2032,6 +2033,71 @@ runTest('Embeds locked per-beat subtitle style before aspect flag when autoSubti
   // Without subtitleSpec, prompts must NOT contain subtitle overlay text
   const withoutSub = validateAndPolishImageScenes(raw, planned, bible, styleProfile, '--ar 9:16');
   assert.ok(!/Embedded subtitle overlay/i.test(withoutSub[0].beats[0].imagePrompt));
+});
+
+// 28. Doubled article collapse & moral-analogy vignette locations rule
+runTest('Collapses doubled articles cleanly and instructs Story Bible to add vignette locations for modern analogies', () => {
+  const req: GenerateStoryRequest = {
+    story: 'A fable ends with a modern analogy about a boss giving a day off.',
+    characterStyle: 'hand-sculpted claymation',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+  const { bible } = normalizeCompactBible(
+    {
+      title: 'The Egg Seller',
+      archetype: 'moral_fable',
+      artStyle: 'hand-sculpted claymation',
+      colorPalette: 'warm ochre and slate',
+      lighting: 'soft daylight',
+      era: 'timeless fable',
+      setting: 'Market Stall',
+      worldStyle: 'hand-sculpted claymation',
+      cast: [
+        {
+          id: 'egg_seller',
+          name: 'The Egg Seller',
+          role: 'Merchant',
+          visualLock: 'Clay merchant in brown apron.',
+          shortLock: 'Clay merchant.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'market_stall',
+          name: 'Market Stall',
+          locationType: 'exterior',
+          visualLock: 'a wooden stall',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  assert.equal(
+    stripPromptMetaLeaksAndIds('The The Egg Seller pointed at the egg_seller stall and a a basket.', bible),
+    'The Egg Seller pointed at the Egg Seller stall and a basket.'
+  );
+  // Preserves normal prose that does not double articles
+  assert.equal(
+    stripPromptMetaLeaksAndIds('The merchant handed the traveler an egg and a coin.', bible),
+    'The merchant handed the traveler an egg and a coin.'
+  );
+
+  const biblePrompt = buildCompactBiblePrompt(req, [
+    {
+      index: 1,
+      narratorLine: 'A boss gives you one day off.',
+      estimatedSeconds: 3,
+      beats: [{ beatIndex: 1, textSpan: 'A boss gives you one day off.', estimatedSeconds: 3 }],
+    },
+  ]);
+  assert.ok(biblePrompt.includes('standalone vignette locations'));
+  assert.ok(biblePrompt.includes('modern analogy examples'));
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');

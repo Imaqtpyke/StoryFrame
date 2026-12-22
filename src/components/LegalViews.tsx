@@ -25,6 +25,7 @@ import { FREE_IMAGE_TOOLS, FREE_VIDEO_TOOLS, FREE_TTS_TOOLS } from '../data/tool
 interface LegalViewProps {
   page: 'terms' | 'privacy' | 'guide' | 'byok-security';
   onBack: () => void;
+  backLabel?: string;
   onNavigate?: (page: ActivePage) => void;
   onOpenModelOptions?: () => void;
 }
@@ -34,6 +35,7 @@ type GuideSubSection = 'workflow' | 'pipeline' | 'image-tools' | 'video-tools' |
 export default function LegalView({
   page,
   onBack,
+  backLabel = 'Back to Studio',
   onNavigate,
   onOpenModelOptions,
 }: LegalViewProps) {
@@ -137,7 +139,7 @@ export default function LegalView({
           className="inline-flex items-center text-xs sm:text-sm text-[#A0A09A] hover:text-white transition-colors py-1 font-display cursor-pointer"
         >
           <ArrowLeft size={14} className="mr-1.5 shrink-0" />
-          <span>Back to Generator</span>
+          <span>{backLabel}</span>
         </button>
       </div>
 
@@ -254,7 +256,7 @@ export default function LegalView({
               {pageMeta.title}
             </h1>
             <p className="text-sm text-[#A0A09A] leading-relaxed">{pageMeta.subtitle}</p>
-            <p className="text-xs text-[#787872]">Last updated: December 20, 2026</p>
+            <p className="text-xs text-[#787872]">Last updated: December 21, 2026</p>
           </div>
 
           <div className="bg-[#121211] border border-white/15 rounded-[3px] p-5 sm:p-7 space-y-6 text-[#D4D4D0] text-sm sm:text-base leading-relaxed font-narrative">
@@ -360,19 +362,19 @@ export default function LegalView({
                       },
                       {
                         title: 'Choose Text to Image or Text to Video',
-                        body: 'Pick Text to Image for still storyboard frames or Text to Video for motion clips. Setting a clip window such as 3s or 5s splits spoken narration cleanly to fit each clip.',
+                        body: 'Pick Text to Image for still storyboard frames or Text to Video for multi-beat motion clips. Setting a clip window from 3s to 15s splits narration cleanly into paired Start Frame and Motion prompts. Turn on Auto-Embed Subtitles to lock consistent per-beat subtitle style across Image or Video prompts.',
                       },
                       {
                         title: 'Select Gemini Model',
-                        body: 'Pick one active Gemini model under Model & API Settings (Gemini Helium, Gemini 4 Hydrogen, Gemini 3.5 Flash Lite, or Gemini 4 Neon) to run your full breakdown consistently.',
+                        body: 'Pick one active Gemini model under Model & API Settings (Gemini Helium, Gemini 4 Hydrogen, Gemini 3.5 Flash Lite, Gemini 3.1 Flash Lite, or Gemini 4 Neon) to run your full breakdown consistently.',
                       },
                       {
                         title: 'Character & Location Continuity',
-                        body: 'StoryFrame locks a Story Bible with cast, Interior/Exterior locations, props, year-stamp typography, and your requested visual style once and carries those references across every beat.',
+                        body: 'StoryFrame locks a Story Bible with cast traits, Interior/Exterior locations, prop states, modern analogy vignettes, year-stamp typography, and your requested visual style once and carries those references across every beat.',
                       },
                       {
                         title: 'Copy Beats, Download Markdown, or Ask Assistant',
-                        body: 'Click any beat to copy or rewrite it, download the full Markdown storyboard (.md) including continuity sheets and beat notes, or open the AI Assistant for one-click Cover Thumbnail and CTA Outro prompts.',
+                        body: 'Click any beat to copy or rewrite it, download the full Markdown storyboard (.md) including continuity sheets and beat notes, send optional Feedback with an attached .md export, or open the AI Assistant for one-click Cover Thumbnail and CTA Outro prompts.',
                       },
                     ].map((step, idx) => (
                       <div key={step.title}>
@@ -457,16 +459,20 @@ export default function LegalView({
                         a: 'StoryFrame locks character faces, outfits, locations, props, and style cues in a single Story Bible and applies them to every beat. For Image-to-Video tools such as Google Flow, generate your Start Frame images first before animating motion.',
                       },
                       {
+                        q: 'How does Auto-Embed Subtitles work?',
+                        a: 'When enabled inside Studio for either Text to Image or Text to Video, StoryFrame inserts a single locked subtitle style using each beat line and places it in a safe area sized for your platform and aspect ratio.',
+                      },
+                      {
                         q: 'How does Clip Duration work in Text to Video mode?',
-                        a: 'When you select a 3s, 4s, or 5s clip window, spoken words are split to fit comfortably inside each clip without cramped voiceover timing.',
+                        a: 'When you select a 3s to 15s clip window, spoken words are grouped into multi-beat scenes and split to fit comfortably inside each clip without cramped voiceover timing.',
                       },
                       {
                         q: 'Where can I get Thumbnail and CTA Outro prompts?',
-                        a: 'Open the AI Assistant drawer from the top bar or the Results page and click Write Thumbnail Prompt or Write CTA Outro Prompt.',
+                        a: 'Open the AI Assistant drawer inside Studio or on the Results page and click Write Thumbnail Prompt or Write CTA Outro Prompt.',
                       },
                       {
                         q: 'Why did I hit a rate limit error?',
-                        a: 'Gemini free tiers enforce per-model requests-per-minute quotas. Wait briefly and click Resume Breakdown, or switch to a faster Flash Lite model under Model & API Settings.',
+                        a: 'Gemini free tiers enforce per-model requests-per-minute quotas. Wait briefly and click Resume Breakdown, or switch to Gemini 3.5 Flash Lite or Gemini 3.1 Flash Lite under Model & API Settings.',
                       },
                     ].map((item) => (
                       <div
@@ -491,7 +497,7 @@ export default function LegalView({
                   },
                   {
                     title: 'Ownership & Commercial Use',
-                    body: 'You retain full ownership over every script, character concept, and generated storyboard. All prompts, narrator scripts, and exports may be used royalty-free for personal or commercial projects.',
+                    body: 'You retain full ownership over every script, character concept, and generated Text-to-Image or Text-to-Video storyboard. All prompts, narrator scripts, and Markdown exports may be used royalty-free for personal or commercial projects.',
                   },
                   {
                     title: 'BYOK Costs, Quotas & Model Availability',
@@ -499,11 +505,11 @@ export default function LegalView({
                   },
                   {
                     title: 'Acceptable Use',
-                    body: 'You agree not to generate unlawful, abusive, non-consensual, or deceptive material, or to misuse Google Gemini APIs.',
+                    body: 'You agree not to generate unlawful, abusive, non-consensual, or deceptive material, or to misuse Google Gemini APIs or the optional feedback endpoint.',
                   },
                   {
                     title: 'As-Is Service & Liability',
-                    body: 'StoryFrame is provided as-is. You are responsible for reviewing generated prompts, dialogue, and timings before publishing. Third-party AI requests are governed by Google Gemini terms.',
+                    body: 'StoryFrame is provided as-is. You are responsible for reviewing generated prompts, dialogue, subtitle lines, and timings before publishing. Third-party AI requests are governed by Google Gemini terms.',
                   },
                 ].map((sec, idx) => (
                   <section key={sec.title}>
@@ -529,6 +535,10 @@ export default function LegalView({
                   {
                     title: 'Direct Gemini API Requests & Third-Party Processing',
                     body: 'When you generate a storyboard, rewrite a beat, or attach reference images/video frames in the Assistant, your browser sends those inputs directly to Google Gemini over HTTPS with no intermediary relay. Google terms and privacy policy govern how those requests are processed.',
+                  },
+                  {
+                    title: 'Optional Feedback Submissions',
+                    body: 'If you choose to submit the Feedback form, only the message you write and any storyboard Markdown (.md) file you explicitly attach are sent to the StoryFrame feedback endpoint for delivery via email. Feedback submissions are not stored in a StoryFrame database.',
                   },
                   {
                     title: 'No Tracking or Ad Cookies',

@@ -120,7 +120,7 @@ export interface VideoContinuityIssue {
 }
 
 const CAMERA_MOVE_VERB_RE =
-  /\b(?:push(?:es|ing)?\s+(?:in|into)|push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?(?:back|out)|zoom(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|doll(?:y|ies|ying)|track(?:s|ing)?|truck(?:s|ing)?\s+(?:left|right|in|out|along|past|across)|(?:slow|gentle|smooth|subtle)\s+(?:slide|truck)|(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+)?slid(?:e|es|ing)|drift(?:s|ing)?|glide(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|crane(?:s|ing)?|rise(?:s|ing)?|descend(?:s|ing)?|hold(?:s|ing)?\s+(?:a\s+)?(?:(?:completely|perfectly|rigidly|entirely|very)\s+)?(?:steady|static|still)|maintains?\s+(?:a\s+)?(?:rigid,?\s*)?(?:steady|static|still)|remaining\s+(?:completely\s+|rigidly\s+|entirely\s+)?(?:static|still|steady|locked|fixed)|frame\s+(?:stays|remains?|is)\s+(?:completely\s+|rigidly\s+|entirely\s+|perfectly\s+)?(?:static|still|steady|locked|fixed)|camera\s+(?:is|remains?|stays?)\s+(?:completely\s+|entirely\s+|perfectly\s+)?(?:static|still|locked|steady|motionless|fixed)|static\s+(?:locked|frame|camera|shot)|locked[\s-]off|still\s+camera|motionless\s+camera|handheld\s+drift)\b/i;
+  /\b(?:push(?:es|ing)?\s+(?:in|into)|push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?(?:back|out)|zoom(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|doll(?:y|ies|ying)|track(?:s|ing)?|truck(?:s|ing)?\s+(?:left|right|in|out|along|past|across)|(?:slow|gentle|smooth|subtle)\s+(?:slide|truck)|(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+)?slid(?:e|es|ing)|drift(?:s|ing)?|glide(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|crane(?:s|ing)?|rise(?:s|ing)?|descend(?:s|ing)?|hold(?:s|ing)?\s+(?:a\s+)?(?:(?:completely|perfectly|rigidly|entirely|very)\s+)?(?:steady|static|still)|maintains?\s+(?:a\s+)?(?:rigid,?\s*)?(?:steady|static|still)|remaining\s+(?:completely\s+|rigidly\s+|entirely\s+)?(?:static|still|steady|locked|fixed)|frame\s+(?:stays|remains?|is)\s+(?:completely\s+|rigidly\s+|entirely\s+|perfectly\s+)?(?:static|still|steady|locked|fixed)|camera\s+(?:is|remains?|stays?)\s+(?:completely\s+|entirely\s+|perfectly\s+)?(?:static|still|locked|steady|motionless|fixed)|static\s+(?:locked|frame|camera|shot|composition)|locked[\s-]off|still\s+camera|motionless\s+camera|handheld\s+drift)\b/i;
 
 const MODEL_SUBTITLE_DUP_RE =
   /(?:^|\s+)(?:text\s+overlay|subtitle\s+overlay|embedded\s+subtitle(?:\s+overlay)?|subtitle)\s*:\s*["“”][^"“”\n]{1,220}["“”]\.?/gi;
@@ -325,7 +325,7 @@ function normalizeAudioSuffix(params: {
   };
 }
 
-function buildVideoBatchPrompt(params: {
+export function buildVideoBatchPrompt(params: {
   batchScenes: PlannedClipScene[];
   allPlannedScenes?: PlannedClipScene[];
   bible: StoryBible;
@@ -422,6 +422,9 @@ function buildVideoBatchPrompt(params: {
     '5. HEADER SYNC: shotType and cameraAngle MUST match the opening framing words of startFramePrompt exactly. Always use valid cameraAngle labels (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder) - never put "macro" or "tracking" in cameraAngle, and never duplicate Over-the-Shoulder in both shotType and cameraAngle (use Eye-Level when no tilt is stated). Keep background walls and palette consistent across batches unless the location changes. Vary shotType and cameraAngle across consecutive beats (within and across scenes) so no 3 clips in a row repeat the same static framing.',
     `6. YEAR STAMP: ONLY when a beat's own textSpan explicitly contains a 4-digit year (e.g. 1941, 1968), set yearStamp and include crisp foreground title-card overlay lettering (never painted on background walls) reading that exact year in ${typoText} inside startFramePrompt. NEVER add year bars, black rectangular plates, monospace pixel dates, or title cards on beats without an explicit 4-digit year in their own line (even after phrases like "Nine years later").`,
     '7. Keep brand/alphanumeric names intact (e.g. "3M", never "3 M"). Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes. Format the cameraMovement JSON field in Title Case (e.g. "Slow Push-In", "Static"), while keeping camera wording natural lowercase inside i2vMotionPrompt prose.',
+    '8. SPEAKER & EMOTION TRACKING: Keep short follow-up dialogue quotes (like "Why?" or a sharp reply) on the actual speaker implied by the previous scene and narration; do NOT switch speakers arbitrarily. Match facial expressions and body reactions strictly to who actually won, lost, or reacted in the story.',
+    '9. IDIOMATIC ACTIONS & PROP STATES: Interpret idiomatic phrases by their real meaning (for example, "pays for 12 eggs" means paying coins or money for eggs, NOT handing back 12 physical eggs). Preserve explicitly stated prop states across subsequent scenes (for example, "boiled beans" stay boiled or steaming, never "dried beans").',
+    '10. LOCATION CONTINUITY: Keep consecutive resolution or dialogue beats inside the same active location unless the narration explicitly moves somewhere else. Use dedicated vignette locations for modern moral analogies at the end of a fable or parable instead of forcing modern examples into the historical or fable setting.',
     '',
     'SCENES & BEATS TO WRITE:',
     sceneLines,
@@ -1087,8 +1090,11 @@ export async function executeVideoStoryboardPipeline(
       lastCompleted?.beats && lastCompleted.beats.length > 0
         ? lastCompleted.beats[lastCompleted.beats.length - 1]
         : undefined;
+    const priorNarration = lastCompleted?.narratorLine
+      ? ` Previous narration: "${lastCompleted.narratorLine}".`
+      : '';
     const priorEndingSummary = lastBeat
-      ? `Scene ${lastCompleted.index} Beat ${lastBeat.beatIndex} ended on ${lastBeat.shotType} (${lastBeat.cameraAngle}) at ${lastBeat.locationId || 'setting'}.`
+      ? `Scene ${lastCompleted.index} Beat ${lastBeat.beatIndex} ended on ${lastBeat.shotType} (${lastBeat.cameraAngle}) at ${lastBeat.locationId || 'setting'}.${priorNarration}`
       : undefined;
 
     onStatusMessage?.(`Writing Google Flow video prompts (Scenes ${startNum}-${endNum})...`);

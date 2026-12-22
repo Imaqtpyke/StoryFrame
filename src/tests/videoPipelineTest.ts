@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import { hasInvalidSplitEnding } from '../services/beatSplitting';
-import { buildSubtitleStyleSpec, extractExplicitYearStamp, normalizeCompactBible } from '../services/imageStoryboardPipeline';
+import {
+  buildSubtitleStyleSpec,
+  extractExplicitYearStamp,
+  normalizeCompactBible,
+  stripPromptMetaLeaksAndIds,
+} from '../services/imageStoryboardPipeline';
 import { planNarrationClips } from '../services/pipeline/lockSanitizers';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import { formatEntityDisplayName } from '../services/textSanitizers';
 import { generateProductionMarkdown } from '../services/markdownExport';
 import {
+  buildVideoBatchPrompt,
   buildVideoPolishPrompt,
   clampVideoBibleFirstScenes,
   findVideoContinuityIssues,
@@ -1209,6 +1215,124 @@ runTest('Applies Chronometer Second Breath 99% polish across headers, overlays, 
   assert.equal(hasInvalidSplitEnding('with a jasper', 'stone until gleaming').invalid, true);
   assert.equal(hasInvalidSplitEnding('a pot of dark', 'roast coffee').invalid, true);
   assert.equal(hasInvalidSplitEnding('what happened out', 'there was secret').invalid, true);
+});
+
+// 13. Regression: Boiled Egg Debt fixes (doubled articles, static composition, narration handoff & story comprehension rules)
+runTest('Collapses doubled articles, recognizes static composition, and includes story-comprehension rules in video batch prompt', () => {
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Boiled Egg Debt',
+      archetype: 'moral_fable',
+      artStyle: 'hand-sculpted claymation stop-motion',
+      colorPalette: 'warm ochre, terracotta, and slate gray',
+      lighting: 'soft overcast daylight',
+      era: 'timeless village fable',
+      setting: 'Village Market Stall',
+      worldStyle: 'hand-sculpted claymation stop-motion',
+      cast: [
+        {
+          id: 'egg_seller',
+          name: 'The Egg Seller',
+          role: 'Merchant',
+          visualLock: 'Stout clay merchant in a brown apron.',
+          shortLock: 'Clay merchant in brown apron.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'market_stall',
+          name: 'Market Stall',
+          locationType: 'exterior',
+          visualLock: 'a wooden market stall with wicker baskets',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    {
+      story: 'A traveler owed coins for twelve boiled eggs.',
+      characterStyle: 'hand-sculpted claymation stop-motion',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      targetVideoDuration: 3,
+    }
+  );
+
+  // 1. Doubled articles collapse cleanly while preserving leading capitalization
+  assert.equal(
+    stripPromptMetaLeaksAndIds('The The Egg Seller stared at the the egg_seller cart.', bible),
+    'The Egg Seller stared at the Egg Seller cart.'
+  );
+
+  // 2. "in a static composition" does NOT double-append "The camera holds steady for 3 seconds."
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static',
+            locationId: 'market_stall',
+            startFramePrompt:
+              'Medium eye-level shot of the The Egg Seller beside a wooden stall, hand-sculpted claymation stop-motion. --ar 9:16',
+            i2vMotionPrompt:
+              'The The Egg Seller nods once in a static composition while warm dust settles.',
+            ambientSfx: 'soft village breeze',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'The egg seller demanded payment.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The egg seller demanded payment.',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+  assert.ok(!/\bthe\s+the\b/i.test(polished[0].beats[0].startFramePrompt || ''), polished[0].beats[0].startFramePrompt);
+  assert.ok(!/\bthe\s+the\b/i.test(polished[0].beats[0].i2vMotionPrompt || ''), polished[0].beats[0].i2vMotionPrompt);
+  assert.ok(!/The camera holds steady for 3 seconds\./i.test(polished[0].beats[0].i2vMotionPrompt || ''), polished[0].beats[0].i2vMotionPrompt);
+
+  // 3. Batch prompt includes previous narration handoff and speaker/idiom/prop-state/location rules
+  const batchPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 15,
+        narratorLine: '"Why?"',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: '"Why?"', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: false,
+    priorEndingSummary:
+      'Scene 14 Beat 1 ended on Medium Shot (Eye-Level) at market_stall. Previous narration: "Wait, you owe me more than that."',
+  });
+  assert.ok(batchPrompt.includes('Previous narration: "Wait, you owe me more than that."'));
+  assert.ok(batchPrompt.includes('SPEAKER & EMOTION TRACKING:'));
+  assert.ok(batchPrompt.includes('IDIOMATIC ACTIONS & PROP STATES:'));
+  assert.ok(batchPrompt.includes('LOCATION CONTINUITY:'));
 });
 
 console.log('\nAll Text-to-Video pipeline tests passed!');
