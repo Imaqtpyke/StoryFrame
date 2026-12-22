@@ -512,7 +512,8 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
         .replace(
           /\b(?:wireframe|thought\s+bubble|hologram|icon|image|outline|silhouette|projection)\s+(?:of|containing|showing|displaying)\b[^.,;\n]{0,70}/gi,
           ' '
-        );
+        )
+        .replace(/\b(?:oven|stove|dryer|exhaust)\s+vents?\b|\bfireplace\s+chimneys?\b/gi, ' ');
       if (
         zone === 'exterior' &&
         INDOOR_ONLY_ANCHOR_RE.test(promptForPhysicalIndoorCheck) &&

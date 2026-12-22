@@ -79,7 +79,22 @@ export function buildSubtitleStyleSpec(
   const baseStyle = isVertical
     ? 'bold clean white geometric sans-serif font, medium-large readable size, crisp black outline and soft drop shadow, centered in the lower-middle safe zone above the bottom app UI bar'
     : 'clean medium white geometric sans-serif font, subtle black outline and soft translucent dark bottom bar shadow, centered horizontally along the lower bottom third';
-  const formatText = (t: string) => t.trim().replace(/\s+/g, ' ').replace(/"/g, "'");
+  const formatText = (t: string) => {
+    let cleaned = t.trim().replace(/\s+/g, ' ').replace(/"/g, "'");
+    // Strip wrapping outer quotes when the entire line is quoted
+    cleaned = cleaned.replace(/^'+([^']+)'+([.,!?;:]*)$/, '$1$2');
+    // Count non-contraction single quotes so word-internal apostrophes (e.g. Arthur's) stay intact
+    const nonContractionQuotes =
+      cleaned.match(/(?:^|[\s,;:.!?—–])'|'(?=$|[\s,;:.!?—–])/g) || [];
+    if (nonContractionQuotes.length % 2 === 1) {
+      if (/^'+[A-Za-z0-9]/.test(cleaned) && !/'[.,!?;:]*$/.test(cleaned)) {
+        cleaned = cleaned.replace(/^'+/, '');
+      } else if (/'[.,!?;:]*$/.test(cleaned) && !/^'+/.test(cleaned)) {
+        cleaned = cleaned.replace(/'([.,!?;:]*)$/, '$1');
+      }
+    }
+    return cleaned.trim();
+  };
   return {
     styleLine: plat ? `${baseStyle} (${plat} ${isVertical ? '9:16' : '16:9'})` : baseStyle,
     imageDirective: (text: string) =>

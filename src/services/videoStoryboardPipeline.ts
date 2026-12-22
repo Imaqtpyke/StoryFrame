@@ -120,7 +120,22 @@ export interface VideoContinuityIssue {
 }
 
 const CAMERA_MOVE_VERB_RE =
-  /\b(?:push(?:es|ing)?\s+(?:in|into)|push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?back|zoom(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|doll(?:y|ies|ying)|track(?:s|ing)?|drift(?:s|ing)?|glide(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|crane(?:s|ing)?|rise(?:s|ing)?|descend(?:s|ing)?|hold(?:s|ing)?\s+(?:a\s+)?(?:steady|static|still)|maintains?\s+(?:a\s+)?(?:rigid,?\s*)?(?:steady|static|still)|remaining\s+(?:completely\s+|rigidly\s+|entirely\s+)?(?:static|still|steady|locked|fixed)|frame\s+(?:stays|remains?|is)\s+(?:completely\s+|rigidly\s+|entirely\s+|perfectly\s+)?(?:static|still|steady|locked|fixed)|camera\s+(?:is|remains?|stays?)\s+(?:completely\s+|entirely\s+|perfectly\s+)?(?:static|still|locked|steady|motionless|fixed)|static\s+(?:locked|frame|camera|shot)|locked[\s-]off|still\s+camera|motionless\s+camera|handheld\s+drift)\b/i;
+  /\b(?:push(?:es|ing)?\s+(?:in|into)|push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?(?:back|out)|zoom(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|doll(?:y|ies|ying)|track(?:s|ing)?|truck(?:s|ing)?\s+(?:left|right|in|out|along|past|across)|(?:slow|gentle|smooth|subtle)\s+(?:slide|truck)|(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+)?slid(?:e|es|ing)|drift(?:s|ing)?|glide(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|crane(?:s|ing)?|rise(?:s|ing)?|descend(?:s|ing)?|hold(?:s|ing)?\s+(?:a\s+)?(?:(?:completely|perfectly|rigidly|entirely|very)\s+)?(?:steady|static|still)|maintains?\s+(?:a\s+)?(?:rigid,?\s*)?(?:steady|static|still)|remaining\s+(?:completely\s+|rigidly\s+|entirely\s+)?(?:static|still|steady|locked|fixed)|frame\s+(?:stays|remains?|is)\s+(?:completely\s+|rigidly\s+|entirely\s+|perfectly\s+)?(?:static|still|steady|locked|fixed)|camera\s+(?:is|remains?|stays?)\s+(?:completely\s+|entirely\s+|perfectly\s+)?(?:static|still|locked|steady|motionless|fixed)|static\s+(?:locked|frame|camera|shot)|locked[\s-]off|still\s+camera|motionless\s+camera|handheld\s+drift)\b/i;
+
+const MODEL_SUBTITLE_DUP_RE =
+  /(?:^|\s+)(?:text\s+overlay|subtitle\s+overlay|embedded\s+subtitle(?:\s+overlay)?|subtitle)\s*:\s*["“”][^"“”\n]{1,220}["“”]\.?/gi;
+
+const MODEL_SUBTITLE_ECHO_RE =
+  /(?:^|\s+)(?:Embedded\s+subtitle\s+overlay\s+reading|Keep\s+the\s+embedded\s+subtitle)\s+["“”][^"“”\n]{1,260}["“”][^.\n]*\.?/gi;
+
+function stripModelSubtitleDuplicates(prompt: string): string {
+  return prompt
+    .replace(MODEL_SUBTITLE_DUP_RE, ' ')
+    .replace(MODEL_SUBTITLE_ECHO_RE, ' ')
+    .replace(/([.!?])\s*[.!?]+/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
 const ACTION_VERB_RE =
   /\b(?:walk(?:s|ing)?|step(?:s|ping)?|turn(?:s|ing)?|look(?:s|ing)?|glanc(?:e|es|ing)|blink(?:s|ing)?|breathe(?:s|ing)?|lean(?:s|ing)?|reach(?:es|ing)?|pick(?:s|ing)?|lift(?:s|ing)?|set(?:s|ting)?|pour(?:s|ing)?|stir(?:s|ring)?|peel(?:s|ing)?|press(?:es|ing)?|stick(?:s|ing)?|tug(?:s|ging)?|pull(?:s|ing)?|brush(?:es|ing)?|examin(?:e|es|ing)|adjust(?:s|ing)?|nod(?:s|ding)?|smil(?:e|es|ing)|frown(?:s|ing)?|squint(?:s|ing)?|writ(?:e|es|ing)|plac(?:e|es|ing)|slid(?:e|es|ing)|open(?:s|ing)?|clos(?:e|es|ing)|sway(?:s|ing)?|rippl(?:e|es|ing)|shimmer(?:s|ing)?|flutter(?:s|ing)?|swirl(?:s|ing)?|flow(?:s|ing)?|pool(?:s|ing)?|spread(?:s|ing)?|snag(?:s|ging)?|cling(?:s|ing)?|roll(?:s|ing)?|fall(?:s|ing)?|drift(?:s|ing)?|shift(?:s|ing)?|mov(?:e|es|ing))\b/i;
@@ -456,6 +471,9 @@ export function validateAndPolishVideoScenes(
       startFrame = stripPhotorealContamination(startFrame, bible.styleFamily);
       startFrame = startFrame.replace(/\bDetails\s*:.*$/i, '').trim();
       startFrame = startFrame.replace(/\blocked\s+art\s+style\s*(?::\s*)?/gi, '').replace(/\s{2,}/g, ' ').trim();
+      if (subtitleSpec) {
+        startFrame = stripModelSubtitleDuplicates(startFrame);
+      }
 
       if (!startFrame) {
         const placeClause = loc
@@ -536,6 +554,9 @@ export function validateAndPolishVideoScenes(
       motionRaw = stripPromptBuzzwords(motionRaw, bible.styleFamily);
       motionRaw = stripPhotorealContamination(motionRaw, bible.styleFamily);
       motionRaw = motionRaw.replace(/^\(\s*~?\s*\d+\s*s(?:\s+clip)?\s*\)\s*/i, '').trim();
+      if (subtitleSpec) {
+        motionRaw = stripModelSubtitleDuplicates(motionRaw);
+      }
 
       if (loc && locType === 'interior' && loc.name) {
         const escaped = escapeRegExp(loc.name);
@@ -744,7 +765,8 @@ export function buildVideoPolishPrompt(
   bible: StoryBible,
   styleProfile: StyleProfile,
   aspectFlag: string,
-  clipSec: number
+  clipSec: number,
+  subtitleSpec?: SubtitleStyleSpec
 ): string {
   const byBeat = new Map<string, { sceneIndex: number; beat: Beat; messages: string[] }>();
   for (const iss of issues) {
@@ -779,6 +801,11 @@ export function buildVideoPolishPrompt(
     `- i2vMotionPrompt: Start with "(~${clipSec}s clip) ", describe continuous physical action evolving from startFramePrompt + one smooth camera move fitting ${clipSec}s, ending with ${aspectFlag}.`,
     '- Keep ambientSfx concrete foley/room tone only (no spoken words, no square brackets).',
     '- Vary shotType and cameraAngle if repeated_framing is flagged.',
+    ...(subtitleSpec
+      ? [
+          '- Do NOT write any "Text overlay:", "Subtitle:", or embedded subtitle sentence inside startFramePrompt or i2vMotionPrompt; the pipeline appends the locked subtitle directive automatically.',
+        ]
+      : []),
     '',
     'Locations:',
     locLines,
@@ -882,7 +909,8 @@ export function clampVideoBibleFirstScenes(
   }
 
   const maxIdx = plannedScenes[plannedScenes.length - 1].index;
-  const locations = bible.locations.map((loc, idx) => {
+  const scene1Text = (plannedScenes[0].narratorLine || '').toLowerCase();
+  let locations = bible.locations.map((loc, idx) => {
     if (bible.locations.length === 1) {
       return { ...loc, firstSceneIndex: 1 };
     }
@@ -892,6 +920,28 @@ export function clampVideoBibleFirstScenes(
     const finalIdx = idx === 0 && snapped === 1 ? 1 : snapped;
     return finalIdx !== loc.firstSceneIndex ? { ...loc, firstSceneIndex: finalIdx } : loc;
   });
+
+  // Guarantee Scene 1 always has at least one allowed location (prevents false Scene 1 spoilers)
+  if (locations.length > 0 && !locations.some((l) => !l.firstSceneIndex || l.firstSceneIndex <= 1)) {
+    const STOP = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'over', 'near', 'outside', 'inside', 'main', 'front', 'back']);
+    let bestIdx = 0;
+    let bestScore = 0;
+    locations.forEach((loc, idx) => {
+      const nameLower = (loc.name || '').toLowerCase();
+      let score = nameLower && scene1Text.includes(nameLower) ? 10 : 0;
+      const keywords = nameLower
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4 && !STOP.has(w));
+      score += keywords.filter((kw) => scene1Text.includes(kw)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = idx;
+      }
+    });
+    locations = locations.map((loc, idx) =>
+      idx === bestIdx ? { ...loc, firstSceneIndex: 1 } : loc
+    );
+  }
 
   const cast = bible.cast.map((member) => {
     if (!member.firstSceneIndex || member.firstSceneIndex <= 1) return member;
@@ -1120,7 +1170,8 @@ export async function executeVideoStoryboardPipeline(
           bible,
           styleProfile,
           aspectFlag,
-          clipSec
+          clipSec,
+          subtitleSpec
         ),
         modelQuality: req.modelQuality,
         responseSchema: VIDEO_BATCH_SCHEMA,

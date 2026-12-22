@@ -4,7 +4,9 @@ import { buildSubtitleStyleSpec, extractExplicitYearStamp, normalizeCompactBible
 import { planNarrationClips } from '../services/pipeline/lockSanitizers';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import { formatEntityDisplayName } from '../services/textSanitizers';
+import { generateProductionMarkdown } from '../services/markdownExport';
 import {
+  buildVideoPolishPrompt,
   clampVideoBibleFirstScenes,
   findVideoContinuityIssues,
   splitVideoScenesEvenly,
@@ -1000,6 +1002,213 @@ runTest('Groups video clips into multi-beat scenes, embeds locked subtitles, bal
   );
   // Check 3x repeated framing flags cleanly across multi-beat scenes
   assert.equal(findVideoContinuityIssues(polished916, bible).length, 0);
+});
+
+// 12. Regression: Chronometer's Second Breath 99% polish (headers, dup overlays, Scene 1 lock, 5s 15w split, camera verbs, oven vent, quote cleanup, 6 splits)
+runTest('Applies Chronometer Second Breath 99% polish across headers, overlays, quotes, Scene 1, 5s splits, camera verbs, and oven vent', () => {
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Chronometer Second Breath',
+      archetype: 'character_narrative',
+      artStyle: 'flat-shaded 3D animation',
+      colorPalette: 'warm brass and coastal slate',
+      lighting: 'soft overhead white light',
+      era: '1950s',
+      setting: 'Clock Shop',
+      worldStyle: 'flat-shaded 3D animation',
+      cast: [],
+      locations: [
+        { id: 'street', name: 'Coastal Street', locationType: 'exterior', visualLock: 'a brick coastal street with an oven vent above the silent storefront', firstSceneIndex: 2 },
+        { id: 'shop', name: 'Arthur Clock Shop', locationType: 'interior', visualLock: 'a cozy wooden clock shop', firstSceneIndex: 3 },
+      ],
+    },
+    {
+      story: 'Arthur maintained the only clock shop in town.',
+      characterStyle: 'flat-shaded 3D animation',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      targetVideoDuration: 5,
+      autoSubtitles: true,
+    }
+  );
+
+  // 1. Guarantee Scene 1 always has an allowed location (snaps matching shop to Scene 1)
+  const rawLocationsBible = {
+    ...bible,
+    locations: bible.locations.map((l) => ({
+      ...l,
+      firstSceneIndex: l.id === 'street' ? 2 : 3,
+    })),
+  };
+  const clamped = clampVideoBibleFirstScenes(rawLocationsBible, [
+    {
+      index: 1,
+      narratorLine: 'For thirty-two years, Arthur maintained the only clock shop in a coastal town.',
+      estimatedSeconds: 10,
+      beats: [
+        { beatIndex: 1, textSpan: 'For thirty-two years, Arthur maintained', estimatedSeconds: 5 },
+        { beatIndex: 2, textSpan: 'the only clock shop in a coastal town.', estimatedSeconds: 5 },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'Fog covered the coastal street.',
+      estimatedSeconds: 5,
+      beats: [{ beatIndex: 1, textSpan: 'Fog covered the coastal street.', estimatedSeconds: 5 }],
+    },
+    {
+      index: 3,
+      narratorLine: 'Inside Arthur Clock Shop the chimes rang.',
+      estimatedSeconds: 5,
+      beats: [{ beatIndex: 1, textSpan: 'Inside Arthur Clock Shop the chimes rang.', estimatedSeconds: 5 }],
+    },
+  ]);
+  assert.equal(clamped.locations.find((l) => l.id === 'shop')?.firstSceneIndex, 1);
+
+  // 2. Unmatched outer dialogue quote cleanup preserves word-internal apostrophes
+  const sub916 = buildSubtitleStyleSpec('TikTok', '--ar 9:16');
+  assert.ok(sub916.imageDirective("'He served as a navigator on merchant vessels").includes('reading "He served as a navigator on merchant vessels"'));
+  assert.ok(sub916.imageDirective("enough to prove that.'").includes('reading "enough to prove that."'));
+  assert.ok(sub916.imageDirective("inside Arthur's clock shop").includes('reading "inside Arthur\'s clock shop"'));
+
+  // 3. Strip duplicate model-written Text overlay: in both start frame and motion prompt + polish prompt rule
+  const cameraCases = [
+    { text: 'Arthur stares while the frame holds a perfectly static composition.', move: 'Static' },
+    { text: 'A slow slide glides past the brass gears along the counter.', move: 'Slow Slide' },
+    { text: 'The camera performs a slow truck left across the wooden storefront.', move: 'Slow Truck Left' },
+    { text: 'The lens smoothly pulls out from the cracked crystal face.', move: 'Pull Out' },
+  ];
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: cameraCases.map((c, idx) => ({
+          beatIndex: idx + 1,
+          shotType: idx % 2 === 0 ? 'Close-Up' : 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          cameraMovement: c.move,
+          locationId: 'shop',
+          startFramePrompt: `${idx % 2 === 0 ? 'Close-up' : 'Medium'} eye-level shot inside a wooden clock shop, flat-shaded 3D animation. Text overlay: "Duplicate text here". --ar 9:16`,
+          i2vMotionPrompt: `${c.text} Text overlay: "Duplicate text here".`,
+          ambientSfx: 'soft clock ticking',
+        })),
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Sample multi-beat scene.',
+        estimatedSeconds: 20,
+        beats: cameraCases.map((_, idx) => ({
+          beatIndex: idx + 1,
+          textSpan: `Line ${idx + 1}.`,
+          estimatedSeconds: 5,
+        })),
+      },
+    ],
+    clamped,
+    styleProfile,
+    '--ar 9:16',
+    5,
+    true,
+    sub916
+  );
+
+  for (const bt of polished[0].beats) {
+    assert.ok(!/Text overlay:/i.test(bt.startFramePrompt || ''), `Dup overlay leaked in start frame: ${bt.startFramePrompt}`);
+    assert.ok(!/Text overlay:/i.test(bt.i2vMotionPrompt || ''), `Dup overlay leaked in motion: ${bt.i2vMotionPrompt}`);
+    assert.ok(!/The camera holds steady for 5 seconds|Camera performs a [^.]*over 5 seconds\./i.test(bt.i2vMotionPrompt || ''), `Camera doubled in: ${bt.i2vMotionPrompt}`);
+  }
+  const polishMsg = buildVideoPolishPrompt(
+    [{ sceneIndex: 1, beatIndex: 1, code: 'static_motion_prompt', message: 'Test' }],
+    polished,
+    clamped,
+    styleProfile,
+    '--ar 9:16',
+    5,
+    sub916
+  );
+  assert.ok(polishMsg.includes('Do NOT write any "Text overlay:"'), 'Polish prompt must forbid duplicate subtitle text');
+
+  // 4. Shot List markdown header prints total scene duration (20s), not clip duration (5s)
+  const md = generateProductionMarkdown(
+    {
+      title: 'Chronometer Second Breath',
+      totalDurationSeconds: 20,
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+      autoSubtitles: true,
+      styleProfile,
+      characterSheet: {},
+      locationSheet: { 'Arthur Clock Shop': '[Interior] a cozy wooden clock shop' },
+      storyBible: clamped,
+      scenes: polished,
+      timingSource: 'estimated',
+    },
+    'short',
+    'TikTok'
+  );
+  assert.ok(md.includes('### SCENE 1 (20s)'), 'Shot List header must show total scene duration');
+  assert.ok(!md.includes('### SCENE 1 (5s)'), 'Shot List header must not print single-clip duration');
+
+  // 5. 5s single unsplit 15-word phrase splits cleanly to <= 13 words
+  const plan5s = planNarrationClips({
+    story: 'Finding a replacement mainspring with the exact torque required to drive the fusee chain forever.',
+    characterStyle: 'flat-shaded 3D animation',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'video',
+    targetVideoDuration: 5,
+  });
+  assert.ok(plan5s.plannedScenes[0].beats.length >= 2, '15-word single phrase should split in 5s mode');
+  for (const bt of plan5s.plannedScenes[0].beats) {
+    assert.ok(bt.textSpan.split(/\s+/).filter(Boolean).length <= 13, `5s clip exceeded 13 words: "${bt.textSpan}"`);
+  }
+
+  // 6. Exterior "oven vent" must NOT trigger indoor zone_conflict
+  const ventGraph = buildSceneStateGraph({
+    title: 'Vent Test',
+    totalDurationSeconds: 5,
+    generationMode: 'video',
+    targetVideoDuration: 5,
+    styleProfile,
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: clamped,
+    scenes: [
+      {
+        index: 2,
+        narratorLine: 'Fog swirled past the oven vent.',
+        estimatedSeconds: 5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Fog swirled past the oven vent.',
+            locationId: 'street',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            startFramePrompt: 'Wide eye-level shot outside along a brick wall with an oven vent above the silent storefront. --ar 9:16',
+            i2vMotionPrompt: '(~5s clip) Fog drifts past the oven vent while the frame stays static. Audio: wind, no spoken dialogue. --ar 9:16',
+            imagePrompt: '(~5s clip) Fog drifts past the oven vent while the frame stays static. Audio: wind, no spoken dialogue. --ar 9:16',
+            estimatedSeconds: 5,
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(ventGraph.anomalies.some((a) => a.code === 'zone_conflict'), false, 'Exterior oven vent should not trigger zone_conflict');
+
+  // 7. 6 Chronometer 5s split guards
+  assert.equal(hasInvalidSplitEnding('lined the plaster', 'walls every morning').invalid, true);
+  assert.equal(hasInvalidSplitEnding('pale quartz', 'sand wedged inside').invalid, true);
+  assert.equal(hasInvalidSplitEnding('replace', 'the rusted mainspring').invalid, true);
+  assert.equal(hasInvalidSplitEnding('with a jasper', 'stone until gleaming').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a pot of dark', 'roast coffee').invalid, true);
+  assert.equal(hasInvalidSplitEnding('what happened out', 'there was secret').invalid, true);
 });
 
 console.log('\nAll Text-to-Video pipeline tests passed!');

@@ -435,7 +435,7 @@ export function planNarrationClips(req: GenerateStoryRequest): {
         : targetClipSec === 4
           ? 11
           : targetClipSec === 5
-            ? 14
+            ? 13
             : Math.max(8, Math.round(targetClipSec * 2.5));
 
     // Phrase-safe packing: split each sentence at real phrase boundaries first,
@@ -487,13 +487,18 @@ export function planNarrationClips(req: GenerateStoryRequest): {
         }
       }
       const splitLongSinglePhrase = (text: string): string[] => {
-        const cap = targetClipSec <= 3 ? Math.min(maxWordsPerClip, 8) : maxWordsPerClip;
+        const cap =
+          targetClipSec <= 3
+            ? Math.min(maxWordsPerClip, 8)
+            : targetClipSec === 5
+              ? Math.min(maxWordsPerClip, 13)
+              : maxWordsPerClip;
         const words = text.trim().split(/\s+/).filter(Boolean);
-        if (targetClipSec > 3 || words.length <= cap) return [text.trim()];
+        if (words.length <= cap) return [text.trim()];
         const mid = Math.floor(words.length / 2);
         let bestIdx = mid;
         let bestScore = Number.POSITIVE_INFINITY;
-        const GOOD_PREPS = /^(?:in|with|from|across|into|on|at|to|over|under|through|against|beside|around|for|by|as)$/i;
+        const GOOD_PREPS = /^(?:in|with|from|across|into|on|at|to|over|under|through|against|beside|around|for|by|as|before|after|until|while|that|which|where|and|but)$/i;
         for (let k = Math.max(2, words.length - cap); k <= Math.min(cap, words.length - 2); k++) {
           const left = words.slice(0, k).join(' ');
           const right = words.slice(k).join(' ');
@@ -505,7 +510,10 @@ export function planNarrationClips(req: GenerateStoryRequest): {
             bestIdx = k;
           }
         }
-        return [words.slice(0, bestIdx).join(' '), words.slice(bestIdx).join(' ')];
+        return [
+          ...splitLongSinglePhrase(words.slice(0, bestIdx).join(' ')),
+          ...splitLongSinglePhrase(words.slice(bestIdx).join(' ')),
+        ];
       };
 
       if (phrases.length <= 1) return splitLongSinglePhrase(sentence);
@@ -592,7 +600,8 @@ export function planNarrationClips(req: GenerateStoryRequest): {
 
     const mergeTinyFragmentsInSentence = (rawClips: string[]): string[] => {
       const merged: string[] = [];
-      const hardMaxMerge = targetClipSec <= 3 ? 8 : maxWordsPerClip + 3;
+      const hardMaxMerge =
+        targetClipSec <= 3 ? 8 : targetClipSec === 5 ? 13 : maxWordsPerClip + 3;
       for (const clip of rawClips) {
         const cw = countWords(clip);
         if (merged.length > 0 && cw <= 3) {

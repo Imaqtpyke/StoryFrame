@@ -476,7 +476,7 @@ export function generateProductionMarkdown(
 
   for (const scene of scenes) {
     const clipSec = isVideo
-      ? result.targetVideoDuration || scene.estimatedSeconds || 5
+      ? scene.estimatedSeconds || (scene.beats?.length || 1) * (result.targetVideoDuration || 5)
       : scene.estimatedSeconds;
     lines.push(`### SCENE ${scene.index} (${clipSec}s)`);
     lines.push(`> **Narration:** "${scene.narratorLine}"`);

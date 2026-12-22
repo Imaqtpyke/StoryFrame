@@ -972,6 +972,10 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'cures',
   'cured',
   'curing',
+  'replace',
+  'replaces',
+  'replaced',
+  'replacing',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
@@ -1134,6 +1138,13 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'traffic:jam',
   'flour:bin',
   'flour:bins',
+  'plaster:walls',
+  'plaster:wall',
+  'quartz:sand',
+  'jasper:stone',
+  'dark:roast',
+  'roast:coffee',
+  'out:there',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
