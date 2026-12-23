@@ -6,6 +6,7 @@ import {
 } from '../services/beatSplitting';
 import { buildCheckpointKey } from '../services/groundedCheckpoint';
 import {
+  buildBatchPromptsRequest,
   buildCompactBiblePrompt,
   buildSubtitleStyleSpec,
   buildTargetedPolishPrompt,
@@ -2098,6 +2099,312 @@ runTest('Collapses doubled articles cleanly and instructs Story Bible to add vig
   ]);
   assert.ok(biblePrompt.includes('standalone vignette locations'));
   assert.ok(biblePrompt.includes('modern analogy examples'));
+});
+
+// 29. Regression: Titan's Fall action staging, pregnancy/life-stage states, unfilmable abstractions, clone detection, and angle sync
+runTest('Catches missing beat actions, infant adult-trait contradictions, unfilmable phrases, shot-agnostic clones, and syncs framing headers', () => {
+  const titanReq: GenerateStoryRequest = {
+    story: 'Cronus swallowed his children. Rhea became pregnant again and hid the infant Zeus.',
+    characterStyle: 'stylized 3D epic animation',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+  const { bible: titanBible, styleProfile: titanStyle } = normalizeCompactBible(
+    {
+      title: "The Titan's Fall",
+      archetype: 'mythology_epic',
+      artStyle: 'stylized 3D epic animation',
+      colorPalette: 'cool slate stone, muted gold, and deep shadow',
+      lighting: 'harsh overhead white light from above',
+      era: 'ancient myth',
+      setting: 'Palace Throne Room',
+      worldStyle: 'stylized 3D epic animation',
+      cast: [
+        {
+          id: 'cronus',
+          name: 'Cronus',
+          role: 'Titan King',
+          visualLock: 'massive bearded king wearing dark bronze armor',
+          shortLock: 'bearded king in dark armor',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'rhea',
+          name: 'Rhea',
+          role: 'Titan Queen',
+          visualLock: 'regal woman wearing a white draped gown',
+          shortLock: 'queen in white gown',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'zeus',
+          name: 'Zeus',
+          role: 'Young God',
+          visualLock: 'young man with athletic build wearing a white tunic',
+          shortLock: 'athletic young god',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'throne_room',
+          name: 'Palace Throne Room',
+          locationType: 'interior',
+          visualLock: 'a vast stone hall with a jagged throne',
+          keyLightDirection: 'harsh overhead white light from above',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    titanReq
+  );
+
+  // A. Verify prompt builders contain the upgraded rules
+  const biblePrompt = buildCompactBiblePrompt(titanReq, [
+    {
+      index: 1,
+      narratorLine: 'Rhea became pregnant and hid the infant.',
+      estimatedSeconds: 3,
+      beats: [{ beatIndex: 1, textSpan: 'Rhea became pregnant and hid the infant.', estimatedSeconds: 3 }],
+    },
+  ]);
+  assert.ok(biblePrompt.includes('public throne hall vs. private birth/bedchamber'));
+  assert.ok(biblePrompt.includes('visibly pregnant with a rounded belly'));
+  assert.ok(biblePrompt.includes('named sibling groups, creatures, or factions'));
+
+  const batchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: 'So Cronus swallowed his children.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'So Cronus swallowed his children.', estimatedSeconds: 3 }],
+      },
+    ],
+    titanBible,
+    titanStyle,
+    '--ar 9:16'
+  );
+  assert.ok(batchPrompt.includes('PG-13 physical silhouettes'));
+  assert.ok(batchPrompt.includes('NEVER copy adult locks'));
+
+  // B. Verify continuity checker catches idle swallow, missing pregnancy, infant adult trait, abstraction, and shot-agnostic clone
+  const flaggedScenes = [
+    {
+      index: 5,
+      narratorLine: 'So Cronus swallowed his children.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'So Cronus swallowed his children.',
+          locationId: 'throne_room',
+          shotType: 'Low-Angle Wide Shot',
+          imagePrompt:
+            'Wide low-angle shot of Cronus, a massive bearded king wearing dark bronze armor, in a vast stone hall with a jagged throne under harsh overhead white light from above, rendered in stylized 3D epic animation. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+    {
+      index: 6,
+      narratorLine: 'When she became pregnant for the sixth time.',
+      estimatedSeconds: 5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'when she became pregnant',
+          locationId: 'throne_room',
+          shotType: 'Medium Shot',
+          imagePrompt:
+            'Medium eye-level shot of Rhea standing in a white draped gown inside a vast stone hall with a jagged throne under harsh overhead white light from above, rendered in stylized 3D epic animation. --ar 9:16',
+          estimatedSeconds: 2.5,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'for the sixth time,',
+          locationId: 'throne_room',
+          shotType: 'Close-Up',
+          imagePrompt:
+            'Close-up eye-level shot of Rhea standing in a white draped gown inside a vast stone hall with a jagged throne under harsh overhead white light from above, rendered in stylized 3D epic animation. --ar 9:16',
+          estimatedSeconds: 2.5,
+        },
+      ],
+    },
+    {
+      index: 8,
+      narratorLine: 'She hid the infant.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'She hid the infant',
+          locationId: 'throne_room',
+          shotType: 'Medium Shot',
+          imagePrompt:
+            'Medium shot of Rhea cradling an infant with athletic build in a dim cave under blue moonlight, rendered in stylized 3D epic animation. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+    {
+      index: 10,
+      narratorLine: 'As he believes his heir is gone.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'as he believes his heir is gone.',
+          locationId: 'throne_room',
+          shotType: 'Medium Shot',
+          imagePrompt:
+            'Medium shot of Cronus sitting alone as he believes his heir is gone inside a vast stone hall, rendered in stylized 3D epic animation. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+    {
+      index: 17,
+      narratorLine: 'And freed the Cyclopes.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 4,
+          textSpan: 'and freed the Cyclopes',
+          locationId: 'throne_room',
+          shotType: 'Wide Shot',
+          imagePrompt:
+            'Wide shot of Zeus motioning to giant figures chained to stone walls, rendered in stylized 3D epic animation. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+  ];
+
+  const issues = findImageContinuityIssues(flaggedScenes, titanBible);
+  assert.ok(issues.some((i) => i.sceneIndex === 5 && i.code === 'missing_beat_action'), 'Should flag idle swallow beat');
+  assert.ok(issues.some((i) => i.sceneIndex === 6 && i.beatIndex === 1 && i.code === 'missing_beat_action'), 'Should flag missing pregnancy visual');
+  assert.ok(issues.some((i) => i.sceneIndex === 6 && i.beatIndex === 2 && i.code === 'duplicate_consecutive_beat'), 'Should flag shot-agnostic idle clone');
+  assert.ok(issues.some((i) => i.sceneIndex === 8 && i.code === 'age_state_contradiction'), 'Should flag infant with athletic build');
+  assert.ok(issues.some((i) => i.sceneIndex === 10 && i.code === 'unfilmable_abstraction'), 'Should flag "as he believes"');
+  assert.ok(issues.some((i) => i.sceneIndex === 17 && i.code === 'missing_beat_action'), 'Should flag freeing without broken chains');
+
+  // C. Verify targeted polish prompt addresses the new issue codes
+  const polishPrompt = buildTargetedPolishPrompt(issues, flaggedScenes, titanBible, titanStyle, '--ar 9:16');
+  assert.ok(polishPrompt.includes('Fix missing_beat_action'));
+  assert.ok(polishPrompt.includes('Fix age_state_contradiction'));
+  assert.ok(polishPrompt.includes('Fix unfilmable_abstraction'));
+
+  // D. Verify clean staged versions produce zero false positives
+  const cleanIssues = findImageContinuityIssues(
+    [
+      {
+        index: 5,
+        narratorLine: 'So Cronus swallowed his children.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'So Cronus swallowed his children.',
+            locationId: 'throne_room',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide low-angle shot of Cronus with his head tilted back and jaws wide open, lowering a glowing swaddled silhouette toward his mouth, rendered in stylized 3D epic animation. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+      {
+        index: 6,
+        narratorLine: 'When she became pregnant for the sixth time.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'when she became pregnant',
+            locationId: 'throne_room',
+            shotType: 'Medium Shot',
+            imagePrompt:
+              'Medium side-profile shot of Rhea visibly pregnant with a rounded belly beneath her draped white gown, cradling her stomach with both hands, rendered in stylized 3D epic animation. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+      {
+        index: 8,
+        narratorLine: 'A bearded king holding a newborn.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'holding the newborn',
+            locationId: 'throne_room',
+            shotType: 'Medium Shot',
+            imagePrompt:
+              'Medium shot of a bearded king holding a tiny swaddled newborn baby, rendered in stylized 3D epic animation. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+      {
+        index: 17,
+        narratorLine: 'And freed the Cyclopes.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 4,
+            textSpan: 'and freed the Cyclopes',
+            locationId: 'throne_room',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide shot of Zeus shattering iron chains in sparks as the towering one-eyed Cyclopes rise free, rendered in stylized 3D epic animation. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+    ],
+    titanBible
+  );
+  assert.equal(cleanIssues.length, 0, `Expected 0 issues on properly staged beats, got: ${JSON.stringify(cleanIssues)}`);
+
+  // E. Verify validateAndPolishImageScenes syncs angle/shotType headers and fixes "sitting on a vast stone hall"
+  const synced = validateAndPolishImageScenes(
+    [
+      {
+        index: 14,
+        narratorLine: 'Cronus sat in the hall.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Cronus sat in the hall.',
+            estimatedSeconds: 3,
+            locationId: 'throne_room',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Wide low-angle shot of Cronus sitting on a vast stone hall with a jagged throne, rendered in stylized 3D epic animation. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 14,
+        narratorLine: 'Cronus sat in the hall.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Cronus sat in the hall.', estimatedSeconds: 3 }],
+      },
+    ],
+    titanBible,
+    titanStyle,
+    '--ar 9:16'
+  );
+  assert.equal(synced[0].beats[0].shotType, 'Wide Shot');
+  assert.equal(synced[0].beats[0].cameraAngle, 'Low-Angle');
+  assert.ok(synced[0].beats[0].imagePrompt.includes('sitting in a vast stone hall'));
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');

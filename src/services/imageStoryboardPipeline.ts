@@ -628,12 +628,12 @@ export function buildCompactBiblePrompt(
     '- For every cast member, write ONLY visible pre-event baseline physical traits (approx age in full words like "13-year-old girl", never shorthand like "13yo", hair, base outfit colors/garments, visible accessories). NEVER bake temporary injuries, wounds, blood, bandages, mud, torn clothes, or later damage into the base visualLock or shortLock.',
     '- Provide shortLock (max 10-12 words, plain English with no shorthand) for wide/distant shots and visualLock (1 concise sentence) for medium/close shots.',
     '- Set accurate firstSceneIndex (1-based integer) on EVERY cast member, location, and prop: if a character, vehicle, or setting is explicitly named or central in Scene 1\'s opening hook, set firstSceneIndex to 1 so Scene 1 can illustrate the hook cleanly. Only use firstSceneIndex > 1 for elements NOT yet introduced in Scene 1.',
-    '- Include EVERY distinct physical setting mentioned in the narration as its own location (for example: intact cabin/galley vs. flooded capsized wreck, sinking ship / open sea, underwater dive site, exterior rig/deck, pressure chamber interior, rescue boat, open canyon/trailhead exit when hikers leave a narrow canyon, mainland hospital, safe home/hospital recovery room when narration mentions months or years of recovery, or safe post-rescue shoreline). NEVER bake post-disaster damage ("flooded", "upside-down", "wreckage", "capsized") into a location used BEFORE the accident.',
+    '- Include EVERY distinct physical setting mentioned in the narration as its own location across ALL genres — survival or historical epics, myths, and dramas (for example: intact cabin/galley vs. flooded capsized wreck, sinking ship / open sea, underwater dive site, exterior rig/deck, pressure chamber interior, rescue boat, open canyon/trailhead exit, mainland hospital/recovery room, OR for myths/epics: public throne hall vs. private birth/bedchamber, escape mountain trail vs. hiding cave, abyssal prison pit vs. forge, summit peak vs. opposing outdoor enemy ridge). NEVER collapse more than half the story into one interior room, and NEVER bake post-disaster damage ("flooded", "upside-down", "wreckage", "capsized") into a location used BEFORE the accident.',
     '- When a fable, parable, or lesson shifts at the end to brief real-world or modern analogy examples (for example, a friend buying lunch, a relative helping move, or a boss giving a day off at an office), include concise standalone vignette locations for those analogies instead of forcing them into the main historical or fable locations.',
     '- For every location, explicitly set locationType to "interior" or "exterior", write shortLock and visualLock as a SINGULAR noun phrase describing the place itself (e.g. "a narrow sandstone slot canyon with towering vertical walls", never plural "narrow towering vertical sandstone walls"), set keyLightDirection as a PURE directional lighting phrase ONLY (no mood adjectives after semicolons, e.g. "pale blue moonlight from upper-left", "harsh overhead fluorescent tubes from above" ONLY for interiors, "bright overcast daylight from upper-right" for daytime ocean), and set firstSceneIndex.',
     '- Keep global lighting concise and neutral; never mix contradictory time-of-day cues (like midday sun and moonlight together) in one lighting phrase.',
-    '- Include stateChanges ONLY for real physical changes starting at the EXACT scene where they visibly happen in the narration (do NOT start hospital bandages, medical monitors, or rescue gear until rescuers/doctors actually reach the character). When multiple survivors endure the same ordeal (crash, jungle trek, flood, shipwreck), add a stateChange entry for EVERY affected survivor (including children/infants), not just the main lead. Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg", never "Joe\'s right leg is visibly injured"). Set untilSceneIndex whenever an environmental or temporary state (like freezing/frost or being trapped) ends before warm rescue or splashdown.',
-    '- Include key recurring props with concise visible descriptions and accurate firstSceneIndex.',
+    '- Include stateChanges for ALL real physical or life-stage changes starting at the EXACT scene where they visibly happen in the narration: (a) injuries/weathering/rescue (do NOT start hospital bandages or rescue gear before rescuers arrive; add an entry for every affected survivor); (b) biological states like pregnancy (visible rounded belly beneath draped clothing, hands cradling stomach); (c) age/growth stages (infant -> child/youth -> adult, explicitly noting that adult traits like "athletic build" or "bearded" MUST NOT appear during infant/child scenes); and (d) captivity states (chained -> freed). Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg" or "visibly pregnant with a rounded belly"). Set untilSceneIndex whenever a temporary state (like pregnancy, infancy, freezing, or being chained) ends.',
+    '- Include key recurring props AND concise cast entries for named sibling groups, creatures, or factions mentioned in the narration (so prompts do not fall back to vague "three deities" or "giant figures"), each with accurate firstSceneIndex.',
     '- Provide cohesive yearStampTypography (fontStyle, color, plate) matching the story era and art style so any beat mentioning a year gets consistent title-card lettering.',
     '- Keep every description crisp and concrete.',
     '',
@@ -650,7 +650,7 @@ export function buildCompactBiblePrompt(
     .join('\n');
 }
 
-function buildBatchPromptsRequest(
+export function buildBatchPromptsRequest(
   batch: PlannedClipScene[],
   bible: StoryBible,
   styleProfile: StyleProfile,
@@ -728,8 +728,8 @@ function buildBatchPromptsRequest(
     '9. 180-DEGREE SCREEN DIRECTION: Maintain consistent travel direction (e.g. moving left-to-right across the frame) and consistent left/right character facing in two-character exchanges so cuts feel seamless.',
     '10. WIDE VS CLOSE DETAIL: On Wide Establishing and Wide Shot frames, use the shorter distant-shot character/location description (plain English, no shorthand like "13yo", no tiny buckle or eye details) while keeping active state changes visible. On Medium Shot, Close-Up, and Extreme Close-Up, use the fuller close-shot description.',
     '11. MODERN / COMMEMORATIVE BEATS: When narration mentions "today", "commemorated", "annual", or a modern-day race/memorial, depict modern daylight/commemorative visuals instead of reusing historical night characters.',
-    '12. CONCRETE VISUAL PLAN FIRST & VARY CONSECUTIVE SHOTS: For EVERY beat, write visualFocus BEFORE imagePrompt (1 crisp line naming the exact camera-capturable physical object/action — never abstract emotions or thoughts). NEVER give two consecutive beats in the same location the exact same shotType AND cameraAngle — alternate framing (Wide/Medium/Close-Up) or angle (eye-level/low-angle/high-angle/over-shoulder).',
-    '13. Still images only: ZERO camera motion verbs in imagePrompt OR cameraAngle (no pan, tilt, zoom, dolly, tracking shot, "Wide tracking angle", tracking left-to-right, push in — write "moving left-to-right" instead) and ZERO audio/SFX/dialogue directives. Depict elapsed time spans ("four hours", "five days") via lighting, fatigue, or rescue progress — NEVER invent literal digital timers, clocks, or stopwatches unless narration mentions one.',
+    '12. CONCRETE VISIBLE ACTION ON EVERY BEAT & VARY CONSECUTIVE SHOTS: For EVERY beat, write visualFocus BEFORE imagePrompt (1 crisp line naming the exact camera-capturable physical object/action — never abstract emotions or thoughts). Every action or event beat (pregnant, gave birth, swallowed, freed, married, hid, confronted, forged, war began) MUST show a clear physical verb, gesture, prop interaction, or body state directly depicting its textSpan — NEVER collapse an event into a character standing idly in a room. NEVER give two consecutive beats in the same location the exact same shotType AND cameraAngle — alternate framing (Wide/Medium/Close-Up) or angle (eye-level/low-angle/high-angle/over-shoulder), AND vary the pose/subject action so consecutive frames never look like clones.',
+    '13. PG-13 DRAMATIC STAGING, NO UNFILMABLE THOUGHTS & FRAMING HONESTY: For intense/mythological/dark beats (swallowing, devouring, curses, chains, battles), stage clear dramatic PG-13 physical silhouettes and actions (e.g. head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattering iron chains in sparks, raising a bronze blade) instead of blanking the beat out into a standing portrait. NEVER write unfilmable mental states or meta-narration (no "as he believes", "as she realizes", "highlights his transformation", "unseen divine pressure"). Respect life-stage & spatial reality: NEVER copy adult locks ("athletic build", "bearded", "muscular") onto an infant/newborn/child; depict age progression visibly (newborn -> child -> youth -> adult); keep characters faithful to their story allegiance (never put an opposing ally on the enemy side); never depict viewing distant outdoor peaks from inside a closed windowless hall; on Extreme Close-Ups, frame ONLY hands, faces, or objects (never full-body outfits). Still images only: ZERO camera motion verbs in imagePrompt OR cameraAngle (no pan, tilt, zoom, dolly, tracking shot, "Wide tracking angle", tracking left-to-right, push in — write "moving left-to-right" instead) and ZERO audio/SFX/dialogue directives. Depict elapsed time spans ("four hours", "five days") via lighting, fatigue, age, or progress — NEVER invent literal digital timers, clocks, or stopwatches unless narration mentions one.',
     `14. Embedded Year Stamp Rule: whenever a beat narration explicitly mentions a 4-digit year (e.g. 1919, 1942, 1983, 865 AD), set yearStamp to that exact year string and include a sentence describing title-card lettering reading that exact year in ${typoText}. Do NOT add title-card lettering on beats without a 4-digit year (including month/day dates like "On July 2," or "on June 23,").`,
     `15. End EVERY imagePrompt with the exact flag: ${aspectFlag}`,
     loopOpeningHook
@@ -939,9 +939,13 @@ export function validateAndPolishImageScenes(
         }
       }
 
-      // Deduplicate exact repeated sentences, clean spliced periods/doubled "under"/tracking verbs, and normalize single --ar flag
+      // Deduplicate exact repeated sentences, clean spliced periods/doubled "under"/tracking verbs, fix "sitting on a hall", and normalize single --ar flag
       prompt = deduplicateSentences(prompt)
         .replace(/\btracking\s+(left-to-right|right-to-left)\b/gi, 'moving $1')
+        .replace(
+          /\bsitting\s+on\s+((?:a|the)\s+(?:vast\s+|grand\s+|dark\s+|empty\s+)?(?:stone\s+|marble\s+)?(?:hall|room|chamber|cave|throne\s+room))\b/gi,
+          'sitting in $1'
+        )
         .replace(
           /([a-z0-9])\.\s+(standing|sitting|walking|jogging|running|holding|looking|staring|leaning|floating|drifting|lying|kneeling|crouching|clinging|reaching|inside|outside|beside|aboard|across|under|against|near)\b/g,
           '$1, $2'
@@ -956,19 +960,31 @@ export function validateAndPolishImageScenes(
         : `${cleanedPrompt}. ${aspectFlag}`;
       const visualJob = cleanText(generatedBeat?.visualJob);
       const rawAngle = cleanText(generatedBeat?.cameraAngle, 'Eye-Level');
-      const cameraAngle =
+      const cleanedRawAngle =
         rawAngle
           .replace(/\btracking\b\s*/gi, '')
           .replace(/\s{2,}/g, ' ')
           .replace(/^[,\-/\s]+|[,\-/\s]+$/g, '')
           .trim() || 'Eye-Level';
+      const syncedFraming = inferFramingAndAngleFromPrompt(cleanedPrompt);
+      const isStrongPromptAngle = Boolean(
+        syncedFraming.cameraAngle && syncedFraming.cameraAngle !== 'Eye-Level'
+      );
+      const cameraAngle =
+        isStrongPromptAngle || !cleanedRawAngle || /^eye[-\s]level$/i.test(cleanedRawAngle)
+          ? syncedFraming.cameraAngle || cleanedRawAngle
+          : cleanedRawAngle;
+      const shotType =
+        syncedFraming.shotType ||
+        generatedBeat?.shotType ||
+        (bIdx === 0 ? 'Wide Establishing' : 'Medium Shot');
 
       return {
         beatIndex: pb.beatIndex,
         textSpan: pb.textSpan,
         imagePrompt: prompt,
         estimatedSeconds: pb.estimatedSeconds,
-        shotType: generatedBeat?.shotType || (bIdx === 0 ? 'Wide Establishing' : 'Medium Shot'),
+        shotType,
         cameraAngle,
         locationId: loc?.id,
         castIds: Array.isArray(generatedBeat?.castIds) ? generatedBeat.castIds : [],
@@ -1362,9 +1378,74 @@ export interface ImageContinuityIssue {
     | 'location_whiplash'
     | 'duplicate_consecutive_beat'
     | 'style_contamination'
-    | 'snake_case_leak';
+    | 'snake_case_leak'
+    | 'missing_beat_action'
+    | 'age_state_contradiction'
+    | 'unfilmable_abstraction';
   message: string;
 }
+
+const ANGLE_LABELS: Array<{ re: RegExp; label: string }> = [
+  { re: /\bover[-\s]the[-\s]shoulder\b/i, label: 'Over-the-Shoulder' },
+  { re: /\bbird'?s?[-\s]eye\b/i, label: "Bird's-Eye" },
+  { re: /\bworm'?s?[-\s]eye\b/i, label: "Worm's-Eye" },
+  { re: /\bdutch\s+angle\b/i, label: 'Dutch Angle' },
+  { re: /\boverhead\b/i, label: 'Overhead' },
+  { re: /\blow[-\s]angle\b/i, label: 'Low-Angle' },
+  { re: /\bhigh[-\s]angle\b/i, label: 'High-Angle' },
+  { re: /\beye[-\s]level\b/i, label: 'Eye-Level' },
+];
+
+const SHOT_TYPE_LABELS: Array<{ re: RegExp; label: string }> = [
+  { re: /^extreme\s+close[-\s]up\b/i, label: 'Extreme Close-Up' },
+  { re: /^medium\s+close[-\s]up\b/i, label: 'Medium Close-Up' },
+  { re: /^close[-\s]up\b/i, label: 'Close-Up' },
+  { re: /^wide\s+establishing\b/i, label: 'Wide Establishing' },
+  { re: /^medium\s+wide(?:\s+shot)?\b/i, label: 'Medium Wide Shot' },
+  { re: /^medium\b(?:\s+(?:low|high|eye|overhead|dutch|over|bird|worm)[-\s\w]*)?\s+shot\b/i, label: 'Medium Shot' },
+  { re: /^wide\b(?:\s+(?:low|high|eye|overhead|dutch|over|bird|worm)[-\s\w]*)?\s+shot\b/i, label: 'Wide Shot' },
+];
+
+function inferFramingAndAngleFromPrompt(prompt: string): { shotType?: string; cameraAngle?: string } {
+  const lead = prompt.trim().slice(0, 72);
+  let cameraAngle: string | undefined;
+  let shotType: string | undefined;
+  for (const entry of ANGLE_LABELS) {
+    if (entry.re.test(lead)) {
+      cameraAngle = entry.label;
+      break;
+    }
+  }
+  for (const entry of SHOT_TYPE_LABELS) {
+    if (entry.re.test(lead)) {
+      shotType = entry.label;
+      break;
+    }
+  }
+  return { shotType, cameraAngle };
+}
+
+const AGE_STATE_CONTRADICTION_RE =
+  /\b(?:infant|newborn|baby|toddler)(?:\s+(?:god|goddess|boy|girl|child|son|daughter|heir))?\s+(?:with|having|bearing|displaying|showing)\s+(?:an?\s+)?(?:athletic\s+build|muscular(?:\s+build)?|broad[-\s]shouldered|bearded|full[-\s]grown)\b/i;
+
+const UNFILMABLE_ABSTRACTION_RE =
+  /\b(?:as\s+(?:he|she|they)\s+believes?|highlights?\s+(?:his|her|their)\s+transformation|unseen\s+(?:divine|magical|dark|mystical)?\s*(?:pressure|force|influence|power)|internal\s+struggle|sense\s+of\s+destiny|feeling\s+of\s+dread|realizes?\s+that|decides?\s+that)\b/i;
+
+const PREGNANCY_SPAN_RE = /\bpregnant\b/i;
+const PREGNANCY_VISUAL_RE =
+  /\b(?:pregnant|pregnancy|rounded\s+(?:belly|stomach|abdomen)|swollen\s+(?:belly|stomach|abdomen)|expectant|cradl(?:e|es|ed|ing)\s+(?:her\s+)?(?:belly|stomach|abdomen|waist))\b/i;
+
+const SWALLOW_SPAN_RE = /\b(?:swallow(?:ed|s|ing)?|devour(?:ed|s|ing)?)\b/i;
+const SWALLOW_VISUAL_RE =
+  /\b(?:open\s+mouth|mouth\s+(?:wide|open)|jaws?\s+(?:wide|open)|swallow(?:s|ed|ing)?|devour(?:s|ed|ing)?|consum(?:es|ed|ing)|head\s+tilted\s+back|tilts?\s+(?:his|her|their)\s+head\s+back|lower(?:s|ed|ing)\s+[^.]{0,45}\b(?:mouth|jaws)|drop(?:s|ped|ping)\s+[^.]{0,45}\b(?:mouth|jaws)|gulp(?:s|ed|ing))\b/i;
+
+const FREED_SPAN_RE = /\b(?:freed|unshackl(?:ed|es|ing)|released\s+from\s+chains)\b/i;
+const FREED_VISUAL_RE =
+  /\b(?:broken\s+chains?|shatter(?:s|ed|ing)|snapp?(?:s|ed|ing)|unlock(?:s|ed|ing)|sever(?:s|ed|ing)|unshackl|free(?:d|ing)|ris(?:e|es|ing)\s+free|stepping\s+free|chains?\s+(?:fall|falling|breaking|lying|broken))\b/i;
+
+const BIRTH_SPAN_RE = /\bgave\s+birth\b/i;
+const BIRTH_VISUAL_RE =
+  /\b(?:birth|labor|birthing|newborn|infant|swaddled|baby|childbirth|deliver(?:s|ed|ing)|cradl(?:e|es|ed|ing))\b/i;
 
 const PROMPT_STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'under', 'near', 'beside',
@@ -1548,7 +1629,7 @@ export function findImageContinuityIssues(
         }
       }
 
-      // 4. Near-duplicate consecutive beats in same scene & location
+      // 4. Near-duplicate consecutive beats in same scene & location (plus shot-agnostic clone check)
       if (i >= 1) {
         const prev = beats[i - 1];
         const sameLoc = Boolean(b.locationId && prev.locationId && b.locationId === prev.locationId);
@@ -1557,18 +1638,20 @@ export function findImageContinuityIssues(
         const sameShot =
           (curShot && prevShot && curShot === prevShot) ||
           (curShot.includes('close-up') && prevShot.includes('close-up'));
-        if (sameLoc && sameShot) {
+        if (sameLoc) {
           const sharedLocWords = collectLocationLockWords(loc);
           const sim = jaccardSimilarity(
             promptContentWords(promptText, sharedStyleWords, sharedLocWords),
             promptContentWords(prev.imagePrompt || '', sharedStyleWords, sharedLocWords)
           );
-          if (sim >= 0.55) {
+          if ((sameShot && sim >= 0.55) || sim >= 0.72) {
             issues.push({
               sceneIndex: sc.index,
               beatIndex: b.beatIndex,
               code: 'duplicate_consecutive_beat',
-              message: `Very similar ${b.shotType || 'framing'} and wording to Beat ${prev.beatIndex}; vary angle, shot size, or focal detail.`,
+              message: sameShot
+                ? `Very similar ${b.shotType || 'framing'} and wording to Beat ${prev.beatIndex}; vary angle, shot size, or focal detail.`
+                : `Very similar scene content to Beat ${prev.beatIndex} despite changing framing; stage a distinct pose, prop, or visible action.`,
             });
           }
         }
@@ -1595,6 +1678,60 @@ export function findImageContinuityIssues(
           beatIndex: b.beatIndex,
           code: 'snake_case_leak',
           message: `Raw identifier "${snakeMatch[0]}" leaked into the prompt; replace with the real human name and appearance lock.`,
+        });
+      }
+
+      // 7. Missing visible beat action / physical state for key narration events
+      const spanText = b.textSpan || '';
+      if (PREGNANCY_SPAN_RE.test(spanText) && !PREGNANCY_VISUAL_RE.test(promptText)) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'missing_beat_action',
+          message: 'Narration mentions pregnancy, but the prompt does not show a visibly rounded belly or cradling gesture.',
+        });
+      } else if (BIRTH_SPAN_RE.test(spanText) && !BIRTH_VISUAL_RE.test(promptText)) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'missing_beat_action',
+          message: 'Narration mentions giving birth, but the prompt shows no birthing chamber, labor pose, or newborn.',
+        });
+      } else if (SWALLOW_SPAN_RE.test(spanText) && !SWALLOW_VISUAL_RE.test(promptText)) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'missing_beat_action',
+          message: 'Narration mentions swallowing/devouring, but the prompt has no dramatic open-jaw or consuming action.',
+        });
+      } else if (FREED_SPAN_RE.test(spanText) && !FREED_VISUAL_RE.test(promptText)) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'missing_beat_action',
+          message: 'Narration mentions freeing prisoners, but the prompt does not show broken/shattered chains or rising free.',
+        });
+      }
+
+      // 8. Age / life-stage contradiction (e.g. "infant with athletic build")
+      const ageMatch = promptText.match(AGE_STATE_CONTRADICTION_RE);
+      if (ageMatch) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'age_state_contradiction',
+          message: `Age contradiction "${ageMatch[0]}": remove adult traits from infant/child beats.`,
+        });
+      }
+
+      // 9. Unfilmable mental state or abstract meta-narration
+      const absMatch = promptText.match(UNFILMABLE_ABSTRACTION_RE);
+      if (absMatch) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'unfilmable_abstraction',
+          message: `Unfilmable phrase "${absMatch[0]}": replace internal thoughts/meta wording with a concrete visible action or prop.`,
         });
       }
     }
@@ -1707,6 +1844,9 @@ export function buildTargetedPolishPrompt(
     '- Fix duplicate_consecutive_beat by changing the shot size, camera angle, or concrete physical subject so it clearly contrasts with the previous beat.',
     '- Fix style_contamination by replacing photoreal lens/skin terms (85mm, bokeh, skin pores, DSLR, film grain) with style-native wording matching the locked art style.',
     '- Fix snake_case_leak by replacing any raw snake_case id with the real human character/object name and its concise visual description.',
+    '- Fix missing_beat_action by staging a clear PG-13 camera-visible physical action, gesture, or biological state directly depicting the beat narration (e.g. rounded pregnant belly cradled with both hands, head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattered iron chains in sparks, newborn in birthing chamber).',
+    '- Fix age_state_contradiction by removing adult traits ("athletic build", "muscular", "bearded") from any infant, newborn, baby, or child.',
+    '- Fix unfilmable_abstraction by replacing mental/meta phrases ("as he believes", "highlights his transformation", "unseen divine pressure") with a concrete visible expression, pose, or prop.',
     '- Keep prompts self-contained natural prose (2-4 sentences), zero meta prefixes (no Wide:, Close:, Palette:, Base Lighting:, directly inside the imagePrompt), zero empty buzzwords, zero motion/audio cues, ending with ' + aspectFlag,
     '- Return exact sceneIndex, beatIndex, and updated visualFocus for every rewritten beat.',
     '',
