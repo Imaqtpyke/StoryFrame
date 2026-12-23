@@ -471,10 +471,13 @@ export function normalizeCompactBible(
     return `${words.slice(0, 12).join(' ').replace(/[.,;:]+$/, '')}`;
   };
 
+  const dedupeAdjacentWords = (s: string): string =>
+    s.replace(/\b([A-Za-z0-9]+)(?:\s+\1)+\b/gi, '$1').replace(/\s{2,}/g, ' ').trim();
+
   const cast: StoryBibleCastMember[] = (Array.isArray(raw.cast) ? raw.cast : [])
     .filter((c) => c && (c.name || c.visualLock))
     .map((c, idx) => {
-      const name = cleanText(c.name, `Character ${idx + 1}`);
+      const name = dedupeAdjacentWords(cleanText(c.name, `Character ${idx + 1}`));
       const normalizeAgeShorthand = (s: string) => s.replace(/\b(\d{1,2})\s?yo\b/gi, '$1-year-old');
       const visualLock = normalizeAgeShorthand(cleanText(c.visualLock, name));
       const shortLock = normalizeAgeShorthand(cleanText(c.shortLock) || deriveShortLock(visualLock, name));
@@ -494,12 +497,28 @@ export function normalizeCompactBible(
       };
     });
 
+  const stripWindowlessConflict = (text: string, light: string): string => {
+    if (!/\bwindow\b/i.test(light) || /\bwindowless\b/i.test(light)) return text;
+    return text
+      .replace(/,?\s*\bwindowless\b,?/gi, (m) => (m.startsWith(',') && m.endsWith(',') ? ',' : ''))
+      .replace(/,\s*,+/g, ',')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  };
+
   const locations: StoryBibleLocation[] = (Array.isArray(raw.locations) ? raw.locations : [])
     .filter((l) => l && (l.name || l.visualLock))
     .map((l, idx) => {
-      const name = cleanText(l.name, `Location ${idx + 1}`);
-      const visualLock = cleanText(l.visualLock, name);
-      const shortLock = cleanText(l.shortLock) || deriveShortLock(visualLock, name);
+      const name = dedupeAdjacentWords(cleanText(l.name, `Location ${idx + 1}`));
+      const keyLight = cleanText(l.keyLightDirection).split(';')[0].trim();
+      const baseMood = cleanText(l.moodTag).split(';')[0].trim();
+      // Store pure directional light without gluing "; mysterious" / "; claustrophobic" mood suffixes
+      const moodTag = keyLight || baseMood || lighting;
+      const visualLock = stripWindowlessConflict(cleanText(l.visualLock, name), moodTag);
+      const shortLock = stripWindowlessConflict(
+        cleanText(l.shortLock) || deriveShortLock(visualLock, name),
+        moodTag
+      );
       const locationType = inferLocationTypeSimple(name, visualLock, l.locationType);
       const rawFirstScene = sanitizeFirstScene(l.firstSceneIndex);
       const earliestMention = findEarliestMentionScene(name, sceneTextsLow, openingLow);
@@ -507,10 +526,6 @@ export function normalizeCompactBible(
         rawFirstScene && earliestMention && earliestMention < rawFirstScene
           ? earliestMention
           : rawFirstScene;
-      const keyLight = cleanText(l.keyLightDirection).split(';')[0].trim();
-      const baseMood = cleanText(l.moodTag).split(';')[0].trim();
-      // Store pure directional light without gluing "; mysterious" / "; claustrophobic" mood suffixes
-      const moodTag = keyLight || baseMood || lighting;
       return {
         id: slugId(l.id || name, 'loc', idx),
         name,
@@ -537,7 +552,7 @@ export function normalizeCompactBible(
   const props: StoryBibleProp[] = (Array.isArray(raw.props) ? raw.props : [])
     .filter((p) => p && (p.name || p.shortLock))
     .map((p, idx) => {
-      const name = cleanText(p.name, `Prop ${idx + 1}`);
+      const name = dedupeAdjacentWords(cleanText(p.name, `Prop ${idx + 1}`));
       const firstSceneIndex = sanitizeFirstScene(p.firstSceneIndex);
       return {
         id: slugId(p.id || name, 'prop', idx),
@@ -630,9 +645,9 @@ export function buildCompactBiblePrompt(
     '- Set accurate firstSceneIndex (1-based integer) on EVERY cast member, location, and prop: if a character, vehicle, or setting is explicitly named or central in Scene 1\'s opening hook, set firstSceneIndex to 1 so Scene 1 can illustrate the hook cleanly. Only use firstSceneIndex > 1 for elements NOT yet introduced in Scene 1.',
     '- Include EVERY distinct physical setting mentioned in the narration as its own location across ALL genres — survival or historical epics, myths, and dramas (for example: intact cabin/galley vs. flooded capsized wreck, sinking ship / open sea, underwater dive site, exterior rig/deck, pressure chamber interior, rescue boat, open canyon/trailhead exit, mainland hospital/recovery room, OR for myths/epics: public throne hall vs. private birth/bedchamber, escape mountain trail vs. hiding cave, abyssal prison pit vs. forge, summit peak vs. opposing outdoor enemy ridge). NEVER collapse more than half the story into one interior room, and NEVER bake post-disaster damage ("flooded", "upside-down", "wreckage", "capsized") into a location used BEFORE the accident.',
     '- When a fable, parable, or lesson shifts at the end to brief real-world or modern analogy examples (for example, a friend buying lunch, a relative helping move, or a boss giving a day off at an office), include concise standalone vignette locations for those analogies instead of forcing them into the main historical or fable locations.',
-    '- For every location, explicitly set locationType to "interior" or "exterior", write shortLock and visualLock as a SINGULAR noun phrase describing the place itself (e.g. "a narrow sandstone slot canyon with towering vertical walls", never plural "narrow towering vertical sandstone walls"), set keyLightDirection as a PURE directional lighting phrase ONLY (no mood adjectives after semicolons, e.g. "pale blue moonlight from upper-left", "harsh overhead fluorescent tubes from above" ONLY for interiors, "bright overcast daylight from upper-right" for daytime ocean), and set firstSceneIndex.',
+    '- For every location, explicitly set locationType to "interior" or "exterior", write shortLock and visualLock as a SINGULAR noun phrase describing the place itself (e.g. "a narrow sandstone slot canyon with towering vertical walls", never plural "narrow towering vertical sandstone walls"), never contradict the room architecture with its lighting (do NOT write "windowless" if keyLightDirection uses light from a window), set keyLightDirection as a PURE directional lighting phrase ONLY (no mood adjectives after semicolons, e.g. "pale blue moonlight from upper-left", "harsh overhead fluorescent tubes from above" ONLY for interiors, "bright overcast daylight from upper-right" for daytime ocean), and set firstSceneIndex.',
     '- Keep global lighting concise and neutral; never mix contradictory time-of-day cues (like midday sun and moonlight together) in one lighting phrase.',
-    '- Include stateChanges for ALL real physical or life-stage changes starting at the EXACT scene where they visibly happen in the narration: (a) injuries/weathering/rescue (do NOT start hospital bandages or rescue gear before rescuers arrive; add an entry for every affected survivor); (b) biological states like pregnancy (visible rounded belly beneath draped clothing, hands cradling stomach); (c) age/growth stages (infant -> child/youth -> adult, explicitly noting that adult traits like "athletic build" or "bearded" MUST NOT appear during infant/child scenes); and (d) captivity states (chained -> freed). Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg" or "visibly pregnant with a rounded belly"). Set untilSceneIndex whenever a temporary state (like pregnancy, infancy, freezing, or being chained) ends.',
+    '- Include stateChanges for ALL real physical, wardrobe, or life-stage changes starting at the EXACT scene where they visibly happen in the narration: (a) injuries/weathering/rescue (do NOT start hospital bandages or rescue gear before rescuers arrive; add an entry for every affected survivor); (b) biological states like pregnancy (visible rounded belly beneath draped clothing, hands cradling stomach); (c) age/growth stages (infant -> child/youth -> adult, explicitly noting that adult traits like "athletic build" or "bearded" and child traits like "young girl/boy" MUST NOT leak onto the wrong life stage); (d) captivity states (chained -> freed); and (e) added/removed outerwear or costumes (putting on a heavy coat, cloak, armor, or disguise) so the character keeps wearing it across subsequent scenes until removed. Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg", "visibly pregnant with a rounded belly", or "wearing a heavy navy wool coat"). Set untilSceneIndex whenever a temporary state ends.',
     '- Include key recurring props AND concise cast entries for named sibling groups, creatures, or factions mentioned in the narration (so prompts do not fall back to vague "three deities" or "giant figures"), each with accurate firstSceneIndex.',
     '- Provide cohesive yearStampTypography (fontStyle, color, plate) matching the story era and art style so any beat mentioning a year gets consistent title-card lettering.',
     '- Keep every description crisp and concrete.',
@@ -724,13 +739,13 @@ export function buildBatchPromptsRequest(
     '5. Respect Interior/Exterior location locks strictly! Never write "inside" or "indoor" for an [EXTERIOR] location (including phrases like "inside an open patch" or "inside a clearing"), and never write an open sky vista as the whole room for an [INTERIOR] location.',
     '6. NO SPOILERS / RESPECT enters Scene: NEVER depict or name any cast member, location, or prop in a scene number LOWER than its "enters Scene N". For general statements or advice (e.g. "leads to civilization", "twenty mushers"), use anonymous silhouettes or wide environmental cues instead of named future characters/shelters.',
     '7. STATE TIMELINE ON ALL SHOT SIZES: Keep cast in clean pre-event baseline BEFORE a state change range. During an active range, LAYER active stateChanges ON TOP OF the character\'s locked base outfit and hair (never drop their shirt, shorts, dress, or hair when adding sunburn, dirt, weathering, or injuries) on BOTH Wide AND Close shots, and revert after untilSceneIndex if specified. Do NOT show hospital bandages, medical monitors, or rescue gear until the beat where rescuers/doctors actually reach the survivor.',
-    '8. HOLD ONE LOCATION PER SCENE & NEVER BOUNCE (A -> B -> A): Keep all beats inside the same scene at the same location unless the narration physically moves or enters a new space (a clean one-way A -> B transition into a cabin, wreck, diving bell, or chamber is good; NEVER jump away for a single passing phrase like "and more monsoon storms" or "engineers in Houston" and jump right back A -> B -> A). Match underwater narration with underwater views, ship-sinking beats with intact-to-sinking ship/water, and post-rescue/recovery beats with safe shoreline/hospital settings (never put distant crash wreckage behind a clearing miles away, or put a recovering survivor back inside the fatal chamber).',
+    '8. HOLD ONE LOCATION PER SCENE & NEVER BOUNCE (A -> B -> A): Keep all beats inside the same scene at the same location unless the narration physically moves or enters a new space (a clean one-way A -> B transition into a cabin, wreck, diving bell, or chamber is good; NEVER jump away for a single passing phrase like "and more monsoon storms" or "engineers in Houston" and jump right back A -> B -> A). If a character simply hears a sound from outside or afar (like a distant bell or storm), keep them inside their current room reacting toward a window or door instead of teleporting outdoors early. Match underwater narration with underwater views, ship-sinking beats with intact-to-sinking ship/water, and post-rescue/recovery beats with safe shoreline/hospital settings (never put distant crash wreckage behind a clearing miles away, or put a recovering survivor back inside the fatal chamber).',
     '9. 180-DEGREE SCREEN DIRECTION: Maintain consistent travel direction (e.g. moving left-to-right across the frame) and consistent left/right character facing in two-character exchanges so cuts feel seamless.',
     '10. WIDE VS CLOSE DETAIL: On Wide Establishing and Wide Shot frames, use the shorter distant-shot character/location description (plain English, no shorthand like "13yo", no tiny buckle or eye details) while keeping active state changes visible. On Medium Shot, Close-Up, and Extreme Close-Up, use the fuller close-shot description.',
     '11. MODERN / COMMEMORATIVE BEATS: When narration mentions "today", "commemorated", "annual", or a modern-day race/memorial, depict modern daylight/commemorative visuals instead of reusing historical night characters.',
-    '12. CONCRETE VISIBLE ACTION ON EVERY BEAT & VARY CONSECUTIVE SHOTS: For EVERY beat, write visualFocus BEFORE imagePrompt (1 crisp line naming the exact camera-capturable physical object/action — never abstract emotions or thoughts). Every action or event beat (pregnant, gave birth, swallowed, freed, married, hid, confronted, forged, war began) MUST show a clear physical verb, gesture, prop interaction, or body state directly depicting its textSpan — NEVER collapse an event into a character standing idly in a room. NEVER give two consecutive beats in the same location the exact same shotType AND cameraAngle — alternate framing (Wide/Medium/Close-Up) or angle (eye-level/low-angle/high-angle/over-shoulder), AND vary the pose/subject action so consecutive frames never look like clones.',
-    '13. PG-13 DRAMATIC STAGING, NO UNFILMABLE THOUGHTS & FRAMING HONESTY: For intense/mythological/dark beats (swallowing, devouring, curses, chains, battles), stage clear dramatic PG-13 physical silhouettes and actions (e.g. head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattering iron chains in sparks, raising a bronze blade) instead of blanking the beat out into a standing portrait. NEVER write unfilmable mental states or meta-narration (no "as he believes", "as she realizes", "highlights his transformation", "unseen divine pressure"). Respect life-stage & spatial reality: NEVER copy adult locks ("athletic build", "bearded", "muscular") onto an infant/newborn/child; depict age progression visibly (newborn -> child -> youth -> adult); keep characters faithful to their story allegiance (never put an opposing ally on the enemy side); never depict viewing distant outdoor peaks from inside a closed windowless hall; on Extreme Close-Ups, frame ONLY hands, faces, or objects (never full-body outfits). Still images only: ZERO camera motion verbs in imagePrompt OR cameraAngle (no pan, tilt, zoom, dolly, tracking shot, "Wide tracking angle", tracking left-to-right, push in — write "moving left-to-right" instead) and ZERO audio/SFX/dialogue directives. Depict elapsed time spans ("four hours", "five days") via lighting, fatigue, age, or progress — NEVER invent literal digital timers, clocks, or stopwatches unless narration mentions one.',
-    `14. Embedded Year Stamp Rule: whenever a beat narration explicitly mentions a 4-digit year (e.g. 1919, 1942, 1983, 865 AD), set yearStamp to that exact year string and include a sentence describing title-card lettering reading that exact year in ${typoText}. Do NOT add title-card lettering on beats without a 4-digit year (including month/day dates like "On July 2," or "on June 23,").`,
+    '12. CONCRETE VISIBLE ACTION ON EVERY BEAT & VARY CONSECUTIVE SHOTS: For EVERY beat, write visualFocus BEFORE imagePrompt (1 crisp line naming the exact camera-capturable physical object/action — never abstract emotions or thoughts). Every action or event beat (pregnant, gave birth, swallowed, chained, freed, married, hid, confronted, forged, war began) MUST show a clear physical verb, gesture, prop interaction, or body state directly depicting its textSpan — NEVER collapse an event into a character standing idly in a room. Never rewind an already-completed action in the next beat (e.g. do not show a character re-prying a lock that already broke in the previous beat). NEVER give two consecutive beats in the same location the exact same shotType AND cameraAngle — alternate framing (Wide/Medium/Close-Up) or angle (eye-level/low-angle/high-angle/over-shoulder), AND vary the pose/subject action so consecutive frames never look like clones.',
+    '13. PG-13 DRAMATIC STAGING, NO UNFILMABLE THOUGHTS & FRAMING HONESTY: For intense/mythological/dark beats (swallowing, devouring, curses, chains, battles), stage clear dramatic PG-13 physical silhouettes and actions (e.g. head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattering iron chains in sparks, raising a bronze blade) instead of blanking the beat out into a standing portrait. NEVER write unfilmable mental states or meta-narration (no "as he believes", "as she realizes", "highlights his transformation", "unseen divine pressure", "symbolizing a legacy"). Respect life-stage & spatial reality: NEVER copy adult locks ("athletic build", "bearded", "muscular") onto an infant/newborn/child, and NEVER copy child locks ("young girl/boy") onto a newborn/infant; depict age progression visibly (newborn -> child -> youth -> adult); keep characters faithful to their story allegiance (never put an opposing ally on the enemy side); never depict viewing distant outdoor peaks from inside a closed windowless hall; on Extreme Close-Ups, frame ONLY hands, faces, or objects (never full-body outfits). Still images only: ZERO camera motion verbs in imagePrompt OR cameraAngle (no pan, tilt, zoom, dolly, tracking shot, "Wide tracking angle", tracking left-to-right, push in — write "moving left-to-right" instead) and ZERO audio/SFX/dialogue directives. Depict elapsed time spans ("four hours", "five days") via lighting, fatigue, age, or progress — NEVER invent literal digital timers, clocks, or stopwatches unless narration mentions one.',
+    `14. Embedded Year Stamp Rule: ONLY when a beat narration explicitly contains a 4-digit year (<YYYY>), set yearStamp to that exact year string and include a sentence describing title-card lettering reading that exact year in ${typoText}. Do NOT add ANY title-card, paper rectangle, plaque, or letterpress lettering reading any year on beats that lack a 4-digit year (including month/day dates like "On November 4," or "On July 2,").`,
     `15. End EVERY imagePrompt with the exact flag: ${aspectFlag}`,
     loopOpeningHook
       ? `16. LOOP ENDING TO HOOK: On the VERY FINAL beat of the last scene, visually echo the opening hook motif/framing so the video loops cleanly back into Scene 1 Beat 1 (${loopOpeningHook}).`
@@ -890,19 +905,27 @@ export function validateAndPolishImageScenes(
         );
       }
 
-      // Embedded Year Stamp guarantee for beats mentioning a year (and strip stray stamps on non-year beats)
+      // Embedded Year Stamp guarantee for beats mentioning a year (and strip stray stamps/letterpress plates on non-year beats)
       const yearMatch = pb.textSpan.match(YEAR_TOKEN_RE);
       const detectedYear = yearMatch ? yearMatch[1].replace(/\s+/g, ' ').trim() : generatedBeat?.yearStamp;
       const finalYearStamp = yearMatch ? detectedYear : undefined;
+      const hasStrayLetteringClause =
+        /(?:digital\s+)?title[-\s]card(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card\s+lettering|(?:letterpress|serif|paper\s+rectangle|plaque|band|stamp)(?:[^.!?]{0,65}?)\b(?:that\s+)?(?:reads|reading|displays|displaying|shows|showing)\s+["']?(?:1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))["']?/i.test(
+          prompt
+        );
       if (finalYearStamp && !new RegExp(escapeRegExp(finalYearStamp), 'i').test(prompt)) {
         prompt = `${prompt.replace(/\.+$/, '')}. Title-card lettering reads "${finalYearStamp}" in ${typoDesc}.`;
-      } else if (!finalYearStamp && /(?:digital\s+)?title[-\s]card(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card\s+lettering/i.test(prompt)) {
+      } else if (!finalYearStamp && hasStrayLetteringClause) {
         const hasArtStyleBefore = Boolean(
           styleProfile.artStyle && new RegExp(escapeRegExp(styleProfile.artStyle), 'i').test(prompt)
         );
         prompt = prompt
           .replace(
             /,?\s*(?:(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?,?\s*)?(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+|clean\s+|minimal\s+)?(?:digital\s+)?title[-\s]card(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
+            ''
+          )
+          .replace(
+            /,?\s*(?:featuring|displaying|showing|with|and\s+(?:featuring|displaying|showing))?\s*(?:a\s+|an\s+)?(?:[a-z]+\s+){0,3}(?:paper\s+rectangle|plaque|plate|banner|card|label|band)\b[^.!?]*?\b(?:letterpress|serif|sans[-\s]serif|lettering)\b[^.!?]*?(?:1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))["']?[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
             ''
           )
           .replace(/(^|[.!?]\s+)(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?\s*[.,;:]?(?=\s|$)/gi, '$1')
@@ -970,10 +993,11 @@ export function validateAndPolishImageScenes(
       const isStrongPromptAngle = Boolean(
         syncedFraming.cameraAngle && syncedFraming.cameraAngle !== 'Eye-Level'
       );
-      const cameraAngle =
+      const rawCandidateAngle =
         isStrongPromptAngle || !cleanedRawAngle || /^eye[-\s]level$/i.test(cleanedRawAngle)
           ? syncedFraming.cameraAngle || cleanedRawAngle
           : cleanedRawAngle;
+      const cameraAngle = normalizeKnownAngleLabel(rawCandidateAngle);
       const shotType =
         syncedFraming.shotType ||
         generatedBeat?.shotType ||
@@ -1381,8 +1405,19 @@ export interface ImageContinuityIssue {
     | 'snake_case_leak'
     | 'missing_beat_action'
     | 'age_state_contradiction'
-    | 'unfilmable_abstraction';
+    | 'unfilmable_abstraction'
+    | 'stray_year_stamp';
   message: string;
+}
+
+function normalizeKnownAngleLabel(angle: string): string {
+  const trimmed = angle.trim();
+  for (const entry of ANGLE_LABELS) {
+    if (entry.re.test(trimmed) && trimmed.replace(/\s+/g, ' ').toLowerCase() === entry.label.toLowerCase()) {
+      return entry.label;
+    }
+  }
+  return trimmed;
 }
 
 const ANGLE_LABELS: Array<{ re: RegExp; label: string }> = [
@@ -1426,10 +1461,16 @@ function inferFramingAndAngleFromPrompt(prompt: string): { shotType?: string; ca
 }
 
 const AGE_STATE_CONTRADICTION_RE =
-  /\b(?:infant|newborn|baby|toddler)(?:\s+(?:god|goddess|boy|girl|child|son|daughter|heir))?\s+(?:with|having|bearing|displaying|showing)\s+(?:an?\s+)?(?:athletic\s+build|muscular(?:\s+build)?|broad[-\s]shouldered|bearded|full[-\s]grown)\b/i;
+  /\b(?:infant|newborn|baby|toddler)(?:\s+(?:god|goddess|boy|girl|child|son|daughter|heir))?\s+(?:with|having|bearing|displaying|showing)\s+(?:an?\s+)?(?:athletic\s+build|muscular(?:\s+build)?|broad[-\s]shouldered|bearded|full[-\s]grown)\b|\byoung\s+(?:girl|boy)\b[^.!?]{0,65}\b(?:wrapped\s+in\s+(?:a\s+)?(?:soft\s+|warm\s+)?(?:white\s+)?(?:woolen\s+)?blanket\s+in\s+(?:her|his)\s+arms|swaddled\s+in\s+(?:her|his)\s+arms|newborn\s+(?:baby|infant|daughter|son))\b/i;
 
 const UNFILMABLE_ABSTRACTION_RE =
-  /\b(?:as\s+(?:he|she|they)\s+believes?|highlights?\s+(?:his|her|their)\s+transformation|unseen\s+(?:divine|magical|dark|mystical)?\s*(?:pressure|force|influence|power)|internal\s+struggle|sense\s+of\s+destiny|feeling\s+of\s+dread|realizes?\s+that|decides?\s+that)\b/i;
+  /\b(?:as\s+(?:he|she|they)\s+believes?|highlights?\s+(?:his|her|their)\s+transformation|unseen\s+(?:divine|magical|dark|mystical)?\s*(?:pressure|force|influence|power)|internal\s+struggle|sense\s+of\s+destiny|feeling\s+of\s+dread|realizes?\s+that|decides?\s+that|symboliz(?:e|es|ing)\s+(?:a\s+)?legacy|continues?\s+to\s+persist|radiates?\s+(?:a\s+)?quiet\s+strength|embodies?\s+(?:the\s+)?spirit)\b/i;
+
+const STRAY_LETTERING_YEAR_RE =
+  /(?:title[-\s]card|letterpress|paper\s+rectangle|plaque|plate|banner|stamp)(?:[^.!?]{0,75}?)\b(?:reads|reading|displays|displaying|shows|showing)\s+["']?(1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))["']?/i;
+
+const CHAINED_SPAN_RE = /\b(?:were\s+chained|chained\s+(?:inside|to|up|in))\b/i;
+const CHAINED_VISUAL_RE = /\b(?:chains?|shackles?|shackled|fetters?|manacles?|bound\s+in\s+iron)\b/i;
 
 const PREGNANCY_SPAN_RE = /\bpregnant\b/i;
 const PREGNANCY_VISUAL_RE =
@@ -1711,16 +1752,23 @@ export function findImageContinuityIssues(
           code: 'missing_beat_action',
           message: 'Narration mentions freeing prisoners, but the prompt does not show broken/shattered chains or rising free.',
         });
+      } else if (CHAINED_SPAN_RE.test(spanText) && !CHAINED_VISUAL_RE.test(promptText)) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'missing_beat_action',
+          message: 'Narration mentions chained captives, but the prompt shows no visible chains, shackles, or manacles.',
+        });
       }
 
-      // 8. Age / life-stage contradiction (e.g. "infant with athletic build")
+      // 8. Age / life-stage contradiction (e.g. "infant with athletic build" or "young girl" wrapped as newborn)
       const ageMatch = promptText.match(AGE_STATE_CONTRADICTION_RE);
       if (ageMatch) {
         issues.push({
           sceneIndex: sc.index,
           beatIndex: b.beatIndex,
           code: 'age_state_contradiction',
-          message: `Age contradiction "${ageMatch[0]}": remove adult traits from infant/child beats.`,
+          message: `Age contradiction "${ageMatch[0]}": remove mismatched adult or child traits from infant/newborn beats.`,
         });
       }
 
@@ -1733,6 +1781,19 @@ export function findImageContinuityIssues(
           code: 'unfilmable_abstraction',
           message: `Unfilmable phrase "${absMatch[0]}": replace internal thoughts/meta wording with a concrete visible action or prop.`,
         });
+      }
+
+      // 10. Stray hallucinated year stamp on a beat without a 4-digit year in narration
+      if (!YEAR_TOKEN_RE.test(spanText)) {
+        const strayMatch = promptText.match(STRAY_LETTERING_YEAR_RE);
+        if (strayMatch) {
+          issues.push({
+            sceneIndex: sc.index,
+            beatIndex: b.beatIndex,
+            code: 'stray_year_stamp',
+            message: `Hallucinated year "${strayMatch[1]}" on a non-year beat; remove all date/letterpress/title-card text.`,
+          });
+        }
       }
     }
   }
@@ -1845,8 +1906,9 @@ export function buildTargetedPolishPrompt(
     '- Fix style_contamination by replacing photoreal lens/skin terms (85mm, bokeh, skin pores, DSLR, film grain) with style-native wording matching the locked art style.',
     '- Fix snake_case_leak by replacing any raw snake_case id with the real human character/object name and its concise visual description.',
     '- Fix missing_beat_action by staging a clear PG-13 camera-visible physical action, gesture, or biological state directly depicting the beat narration (e.g. rounded pregnant belly cradled with both hands, head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattered iron chains in sparks, newborn in birthing chamber).',
-    '- Fix age_state_contradiction by removing adult traits ("athletic build", "muscular", "bearded") from any infant, newborn, baby, or child.',
-    '- Fix unfilmable_abstraction by replacing mental/meta phrases ("as he believes", "highlights his transformation", "unseen divine pressure") with a concrete visible expression, pose, or prop.',
+    '- Fix age_state_contradiction by removing adult traits ("athletic build", "muscular", "bearded") or child traits ("young girl/boy") from any infant or newborn beat.',
+    '- Fix unfilmable_abstraction by replacing mental/meta phrases ("as he believes", "highlights his transformation", "unseen divine pressure", "symbolizing a legacy") with a concrete visible expression, pose, or prop.',
+    '- Fix stray_year_stamp by removing any hallucinated year, plaque, paper rectangle, or letterpress lettering on beats without a 4-digit year in narration.',
     '- Keep prompts self-contained natural prose (2-4 sentences), zero meta prefixes (no Wide:, Close:, Palette:, Base Lighting:, directly inside the imagePrompt), zero empty buzzwords, zero motion/audio cues, ending with ' + aspectFlag,
     '- Return exact sceneIndex, beatIndex, and updated visualFocus for every rewritten beat.',
     '',

@@ -2407,4 +2407,200 @@ runTest('Catches missing beat actions, infant adult-trait contradictions, unfilm
   assert.ok(synced[0].beats[0].imagePrompt.includes('sitting in a vast stone hall'));
 });
 
+// 30. Regression: Lighthouse Keeper's Legacy 7 stress-test fixes
+runTest('Fixes hallucinated 1919 letterpress stamp, Harbor Harbor dedupe, windowless+window conflict, missing chains, newborn young-girl leak, legacy abstraction, and lowercase angle casing', () => {
+  const lighthouseReq: GenerateStoryRequest = {
+    story: 'In 1889, heavily pregnant Clara heard the bell. Three sailors were chained. On November 4, she gave birth to Mina.',
+    characterStyle: 'Hand-painted 1990s studio gouache illustration',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Lighthouse Keeper's Legacy",
+      archetype: 'character_narrative',
+      artStyle: 'Hand-painted 1990s studio gouache illustration',
+      colorPalette: 'warm amber and slate shadows',
+      lighting: 'soft candlelight',
+      era: '1889',
+      setting: 'Harbor Harbor Jail Cell',
+      worldStyle: 'Hand-painted 1990s studio gouache illustration',
+      cast: [
+        {
+          id: 'clara',
+          name: 'Clara Clara',
+          role: 'Lighthouse Keeper',
+          visualLock: 'woman in a wool skirt',
+          shortLock: 'woman in skirt',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'jail_cell',
+          name: 'Harbor Harbor Jail Cell',
+          locationType: 'interior',
+          visualLock: 'a damp, windowless stone chamber with rusted iron bars',
+          keyLightDirection: 'dull moonlight from a high barred window',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        {
+          id: 'brass_compass',
+          name: 'Brass Brass Compass',
+          shortLock: 'an intact brass compass',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    lighthouseReq
+  );
+
+  // A. Doubled word dedupe & windowless+window contradiction cleanup
+  assert.equal(bible.cast[0].name, 'Clara');
+  assert.equal(bible.locations[0].name, 'Harbor Jail Cell');
+  assert.equal(bible.props?.[0].name, 'Brass Compass');
+  assert.ok(!/windowless/i.test(bible.locations[0].visualLock), `windowless should be removed, got: ${bible.locations[0].visualLock}`);
+
+  // B. Prompt rules contain no copyable 1919/1942 years and include outerwear + heard-from-distance + no-rewind rules
+  const biblePrompt = buildCompactBiblePrompt(lighthouseReq, [
+    {
+      index: 1,
+      narratorLine: 'Clara threw on her heavy navy wool coat.',
+      estimatedSeconds: 3,
+      beats: [{ beatIndex: 1, textSpan: 'Clara threw on her heavy navy wool coat.', estimatedSeconds: 3 }],
+    },
+  ]);
+  assert.ok(biblePrompt.includes('added/removed outerwear or costumes'));
+  assert.ok(biblePrompt.includes('do NOT write "windowless" if keyLightDirection uses light from a window'));
+
+  const batchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: 'On November 4, Clara gave birth.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'On November 4,', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(!batchPrompt.includes('1919'), 'Rule 14 must not contain literal example year 1919');
+  assert.ok(batchPrompt.includes('simply hears a sound from outside'));
+  assert.ok(batchPrompt.includes('Never rewind an already-completed action'));
+
+  // C. Hallucinated paper rectangle letterpress "1919" stripped & lowercase angle normalized to Title Case
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 8,
+        narratorLine: 'On November 4, Clara gave birth inside the cottage.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'On November 4,',
+            estimatedSeconds: 3,
+            locationId: 'jail_cell',
+            shotType: 'Medium Shot',
+            cameraAngle: 'low-angle',
+            imagePrompt:
+              'Medium shot of Clara resting near the warm hearth, featuring a weathered cream paper rectangle with bold serif letterpress lettering that reads 1919, rendered in Hand-painted 1990s studio gouache illustration. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 8,
+        narratorLine: 'On November 4, Clara gave birth inside the cottage.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'On November 4,', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(!polished[0].beats[0].imagePrompt.includes('1919'), `Stray 1919 should be stripped, got: ${polished[0].beats[0].imagePrompt}`);
+  assert.equal(polished[0].beats[0].cameraAngle, 'Low-Angle');
+
+  // D. Continuity detectors catch stray_year_stamp, missing chains, newborn young-girl leak, and legacy abstraction
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 3,
+        narratorLine: 'Three trapped sailors were chained inside the cell.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Three trapped sailors were chained',
+            locationId: 'jail_cell',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide shot of three wet sailors huddled behind rusted iron bars inside a damp stone cell, rendered in Hand-painted 1990s studio gouache illustration. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+      {
+        index: 8,
+        narratorLine: 'On November 4, she tucked her daughter named Mina beside the compass.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'On November 4,',
+            locationId: 'jail_cell',
+            shotType: 'Close-Up',
+            imagePrompt:
+              'Close-up of a weathered cream paper rectangle plaque displaying 1919 beside a hearth, rendered in Hand-painted 1990s studio gouache illustration. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+          {
+            beatIndex: 5,
+            textSpan: 'daughter named Mina,',
+            locationId: 'jail_cell',
+            shotType: 'Medium Shot',
+            imagePrompt:
+              'Medium shot of Clara cradling Mina, a young girl with dark hair wrapped in a soft white woolen blanket in her arms, rendered in Hand-painted 1990s studio gouache illustration. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+      {
+        index: 11,
+        narratorLine: 'Her quiet courage still lives on.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 5,
+            textSpan: 'still lives on.',
+            locationId: 'jail_cell',
+            shotType: 'Wide Shot',
+            imagePrompt:
+              'Wide shot of a wet cobblestone street symbolizing a legacy of courage that continues to persist, rendered in Hand-painted 1990s studio gouache illustration. --ar 9:16',
+            estimatedSeconds: 3,
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(issues.some((i) => i.sceneIndex === 3 && i.code === 'missing_beat_action'), 'Should flag chained beat with no visible chains');
+  assert.ok(issues.some((i) => i.sceneIndex === 8 && i.beatIndex === 1 && i.code === 'stray_year_stamp'), 'Should flag stray hallucinated 1919');
+  assert.ok(issues.some((i) => i.sceneIndex === 8 && i.beatIndex === 5 && i.code === 'age_state_contradiction'), 'Should flag young girl wrapped as newborn');
+  assert.ok(issues.some((i) => i.sceneIndex === 11 && i.code === 'unfilmable_abstraction'), 'Should flag symbolizing a legacy');
+
+  const polishPrompt = buildTargetedPolishPrompt(issues, [], bible, styleProfile, '--ar 9:16');
+  assert.ok(polishPrompt.includes('Fix stray_year_stamp'));
+});
+
 console.log('\nAll Text-to-Image behavior tests passed!');
