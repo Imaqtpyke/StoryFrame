@@ -13,6 +13,7 @@ import Toast, { ToastNotice } from './components/Toast';
 import { ApiKeyProvider, useApiKey } from './context/ApiKeyContext';
 
 const ResultsView = lazy(() => import('./components/ResultsView'));
+const VideoStudioView = lazy(() => import('./components/videoStudio/VideoStudioView'));
 const LegalView = lazy(() => import('./components/LegalViews'));
 const AiUsageView = lazy(() => import('./components/AiUsageView'));
 const HistoryModal = lazy(() => import('./components/HistoryModal'));
@@ -43,6 +44,7 @@ import {
 const PAGE_TO_PATH: Record<ActivePage, string> = {
   landing: '/',
   generator: '/studio',
+  'video-studio': '/video-studio',
   guide: '/guide',
   terms: '/terms',
   privacy: '/privacy',
@@ -83,6 +85,7 @@ function StoryFrameMain() {
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [openModelOptionsTrigger, setOpenModelOptionsTrigger] = useState(0);
+  const [videoStudioAgentNonce, setVideoStudioAgentNonce] = useState(0);
   const [generationStatusMessage, setGenerationStatusMessage] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const [assistantCharacterStyleOverride, setAssistantCharacterStyleOverride] = useState<{
@@ -477,19 +480,21 @@ function StoryFrameMain() {
     <div className="min-h-screen flex flex-col bg-[#0C0C0B] text-[#F5F5F0] selection:bg-white selection:text-black relative font-narrative">
       <BackgroundEffect />
 
-      <Header
-        activePage={activePage}
-        onNavigate={navigateToPage}
-        onLogoClick={handleLogoClick}
-        onOpenStudio={handleOpenStudio}
-        onOpenHistory={() => setIsHistoryOpen(true)}
-        onOpenAssistant={() => setIsAssistantOpen(true)}
-        historyCount={historyItems.length}
-        isHistoryOpen={isHistoryOpen}
-        isAssistantOpen={isAssistantOpen}
-      />
+      {activePage !== 'video-studio' && (
+        <Header
+          activePage={activePage}
+          onNavigate={navigateToPage}
+          onLogoClick={handleLogoClick}
+          onOpenStudio={handleOpenStudio}
+          onOpenHistory={() => setIsHistoryOpen(true)}
+          onOpenAssistant={() => setIsAssistantOpen(true)}
+          historyCount={historyItems.length}
+          isHistoryOpen={isHistoryOpen}
+          isAssistantOpen={isAssistantOpen}
+        />
+      )}
 
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-12 sm:pb-16 relative z-10">
+      <main className={activePage === 'video-studio' ? 'flex-1 w-full relative z-10' : 'flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-12 sm:pb-16 relative z-10'}>
         {isForbidden ? (
           <Forbidden403View
             errorMessage={errorMessage || undefined}
@@ -568,6 +573,10 @@ function StoryFrameMain() {
                 onCancelGeneration={handleCancelRequest}
                 onUpdateBeat={handleUpdateBeat}
                 onOpenAssistant={() => setIsAssistantOpen(true)}
+                onOpenVideoStudio={() => {
+                  setVideoStudioAgentNonce((n) => n + 1);
+                  navigateToPage('video-studio');
+                }}
               />
             </Suspense>
           ) : (
@@ -581,6 +590,23 @@ function StoryFrameMain() {
               externalCharacterStyle={assistantCharacterStyleOverride}
             />
           )
+        ) : activePage === 'video-studio' ? (
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 bg-[#0C0C0B] text-[#F5F5F0] flex items-center justify-center font-display text-sm">
+                Loading Video Studio...
+              </div>
+            }
+          >
+            <VideoStudioView
+              sourceResult={result}
+              sourceFormat={lastRequest?.format}
+              platform={lastRequest?.platform}
+              autoOpenAgentNonce={videoStudioAgentNonce}
+              onBackToStoryboard={() => navigateToPage('generator')}
+              onToast={showToast}
+            />
+          </Suspense>
         ) : activePage === 'ai-usage' ? (
           <Suspense fallback={null}>
             <AiUsageView
@@ -608,12 +634,14 @@ function StoryFrameMain() {
         )}
       </main>
 
-      <Footer
-        activePage={activePage}
-        onNavigate={navigateToPage}
-        onOpenStudio={handleOpenStudio}
-        onOpenFeedback={() => setIsFeedbackOpen(true)}
-      />
+      {activePage !== 'video-studio' && (
+        <Footer
+          activePage={activePage}
+          onNavigate={navigateToPage}
+          onOpenStudio={handleOpenStudio}
+          onOpenFeedback={() => setIsFeedbackOpen(true)}
+        />
+      )}
 
       <Suspense fallback={null}>
         <FeedbackModal
@@ -685,7 +713,7 @@ function StoryFrameMain() {
       </Suspense>
 
       <Toast notice={toast} onDismiss={() => setToast(null)} />
-      <ScrollToTopButton />
+      {activePage !== 'video-studio' && <ScrollToTopButton />}
     </div>
   );
 }

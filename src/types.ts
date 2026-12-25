@@ -455,6 +455,7 @@ export type OnPartialStoryCallback = (partialResult: StoryGenerationResult) => v
 export type ActivePage =
   | 'landing'
   | 'generator'
+  | 'video-studio'
   | 'ai-usage'
   | 'terms'
   | 'privacy'

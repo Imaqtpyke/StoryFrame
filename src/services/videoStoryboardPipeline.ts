@@ -115,7 +115,10 @@ export interface VideoContinuityIssue {
     | 'missing_audio_cue'
     | 'repeated_framing'
     | 'style_contamination'
-    | 'snake_case_leak';
+    | 'snake_case_leak'
+    | 'teleported_prop'
+    | 'unfilmable_abstraction'
+    | 'lighting_contradiction';
   message: string;
 }
 
@@ -138,7 +141,7 @@ function stripModelSubtitleDuplicates(prompt: string): string {
 }
 
 const ACTION_VERB_RE =
-  /\b(?:walk(?:s|ing)?|step(?:s|ping)?|turn(?:s|ing)?|look(?:s|ing)?|glanc(?:e|es|ing)|blink(?:s|ing)?|breathe(?:s|ing)?|lean(?:s|ing)?|reach(?:es|ing)?|pick(?:s|ing)?|lift(?:s|ing)?|set(?:s|ting)?|pour(?:s|ing)?|stir(?:s|ring)?|peel(?:s|ing)?|press(?:es|ing)?|stick(?:s|ing)?|tug(?:s|ging)?|pull(?:s|ing)?|brush(?:es|ing)?|examin(?:e|es|ing)|adjust(?:s|ing)?|nod(?:s|ding)?|smil(?:e|es|ing)|frown(?:s|ing)?|squint(?:s|ing)?|writ(?:e|es|ing)|plac(?:e|es|ing)|slid(?:e|es|ing)|open(?:s|ing)?|clos(?:e|es|ing)|sway(?:s|ing)?|rippl(?:e|es|ing)|shimmer(?:s|ing)?|flutter(?:s|ing)?|swirl(?:s|ing)?|flow(?:s|ing)?|pool(?:s|ing)?|spread(?:s|ing)?|snag(?:s|ging)?|cling(?:s|ing)?|roll(?:s|ing)?|fall(?:s|ing)?|drift(?:s|ing)?|shift(?:s|ing)?|mov(?:e|es|ing))\b/i;
+  /\b(?:walk(?:s|ing)?|step(?:s|ping)?|turn(?:s|ing)?|look(?:s|ing)?|glanc(?:e|es|ing)|blink(?:s|ing)?|breathe(?:s|ing)?|lean(?:s|ing)?|reach(?:es|ing)?|pick(?:s|ing)?|lift(?:s|ing)?|set(?:s|ting)?|pour(?:s|ing)?|stir(?:s|ring)?|peel(?:s|ing)?|press(?:es|ing)?|stick(?:s|ing)?|tug(?:s|ging)?|pull(?:s|ing)?|brush(?:es|ing)?|examin(?:e|es|ing)|adjust(?:s|ing)?|nod(?:s|ding)?|smil(?:e|es|ing)|frown(?:s|ing)?|squint(?:s|ing)?|writ(?:e|es|ing)|plac(?:e|es|ing)|slid(?:e|es|ing)|open(?:s|ing)?|clos(?:e|es|ing)|sway(?:s|ing)?|rippl(?:e|es|ing)|shimmer(?:s|ing)?|flutter(?:s|ing)?|swirl(?:s|ing)?|flow(?:s|ing)?|pool(?:s|ing)?|spread(?:s|ing)?|snag(?:s|ging)?|cling(?:s|ing)?|roll(?:s|ing)?|fall(?:s|ing)?|drift(?:s|ing)?|shift(?:s|ing)?|mov(?:e|es|ing)|flicker(?:s|ing)?|die(?:s)?|dying|sweep(?:s|ing)?|puls(?:e|es|ing)|glow(?:s|ing)?|snap(?:s|ping)?|swing(?:s|ing)?|spring(?:s|ing)?|trembl(?:e|es|ing)|shiver(?:s|ing)?|fad(?:e|es|ing)|spark(?:s|ing)?|drip(?:s|ping)?|steam(?:s|ing)?|flar(?:e|es|ing)|dim(?:s|ming)?|trac(?:e|es|ing)|tap(?:s|ping)?|grip(?:s|ping)?|clutch(?:es|ing)?|twist(?:s|ing)?|pr(?:y|ies|ying)|fold(?:s|ing)?|wrap(?:s|ping)?|wedg(?:e|es|ing)|hammer(?:s|ing)?|push(?:es|ing)?|brac(?:e|es|ing))\b/i;
 
 const START_FRAME_MOTION_LEAK_RE =
   /\b(?:capturing\s+the\s+moment\s+of\s+[^.,;]{1,40}\s+with\s+smooth\s+motion|with\s+smooth\s+motion|camera\s+(?:slowly\s+)?(?:pans?|tilts?|zooms?|pushes?\s+in|pulls?\s+back|tracks?|dollies?|glides?)|in\s+slow\s+motion|motion\s+blur|smooth\s+push[\s-]in|slow\s+pan|gentle\s+drift)\b/i;
@@ -241,23 +244,31 @@ export function syncShotMetadataWithStartFrame(
 
   let shotType = cleanText(rawShotType, 'Medium Shot');
   if (
-    /\b(?:macro\s+(?:close[- ]up|shot|view|eye[- ]level|high[- ]angle|low[- ]angle)|microscopic\s+(?:close[- ]up|view|shot))\b/.test(framingClause)
+    /\b(?:macro[-\s]+(?:close[-\s]?up|shot|view|eye[-\s]?level|high[-\s]?angle|low[-\s]?angle)|microscopic[-\s]+(?:close[-\s]?up|view|shot))\b/.test(framingClause)
   ) {
     shotType = 'Macro Close-Up';
-  } else if (/\bextreme\s+close[- ]up\b/.test(framingClause)) {
+  } else if (/\bextreme[-\s]+close[-\s]?up\b/.test(framingClause)) {
     shotType = 'Extreme Close-Up';
-  } else if (/\bmedium\s+close[- ]up\b/.test(framingClause)) {
+  } else if (/\bmedium[-\s]+close[-\s]?up\b/.test(framingClause)) {
     shotType = 'Medium Close-Up';
-  } else if (/\bclose[- ]up\b/.test(framingClause)) {
+  } else if (/\bclose[-\s]?up\b/.test(framingClause)) {
     shotType = 'Close-Up';
-  } else if (/\bover[- ]the[- ]shoulder\b/.test(framingClause)) {
+  } else if (/\bover[-\s]+(?:the[-\s]+)?shoulder\b/.test(framingClause)) {
     shotType = 'Over-the-Shoulder';
-  } else if (/\bwide\s+establishing\b/.test(framingClause)) {
+  } else if (/\bwide[-\s]+establishing\b/.test(framingClause)) {
     shotType = 'Wide Establishing';
-  } else if (/\b(?:wide|full)\s+(?:[a-z-]+\s+){0,2}shot\b/.test(framingClause)) {
+  } else if (/\b(?:wide|full)[-\s]+(?:[a-z-]+\s+){0,2}shot\b/.test(framingClause)) {
     shotType = 'Wide Shot';
-  } else if (/\bmedium\s+(?:[a-z-]+\s+){0,2}shot\b/.test(framingClause)) {
+  } else if (/\bmedium[-\s]+(?:[a-z-]+\s+){0,2}shot\b/.test(framingClause)) {
     shotType = 'Medium Shot';
+  } else if (/\b(?:eye[-\s]?level|low[-\s]?angle|high[-\s]?angle|overhead)\b/i.test(shotType)) {
+    shotType = /\bextreme\b/i.test(shotType)
+      ? 'Extreme Close-Up'
+      : /\bwide\b/i.test(shotType)
+      ? 'Wide Shot'
+      : /\bclose\b/i.test(shotType)
+      ? 'Close-Up'
+      : 'Medium Shot';
   }
 
   let cameraAngle = cleanText(rawCameraAngle, 'Eye-Level')
@@ -375,10 +386,19 @@ export function buildVideoBatchPrompt(params: {
     ? `${bible.yearStampTypography.fontStyle} in ${bible.yearStampTypography.color} (${bible.yearStampTypography.plate})`
     : 'clean bold ivory serif title-card lettering';
 
+  const castNameById = new Map(bible.cast.map((c) => [c.id, c.name]));
   const sceneLines = batchScenes
     .map((sc) => {
       const totalSec = sc.estimatedSeconds || (sc.beats.length || 1) * clipSec;
-      const header = `Scene ${sc.index} (~${totalSec}s total, ${sc.beats.length} beat${sc.beats.length === 1 ? '' : 's'}): "${sc.narratorLine}"`;
+      const activeForScene = (bible.stateTimeline || []).filter(
+        (st) => sc.index >= st.fromSceneIndex && (!st.untilSceneIndex || sc.index <= st.untilSceneIndex)
+      );
+      const stateTag = activeForScene.length
+        ? ` [Active states: ${activeForScene
+            .map((st) => `${castNameById.get(st.castId) || st.castId}: ${st.condition}`)
+            .join('; ')}]`
+        : '';
+      const header = `Scene ${sc.index}${stateTag} (~${totalSec}s total, ${sc.beats.length} beat${sc.beats.length === 1 ? '' : 's'}): "${sc.narratorLine}"`;
       const beatLines = sc.beats.map((bt, bIdx) => {
         const line = `  Beat ${bt.beatIndex} (~${bt.estimatedSeconds || clipSec}s clip): "${bt.textSpan}"`;
         const nextBeat = sc.beats[bIdx + 1];
@@ -423,8 +443,8 @@ export function buildVideoBatchPrompt(params: {
     `6. YEAR STAMP: ONLY when a beat's own textSpan explicitly contains a 4-digit year (e.g. 1941, 1968), set yearStamp and include crisp foreground title-card overlay lettering (never painted on background walls) reading that exact year in ${typoText} inside startFramePrompt. NEVER add year bars, black rectangular plates, monospace pixel dates, or title cards on beats without an explicit 4-digit year in their own line (even after phrases like "Nine years later").`,
     '7. Keep brand/alphanumeric names intact (e.g. "3M", never "3 M"). Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes. Format the cameraMovement JSON field in Title Case (e.g. "Slow Push-In", "Static"), while keeping camera wording natural lowercase inside i2vMotionPrompt prose.',
     '8. SPEAKER & EMOTION TRACKING: Keep short follow-up dialogue quotes (like "Why?" or a sharp reply) on the actual speaker implied by the previous scene and narration; do NOT switch speakers arbitrarily. Match facial expressions and body reactions strictly to who actually won, lost, or reacted in the story.',
-    '9. IDIOMATIC ACTIONS & PROP STATES: Interpret idiomatic phrases by their real meaning (for example, "pays for 12 eggs" means paying coins or money for eggs, NOT handing back 12 physical eggs). Preserve explicitly stated prop states across subsequent scenes (for example, "boiled beans" stay boiled or steaming, never "dried beans").',
-    '10. LOCATION CONTINUITY: Keep consecutive resolution or dialogue beats inside the same active location unless the narration explicitly moves somewhere else. Use dedicated vignette locations for modern moral analogies at the end of a fable or parable instead of forcing modern examples into the historical or fable setting.',
+    '9. IDIOMATIC ACTIONS & PROP STATES: Interpret idiomatic phrases by their real meaning (for example, "pays for 12 eggs" means paying coins or money for eggs, NOT handing back 12 physical eggs). Preserve explicitly stated prop states across subsequent scenes (for example, "boiled beans" stay boiled or steaming, never "dried beans"). When a lock is picked open or unshackled, show it springing OPEN or falling loose (NEVER "clicking into place"). NEVER write unfilmable abstractions in startFramePrompt or i2vMotionPrompt (no "contrasted with the memory of", "to signify a hidden strength", "holding the legacy together").',
+    '10. LOCATION CONTINUITY: Keep consecutive resolution or dialogue beats inside the same active location unless the narration explicitly moves somewhere else. Once a room goes dark during a night blackout, air-raid, or storm, keep it DARK in subsequent scenes of that same night (candlelight, emergency glow, dead/unlit overhead fluorescent tubes): NEVER revert to earlier daytime "warm sunlight" until dawn or a new era. Use dedicated vignette locations for modern moral analogies ("Today, whenever a...") instead of forcing modern passengers/students into historical rooms; NEVER teleport a historical hidden object (such as a brass token, amber bottle, or tape reel) onto a modern subway bench, library shelf, or bag: keep the frame on the modern person reacting OR cut cleanly back to the prop inside its actual historical hiding place or museum.',
     '',
     'SCENES & BEATS TO WRITE:',
     sceneLines,
@@ -541,6 +561,54 @@ export function validateAndPolishVideoScenes(
       }
 
       startFrame = deduplicateSentences(startFrame).replace(/[.,;:\s]+$/, '').trim();
+      // Ensure locked art style medium prefix is preserved (re-attaches prefix when model echoed only palette tail)
+      const fullArtStyle = (styleProfile.artStyle || '').trim();
+      if (fullArtStyle && !new RegExp(escapeRegExp(fullArtStyle), 'i').test(startFrame)) {
+        const splitMatch = fullArtStyle.match(/^(.+?)\s+(in|with)\s+(.+)$/i);
+        const styleHead = splitMatch ? splitMatch[1].trim() : fullArtStyle;
+        const styleConn = splitMatch ? splitMatch[2].toLowerCase() : '';
+        const styleTail = splitMatch ? splitMatch[3].trim() : '';
+        const headWords = styleHead
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3);
+        const sfLow = startFrame.toLowerCase();
+        const hasHeadPrefix =
+          headWords.length > 0 &&
+          headWords.slice(0, Math.min(2, headWords.length)).every((w) => new RegExp(`\\b${escapeRegExp(w)}\\b`, 'i').test(sfLow));
+        if (!hasHeadPrefix) {
+          const tailLead = styleTail
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter((w) => w.length >= 3)
+            .slice(0, 3);
+          const tailRx =
+            tailLead.length >= 2
+              ? new RegExp(`\\b${escapeRegExp(tailLead[0])}\\s+${escapeRegExp(tailLead[1])}`, 'i')
+              : null;
+          if (tailRx && tailRx.test(startFrame)) {
+            startFrame = startFrame.replace(tailRx, (m) => `${styleHead} ${styleConn} ${m}`);
+          } else {
+            const lead2 = fullArtStyle
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .filter((w) => w.length >= 3)
+              .slice(0, 2);
+            if (lead2.length >= 2) {
+              startFrame = startFrame
+                .replace(
+                  new RegExp(
+                    `[,.;\\s]*(?:rendered|depicted|styled|illustrated)\\s+in\\s+${escapeRegExp(lead2[0])}\\s+${escapeRegExp(lead2[1])}[^.!?]*[.!?]?$`,
+                    'i'
+                  ),
+                  ''
+                )
+                .trim();
+            }
+            startFrame = `${startFrame.replace(/[.,;:\s]+$/, '')}, ${fullArtStyle}`;
+          }
+        }
+      }
       const subtitleStartDirective = subtitleSpec ? ` ${subtitleSpec.imageDirective(pb.textSpan)}` : '';
       startFrame = `${startFrame}.${subtitleStartDirective} ${aspectFlag}`;
 
@@ -577,7 +645,10 @@ export function validateAndPolishVideoScenes(
       });
 
       const cameraMovement = formatCameraMovementTitleCase(raw?.cameraMovement);
-      let motionBody = deduplicateSentences(bodyWithoutAudio).trim();
+      let motionBody = deduplicateSentences(bodyWithoutAudio)
+        .replace(/\b(?:static|locked[\s-]?off)\s+(zoom(?:[\s-]?(?:in|out))?|pan(?:ning)?|tilt(?:ing)?|dolly(?:ing)?|push[\s-]?in|pull[\s-]?back|track(?:ing)?)\b/gi, 'smooth $1')
+        .replace(/\b(slow|gentle|subtle)\s+smooth\s+/gi, '$1 ')
+        .trim();
       if (!motionBody) {
         motionBody = /\b(?:static|locked[\s-]?off|still|hold\s+steady)\b/i.test(cameraMovement)
           ? `Subtle continuous movement unfolds across the frame while the camera holds steady for ${beatClipSec} seconds.`
@@ -637,6 +708,27 @@ export function findVideoContinuityIssues(
   for (const sc of scenes) {
     for (const b of sc.beats || []) {
       flatBeats.push({ sceneIndex: sc.index, beat: b });
+    }
+  }
+
+  const activeBlackoutScenes = new Set<number>();
+  let inBlackout = false;
+  for (const sc of [...scenes].sort((a, b) => a.index - b.index)) {
+    const narr = sc.narratorLine || '';
+    if (
+      /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty)\s*(?:-|\s)?\s*(?:years?|decades?|months?|weeks?|days?)\s+later\b|\b(?:in\s+(?:19|20)\d{2}|next\s+morning|the\s+following\s+morning|at\s+dawn|sunrise|sunlit|lights?\s+(?:came|flickered)\s+back|power\s+returned|today|nowadays)\b/i.test(
+        narr
+      )
+    ) {
+      inBlackout = false;
+    } else if (
+      /\b(?:air-raid\s+blackout|blackout\s+killed|power\s+outage|blown\s+(?:street\s+)?fuse|every\s+overhead\s+fluorescent\s+tube\s+went\s+(?:completely\s+)?dead|went\s+dark|plunged\s+.*\s+darkness)\b/i.test(
+        narr
+      )
+    ) {
+      inBlackout = true;
+    } else if (inBlackout) {
+      activeBlackoutScenes.add(sc.index);
     }
   }
 
@@ -743,6 +835,80 @@ export function findVideoContinuityIssues(
         message: `Raw identifier "${snakeMatch[0]}" leaked into the prompt.`,
       });
     }
+
+    const parentScene = scenes.find((s) => s.index === sceneIndex);
+    const parentNarr = parentScene?.narratorLine || '';
+
+    // 8. Unfilmable abstractions inside Start Frame or Flow Motion prose
+    const absMatch = `${startFrame} ${motionBody}`.match(
+      /\b(?:memory\s+of\s+the\s+[a-z]+|to\s+signify\b|signif(?:y|ies|ying)\s+a?\s*hidden|holding\s+the\s+legacy\s+together|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:forgotten|protection|past|sacrifices?|memory|passage|history|time|legacy)|unseen\s+presence)\b/i
+    );
+    if (absMatch) {
+      issues.push({
+        sceneIndex,
+        beatIndex: b.beatIndex,
+        code: 'unfilmable_abstraction',
+        message: `Unfilmable wording "${absMatch[0]}"; replace with concrete camera-visible action or prop detail.`,
+      });
+    }
+
+    // 9. Active/flickering overhead fluorescent lighting OR warm sunlight during an ongoing blackout
+    const isActiveFluorInBlackout =
+      /\b(?:power\s+outage|blackout|completely\s+dead)\b/i.test(`${parentNarr} ${b.textSpan || ''}`) &&
+      /\b(?:flickering|glowing|bright|harsh|buzzing|lit)\s+(?:overhead\s+)?fluorescent\b|\b(?:harsh|buzzing)\s+fluorescent\s+overhead\b/i.test(
+        `${startFrame} ${motionBody}`
+      ) &&
+      !/\b(?:unlit|dead|dark|off|extinguished)\s+(?:overhead\s+)?fluorescent\b|\bfluorescent\s+(?:lights?|tubes?)\s+(?:overhead\s+)?(?:are|is|go|went)\s+(?:dark|dead|off|unlit|extinguished)\b/i.test(startFrame) &&
+      !/\b(?:before\s+(?:she|he|they)\s+replied|snap\s+off|die\s+out)\b/i.test(`${b.textSpan || ''} ${motionBody}`);
+    const isSunlightInOngoingBlackout =
+      activeBlackoutScenes.has(sceneIndex) &&
+      loc?.locationType !== 'exterior' &&
+      /\b(?:warm\s+sunlight|golden\s+sunlight|bright\s+sunlight|sunbeams|sun-drenched|sunlit)\b/i.test(
+        `${startFrame} ${motionBody}`
+      );
+    if (isActiveFluorInBlackout || isSunlightInOngoingBlackout) {
+      issues.push({
+        sceneIndex,
+        beatIndex: b.beatIndex,
+        code: 'lighting_contradiction',
+        message: isSunlightInOngoingBlackout
+          ? 'Ongoing blackout interior scene reverted to warm/golden sunlight; keep the room dark with candle/flashlight/emergency glow.'
+          : 'Blackout beat still lights the scene with active/flickering fluorescent tubes; keep ceiling tubes unlit and use emergency/phone/flashlight glow.',
+      });
+    }
+
+    // 10. Historical prop teleported into a modern analogy room (e.g. subway bench or library shelf)
+    if (
+      /\b(?:today|nowadays|whenever\s+(?:a|an|someone))\b/i.test(parentNarr) &&
+      loc &&
+      !/\b(?:museum|gallery|exhibit|archive|vault)\b/i.test(loc.name || '') &&
+      !/\b(?:museum|gallery|exhibit|display\s+case|floorboard|tile|cavity|drain|cabinet|panel|granite\s+stone|niche)\b/i.test(
+        startFrame
+      )
+    ) {
+      for (const prop of bible.props || []) {
+        if (!prop.firstSceneIndex || prop.firstSceneIndex >= sceneIndex) continue;
+        const propStop = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'one', 'two', 'old', 'new', 'big', 'red', 'dim']);
+        const propWords = prop.name
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3 && !propStop.has(w));
+        if (propWords.length < 2) continue;
+        const headNoun = propWords[propWords.length - 1];
+        const descriptors = propWords.slice(0, -1);
+        const sfLow = startFrame.toLowerCase();
+        const wordPresent = (w: string) => new RegExp(`\\b${w}\\b`, 'i').test(sfLow);
+        if (wordPresent(headNoun) && descriptors.some((d) => wordPresent(d))) {
+          issues.push({
+            sceneIndex,
+            beatIndex: b.beatIndex,
+            code: 'teleported_prop',
+            message: `Historical prop "${prop.name}" appears inside modern analogy setting "${loc.name}"; keep the frame on the modern person or cut back to its original hiding place/museum.`,
+          });
+          break;
+        }
+      }
+    }
   }
 
   return issues;
@@ -804,6 +970,9 @@ export function buildVideoPolishPrompt(
     `- i2vMotionPrompt: Start with "(~${clipSec}s clip) ", describe continuous physical action evolving from startFramePrompt + one smooth camera move fitting ${clipSec}s, ending with ${aspectFlag}.`,
     '- Keep ambientSfx concrete foley/room tone only (no spoken words, no square brackets).',
     '- Vary shotType and cameraAngle if repeated_framing is flagged.',
+    '- Fix teleported_prop by removing the historical object from the modern analogy room (subway bench, library shelf, bag) and either staying on the modern person reacting OR cutting cleanly back to the prop inside its established historical hiding place or museum.',
+    '- Fix unfilmable_abstraction by replacing abstract phrases ("memory of", "to signify", "legacy together") with concrete visible motion or prop details.',
+    '- Fix lighting_contradiction by keeping ceiling fluorescent tubes unlit/dead and omitting warm/golden sunlight during ongoing power outages and blackouts, using phone/candle/flashlight/emergency glow instead.',
     ...(subtitleSpec
       ? [
           '- Do NOT write any "Text overlay:", "Subtitle:", or embedded subtitle sentence inside startFramePrompt or i2vMotionPrompt; the pipeline appends the locked subtitle directive automatically.',

@@ -1335,4 +1335,394 @@ runTest('Collapses doubled articles, recognizes static composition, and includes
   assert.ok(batchPrompt.includes('LOCATION CONTINUITY:'));
 });
 
+// 14. Regression: 5-script video torture fixes (hyphenated shot sync, active states header, teleported_prop, unfilmable_abstraction, lighting_contradiction)
+runTest('Syncs hyphenated/angle-leaked shot metadata, stamps active states, and catches teleported props, unfilmable abstractions, and blackout lighting contradictions', () => {
+  // 1. Hyphenated framing & angle-word sanitization in shotType
+  const medCu = syncShotMetadataWithStartFrame(
+    'Medium-close-up, high-angle shot of a baker beside the oven. --ar 9:16',
+    'Close-Up',
+    'Eye-Level'
+  );
+  assert.equal(medCu.shotType, 'Medium Close-Up');
+  assert.equal(medCu.cameraAngle, 'High-Angle');
+
+  const angleLeak = syncShotMetadataWithStartFrame(
+    'Extreme eye-level shot of a golden watch spring inside the gears. --ar 9:16',
+    'Extreme eye-level shot',
+    'Eye-Level'
+  );
+  assert.equal(angleLeak.shotType, 'Extreme Close-Up');
+  assert.equal(angleLeak.cameraAngle, 'Eye-Level');
+
+  // 2. Inline active states and new continuity rules in buildVideoBatchPrompt
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Neon Pinball Heir',
+      archetype: 'mystery',
+      artStyle: '1980s neon-noir cel animation',
+      colorPalette: 'cyan, amber, indigo',
+      lighting: 'emergency amber glow',
+      era: '1983 and modern day',
+      setting: 'Arcade Workshop',
+      worldStyle: '1980s neon-noir cel animation',
+      cast: [
+        {
+          id: 'leo',
+          name: 'Leo Park',
+          role: 'Technician',
+          visualLock: 'Teenage boy in denim jacket.',
+          shortLock: 'Teen boy in denim jacket.',
+          firstSceneIndex: 1,
+        },
+      ],
+      stateChanges: [
+        {
+          castId: 'leo',
+          fromSceneIndex: 5,
+          visibleChange: 'white gauze bandage wrapped around left forearm',
+        },
+      ],
+      locations: [
+        {
+          id: 'bakery_interior',
+          name: 'Bakery Interior',
+          locationType: 'interior',
+          visualLock: 'Brick oven bakery',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'subway_train',
+          name: 'Stalled Subway Train',
+          locationType: 'interior',
+          visualLock: 'Dim stalled subway carriage',
+          firstSceneIndex: 13,
+        },
+        {
+          id: 'modern_library',
+          name: 'Modern Library',
+          locationType: 'interior',
+          visualLock: 'Dark campus library aisle',
+          firstSceneIndex: 14,
+        },
+      ],
+      props: [
+        {
+          id: 'gold_token',
+          name: 'Gold Brass Token',
+          shortLock: 'Tarnished 1983 brass arcade token',
+          firstSceneIndex: 2,
+        },
+        {
+          id: 'amber_bottle',
+          name: 'Amber Glass Bottle',
+          shortLock: 'Stoppered 1927 amber apothecary bottle',
+          firstSceneIndex: 2,
+        },
+      ],
+    },
+    {
+      story: 'A brass token and an amber bottle were hidden before a blackout.',
+      characterStyle: '1980s neon-noir cel animation',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      targetVideoDuration: 5,
+    }
+  );
+
+  const batchPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 6,
+        narratorLine: 'Leo opened the rusted padlock.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'Leo opened the rusted padlock.', estimatedSeconds: 5 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    clipSec: 5,
+    includeVoiceover: false,
+  });
+  assert.ok(batchPrompt.includes('[Active states: Leo Park: white gauze bandage wrapped around left forearm]'));
+  assert.ok(batchPrompt.includes('NEVER teleport'));
+
+  // 3. findVideoContinuityIssues detects unfilmable_abstraction, lighting_contradiction (active fluor + ongoing blackout sunlight), and teleported_prop
+  const testScenes = [
+    {
+      index: 4,
+      narratorLine: 'Before Claire could leave, an air-raid blackout killed the hanging bulbs.',
+      estimatedSeconds: 5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'an air-raid blackout killed the hanging bulbs.',
+          locationId: 'bakery_interior',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          startFramePrompt: 'Medium eye-level shot of harsh buzzing fluorescent overhead tubes above Claire. --ar 9:16',
+          i2vMotionPrompt: '(~5s clip) Claire turns toward the oven as shadows deepen while the camera slowly pushes in. Audio: faint electrical hum, no spoken dialogue. --ar 9:16',
+          imagePrompt: '(~5s clip) Claire turns toward the oven as shadows deepen while the camera slowly pushes in. Audio: faint electrical hum, no spoken dialogue. --ar 9:16',
+          estimatedSeconds: 5,
+        },
+      ],
+    },
+    {
+      index: 5,
+      narratorLine: 'Reeling backward, Marcel stood beside the cooling brick oven.',
+      estimatedSeconds: 5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Marcel stood beside the cooling brick oven.',
+          locationId: 'bakery_interior',
+          shotType: 'Wide Shot',
+          cameraAngle: 'Eye-Level',
+          startFramePrompt: 'Wide eye-level shot of the bakery interior drenched in warm sunlight from upper-left. --ar 9:16',
+          i2vMotionPrompt: '(~5s clip) Dust drifts in golden sunlight as the camera slowly pans across the cooling brick oven. Audio: creaking wood, no spoken dialogue. --ar 9:16',
+          imagePrompt: '(~5s clip) Dust drifts in golden sunlight as the camera slowly pans across the cooling brick oven. Audio: creaking wood, no spoken dialogue. --ar 9:16',
+          estimatedSeconds: 5,
+        },
+      ],
+    },
+    {
+      index: 12,
+      narratorLine: 'In 1998, a silver-haired Nora entered the sunlit museum inside the lighthouse.',
+      estimatedSeconds: 5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Nora entered the sunlit museum.',
+          locationId: 'bakery_interior',
+          shotType: 'Wide Shot',
+          cameraAngle: 'Eye-Level',
+          startFramePrompt: 'Wide eye-level shot of Nora entering a room filled with warm sunlight. --ar 9:16',
+          i2vMotionPrompt: '(~5s clip) Nora walks slowly across the sunlit floor while the camera tracks gently forward. Audio: soft footsteps, no spoken dialogue. --ar 9:16',
+          imagePrompt: '(~5s clip) Nora walks slowly across the sunlit floor while the camera tracks gently forward. Audio: soft footsteps, no spoken dialogue. --ar 9:16',
+          estimatedSeconds: 5,
+        },
+      ],
+    },
+    {
+      index: 13,
+      narratorLine: 'Today, whenever a sleepy passenger rides a stalled subway train, few realize what one brass token unlocked.',
+      estimatedSeconds: 5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'few realize what one brass token unlocked.',
+          locationId: 'subway_train',
+          shotType: 'Extreme Close-Up',
+          cameraAngle: 'High-Angle',
+          startFramePrompt: 'Extreme close-up, high-angle shot of a tarnished brass token resting on a dark subway bench, contrasted with the memory of the lighthouse. --ar 9:16',
+          i2vMotionPrompt: '(~5s clip) The camera slowly pulls back to signify a hidden strength holding the legacy together. Audio: faint metallic click, no spoken dialogue. --ar 9:16',
+          imagePrompt: '(~5s clip) The camera slowly pulls back to signify a hidden strength holding the legacy together. Audio: faint metallic click, no spoken dialogue. --ar 9:16',
+          estimatedSeconds: 5,
+        },
+      ],
+    },
+    {
+      index: 14,
+      narratorLine: 'Today, whenever a student studies in a library blackout, few imagine how one amber bottle survived.',
+      estimatedSeconds: 5,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'few imagine how one amber bottle survived.',
+          locationId: 'modern_library',
+          shotType: 'Close-Up',
+          cameraAngle: 'High-Angle',
+          startFramePrompt: 'Close-up, high-angle shot of an amber bottle resting on a dark library shelf behind old books. --ar 9:16',
+          i2vMotionPrompt: '(~5s clip) Dim phone light glides across the glass surface while the camera slowly tilts upward. Audio: faint hum, no spoken dialogue. --ar 9:16',
+          imagePrompt: '(~5s clip) Dim phone light glides across the glass surface while the camera slowly tilts upward. Audio: faint hum, no spoken dialogue. --ar 9:16',
+          estimatedSeconds: 5,
+        },
+      ],
+    },
+  ];
+
+  const issues = findVideoContinuityIssues(testScenes, bible);
+  assert.ok(issues.some((i) => i.code === 'lighting_contradiction' && i.sceneIndex === 4));
+  assert.ok(issues.some((i) => i.code === 'lighting_contradiction' && i.sceneIndex === 5));
+  assert.equal(
+    issues.some((i) => i.code === 'lighting_contradiction' && i.sceneIndex === 12),
+    false,
+    'Year-jump sunlit museum epilogue must reset ongoing blackout tracking'
+  );
+  assert.ok(issues.some((i) => i.code === 'teleported_prop' && i.sceneIndex === 13));
+  assert.ok(issues.some((i) => i.code === 'teleported_prop' && i.sceneIndex === 14));
+  assert.ok(issues.some((i) => i.code === 'unfilmable_abstraction' && i.sceneIndex === 13));
+
+  const polishPrompt = buildVideoPolishPrompt(issues, testScenes, bible, styleProfile, '--ar 9:16', 5);
+  assert.ok(polishPrompt.includes('Fix teleported_prop'));
+  assert.ok(polishPrompt.includes('Fix unfilmable_abstraction'));
+  assert.ok(polishPrompt.includes('Fix lighting_contradiction'));
+});
+
+// 15. Regression: Multi-duration (3s/4s/5s/6s/8s/10s) torture fixes
+runTest('Restores dropped art-style medium prefix, fixes static zoom, recognizes flicker/die/sweep verbs, catches 3-letter prop teleports, and ignores dark fluorescent wording', () => {
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Signal Lantern Key',
+      archetype: 'mystery',
+      artStyle:
+        'Vintage 1950s travel poster screenprint in muted olive green, rust crimson, cream parchment sky, sharp geometric silhouettes, and dry ink grain',
+      colorPalette: 'muted olive green, rust crimson, cream parchment sky',
+      lighting: 'dim red lantern glow',
+      era: '1958 and modern day',
+      setting: 'Signal Tower Cabin',
+      worldStyle: 'Vintage 1950s travel poster screenprint',
+      cast: [
+        {
+          id: 'arthur',
+          name: 'Arthur Bell',
+          role: 'Signalman',
+          visualLock: 'Older signalman in dark wool cap.',
+          shortLock: 'Signalman in wool cap.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'signal_tower',
+          name: 'Signal Tower Cabin',
+          locationType: 'interior',
+          visualLock: 'Wooden signal tower cabin',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'modern_studio',
+          name: 'Modern Studio',
+          locationType: 'interior',
+          visualLock: 'Minimalist studio workspace',
+          firstSceneIndex: 10,
+        },
+      ],
+      props: [
+        {
+          id: 'cobalt_jar',
+          name: 'Squat stoneware jar',
+          shortLock: 'Cobalt glazed stoneware jar',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    {
+      story: 'A squat stoneware jar survived a storm blackout.',
+      characterStyle:
+        'Vintage 1950s travel poster screenprint in muted olive green, rust crimson, cream parchment sky, sharp geometric silhouettes, and dry ink grain',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      targetVideoDuration: 10,
+    }
+  );
+
+  // 1. Re-attaches missing art style medium prefix without duplicating the palette tail
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Zoom-In',
+            locationId: 'signal_tower',
+            startFramePrompt:
+              'Medium shot, eye-level of Arthur Bell beside telegraph relays, muted olive green, rust crimson, cream parchment sky, sharp geometric silhouettes, and dry ink grain. --ar 9:16',
+            i2vMotionPrompt:
+              'The camera performs a slow static zoom into the brass key as dust drifts in moonlight.',
+            ambientSfx: 'distant rain on wooden roof',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Arthur waited beside the relay board.',
+        estimatedSeconds: 10,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Arthur waited beside the relay board.',
+            estimatedSeconds: 10,
+          },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    10,
+    false
+  );
+  const sf = polished[0].beats[0].startFramePrompt || '';
+  const mo = polished[0].beats[0].i2vMotionPrompt || '';
+  assert.ok(sf.includes('Vintage 1950s travel poster screenprint in muted olive green'), sf);
+  assert.equal((sf.match(/muted olive green/gi) || []).length, 1, 'Must not double the palette tail');
+  assert.ok(mo.startsWith('(~10s clip) '), mo);
+  assert.ok(!/\bstatic\s+zoom\b/i.test(mo), mo);
+  assert.ok(/\bslow\s+zoom\b/i.test(mo), mo);
+
+  // 2. Detects 3-letter prop noun ("jar"), "representing the forgotten...", clears dark fluorescent false positive & flicker/die/sweep motion verbs
+  const issues = findVideoContinuityIssues(
+    [
+      {
+        index: 6,
+        narratorLine: 'The basement went completely dark during a power outage.',
+        estimatedSeconds: 5,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'went completely dark during a power outage.',
+            locationId: 'signal_tower',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            startFramePrompt:
+              'Wide low-angle shot of the dark cabin where flickering fluorescent lights overhead are dark, Vintage 1950s travel poster screenprint. --ar 9:16',
+            i2vMotionPrompt:
+              '(~5s clip) The lone console flickers and dies while a cold flashlight beam sweeps across the floor. Audio: electrical click, no spoken dialogue. --ar 9:16',
+            imagePrompt:
+              '(~5s clip) The lone console flickers and dies while a cold flashlight beam sweeps across the floor. Audio: electrical click, no spoken dialogue. --ar 9:16',
+            estimatedSeconds: 5,
+          },
+        ],
+      },
+      {
+        index: 10,
+        narratorLine: 'Today, whenever an artist works during a neighborhood blackout, few remember the stoneware jar.',
+        estimatedSeconds: 8,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'few remember the stoneware jar.',
+            locationId: 'modern_studio',
+            shotType: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            startFramePrompt:
+              'Close-up high-angle shot of the cobalt stoneware jar resting on a table in a modern studio, Vintage 1950s travel poster screenprint. --ar 9:16',
+            i2vMotionPrompt:
+              '(~8s clip) Phone light drifts across the glaze, representing the forgotten protection of the past. Audio: soft room tone, no spoken dialogue. --ar 9:16',
+            imagePrompt:
+              '(~8s clip) Phone light drifts across the glaze, representing the forgotten protection of the past. Audio: soft room tone, no spoken dialogue. --ar 9:16',
+            estimatedSeconds: 8,
+          },
+        ],
+      },
+    ],
+    bible
+  );
+
+  assert.equal(issues.some((i) => i.code === 'lighting_contradiction' && i.sceneIndex === 6), false);
+  assert.equal(issues.some((i) => i.code === 'static_motion_prompt' && i.sceneIndex === 6), false);
+  assert.ok(issues.some((i) => i.code === 'teleported_prop' && i.sceneIndex === 10));
+  assert.ok(issues.some((i) => i.code === 'unfilmable_abstraction' && i.sceneIndex === 10));
+});
+
 console.log('\nAll Text-to-Video pipeline tests passed!');

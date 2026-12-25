@@ -14,6 +14,7 @@ interface HeaderProps {
 }
 
 const PAGE_BREADCRUMB: Record<Exclude<ActivePage, 'generator' | 'landing'>, string> = {
+  'video-studio': 'Video Studio',
   'ai-usage': 'AI Usage',
   'byok-security': 'BYOK Security',
   guide: 'Help & Guide',

@@ -597,6 +597,7 @@ export function robustJsonParse<T = unknown>(rawText: string): T {
 export async function executeGeminiSchemaCall<T = unknown>(params: {
   apiKey: string;
   prompt: string;
+  contents?: GeminiContentItem[];
   systemInstruction?: string;
   modelQuality?: GeminiModelQuality;
   modelOverride?: string;
@@ -615,6 +616,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
   const {
     apiKey,
     prompt,
+    contents,
     systemInstruction,
     modelQuality = 'standard',
     modelOverride,
@@ -646,6 +648,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
       apiKey: trimmedKey,
       modelId: modelName,
       promptText: prompt,
+      contents,
       systemInstruction,
       requestedLevel,
       responseMimeType,

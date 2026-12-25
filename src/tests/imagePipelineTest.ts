@@ -2603,4 +2603,747 @@ runTest('Fixes hallucinated 1919 letterpress stamp, Harbor Harbor dedupe, window
   assert.ok(polishPrompt.includes('Fix stray_year_stamp'));
 });
 
+// 31. Regression: Archaeologist's Legacy 6 deeper pipeline fixes
+runTest('Strips cardboard text 1934, stamps inline active states, flags omitted_state_lock, includes previous beat in polish prompt, auto-appends missing artStyle, and catches meta-time wording', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1924, pregnant Nadia pulled on a leather harness. On March 12, she gave birth. Today, whenever a classmate lends a flashlight during a power outage.',
+    characterStyle: 'Tactile stop-motion miniature diorama crafted from hand-sculpted matte clay figures',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Archaeologist's Legacy",
+      archetype: 'character_narrative',
+      artStyle: 'Tactile stop-motion miniature diorama crafted from hand-sculpted matte clay figures',
+      colorPalette: 'dusty ochre, slate stone, and warm lantern amber',
+      lighting: 'warm practical lantern light',
+      era: '1924',
+      setting: 'Canvas Desert Tent',
+      worldStyle: 'Tactile stop-motion miniature diorama crafted from hand-sculpted matte clay figures',
+      cast: [
+        {
+          id: 'nadia',
+          name: 'Nadia',
+          role: 'Archaeologist',
+          visualLock: 'woman in a linen shirt and khaki trousers',
+          shortLock: 'woman in khaki trousers',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'tent',
+          name: 'Canvas Desert Tent',
+          locationType: 'interior',
+          visualLock: 'a canvas expedition tent with lantern and desk',
+          keyLightDirection: 'warm amber lantern light from the left',
+          firstSceneIndex: 1,
+        },
+      ],
+      stateChanges: [
+        {
+          castId: 'nadia',
+          fromSceneIndex: 5,
+          untilSceneIndex: 7,
+          visibleChange: 'wearing a dusty ochre leather harness and brass headlamp',
+        },
+      ],
+    },
+    req
+  );
+
+  // A. Inline active states stamped directly on Scene header + cross-cut + power-outage rules
+  const batchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 7,
+        narratorLine: 'For four hours inside the dark tomb, Nadia struck the lock.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'For four hours', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(batchPrompt.includes('Scene 7 [Active states: Nadia: wearing a dusty ochre leather harness and brass headlamp]'));
+  assert.ok(batchPrompt.includes('parallel cutaway scene'));
+  assert.ok(batchPrompt.includes('turn off overhead fluorescent lights'));
+  assert.ok(!batchPrompt.includes('1934'));
+
+  // B. Recycled cardboard "1934" stripped & missing artStyle auto-appended
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 8,
+        narratorLine: 'On March 12, Nadia gave birth inside the infirmary.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'On March 12,',
+            estimatedSeconds: 3,
+            locationId: 'tent',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium shot of Nadia resting beside a glowing lantern on a wooden cot. A piece of recycled cardboard rests on the table, featuring the text 1934 in faded ochre Typewriter Serif font.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'inside the infirmary,',
+            estimatedSeconds: 3,
+            locationId: 'tent',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt: 'Wide shot of Nadia holding a tiny swaddled newborn inside the canvas expedition tent.',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 8,
+        narratorLine: 'On March 12, Nadia gave birth inside the infirmary.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'On March 12,', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: 'inside the infirmary,', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(!polished[0].beats[0].imagePrompt.includes('1934'), `1934 should be stripped, got: ${polished[0].beats[0].imagePrompt}`);
+  assert.ok(
+    polished[0].beats[1].imagePrompt.includes('Tactile stop-motion miniature diorama'),
+    `Missing artStyle should be auto-appended, got: ${polished[0].beats[1].imagePrompt}`
+  );
+
+  // C. Continuity detectors catch omitted_state_lock, cardboard 1934 stray_year_stamp, and "to represent four hours"
+  const testScenes = [
+    {
+      index: 7,
+      narratorLine: 'For four hours inside the tomb, Nadia snapped the chains and freed Tariq.',
+      estimatedSeconds: 9,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'For four hours',
+          locationId: 'tent',
+          shotType: 'Medium Shot',
+          imagePrompt:
+            'Medium shot of Nadia wiping sweat from her brow to represent four hours of labor inside the tent, rendered in Tactile stop-motion miniature diorama. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 5,
+          textSpan: 'shattered the chains',
+          locationId: 'tent',
+          shotType: 'Close-Up',
+          imagePrompt:
+            'Close-up of Nadia snapping rusted iron chains apart in a burst of sparks, rendered in Tactile stop-motion miniature diorama. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 6,
+          textSpan: 'and freed Tariq',
+          locationId: 'tent',
+          shotType: 'Wide Shot',
+          imagePrompt:
+            'Wide shot of Nadia standing near shackled men inside the tent, rendered in Tactile stop-motion miniature diorama. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+    {
+      index: 8,
+      narratorLine: 'On March 12,',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'On March 12,',
+          locationId: 'tent',
+          shotType: 'Close-Up',
+          imagePrompt:
+            'Close-up of a recycled cardboard scrap featuring the text 1934 in faded ochre font, rendered in Tactile stop-motion miniature diorama. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+  ];
+
+  const issues = findImageContinuityIssues(testScenes, bible);
+  assert.ok(issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 1 && i.code === 'omitted_state_lock'), 'Should flag dropped leather harness/headlamp');
+  assert.ok(issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 1 && i.code === 'unfilmable_abstraction'), 'Should flag "to represent four hours"');
+  assert.ok(issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 6 && i.code === 'missing_beat_action'), 'Should flag Beat 6 freeing without broken chains');
+  assert.ok(issues.some((i) => i.sceneIndex === 8 && i.beatIndex === 1 && i.code === 'stray_year_stamp'), 'Should flag cardboard text 1934');
+
+  // D. Targeted polish prompt includes Previous beat context so Beat 6 won't rewind Beat 5
+  const polishPrompt = buildTargetedPolishPrompt(issues, testScenes, bible, styleProfile, '--ar 9:16');
+  assert.ok(polishPrompt.includes('Previous beat (Beat 5, "shattered the chains")'));
+  assert.ok(polishPrompt.includes('NEVER rewind an already-completed step'));
+  assert.ok(polishPrompt.includes('Fix omitted_state_lock'));
+});
+
+// 32. Regression: Clockmaker's Hourglass torture-test fixes
+runTest('Catches power-outage fluorescent lighting, motion blur/audio abstractions, over-shoulder casing, Overhead vs Eye-Level mismatch, and character-scoped omitted_state_lock', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1889, Elena worked with Otto. Today, during a subway power outage, a commuter checks a watch.',
+    characterStyle: 'Hand-painted gothic oil impasto on coarse linen canvas',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Clockmaker's Hourglass",
+      archetype: 'historical_mystery',
+      artStyle: 'Hand-painted gothic oil impasto on coarse linen canvas',
+      colorPalette: 'muted Prussian blue and tarnished brass',
+      lighting: 'dramatic chiaroscuro lighting',
+      era: '1889',
+      setting: 'Prague Brass Workshop',
+      worldStyle: 'Hand-painted gothic oil impasto on coarse linen canvas',
+      cast: [
+        {
+          id: 'otto',
+          name: 'Otto',
+          role: 'Apprentice',
+          visualLock: 'Twelve-year-old boy in a worn wool apron.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'subway',
+          name: 'Subway Car',
+          locationType: 'interior',
+          visualLock: 'a dim modern subway car interior',
+          keyLightDirection: 'unlit ceiling tubes and phone glow from below',
+          firstSceneIndex: 11,
+        },
+      ],
+      stateChanges: [
+        {
+          castId: 'otto',
+          fromSceneIndex: 8,
+          untilSceneIndex: 8,
+          visibleChange: 'covered in black coal soot and smudge marks',
+        },
+      ],
+    },
+    req
+  );
+
+  // A. Bible and batch rules cover power outages, companion animals, mid-scene lighting transitions, exit direction, and no prop teleporting
+  const biblePrompt = buildCompactBiblePrompt(req, [
+    { index: 1, narratorLine: req.story, estimatedSeconds: 5, beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 5 }] },
+  ]);
+  assert.ok(biblePrompt.includes('NEVER soften a power outage or blackout into a "power flicker"'));
+  assert.ok(biblePrompt.includes('perched or held companion animals'));
+  assert.ok(biblePrompt.includes('no anachronistic metallic plate armor'));
+
+  const batchPrompt = buildBatchPromptsRequest(
+    [{ index: 11, narratorLine: 'During a subway power outage,', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'subway power outage,', estimatedSeconds: 3 }] }],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(batchPrompt.includes('PRIOR lighting before the darkness hits'));
+  assert.ok(batchPrompt.includes('NEVER teleport a historical hidden object'));
+  assert.ok(batchPrompt.includes('exiting outward/upward'));
+  assert.ok(batchPrompt.includes('blur of motion'));
+
+  // B. Angle normalization: over-shoulder -> Over-the-Shoulder, and canonical Overhead synced to Wide eye-level shot
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 11,
+        narratorLine: 'Today, during a subway power outage, a commuter checks a wristwatch.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Today,',
+            estimatedSeconds: 3,
+            locationId: 'subway',
+            shotType: 'Medium Shot',
+            cameraAngle: 'over-shoulder',
+            imagePrompt:
+              'Medium over-shoulder shot of a commuter holding a glowing phone inside a dark subway car with unlit overhead fluorescent tubes, rendered in Hand-painted gothic oil impasto on coarse linen canvas.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'during a subway power outage,',
+            estimatedSeconds: 3,
+            locationId: 'subway',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Overhead',
+            imagePrompt:
+              'Wide eye-level shot of commuters sitting under unlit overhead fluorescent tubes inside a stopped subway car, rendered in Hand-painted gothic oil impasto on coarse linen canvas.',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 11,
+        narratorLine: 'Today, during a subway power outage, a commuter checks a wristwatch.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'Today,', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: 'during a subway power outage,', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.equal(polished[0].beats[0].cameraAngle, 'Over-the-Shoulder');
+  assert.equal(polished[0].beats[1].cameraAngle, 'Eye-Level');
+
+  // C. Continuity checks: lighting_contradiction, broadened unfilmable_abstraction, and character-scoped omitted_state_lock
+  const testScenes = [
+    {
+      index: 8,
+      narratorLine: 'Hearing heavy boots thunder up the wooden staircase, she shoved Otto into the coal chute.',
+      estimatedSeconds: 9,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Hearing heavy boots',
+          locationId: 'subway',
+          shotType: 'Medium Shot',
+          imagePrompt:
+            'Medium shot of wooden stairs as vibrations signify movement upward, rendered in Hand-painted gothic oil impasto on coarse linen canvas. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'thunder up the wooden staircase,',
+          locationId: 'subway',
+          shotType: 'Close-Up',
+          imagePrompt:
+            'Close-up of wooden floorboards creaking under an unseen presence on the landing, rendered in Hand-painted gothic oil impasto on coarse linen canvas. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 4,
+          textSpan: 'she shoved Otto into the coal chute',
+          locationId: 'subway',
+          shotType: 'Medium Shot',
+          castIds: ['otto'],
+          imagePrompt:
+            'Medium shot of Otto sliding headfirst into a narrow iron chute wearing a clean wool apron, rendered in Hand-painted gothic oil impasto on coarse linen canvas. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 6,
+          textSpan: 'vanish into the soot.',
+          locationId: 'subway',
+          shotType: 'Wide Shot',
+          imagePrompt:
+            'Wide shot of an empty metal chute filled with dark coal soot and dust marks, rendered in Hand-painted gothic oil impasto on coarse linen canvas. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+    {
+      index: 11,
+      narratorLine: 'During a subway power outage, a commuter checks a watch.',
+      estimatedSeconds: 9,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'During a subway power outage,',
+          locationId: 'subway',
+          shotType: 'Wide Shot',
+          imagePrompt:
+            'Wide shot of a commuter standing under flickering overhead fluorescent tubes in a dark car, rendered in Hand-painted gothic oil impasto on coarse linen canvas. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'a commuter checks a watch.',
+          locationId: 'subway',
+          shotType: 'Medium Shot',
+          imagePrompt:
+            'Medium shot of commuters beneath unlit overhead fluorescent tubes lit by a warm phone glow, rendered in Hand-painted gothic oil impasto on coarse linen canvas. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 4,
+          textSpan: 'outlived an empire.',
+          locationId: 'subway',
+          shotType: 'Close-Up',
+          imagePrompt:
+            'Close-up of a wristwatch beside a train window where the train is a blur of motion representing the passage of history, rendered in Hand-painted gothic oil impasto on coarse linen canvas. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+  ];
+
+  const issues = findImageContinuityIssues(testScenes, bible);
+  assert.ok(issues.some((i) => i.sceneIndex === 8 && i.beatIndex === 1 && i.code === 'unfilmable_abstraction'), 'Should flag "vibrations signify"');
+  assert.ok(issues.some((i) => i.sceneIndex === 8 && i.beatIndex === 2 && i.code === 'unfilmable_abstraction'), 'Should flag "floorboards creaking" / "unseen presence"');
+  assert.ok(issues.some((i) => i.sceneIndex === 8 && i.beatIndex === 4 && i.code === 'omitted_state_lock'), 'Should flag Otto missing coal soot even though Beat 6 empty chute mentions soot');
+  assert.ok(issues.some((i) => i.sceneIndex === 11 && i.beatIndex === 1 && i.code === 'lighting_contradiction'), 'Should flag flickering overhead fluorescent tubes during power outage');
+  assert.ok(!issues.some((i) => i.sceneIndex === 11 && i.beatIndex === 2 && i.code === 'lighting_contradiction'), 'Should NOT flag unlit overhead fluorescent tubes');
+  assert.ok(issues.some((i) => i.sceneIndex === 11 && i.beatIndex === 4 && i.code === 'unfilmable_abstraction'), 'Should flag "blur of motion" / "representing the passage"');
+
+  const polishPrompt = buildTargetedPolishPrompt(issues, testScenes, bible, styleProfile, '--ar 9:16');
+  assert.ok(polishPrompt.includes('Fix lighting_contradiction'));
+});
+
+// 33. Regression: Live Round 1 Glassblower's Ledger torture-loop fixes
+runTest('Replaces partial rendered-in style tails without doubling, dedupes overhead from above, catches teleported_prop, flags sameShot+sameAngle clones, and keeps active wearable states on Wide/Medium beats', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1957, Marta hid a cobalt vial. Today, whenever a student checks notes during a blackout, few suspect what one hidden vial kept safe.',
+    characterStyle:
+      'Risograph print illustration on warm speckled kraft paper, halftone dot shading, slight ink misregistration, deep teal, vermilion red, and mustard yellow palette',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Glassblower's Ledger",
+      archetype: 'historical_mystery',
+      artStyle:
+        'Risograph print illustration on warm speckled kraft paper, halftone dot shading, slight ink misregistration, deep teal, vermilion red, and mustard yellow palette',
+      colorPalette: 'deep teal, vermilion red, and mustard yellow',
+      lighting: 'warm natural sunlight from upper-left',
+      era: '1957',
+      setting: 'Glassworks Workshop',
+      worldStyle:
+        'Risograph print illustration on warm speckled kraft paper, halftone dot shading, slight ink misregistration, deep teal, vermilion red, and mustard yellow palette',
+      cast: [
+        {
+          id: 'marta',
+          name: 'Marta Novak',
+          role: 'Glassblower',
+          visualLock: 'Young woman in a white linen shirt.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'annex',
+          name: 'Workshop Annex',
+          locationType: 'interior',
+          visualLock: 'a dark industrial glassworks annex',
+          keyLightDirection: 'pulsing red furnace glow from lower-center',
+          firstSceneIndex: 4,
+        },
+        {
+          id: 'library',
+          name: 'Campus Library',
+          locationType: 'interior',
+          visualLock: 'a dark modern campus library',
+          keyLightDirection: 'unlit ceiling fixtures and phone glow',
+          firstSceneIndex: 11,
+        },
+      ],
+      props: [
+        {
+          id: 'cobalt_vial',
+          name: 'Cobalt Vial',
+          shortLock: 'A small cobalt blue glass vial sealed with black wax.',
+          firstSceneIndex: 2,
+        },
+      ],
+      stateChanges: [
+        {
+          castId: 'marta',
+          fromSceneIndex: 2,
+          untilSceneIndex: 9,
+          visibleChange: 'wearing a heavy olive wool coat',
+        },
+      ],
+    },
+    req
+  );
+
+  // A. Partial trailing "rendered in Risograph print illustration..." is replaced cleanly instead of doubled, and "overhead ... from above" is deduped
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'Luca stood nearby.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Luca stood nearby.',
+            estimatedSeconds: 3,
+            locationId: 'annex',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium eye-level shot of a boy standing under cool overhead diffuse light from above, rendered in Risograph print illustration with deep teal shadows and mustard yellow highlights.',
+          },
+        ],
+      },
+    ],
+    [{ index: 1, narratorLine: 'Luca stood nearby.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'Luca stood nearby.', estimatedSeconds: 3 }] }],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  const outPrompt = polished[0].beats[0].imagePrompt;
+  assert.equal((outPrompt.match(/rendered in risograph print/gi) || []).length, 1, `Should not double rendered-in tail: ${outPrompt}`);
+  assert.ok(!/overhead\s+diffuse\s+light\s+from\s+above/i.test(outPrompt), `Should dedupe overhead ... from above: ${outPrompt}`);
+
+  // B. Continuity checks: teleported_prop, sameShot+sameAngle clone, and per-beat wearable omitted_state_lock
+  const testScenes = [
+    {
+      index: 3,
+      narratorLine: 'Marta slid the glowing ledger sheets into her coat pocket.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'sliding the glowing ledger sheets',
+          locationId: 'annex',
+          shotType: 'Close-Up',
+          cameraAngle: 'Eye-Level',
+          imagePrompt: 'Close-up of Marta Novak hands sliding glowing ledger sheets into her olive wool coat pocket. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'into her coat pocket.',
+          locationId: 'annex',
+          shotType: 'Close-Up',
+          cameraAngle: 'Eye-Level',
+          imagePrompt: 'Close-up of glowing ledger sheets tucked neatly inside the olive wool coat pocket of Marta Novak. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+    {
+      index: 7,
+      narratorLine: 'Back inside the dark annex, Marta bolted the drain shut.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Back inside the dark annex,',
+          locationId: 'annex',
+          shotType: 'Wide Shot',
+          castIds: ['marta'],
+          imagePrompt: 'Wide shot of Marta Novak wearing a heavy olive wool coat crouching on the floor. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'Marta bolted the drain shut.',
+          locationId: 'annex',
+          shotType: 'Medium Shot',
+          castIds: ['marta'],
+          imagePrompt: 'Medium shot of Marta Novak tightening iron bolts with a heavy wrench on the floor. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+    {
+      index: 11,
+      narratorLine: 'Today, whenever a student checks notes during a blackout, few suspect what one hidden vial kept safe.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'one hidden vial kept safe.',
+          locationId: 'library',
+          shotType: 'Close-Up',
+          imagePrompt: 'Close-up of a small cobalt blue glass vial tucked into a wooden bookshelf inside the dark library. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+  ];
+
+  const issues = findImageContinuityIssues(testScenes, bible);
+  assert.ok(issues.some((i) => i.sceneIndex === 3 && i.beatIndex === 2 && i.code === 'duplicate_consecutive_beat'), 'Should flag consecutive Close-Up Eye-Level clone');
+  assert.ok(issues.some((i) => i.sceneIndex === 7 && i.beatIndex === 2 && i.code === 'omitted_state_lock'), 'Should flag Marta dropping olive wool coat on Medium Shot Beat 2');
+  assert.ok(issues.some((i) => i.sceneIndex === 11 && i.beatIndex === 1 && i.code === 'teleported_prop'), 'Should flag 1957 Cobalt Vial teleported into Campus Library');
+
+  const polishPrompt = buildTargetedPolishPrompt(issues, testScenes, bible, styleProfile, '--ar 9:16');
+  assert.ok(polishPrompt.includes('Fix teleported_prop'));
+});
+
+// 34. Regression: 5-script 550-word live Gemini 3.1 Flash Lite torture suite fixes
+runTest('Strips block-letters 2058 stray year, normalizes close-up/macro cameraAngle, clears chains-around-wrists false positive, and flags unnamed_aged_character', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1648, Mireille Laurent worked at her loom. Thirty-four years later, graying Mireille returned.',
+    characterStyle:
+      'Gilded Byzantine mosaic icon painting with cracked gold-leaf tesserae, lapis lazuli, crimson cinnabar, and soot-black grout lines',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Silk Weaver's Cipher",
+      archetype: 'historical_mystery',
+      artStyle: req.characterStyle,
+      colorPalette: 'gold-leaf yellow, lapis lazuli, crimson cinnabar',
+      lighting: 'warm sunlight from upper-left',
+      era: '1648',
+      setting: 'Stone Tapestry Hall',
+      worldStyle: req.characterStyle,
+      cast: [
+        {
+          id: 'mireille',
+          name: 'Mireille Laurent',
+          role: 'Master Weaver',
+          visualLock: 'Woman in a saffron linen apron.',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'astrid',
+          name: 'Astrid',
+          role: 'Smith',
+          visualLock: 'Woman in a wolf-pelt mantle.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'hall',
+          name: 'Tapestry Hall',
+          locationType: 'interior',
+          visualLock: 'a sunlit stone tapestry hall',
+          keyLightDirection: 'warm sunlight from upper-left',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  const biblePrompt = buildCompactBiblePrompt(req, [
+    { index: 1, narratorLine: req.story, estimatedSeconds: 4, beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 4 }] },
+  ]);
+  assert.ok(biblePrompt.includes('ALWAYS set untilSceneIndex to end historical clothing'));
+
+  // A. Strips hallucinated "imperial block letters reading 2058" and replaces non-angle cameraAngle "close-up"/"macro"
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 18,
+        narratorLine: 'Thirty-four years later, sunlight bathed the long oak table.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'long oak table',
+            estimatedSeconds: 3,
+            locationId: 'hall',
+            shotType: 'Wide Shot',
+            cameraAngle: 'close-up',
+            imagePrompt:
+              'Wide eye-level shot of a long oak table resting in the center of the archive hall as sunlight falls across its surface, revealing a set of imperial block letters reading 2058 in gold-leaf yellow on a black grout border, Gilded Byzantine mosaic icon painting with cracked gold-leaf tesserae, lapis lazuli, crimson cinnabar, and soot-black grout lines.',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'sunlight bathed',
+            estimatedSeconds: 3,
+            locationId: 'hall',
+            shotType: 'Extreme Close-Up',
+            cameraAngle: 'macro',
+            imagePrompt:
+              'Extreme close-up of woven golden silk knots on the oak table, Gilded Byzantine mosaic icon painting with cracked gold-leaf tesserae, lapis lazuli, crimson cinnabar, and soot-black grout lines.',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 18,
+        narratorLine: 'Thirty-four years later, sunlight bathed the long oak table.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'long oak table', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: 'sunlight bathed', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(!polished[0].beats[0].imagePrompt.includes('2058'), `Should strip 2058, got: ${polished[0].beats[0].imagePrompt}`);
+  assert.equal(polished[0].beats[0].cameraAngle, 'Eye-Level');
+  assert.equal(polished[0].beats[1].cameraAngle, 'Eye-Level');
+
+  // B. Detects unnamed_aged_character and stray block-letters 2058; does NOT falsely flag "chains around their wrists snap"
+  const testScenes = [
+    {
+      index: 8,
+      narratorLine: 'Freed from their shattered shackles, the sisters dug beneath the hearth.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Freed from their shattered shackles,',
+          locationId: 'hall',
+          shotType: 'Wide Shot',
+          imagePrompt: 'Wide eye-level shot of Astrid standing as the iron chains around their wrists snap and fall in jagged, broken fragments onto the floor. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+    {
+      index: 11,
+      narratorLine: 'Thirty-four years later, a graying Mireille returned to the sunlit hall.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'a graying Mireille returned',
+          locationId: 'hall',
+          shotType: 'Medium Shot',
+          imagePrompt: 'Medium shot of a 64-year-old woman with silver-streaked hair wearing a dark wool gown inside the sunlit hall. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'to the sunlit hall.',
+          locationId: 'hall',
+          shotType: 'Wide Shot',
+          imagePrompt: 'Wide eye-level shot of a table revealing imperial block letters reading 2058 in gold-leaf yellow. --ar 9:16',
+          estimatedSeconds: 3,
+        },
+      ],
+    },
+  ];
+  const issues = findImageContinuityIssues(testScenes, bible);
+  assert.ok(!issues.some((i) => i.sceneIndex === 8 && i.code === 'missing_beat_action'), 'Should NOT falsely flag chains snapping around wrists');
+  assert.ok(issues.some((i) => i.sceneIndex === 11 && i.beatIndex === 1 && i.code === 'unnamed_aged_character'), 'Should flag unnamed 64-year-old woman when narrator names Mireille');
+  assert.ok(issues.some((i) => i.sceneIndex === 11 && i.beatIndex === 2 && i.code === 'stray_year_stamp'), 'Should flag imperial block letters reading 2058');
+
+  const polishPrompt = buildTargetedPolishPrompt(issues, testScenes, bible, styleProfile, '--ar 9:16');
+  assert.ok(polishPrompt.includes('Fix unnamed_aged_character'));
+});
+
 console.log('\nAll Text-to-Image behavior tests passed!');
