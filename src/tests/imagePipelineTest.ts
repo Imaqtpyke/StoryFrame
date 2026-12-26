@@ -3672,4 +3672,255 @@ runTest('500-word torture regressions: subtitle directives never double on re-va
   assert.equal(hasInvalidSplitEnding('The paper kite flew high.', 'Then wind shifted east.').invalid, false);
 });
 
+runTest('Debt of Shadows audit regressions: style dedupe, framing normalization, concrete bible rules, lighting/spatial/sound/eye-run checks, and phrasal-verb splits', () => {
+  // 1. Style word deduplication
+  assert.equal(
+    cleanStyleDescription('Retro low polygon pixelated graphics PS1-inspired graphics'),
+    'Retro low polygon pixelated PS1-inspired graphics'
+  );
+
+  // 2. Story Bible & Batch Prompt concrete specificity + dynamic lighting + style-native surface rules
+  const req: GenerateStoryRequest = {
+    story:
+      'In this town, every shadow belongs to the bank. By sunset, nobody leaves their house. The poor wear white paint and walk hunched over, praying the clouds stay thick. Then the bank locked its doors, turned off the streetlights, and started selling candles.',
+    format: 'short',
+    platform: 'tiktok',
+    characterStyle: 'Retro low polygon pixelated graphics PS1-inspired graphics',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const biblePrompt = buildCompactBiblePrompt(req, [
+    { index: 1, narratorLine: 'In this town, every shadow belongs to the bank.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'In this town, every shadow belongs to the bank.', estimatedSeconds: 3 }] },
+    { index: 2, narratorLine: 'By sunset, nobody leaves their house.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'By sunset, nobody leaves their house.', estimatedSeconds: 3 }] },
+  ]);
+  assert.ok(/CONCRETE GARMENTS/i.test(biblePrompt), 'Bible prompt must require concrete garment pieces/colors');
+  assert.ok(/NO BAKED-IN POSES/i.test(biblePrompt), 'Bible prompt must ban baking temporary poses into cast visualLock');
+  assert.ok(/RECURRING FACTION CAST/i.test(biblePrompt), 'Bible prompt must require recurring faction cast entries');
+  assert.ok(/CONCRETE PROPS/i.test(biblePrompt), 'Bible prompt must require concrete prop hardware/material/display');
+
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Debt of Shadows',
+      archetype: 'what_if_speculative',
+      artStyle: 'Retro low polygon pixelated graphics PS1-inspired graphics',
+      colorPalette: 'Charcoal grey, amber lamp glow, chalk white',
+      lighting: 'Neutral overcast town daylight',
+      era: 'Timeless stylized town',
+      setting: 'Shadow Debt Town Square',
+      worldStyle: 'Retro low polygon pixelated PS1-inspired graphics',
+      cast: [
+        {
+          id: 'townsfolk',
+          name: 'Townsfolk',
+          role: 'Residents',
+          visualLock: 'Blocky low-poly figures wearing faded charcoal coats, brown canvas trousers, leather boots, and brass chest meters.',
+          shortLock: 'blocky townsfolk in faded charcoal coats and brown trousers',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'town_square',
+          name: 'Town Square',
+          locationType: 'exterior',
+          visualLock: 'Faceted low-poly cobblestone square with tall dark-iron streetlights and a stone bank facade.',
+          shortLock: 'faceted cobblestone town square with dark-iron streetlights',
+          keyLightDirection: 'Neutral overcast town daylight',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'glass_dome_int',
+          name: 'Glass Dome Interior',
+          locationType: 'interior',
+          visualLock: 'Faceted marble floor beneath arched low-poly glass roof ribs.',
+          shortLock: 'faceted marble hall under arched glass ribs',
+          keyLightDirection: 'Soft omnidirectional diffused skylight',
+          firstSceneIndex: 2,
+        },
+      ],
+    },
+    req
+  );
+
+  const batchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: 'By sunset, nobody leaves their house.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'By sunset, nobody leaves their house.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(/DYNAMIC TIME-OF-DAY & LIGHTING OVERRIDE/i.test(batchPrompt), 'Batch prompt must include dynamic lighting override rule');
+  assert.ok(/STYLE-NATIVE SURFACES/i.test(batchPrompt), 'Batch prompt must include style-native surface rule');
+  assert.ok(/PATTERN INTERRUPT ON SHORT PIVOT BEATS/i.test(batchPrompt), 'Batch prompt must include short pivot pattern interrupt rule');
+
+  // 3. Deterministic framing opener normalization in validateAndPolishImageScenes
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'By sunset, nobody leaves their house.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'By sunset,',
+            estimatedSeconds: 2,
+            locationId: 'town_square',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt:
+              'Wide shot from a low-angle of the dark-iron bank steps under warm amber sunset light, Retro low polygon pixelated PS1-inspired graphics. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'nobody leaves their house.',
+            estimatedSeconds: 2,
+            locationId: 'town_square',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium shot from an eye-level angle of a blocky citizen peeking past a wooden curtain, Retro low polygon pixelated PS1-inspired graphics. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'until dark.',
+            estimatedSeconds: 2,
+            locationId: 'town_square',
+            shotType: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            imagePrompt:
+              'Close-Up from a high-angle of a brass chest meter dial glowing red, Retro low polygon pixelated PS1-inspired graphics. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'By sunset, nobody leaves their house.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'By sunset,', estimatedSeconds: 2 },
+          { beatIndex: 2, textSpan: 'nobody leaves their house.', estimatedSeconds: 2 },
+          { beatIndex: 3, textSpan: 'until dark.', estimatedSeconds: 2 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(/^Wide low-angle shot of /i.test(polished[0].beats[0].imagePrompt), polished[0].beats[0].imagePrompt);
+  assert.ok(/^Medium eye-level shot of /i.test(polished[0].beats[1].imagePrompt), polished[0].beats[1].imagePrompt);
+  assert.ok(/^Close-Up high-angle shot of /i.test(polished[0].beats[2].imagePrompt), polished[0].beats[2].imagePrompt);
+
+  // 4. Continuity auditor detects streetlight shutoff lighting contradiction, sunset artificial overhead, spatial lock-paste, sound/meta/multi-step leaks, and 3x Eye-Level run
+  const auditIssues = findImageContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'By sunset, nobody leaves their house.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'By sunset,',
+            estimatedSeconds: 2,
+            locationId: 'town_square',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Wide eye-level shot of the cobblestone street under harsh artificial overhead lighting as gears are clicking into motion. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'nobody leaves their house',
+            estimatedSeconds: 2,
+            locationId: 'glass_dome_int',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium eye-level shot of a resident stepping firmly onto a pristine, smooth-surfaced interior room where time stands still. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'in the quiet square.',
+            estimatedSeconds: 2,
+            locationId: 'town_square',
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Close-Up eye-level shot of a brass meter dial with a loud crashing sound as bulbs flicker out one by one. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'Then the bank locked its doors, turned off the streetlights, and started selling candles.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'turned off the streetlights,',
+            estimatedSeconds: 4,
+            locationId: 'town_square',
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            imagePrompt:
+              'Wide high-angle shot of the dark bank facade under harsh artificial overhead lighting. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+
+  assert.ok(
+    auditIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'lighting_contradiction'),
+    `Expected sunset overhead lighting contradiction: ${JSON.stringify(auditIssues)}`
+  );
+  assert.ok(
+    auditIssues.some((i) => i.sceneIndex === 2 && i.beatIndex === 1 && i.code === 'lighting_contradiction'),
+    `Expected streetlight-shutoff overhead lighting contradiction: ${JSON.stringify(auditIssues)}`
+  );
+  assert.ok(
+    auditIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'spatial_grammar_glitch'),
+    `Expected spatial_grammar_glitch: ${JSON.stringify(auditIssues)}`
+  );
+  assert.ok(
+    auditIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'unfilmable_abstraction'),
+    `Expected sound leak "clicking into motion" flagged: ${JSON.stringify(auditIssues)}`
+  );
+  assert.ok(
+    auditIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'unfilmable_abstraction'),
+    `Expected essay leak "time stands still" flagged: ${JSON.stringify(auditIssues)}`
+  );
+  assert.ok(
+    auditIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 3 && i.code === 'unfilmable_abstraction'),
+    `Expected sound/multi-step leak flagged: ${JSON.stringify(auditIssues)}`
+  );
+  assert.ok(
+    auditIssues.some((i) => i.sceneIndex === 1 && i.beatIndex === 3 && i.code === 'repeated_angle_run'),
+    `Expected 3 consecutive Eye-Level beats flagged: ${JSON.stringify(auditIssues)}`
+  );
+
+  // 5. Phrasal-verb split guards ("hunched over", "turned off")
+  assert.equal(hasInvalidSplitEnding('The poor wear white paint and walk hunched', 'over, praying the clouds stay thick.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('Then the bank locked its doors, turned', 'off the streetlights, and started selling candles.').invalid, true);
+  const shadowBeats = splitSentenceIntoPhraseBeats('The poor wear white paint and walk hunched over, praying the clouds stay thick.');
+  assert.ok(
+    shadowBeats.every((b) => !/\bhunched$/i.test(b.trim())),
+    `Must not split "hunched || over", got: ${JSON.stringify(shadowBeats)}`
+  );
+});
+
 console.log('\nAll Text-to-Image behavior tests passed!');
+

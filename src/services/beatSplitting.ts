@@ -1230,6 +1230,8 @@ function isMultiWordPrepositionSplit(prevClean: string, lastClean: string, nextC
   if (lastClean === 'far' && nextClean === 'above') return true;
   if (lastClean === 'straight' && /^(?:out|toward|towards|into|back|through|past)$/.test(nextClean)) return true;
   if (lastClean === 'right' && /^(?:across|through|into|onto|behind|beside|under|over|past)$/.test(nextClean)) return true;
+  if (/^(?:hunched|bent|doubled|slumped|leaned|tipped|knocked)$/.test(lastClean) && nextClean === 'over') return true;
+  if (/^(?:turned|shut|switched)$/.test(lastClean) && /^(?:off|on|down|out)$/.test(nextClean)) return true;
   return false;
 }
 

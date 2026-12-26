@@ -2495,6 +2495,54 @@ runTest('3s 5-story torture regressions: dominant slash camera move, no doubled 
     ibmAllSpans.some((span) => /\bIBM\s+1401\b/.test(span)),
     `Expected planNarrationClips to keep IBM 1401 together, got: ${JSON.stringify(ibmAllSpans)}`
   );
+
+  // Debt of Shadows shared dynamic lighting & streetlight-shutoff regression in Text-to-Video
+  const videoBatch = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 1,
+        narratorLine: 'Then the bank turned off the streetlights.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Then the bank turned off the streetlights.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: true,
+  });
+  assert.ok(/TIME-OF-DAY LIGHTING OVERRIDE/i.test(videoBatch), 'Video batch prompt must enforce time-of-day lighting override');
+  assert.ok(/Match surface materials to/i.test(videoBatch), 'Video batch prompt must enforce style-native surfaces');
+
+  const streetShutoffIssues = findVideoContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'Then the bank locked its doors and turned off the streetlights.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'turned off the streetlights.',
+            estimatedSeconds: 3,
+            locationId: 'tooth',
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            cameraMovement: 'Slow Push-In',
+            imagePrompt: `Wide high-angle shot of the bank plaza under harsh artificial overhead lighting, ${style}. --ar 9:16`,
+            startFramePrompt: `Wide high-angle shot of the bank plaza under harsh artificial overhead lighting, ${style}. --ar 9:16`,
+            i2vMotionPrompt: '(~3s clip) Dust drifts slowly across the stone steps as the camera pushes in smoothly. Audio: distant wind. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(
+    streetShutoffIssues.some((i) => i.code === 'lighting_contradiction'),
+    `Expected streetlight-shutoff lighting contradiction in video auditor, got: ${JSON.stringify(streetShutoffIssues)}`
+  );
 });
 
 (async () => {
