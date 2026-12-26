@@ -188,8 +188,8 @@ export function buildSingleBeatRewritePrompt(params: {
     : 'NEXT BEAT: None (Final beat of scene).';
 
   const modeRules = isI2V
-    ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (100% frozen still opening keyframe ending with ${arFlag}, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", continuous motion + smooth camera vector, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}, zero --ar flags). Also set imagePrompt equal to i2vMotionPrompt.`
-    : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
+    ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (100% frozen still opening keyframe caught mid-action with silhouette-clear pose, anchored eye gaze, and natural foreground depth ending with ${arFlag}, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", action-first continuous motion without re-describing static outfits/backgrounds from startFramePrompt, restrained micro-life/foreground parallax, brief expression transition + anchored eye gaze, single clean hand-object contact, and ONE single dominant AI-safe camera move matching the beat's emotion - never stack conflicting camera axes, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}, zero --ar flags). Also set imagePrompt equal to i2vMotionPrompt.`
+    : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment caught mid-action with silhouette-readable posture, concrete micro-expression + anchored eye gaze, and subtle foreground depth ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
 
   const isCartoonStyle = isCartoonOrAnimatedStyle(result.styleProfile?.artStyle || bible.worldStyle);
   const yearStampRule =

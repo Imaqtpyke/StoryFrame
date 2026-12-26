@@ -10,16 +10,19 @@ import { planNarrationClips } from '../services/pipeline/lockSanitizers';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import { formatEntityDisplayName } from '../services/textSanitizers';
 import { generateProductionMarkdown } from '../services/markdownExport';
+import { buildSingleBeatRewritePrompt } from '../services/beatRewriteService';
 import {
   buildVideoBatchPrompt,
   buildVideoPolishPrompt,
   clampVideoBibleFirstScenes,
+  detectConflictingCameraMoves,
   findVideoContinuityIssues,
   splitVideoScenesEvenly,
   syncShotMetadataWithStartFrame,
   validateAndPolishVideoScenes,
 } from '../services/videoStoryboardPipeline';
-import { GenerateStoryRequest } from '../types';
+import { readGeminiSseStream } from '../services/geminiApi';
+import { GenerateStoryRequest, StoryBible, StyleProfile } from '../types';
 
 function runTest(name: string, fn: () => void) {
   fn();
@@ -1725,4 +1728,799 @@ runTest('Restores dropped art-style medium prefix, fixes static zoom, recognizes
   assert.ok(issues.some((i) => i.code === 'unfilmable_abstraction' && i.sceneIndex === 10));
 });
 
-console.log('\nAll Text-to-Video pipeline tests passed!');
+// 18. Viral cinematography & kinetic upgrade: single-axis camera moves, conflicting camera QA, expression transitions & start-frame leak guard
+runTest('Enforces single-dominant AI-safe camera moves, flags conflicting camera axes, preserves Handheld POV casing, and strips viral camera leaks from Start Frames', () => {
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'In This Town',
+      archetype: 'what_if_speculative',
+      artStyle: 'Gritty nocturnal 3D realism',
+      colorPalette: 'sodium amber and rain-slick slate',
+      lighting: 'wet streetlamp glow from upper-left',
+      era: 'Contemporary',
+      setting: 'Foggy Main Street',
+      worldStyle: 'Gritty nocturnal 3D realism',
+      cast: [
+        {
+          id: 'mara',
+          name: 'Mara',
+          role: 'Resident',
+          visualLock: 'Woman in a damp charcoal trench coat with dark hair.',
+          shortLock: 'Woman in charcoal coat.',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'street',
+          name: 'Foggy Main Street',
+          locationType: 'exterior',
+          visualLock: 'Wet asphalt street lined with dark shopfronts and mist',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    {
+      story: 'In this town, never answer a knock after midnight.',
+      characterStyle: 'Gritty nocturnal 3D realism',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      targetVideoDuration: 5,
+    }
+  );
+
+  // 1. Batch prompt includes viral single-dominant camera taxonomy, action-first I2V, and expression transition / anchored gaze directives
+  const batchPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 1,
+        narratorLine: 'In this town, never answer a knock after midnight.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'In this town, never answer a knock after midnight.', estimatedSeconds: 5 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    clipSec: 5,
+    includeVoiceover: false,
+  });
+  assert.ok(batchPrompt.includes('SINGLE DOMINANT AI-SAFE CAMERA MOVE'), 'Batch prompt must include single-dominant camera rule');
+  assert.ok(batchPrompt.includes('Lateral Parallax Truck'), 'Batch prompt must list Lateral Parallax Truck');
+  assert.ok(batchPrompt.includes('Subtle 30-Degree Arc'), 'Batch prompt must list Subtle 30-Degree Arc');
+  assert.ok(batchPrompt.includes('Handheld POV'), 'Batch prompt must list Handheld POV');
+  assert.ok(batchPrompt.includes('ACTION-FIRST CONTINUOUS'), 'Batch prompt must enforce action-first I2V discipline');
+  assert.ok(batchPrompt.includes('EXPRESSION TRANSITIONS & ANCHORED EYE GAZE'), 'Batch prompt must include expression transition & anchored eye gaze rule');
+
+  // 2. detectConflictingCameraMoves catches stacked axes and ignores valid single-axis moves or character head tilts
+  assert.ok(
+    detectConflictingCameraMoves('The camera pans left while zooming in rapidly across the wet alley.').length >= 2,
+    'Must catch pan + zoom stacking'
+  );
+  assert.ok(
+    detectConflictingCameraMoves('Camera pushes in slowly while orbiting around Mara and booming up.').length >= 2,
+    'Must catch dolly + orbit + crane stacking'
+  );
+  assert.ok(
+    detectConflictingCameraMoves('The camera remains completely static as it trucks right along the curb.').length >= 2,
+    'Must catch static + lateral truck contradiction'
+  );
+  assert.deepEqual(
+    detectConflictingCameraMoves('Mara tilts her head slightly as her eyes widen and lock onto the lens during a slow dolly push-in.'),
+    [],
+    'Character tilting head during single slow dolly push-in must NOT false-positive'
+  );
+  assert.deepEqual(
+    detectConflictingCameraMoves('Rain streaks cross the foreground as the camera performs a smooth lateral parallax truck right.'),
+    [],
+    'Single lateral parallax truck must pass cleanly'
+  );
+  assert.deepEqual(
+    detectConflictingCameraMoves('Dust motes drift in the doorway as handheld POV sway breathes gently forward.'),
+    [],
+    'Single handheld POV sway must pass cleanly'
+  );
+
+  // 3. validateAndPolishVideoScenes preserves Handheld POV casing, avoids double-appending camera prose for viral moves, and strips viral camera leaks from startFramePrompt
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'handheld pov',
+            locationId: 'street',
+            startFramePrompt:
+              'Medium eye-level shot of Mara pausing mid-stride outside Foggy Main Street, lateral parallax truck, whip pan, 30-degree arc, Gritty nocturnal 3D realism. --ar 9:16',
+            i2vMotionPrompt:
+              'Mara flinches as rain lashes past the lens while handheld POV sway breathes steadily forward.',
+            ambientSfx: 'steady rain on wet asphalt',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Close-Up',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'crane boom up',
+            locationId: 'street',
+            startFramePrompt:
+              'Close-up low-angle shot of Mara peering toward the shuttered doorway, Gritty nocturnal 3D realism. --ar 9:16',
+            i2vMotionPrompt:
+              'Her eyes widen and jaw tightens as smoke billows past and the camera booms up smoothly.',
+            ambientSfx: 'distant metallic latch rattle',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'In this town, never answer a knock after midnight.',
+        estimatedSeconds: 10,
+        beats: [
+          { beatIndex: 1, textSpan: 'In this town,', estimatedSeconds: 5 },
+          { beatIndex: 2, textSpan: 'never answer a knock after midnight.', estimatedSeconds: 5 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    5,
+    false
+  );
+
+  assert.equal(polished[0].beats[0].cameraMovement, 'Handheld POV');
+  assert.ok(
+    !/lateral\s+parallax\s+truck|whip\s+pan|30-degree\s+arc/i.test(polished[0].beats[0].startFramePrompt || ''),
+    `Start Frame must strip leaked viral camera moves: ${polished[0].beats[0].startFramePrompt}`
+  );
+  assert.ok(
+    !/Camera performs a/i.test(polished[0].beats[0].i2vMotionPrompt || ''),
+    `Handheld POV motion should be recognized by CAMERA_MOVE_VERB_RE without double-appending: ${polished[0].beats[0].i2vMotionPrompt}`
+  );
+  assert.ok(
+    !/Camera performs a/i.test(polished[0].beats[1].i2vMotionPrompt || ''),
+    `Boom up motion should be recognized by CAMERA_MOVE_VERB_RE without double-appending: ${polished[0].beats[1].i2vMotionPrompt}`
+  );
+
+  // 4. findVideoContinuityIssues flags conflicting_camera_moves and passes clean viral moves; polish prompt includes repair guidance
+  const issues = findVideoContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'In this town, never answer a knock after midnight.',
+        estimatedSeconds: 10,
+        beats: [
+          polished[0].beats[0],
+          {
+            ...polished[0].beats[1],
+            i2vMotionPrompt:
+              '(~5s clip) Mara recoils as the camera pans left while zooming in and orbiting around her face. Audio: sharp door knock, no spoken dialogue. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.equal(issues.some((i) => i.beatIndex === 1 && i.code === 'static_motion_prompt'), false);
+  assert.equal(issues.some((i) => i.beatIndex === 1 && i.code === 'conflicting_camera_moves'), false);
+  assert.ok(issues.some((i) => i.beatIndex === 2 && i.code === 'conflicting_camera_moves'));
+
+  const polishPrompt = buildVideoPolishPrompt(
+    issues,
+    [{ ...polished[0], beats: [polished[0].beats[0], { ...polished[0].beats[1], i2vMotionPrompt: '(~5s clip) Mara recoils as the camera pans left while zooming in. Audio: sharp knock, no spoken dialogue. --ar 9:16' }] }],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    5
+  );
+  assert.ok(polishPrompt.includes('Fix conflicting_camera_moves'));
+
+  // 5. Video single-beat rewrite prompt includes single dominant camera axis + action-first I2V discipline
+  const rewritePrompt = buildSingleBeatRewritePrompt({
+    result: {
+      title: 'In This Town',
+      totalDurationSeconds: 5,
+      styleProfile,
+      characterSheet: {},
+      locationSheet: {},
+      scenes: polished,
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+      storyBible: bible,
+      timingSource: 'estimated',
+    },
+    scene: polished[0],
+    beat: polished[0].beats[0],
+    prevBeat: null,
+    nextBeat: polished[0].beats[1],
+    format: 'short',
+    instruction: 'Make it feel tenser',
+  });
+  assert.ok(rewritePrompt.includes('ONE single dominant AI-safe camera move'));
+  assert.ok(rewritePrompt.includes('action-first continuous motion'));
+});
+
+runTest('Round 1 Snyder torture fixes: POV typo, a/an article, push/pull & lateral+POV conflicts, duplicate framing/location, style dedupe, and audio/realization leaks', () => {
+  const style =
+    'Zack Snyder Justice League cinematography, desaturated steel-blue and ash-grey palette, heavy chiaroscuro contrast';
+  const styleProfile: StyleProfile = {
+    artStyle: style,
+    styleTag: 'Snyder Cinematic',
+    colorPalette: 'desaturated steel-blue and ash-grey',
+    lighting: 'cold storm key light',
+    era: 'Modern',
+    setting: 'Nuclear Silo Interior',
+    eraAndSetting: 'Modern - Nuclear Silo Interior',
+    styleFamily: 'photoreal',
+  };
+  const bible: StoryBible = {
+    storyGist: 'Silo Clash',
+    cast: [
+      {
+        id: 'clark',
+        name: 'Clark Kent',
+        role: 'Hero',
+        visualLock: 'man in matte black armored suit',
+        shortLock: 'man in black suit',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'silo',
+        name: 'Nuclear Silo Interior',
+        locationType: 'interior',
+        visualLock: 'a cavern of scorched steel beams',
+        interiorLock: 'a cavern of scorched steel beams',
+        moodTag: 'cold storm key light',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: style,
+    styleTag: 'Snyder Cinematic',
+    colorPalette: styleProfile.colorPalette,
+    lighting: styleProfile.lighting,
+    era: 'Modern',
+    styleFamily: 'photoreal',
+    archetype: 'character_narrative',
+    assumptions: [],
+  };
+
+  // 1. Conflicting same-axis opposite directions & blended lateral+handheld POV
+  assert.deepEqual(
+    detectConflictingCameraMoves('The camera pulls back in a slow push-in as he reacts.'),
+    ['push-in', 'pull-back']
+  );
+  assert.ok(
+    detectConflictingCameraMoves('The camera tracks laterally, mimicking a handheld POV sway across the shrine.').length >= 2
+  );
+  // Single clean moves still pass
+  assert.deepEqual(
+    detectConflictingCameraMoves('Handheld POV sway breathes gently forward down the wet hallway.'),
+    []
+  );
+
+  // 2. POV typo, "an impact micro-shake" grammar, duplicate framing, Interior interior, a armored, and repeated style clause
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            cameraMovement: 'Handheld Ppv',
+            locationId: 'silo',
+            startFramePrompt: `Wide Shot, High-Angle shot of Clark Kent in a armored suit inside the Nuclear Silo Interior interior, desaturated steel-blue and ash-grey palette, heavy chiaroscuro contrast, ${style}.`,
+            i2vMotionPrompt: 'Rainwater sheets down rusted ladders while smoke rises past the lens.',
+            ambientSfx: 'distant thunder and dripping water',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'Impact Micro-Shake',
+            locationId: 'silo',
+            startFramePrompt: `Medium-shot low-angle of Clark Kent clenching his jaw under cold light, ${style}.`,
+            i2vMotionPrompt: 'His fist slams the steel bulkhead and sparks burst outward.',
+            ambientSfx: 'heavy metallic thud',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'He dropped into the dark silo and struck the wall.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'He dropped into the dark silo', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: 'and struck the wall.', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+
+  const b1 = polished[0].beats[0];
+  const b2 = polished[0].beats[1];
+  assert.equal(b1.cameraMovement, 'Handheld POV');
+  assert.ok(b1.startFramePrompt?.startsWith('Wide high-angle shot of'), `Got: ${b1.startFramePrompt}`);
+  assert.ok(b1.startFramePrompt?.includes('an armored suit'), `Got: ${b1.startFramePrompt}`);
+  assert.ok(!/Interior\s+interior/i.test(b1.startFramePrompt || ''), `Got: ${b1.startFramePrompt}`);
+  assert.equal(
+    (b1.startFramePrompt?.match(/desaturated steel-blue and ash-grey palette/gi) || []).length,
+    1,
+    `Repeated style clause should be deduped: ${b1.startFramePrompt}`
+  );
+  assert.ok(b2.startFramePrompt?.startsWith('Medium low-angle shot of'), `Got: ${b2.startFramePrompt}`);
+  assert.ok(
+    /Camera performs an impact micro-shake/i.test(b2.i2vMotionPrompt || ''),
+    `Expected "an impact micro-shake", got: ${b2.i2vMotionPrompt}`
+  );
+
+  // 3. Expanded unfilmable / audio / commentary detections
+  const issues = findVideoContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'He stared at the wall.',
+        estimatedSeconds: 9,
+        beats: [
+          {
+            ...b1,
+            beatIndex: 1,
+            i2vMotionPrompt: '(~3s clip) His brow shifts as he realizes his surroundings during a slow push-in. Audio: low hum, no spoken dialogue. --ar 9:16',
+          },
+          {
+            ...b2,
+            beatIndex: 2,
+            i2vMotionPrompt: '(~3s clip) The lens shutter clicks with a sharp shutter sound during a slow push-in. Audio: hum, no spoken dialogue. --ar 9:16',
+          },
+          {
+            ...b2,
+            beatIndex: 3,
+            i2vMotionPrompt: '(~3s clip) Ash drifts past the stone, emphasizing the ominous stillness as the camera holds steady. Audio: wind, no spoken dialogue. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(issues.some((i) => i.beatIndex === 1 && i.code === 'unfilmable_abstraction'));
+  assert.ok(issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'));
+  assert.ok(issues.some((i) => i.beatIndex === 3 && i.code === 'unfilmable_abstraction'));
+
+  // 4. Batch prompt rules guard repeated moves, POV spelling, and foreground year stamp
+  const batchPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 1,
+        narratorLine: 'He stood in the rain.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'He stood in the rain.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: false,
+  });
+  assert.ok(batchPrompt.includes('NEVER repeat the same cameraMovement label on two consecutive clips'));
+  assert.ok(batchPrompt.includes('pulls back in a slow push-in'));
+  assert.ok(batchPrompt.includes('spell "POV", never "PPV"'));
+});
+
+runTest('Viral torture fixes: wires loopOpeningHook in Video Mode, lowercases leaked Title-Case camera labels in motion prose, catches bare signifying/hums with, and enforces zero-freeze subject rule', () => {
+  const style = 'Clean glossy 3D educational animation, crisp studio rim lighting';
+  const styleProfile: StyleProfile = {
+    artStyle: style,
+    styleTag: '3D Science',
+    colorPalette: 'ocean teal and coral orange',
+    lighting: 'soft top-down ocean light',
+    era: 'Contemporary',
+    setting: 'Underwater Void',
+    eraAndSetting: 'Contemporary - Underwater Void',
+    styleFamily: 'stylized_3d',
+  };
+  const bible: StoryBible = {
+    storyGist: 'Mantis Strike',
+    cast: [],
+    locations: [
+      {
+        id: 'void',
+        name: 'Underwater Void',
+        locationType: 'exterior',
+        visualLock: 'deep translucent blue water',
+        moodTag: 'soft top-down ocean light',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: style,
+    styleTag: '3D Science',
+    colorPalette: styleProfile.colorPalette,
+    lighting: styleProfile.lighting,
+    era: 'Contemporary',
+    styleFamily: 'stylized_3d',
+    archetype: 'science_anatomy_explainer',
+    assumptions: [],
+  };
+
+  // 1. loopOpeningHook + zero-freeze subject wording
+  const batchPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 4,
+        narratorLine: 'The bubble collapses.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'The bubble collapses.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: true,
+    loopOpeningHook: 'Medium Shot - Medium eye-level shot of mantis shrimp suspended in open water',
+  });
+  assert.ok(batchPrompt.includes('12. LOOP ENDING TO HOOK:'));
+  assert.ok(batchPrompt.includes('Medium eye-level shot of mantis shrimp'));
+  assert.ok(batchPrompt.includes('NEVER write "remains static" or "remains perfectly still"'));
+
+  // 2. Lowercase leaked Title-Case camera label inside motion prose & normalize "Medium shot, eye-level of"
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Lateral Parallax Truck',
+            locationId: 'void',
+            startFramePrompt: `Medium shot, eye-level of a peacock mantis shrimp poised in clear blue water, ${style}.`,
+            i2vMotionPrompt: 'A slow Lateral Parallax Truck movement slides past drifting bubbles as tendrils sway.',
+            ambientSfx: 'muted underwater current',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'A mantis shrimp punches fast.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'A mantis shrimp punches fast.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+  const b1 = polished[0].beats[0];
+  assert.ok(b1.startFramePrompt?.startsWith('Medium eye-level shot of'), `Got: ${b1.startFramePrompt}`);
+  assert.ok(
+    b1.i2vMotionPrompt?.includes('slow lateral parallax truck movement'),
+    `Expected lowercase camera label in motion prose, got: ${b1.i2vMotionPrompt}`
+  );
+
+  // 3. Bare "signifying" and "hums with" caught as unfilmable_abstraction
+  const issues = findVideoContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'The latch snaps open.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            ...b1,
+            beatIndex: 1,
+            i2vMotionPrompt: '(~3s clip) The tendon snaps with an impact micro-shake, signifying stored energy release. Audio: sharp click, no spoken dialogue. --ar 9:16',
+          },
+          {
+            ...b1,
+            beatIndex: 2,
+            i2vMotionPrompt: '(~3s clip) The flickering bulb hums with instability as fog drifts past during a slow push-in. Audio: wind, no spoken dialogue. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(issues.some((i) => i.beatIndex === 1 && i.code === 'unfilmable_abstraction'));
+  assert.ok(issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'));
+});
+
+runTest('3s 5-story torture regressions: dominant slash camera move, no doubled quote period, subject freeze check, Extreme Wide framing dedupe, and split guards', () => {
+  const style = 'Glossy 3D medical cutaway animation';
+  const styleProfile: StyleProfile = {
+    artStyle: style,
+    styleTag: '3D Medical',
+    colorPalette: 'teal and warm amber',
+    lighting: 'warm rim lighting',
+    era: 'Present',
+    setting: 'Studio cutaway',
+    eraAndSetting: 'Present - Studio cutaway',
+    styleFamily: 'stylized_3d',
+  };
+  const bible: StoryBible = {
+    storyGist: 'Tooth Cavity',
+    cast: [],
+    locations: [
+      {
+        id: 'tooth',
+        name: 'Tooth Pulp Chamber',
+        locationType: 'interior',
+        visualLock: 'translucent enamel cutaway over warm amber dentin',
+        moodTag: 'tense',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: style,
+    styleTag: '3D Medical',
+    colorPalette: styleProfile.colorPalette,
+    lighting: styleProfile.lighting,
+    era: 'Present',
+    styleFamily: 'stylized_3d',
+    archetype: 'science_anatomy_explainer',
+    assumptions: [],
+  };
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Extreme Wide Shot',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'Whip Pan / Impact Micro-Shake',
+            locationId: 'tooth',
+            startFramePrompt: `Extreme Wide Shot, Low-Angle shot of a glossy enamel tooth crown under warm rim lighting, ${style}.`,
+            i2vMotionPrompt: 'They remain perfectly still while golden sparks pulse across the chamber wall during a whip pan.',
+            ambientSfx: 'heavy rhythmic thud',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'tooth',
+            startFramePrompt: `Medium shot, low-angle shot, looking up at cracked enamel ridges, ${style}.`,
+            i2vMotionPrompt: 'The camera slowly pushes in as glowing bubbles drift upward.',
+            ambientSfx: 'soft hiss',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Feels like a hammer tap inside your jaw. Next beat follows.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'feels like a hammer tap inside your jaw.', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: 'More than a hundred fifty suffered severe injuries.', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    true
+  );
+  const b1 = polished[0].beats[0];
+  const b2 = polished[0].beats[1];
+  assert.equal(b1.cameraMovement, 'Whip Pan');
+  assert.ok(b1.startFramePrompt?.startsWith('Extreme wide low-angle shot of'), `Got: ${b1.startFramePrompt}`);
+  assert.ok(b2.startFramePrompt?.startsWith('Medium low-angle shot, looking up'), `Got: ${b2.startFramePrompt}`);
+  const mwCheck = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Wide Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'tooth',
+            startFramePrompt: `Medium Wide Shot, Eye-Level shot of a cracked enamel base, ${style}.`,
+            i2vMotionPrompt: 'The camera slowly pushes in as glowing bubbles drift upward.',
+            ambientSfx: 'soft hiss',
+          },
+        ],
+      },
+    ],
+    [{ index: 1, narratorLine: 'Test line.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'Test line.', estimatedSeconds: 3 }] }],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+  assert.ok(mwCheck[0].beats[0].startFramePrompt?.startsWith('Medium wide eye-level shot of'), `Got: ${mwCheck[0].beats[0].startFramePrompt}`);
+  assert.ok(b1.i2vMotionPrompt?.includes('inside your jaw." Ambient:'), `Got: ${b1.i2vMotionPrompt}`);
+  assert.ok(!b1.i2vMotionPrompt?.includes('jaw.".'), `Double period leaked: ${b1.i2vMotionPrompt}`);
+
+  const freezeIssues = findVideoContinuityIssues(polished, bible);
+  assert.ok(
+    freezeIssues.some((i) => i.beatIndex === 1 && i.code === 'static_motion_prompt'),
+    `Expected subject freeze flag, got: ${JSON.stringify(freezeIssues)}`
+  );
+
+  // Split guards
+  assert.equal(hasInvalidSplitEnding('against the rigid', 'walls of the tooth').invalid, true);
+  assert.equal(hasInvalidSplitEnding('outer shell glossy', 'brown simply to hide').invalid, true);
+  assert.equal(hasInvalidSplitEnding('roared through the crowded', 'streets of Boston').invalid, true);
+  assert.equal(hasInvalidSplitEnding('the smell of burnt', 'sugar finally retreated').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a faint sweet', 'scent rises straight').invalid, true);
+  assert.equal(hasInvalidSplitEnding('like peeling a rubber', 'glove off your palm').invalid, true);
+  assert.equal(hasInvalidSplitEnding('with a clear', 'sheet of plastic').invalid, true);
+  assert.equal(hasInvalidSplitEnding('that left the solar', 'surface eight minutes ago').invalid, true);
+  assert.equal(hasInvalidSplitEnding('crystals straight', 'out of the shell').invalid, true);
+  assert.equal(hasInvalidSplitEnding('dark shadow right', 'across the wet asphalt').invalid, true);
+  assert.equal(hasInvalidSplitEnding('haul survivors clear', 'without sinking').invalid, false);
+  assert.equal(hasInvalidSplitEnding('and more than a hundred fifty', 'suffered severe injuries').invalid, false);
+
+  // 1000-word Zack D. lightning torture findings
+  const metaLoopCheck = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Macro penetration shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'tooth',
+            startFramePrompt: `Macro penetration shot of translucent enamel fibers, ${style}.`,
+            i2vMotionPrompt: 'Hair stirs gently in wind, looping the scene back to the start of the journey.',
+            ambientSfx: 'distant wind',
+          },
+        ],
+      },
+    ],
+    [{ index: 1, narratorLine: 'Of your head.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'Of your head.', estimatedSeconds: 3 }] }],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+  assert.equal(metaLoopCheck[0].beats[0].shotType, 'Macro Penetration Shot');
+  const metaIssues = findVideoContinuityIssues(metaLoopCheck, bible);
+  assert.ok(metaIssues.some((i) => i.code === 'unfilmable_abstraction'), `Expected meta-loop leak flag, got: ${JSON.stringify(metaIssues)}`);
+  assert.equal(hasInvalidSplitEnding('sets off a violent', 'chain reaction').invalid, true);
+  assert.equal(hasInvalidSplitEnding('center of your bruised', 'chest without').invalid, true);
+  assert.equal(hasInvalidSplitEnding('fired a calm', 'controlled pulse').invalid, true);
+
+  // 1500-word torture findings: split model number false yearStamp + general noun freeze check
+  const ibmSplitCheck = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 41,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'tooth',
+            startFramePrompt: `Medium shot of Claire holding a flashlight toward an IBM mainframe, ${style}.`,
+            i2vMotionPrompt: 'Dust drifts gently across the beam as the diver remains perfectly still while the camera arcs smoothly.',
+            ambientSfx: 'soft room hum',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Lateral Parallax Truck',
+            locationId: 'tooth',
+            startFramePrompt: `Close-up of spinning magnetic tape reels, ${style}.`,
+            i2vMotionPrompt: 'Tape reels turn steadily while the camera remains perfectly still.',
+            ambientSfx: 'soft reel whirr',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 41,
+        narratorLine: 'Claire aimed her flashlight beam across the IBM 1401 tape reels, watching the shadows sway gently.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'Claire aimed her flashlight beam across the IBM', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: '1401 tape reels, watching the shadows sway gently.', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    3,
+    false
+  );
+  assert.equal(ibmSplitCheck[0].beats[1].yearStamp, undefined, 'Split IBM || 1401 must not emit yearStamp 1401');
+  const ibmFreezeIssues = findVideoContinuityIssues(ibmSplitCheck, bible);
+  assert.ok(
+    ibmFreezeIssues.some((i) => i.beatIndex === 1 && i.code === 'static_motion_prompt'),
+    `Expected "diver remains perfectly still" to be flagged, got: ${JSON.stringify(ibmFreezeIssues)}`
+  );
+  assert.ok(
+    !ibmFreezeIssues.some((i) => i.beatIndex === 2 && i.code === 'static_motion_prompt'),
+    `Expected "camera remains perfectly still" NOT to be flagged, got: ${JSON.stringify(ibmFreezeIssues)}`
+  );
+  const ibmPlan = planNarrationClips({
+    story: 'Claire aimed her flashlight beam across the IBM 1401 tape reels watching the shadows sway gently across the dark room.',
+    characterStyle: '',
+    format: 'short',
+    platform: 'tiktok',
+    durationMode: 'custom',
+    targetVideoDuration: 3,
+    generationMode: 'video',
+  });
+  const ibmAllSpans = ibmPlan.plannedScenes.flatMap((sc) => sc.beats.map((b) => b.textSpan));
+  assert.ok(
+    ibmAllSpans.some((span) => /\bIBM\s+1401\b/.test(span)),
+    `Expected planNarrationClips to keep IBM 1401 together, got: ${JSON.stringify(ibmAllSpans)}`
+  );
+});
+
+(async () => {
+  let chunkCount = 0;
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunkCount++;
+      const payload = JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'A'.repeat(200) }] } }],
+      });
+      controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
+      if (chunkCount >= 20) controller.close();
+    },
+  });
+  const mockResponse = new Response(stream, {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+  await assert.rejects(
+    () => readGeminiSseStream(mockResponse, { maxStreamChars: 500 }),
+    /exceeded 500 characters/i
+  );
+  assert.ok(chunkCount < 20, `Expected early stream abort before chunk 20, got ${chunkCount}`);
+  console.log('PASS: readGeminiSseStream aborts runaway repetition loops via maxStreamChars');
+  console.log('\nAll Text-to-Video pipeline tests passed!');
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

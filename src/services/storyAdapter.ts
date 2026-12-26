@@ -599,17 +599,17 @@ export function buildBeatPatternDirective(
   if (!plan || plan.pattern === 'narrative_continuity') return '';
   switch (plan.pattern) {
     case 'cold_open_anomaly':
-      return ' [ZACK-D HOOK: Cold-open anomaly — immediate striking scale/paradox visual, zero generic filler]';
+      return ' [ZACK-D HOOK: Cold-open anomaly - immediate striking scale/paradox visual caught mid-action with foreground depth, zero generic filler]';
     case 'wide_world_scale':
-      return ' [SCALE SHIFT: Wide global/city-wide environmental scale showing collective impact]';
+      return ' [SCALE SHIFT: Wide global/city-wide environmental scale with foreground/background parallax depth showing collective impact]';
     case 'macro_mechanism_cutaway':
-      return ' [ZACK-D CUTAWAY: Macro/cross-section/physical-detail plunge showing the exact mechanism or sensory detail]';
+      return ' [ZACK-D CUTAWAY: Macro/cross-section/physical-detail plunge showing exact cause-and-effect mechanism or sensory physics]';
     case 'contrast_environment_cut':
-      return ` [CUTAWAY LOCATION: Jump to contrasting environment (${plan.suggestedEnvironmentCue || 'distinct setting'}) matching this beat phrase]`;
+      return ` [CUTAWAY LOCATION: Jump to contrasting environment (${plan.suggestedEnvironmentCue || 'distinct setting'}) with distinct scale and silhouette clarity matching this beat phrase]`;
     case 'everyman_reaction':
-      return ' [EVERYMAN REACTION: Grounded human physical reaction in an expressive setting]';
+      return ' [EVERYMAN REACTION: Grounded human physical reaction with concrete micro-expression, anchored eye gaze, and silhouette-clear posture]';
     case 'payoff_revelation_frame':
-      return ' [PAYOFF FRAME: Memorable closing visual revelation echoing the opening premise]';
+      return ' [PAYOFF FRAME: Memorable closing visual revelation with decisive framing echoing the opening premise]';
     case 'loop_bridge_to_hook':
       return ` [LOOP BRIDGE TO HOOK: Echo Scene 1 Beat 1 visual symmetry and motif${openingHookReference ? ` (${openingHookReference.slice(0, 70)})` : ''} so the ending loops seamlessly back into the cold open]`;
     default:

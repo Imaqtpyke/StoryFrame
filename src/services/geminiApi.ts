@@ -123,6 +123,7 @@ export async function readGeminiSseStream(
   response: Response,
   opts?: {
     idleTimeoutMs?: number;
+    maxStreamChars?: number;
     userSignal?: AbortSignal;
     onProgress?: (progress: GeminiSseProgress) => void;
   }
@@ -227,6 +228,12 @@ export async function readGeminiSseStream(
       buffer = blocks.pop() ?? '';
       for (const block of blocks) {
         if (block.trim()) processEventBlock(block);
+        if (opts?.maxStreamChars && textChunks.length > opts.maxStreamChars) {
+          reader.cancel().catch(() => {});
+          throw new Error(
+            `Stream exceeded ${opts.maxStreamChars} characters (possible runaway repetition loop).`
+          );
+        }
       }
     }
     buffer += decoder.decode();
@@ -612,6 +619,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
   maxAttempts?: number;
   timeoutMs?: number;
   maxTokens?: number;
+  maxStreamChars?: number;
 }): Promise<T> {
   const {
     apiKey,
@@ -631,6 +639,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
     maxAttempts = 4,
     timeoutMs = 50000,
     maxTokens,
+    maxStreamChars,
   } = params;
 
   const trimmedKey = (apiKey || '').trim();
@@ -680,6 +689,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
 
     const streamResult = await readGeminiSseStream(response, {
       idleTimeoutMs: Math.max(45000, timeoutMs),
+      maxStreamChars,
       userSignal,
       onProgress: onStatusMessage
         ? ({ textLength, thoughtLength, isThinking }) => {

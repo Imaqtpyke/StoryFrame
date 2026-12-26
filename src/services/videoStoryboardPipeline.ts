@@ -24,11 +24,14 @@ import {
   COMPACT_BIBLE_SCHEMA,
   deduplicateSentences,
   extractExplicitYearStamp,
+  indefiniteArticle,
   NON_PHOTOREAL_FAMILIES,
   normalizeCompactBible,
   PHOTOREAL_CONTAMINATION_RE,
+  polishStoryboardProse,
   RawBible,
   SNAKE_CASE_LEAK_RE,
+  stripModelSubtitleDuplicates,
   stripPhotorealContamination,
   stripPromptBuzzwords,
   stripPromptMetaLeaksAndIds,
@@ -118,33 +121,74 @@ export interface VideoContinuityIssue {
     | 'snake_case_leak'
     | 'teleported_prop'
     | 'unfilmable_abstraction'
-    | 'lighting_contradiction';
+    | 'lighting_contradiction'
+    | 'conflicting_camera_moves';
   message: string;
 }
 
 const CAMERA_MOVE_VERB_RE =
-  /\b(?:push(?:es|ing)?\s+(?:in|into)|push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?(?:back|out)|zoom(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|doll(?:y|ies|ying)|track(?:s|ing)?|truck(?:s|ing)?\s+(?:left|right|in|out|along|past|across)|(?:slow|gentle|smooth|subtle)\s+(?:slide|truck)|(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+)?slid(?:e|es|ing)|drift(?:s|ing)?|glide(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|crane(?:s|ing)?|rise(?:s|ing)?|descend(?:s|ing)?|hold(?:s|ing)?\s+(?:a\s+)?(?:(?:completely|perfectly|rigidly|entirely|very)\s+)?(?:steady|static|still)|maintains?\s+(?:a\s+)?(?:rigid,?\s*)?(?:steady|static|still)|remaining\s+(?:completely\s+|rigidly\s+|entirely\s+)?(?:static|still|steady|locked|fixed)|frame\s+(?:stays|remains?|is)\s+(?:completely\s+|rigidly\s+|entirely\s+|perfectly\s+)?(?:static|still|steady|locked|fixed)|camera\s+(?:is|remains?|stays?)\s+(?:completely\s+|entirely\s+|perfectly\s+)?(?:static|still|locked|steady|motionless|fixed)|static\s+(?:locked|frame|camera|shot|composition)|locked[\s-]off|still\s+camera|motionless\s+camera|handheld\s+drift)\b/i;
-
-const MODEL_SUBTITLE_DUP_RE =
-  /(?:^|\s+)(?:text\s+overlay|subtitle\s+overlay|embedded\s+subtitle(?:\s+overlay)?|subtitle)\s*:\s*["“”][^"“”\n]{1,220}["“”]\.?/gi;
-
-const MODEL_SUBTITLE_ECHO_RE =
-  /(?:^|\s+)(?:Embedded\s+subtitle\s+overlay\s+reading|Keep\s+the\s+embedded\s+subtitle)\s+["“”][^"“”\n]{1,260}["“”][^.\n]*\.?/gi;
-
-function stripModelSubtitleDuplicates(prompt: string): string {
-  return prompt
-    .replace(MODEL_SUBTITLE_DUP_RE, ' ')
-    .replace(MODEL_SUBTITLE_ECHO_RE, ' ')
-    .replace(/([.!?])\s*[.!?]+/g, '$1')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
+  /\b(?:push(?:es|ing)?\s+(?:in|into)|push(?:es|ing)?[\s-]?in|punch(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?(?:back|out)|(?:crash[\s-]?)?zoom(?:s|ing)?|(?:whip[\s-]?)?pan(?:s|ning)?|tilt(?:s|ing)?|doll(?:y|ies|ying)|track(?:s|ing)?|(?:(?:lateral|parallax)\s+)?truck(?:s|ing)?(?:\s+(?:left|right|in|out|along|past|across))?|(?:slow|gentle|smooth|subtle|lateral|parallax)\s+(?:slide|truck)|(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+)?slid(?:e|es|ing)|drift(?:s|ing)?|glide(?:s|ing)?|orbit(?:s|ing)?|(?:30[-\s]?degree\s+)?arc(?:s|ing)?|crane(?:s|ing)?|boom(?:s|ing)?\s+(?:up|down)|pedestal(?:s|ing)?(?:\s+(?:up|down))?|rise(?:s|ing)?|descend(?:s|ing)?|micro[\s-]?shake|handheld\s+(?:drift|pov|sway|bob|follow|tracking|shake|walk)|hold(?:s|ing)?\s+(?:a\s+)?(?:(?:completely|perfectly|rigidly|entirely|very)\s+)?(?:steady|static|still)|maintains?\s+(?:a\s+)?(?:rigid,?\s*)?(?:steady|static|still)|remaining\s+(?:completely\s+|rigidly\s+|entirely\s+)?(?:static|still|steady|locked|fixed)|frame\s+(?:stays|remains?|is)\s+(?:completely\s+|rigidly\s+|entirely\s+|perfectly\s+)?(?:static|still|steady|locked|fixed)|camera\s+(?:is|remains?|stays?)\s+(?:completely\s+|entirely\s+|perfectly\s+)?(?:static|still|locked|steady|motionless|fixed)|static\s+(?:locked|frame|camera|shot|composition)|locked[\s-]off|still\s+camera|motionless\s+camera)\b/i;
 
 const ACTION_VERB_RE =
-  /\b(?:walk(?:s|ing)?|step(?:s|ping)?|turn(?:s|ing)?|look(?:s|ing)?|glanc(?:e|es|ing)|blink(?:s|ing)?|breathe(?:s|ing)?|lean(?:s|ing)?|reach(?:es|ing)?|pick(?:s|ing)?|lift(?:s|ing)?|set(?:s|ting)?|pour(?:s|ing)?|stir(?:s|ring)?|peel(?:s|ing)?|press(?:es|ing)?|stick(?:s|ing)?|tug(?:s|ging)?|pull(?:s|ing)?|brush(?:es|ing)?|examin(?:e|es|ing)|adjust(?:s|ing)?|nod(?:s|ding)?|smil(?:e|es|ing)|frown(?:s|ing)?|squint(?:s|ing)?|writ(?:e|es|ing)|plac(?:e|es|ing)|slid(?:e|es|ing)|open(?:s|ing)?|clos(?:e|es|ing)|sway(?:s|ing)?|rippl(?:e|es|ing)|shimmer(?:s|ing)?|flutter(?:s|ing)?|swirl(?:s|ing)?|flow(?:s|ing)?|pool(?:s|ing)?|spread(?:s|ing)?|snag(?:s|ging)?|cling(?:s|ing)?|roll(?:s|ing)?|fall(?:s|ing)?|drift(?:s|ing)?|shift(?:s|ing)?|mov(?:e|es|ing)|flicker(?:s|ing)?|die(?:s)?|dying|sweep(?:s|ing)?|puls(?:e|es|ing)|glow(?:s|ing)?|snap(?:s|ping)?|swing(?:s|ing)?|spring(?:s|ing)?|trembl(?:e|es|ing)|shiver(?:s|ing)?|fad(?:e|es|ing)|spark(?:s|ing)?|drip(?:s|ping)?|steam(?:s|ing)?|flar(?:e|es|ing)|dim(?:s|ming)?|trac(?:e|es|ing)|tap(?:s|ping)?|grip(?:s|ping)?|clutch(?:es|ing)?|twist(?:s|ing)?|pr(?:y|ies|ying)|fold(?:s|ing)?|wrap(?:s|ping)?|wedg(?:e|es|ing)|hammer(?:s|ing)?|push(?:es|ing)?|brac(?:e|es|ing))\b/i;
+  /\b(?:walk(?:s|ing)?|step(?:s|ping)?|turn(?:s|ing)?|look(?:s|ing)?|glanc(?:e|es|ing)|star(?:e|es|ing)|dart(?:s|ing)?|blink(?:s|ing)?|breathe(?:s|ing)?|widen(?:s|ing)?|narrow(?:s|ing)?|part(?:s|ing)?|tighten(?:s|ing)?|flinch(?:es|ing)?|recoil(?:s|ing)?|lean(?:s|ing)?|tilt(?:s|ing)?|rais(?:e|es|ing)|clench(?:es|ing)?|crouch(?:es|ing)?|lung(?:e|es|ing)|reach(?:es|ing)?|pick(?:s|ing)?|lift(?:s|ing)?|set(?:s|ting)?|pour(?:s|ing)?|stir(?:s|ring)?|peel(?:s|ing)?|press(?:es|ing)?|stick(?:s|ing)?|tug(?:s|ging)?|pull(?:s|ing)?|brush(?:es|ing)?|examin(?:e|es|ing)|adjust(?:s|ing)?|nod(?:s|ding)?|smil(?:e|es|ing)|frown(?:s|ing)?|squint(?:s|ing)?|writ(?:e|es|ing)|plac(?:e|es|ing)|slid(?:e|es|ing)|open(?:s|ing)?|clos(?:e|es|ing)|sway(?:s|ing)?|rippl(?:e|es|ing)|shimmer(?:s|ing)?|flutter(?:s|ing)?|swirl(?:s|ing)?|whirl(?:s|ing)?|billow(?:s|ing)?|scatter(?:s|ing)?|shatter(?:s|ing)?|crack(?:s|ing)?|erupt(?:s|ing)?|whip(?:s|ping)?|flow(?:s|ing)?|pool(?:s|ing)?|spread(?:s|ing)?|snag(?:s|ging)?|cling(?:s|ing)?|roll(?:s|ing)?|fall(?:s|ing)?|drift(?:s|ing)?|shift(?:s|ing)?|mov(?:e|es|ing)|flicker(?:s|ing)?|die(?:s)?|dying|sweep(?:s|ing)?|puls(?:e|es|ing)|glow(?:s|ing)?|snap(?:s|ping)?|swing(?:s|ing)?|spring(?:s|ing)?|trembl(?:e|es|ing)|shiver(?:s|ing)?|fad(?:e|es|ing)|spark(?:s|ing)?|drip(?:s|ping)?|steam(?:s|ing)?|flar(?:e|es|ing)|dim(?:s|ming)?|trac(?:e|es|ing)|track(?:s|ing)?|tap(?:s|ping)?|grip(?:s|ping)?|clutch(?:es|ing)?|twist(?:s|ing)?|pr(?:y|ies|ying)|fold(?:s|ing)?|wrap(?:s|ping)?|wedg(?:e|es|ing)|hammer(?:s|ing)?|push(?:es|ing)?|brac(?:e|es|ing))\b/i;
 
 const START_FRAME_MOTION_LEAK_RE =
-  /\b(?:capturing\s+the\s+moment\s+of\s+[^.,;]{1,40}\s+with\s+smooth\s+motion|with\s+smooth\s+motion|camera\s+(?:slowly\s+)?(?:pans?|tilts?|zooms?|pushes?\s+in|pulls?\s+back|tracks?|dollies?|glides?)|in\s+slow\s+motion|motion\s+blur|smooth\s+push[\s-]in|slow\s+pan|gentle\s+drift)\b/i;
+  /\b(?:capturing\s+the\s+moment\s+of\s+[^.,;]{1,40}\s+with\s+smooth\s+motion|with\s+smooth\s+motion|camera\s+(?:slowly\s+|gently\s+|smoothly\s+)?(?:pans?|tilts?|zooms?|pushes?\s+in|pulls?\s+back|tracks?|trucks?|dollies?|glides?|orbits?|arcs?|cranes?|booms?\s+(?:up|down)|pedestals?\s+(?:up|down))|in\s+slow\s+motion|motion\s+blur|smooth\s+push[\s-]in|slow\s+pan|gentle\s+drift|whip[\s-]?pan(?:ning)?|crash[\s-]?zoom(?:ing)?|handheld\s+(?:sway|bob|shake|drift)|lateral\s+(?:parallax\s+)?truck(?:ing)?|crane\s+boom(?:ing)?\s+(?:up|down)|pedestal\s+(?:up|down)|30[-\s]?degree\s+arc|impact\s+micro[\s-]?shake)\b/i;
+
+const CAMERA_AXIS_DETECTORS: ReadonlyArray<{ axis: string; rx: RegExp }> = [
+  {
+    axis: 'dolly/zoom',
+    rx: /\b(?:(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+|steadily\s+)?(?:pushes?\s+in|pulls?\s+(?:back|out)|zooms?|dollies?)|(?:slow|gentle|smooth|subtle|macro|crash|dramatic|steady)\s+(?:dolly[\s-]?(?:in|out)|push[\s-]?in|pull[\s-]?(?:back|out)|zoom[\s-]?(?:in|out))|dolly(?:ing)?\s+(?:in|out|forward|backward)|push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?(?:back|out)|crash[\s-]?zoom(?:s|ing)?|punch(?:es|ing)?[\s-]?in|zoom(?:s|ing)?\s+(?:in|out))\b/i,
+  },
+  {
+    axis: 'lateral truck',
+    rx: /\b(?:(?:lateral|parallax|slow|smooth|gentle)\s+(?:parallax\s+)?truck(?:s|ing)?|truck(?:s|ing)?\s+(?:left|right|along|past|across)|(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+)?(?:trucks?|tracks?\s+laterally|slides?\s+(?:left|right|laterally|sideways))|tracks?\s+laterally)\b/i,
+  },
+  {
+    axis: 'handheld pov',
+    rx: /\bhandheld\s+(?:pov|sway|bob|drift|follow|walk)\b/i,
+  },
+  {
+    axis: 'pan',
+    rx: /\b(?:whip[\s-]?pan(?:s|ning)?|(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+|quickly\s+)?pans?\b|(?:slow|smooth|gentle|quick|fast)\s+pan\b|pan(?:s|ning)?\s+(?:left|right|across|away))\b/i,
+  },
+  {
+    axis: 'orbit/arc',
+    rx: /\b(?:(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+)?(?:orbits?|arcs?)|(?:slow|smooth|gentle|subtle|30[-\s]?degree)\s+(?:orbit|arc)\b|orbit(?:s|ing)?\s+(?:around|the))\b/i,
+  },
+  {
+    axis: 'crane/tilt',
+    rx: /\b(?:(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+)?(?:tilts?\s+(?:up|down)|cranes?|booms?\s+(?:up|down)|pedestals?\s+(?:up|down))|(?:crane|pedestal)\s+(?:boom\s+)?(?:up|down)|boom(?:s|ing)?\s+(?:up|down)|(?:slow|smooth|gentle)\s+tilt\s+(?:up|down))\b/i,
+  },
+];
+
+const HAS_PUSH_IN_RE =
+  /\b(?:push(?:es|ing)?[\s-]?in|dolly(?:ing)?\s+(?:in|forward)|zoom(?:s|ing)?\s+in|punch(?:es|ing)?[\s-]?in)\b/i;
+const HAS_PULL_BACK_RE =
+  /\b(?:pull(?:s|ing)?[\s-]?(?:back|out)|dolly(?:ing)?\s+(?:out|backward)|zoom(?:s|ing)?\s+out)\b/i;
+
+const EXPLICIT_STATIC_CAMERA_RE =
+  /\b(?:camera\s+(?:holds?|stays?|remains?|is)\s+(?:completely\s+|perfectly\s+|rigidly\s+)?(?:static|still|locked|steady|motionless|fixed)|locked[\s-]off\s+(?:static\s+)?(?:camera|frame|shot)|motionless\s+camera)\b/i;
+
+export function detectConflictingCameraMoves(motionBody: string): string[] {
+  if (!motionBody) return [];
+  if (HAS_PUSH_IN_RE.test(motionBody) && HAS_PULL_BACK_RE.test(motionBody)) {
+    return ['push-in', 'pull-back'];
+  }
+  const matched: string[] = [];
+  for (const { axis, rx } of CAMERA_AXIS_DETECTORS) {
+    if (rx.test(motionBody)) {
+      matched.push(axis);
+    }
+  }
+  if (matched.length >= 2) {
+    return matched;
+  }
+  if (matched.length === 1 && EXPLICIT_STATIC_CAMERA_RE.test(motionBody)) {
+    return ['locked-off static', matched[0]];
+  }
+  return [];
+}
 
 function stripVideoMotionLeaksFromStartFrame(prompt: string): string {
   return sanitizeMotionForStillFrame(prompt)
@@ -153,7 +197,10 @@ function stripVideoMotionLeaksFromStartFrame(prompt: string): string {
       ''
     )
     .replace(/,?\s*with\s+(?:smooth|fluid|gentle|slow)\s+motion\b/gi, '')
-    .replace(/,?\s*\b(?:slowly\s+)?(?:pushing[\s-]in|pulling[\s-]back|zooming[\s-](?:in|out)|panning\s+(?:left|right)|tilting\s+(?:up|down))\b/gi, '')
+    .replace(
+      /,?\s*\b(?:slowly\s+)?(?:pushing[\s-]in|pulling[\s-]back|zooming[\s-](?:in|out)|panning\s+(?:left|right)|tilting\s+(?:up|down)|whip[\s-]?pan(?:ning)?|crash[\s-]?zoom(?:ing)?|handheld\s+(?:sway|bob|shake|drift)|lateral\s+(?:parallax\s+)?truck(?:ing)?|crane\s+boom(?:ing)?\s+(?:up|down)|pedestal\s+(?:up|down)|30[-\s]?degree\s+arc|impact\s+micro[\s-]?shake)\b/gi,
+      ''
+    )
     .replace(/,?\s*\bAudio\s*:.*$/i, '')
     .replace(/,\s*([.!?])/g, '$1')
     .replace(/\s{2,}/g, ' ')
@@ -214,13 +261,17 @@ function normalizeCameraAngleLabel(value: string): string {
 }
 
 function formatCameraMovementTitleCase(value?: string): string {
-  const raw = cleanText(value, 'Slow Push-In');
+  const raw = cleanText(value, 'Slow Push-In').split(/\s*\/\s*/)[0].trim() || 'Slow Push-In';
   return raw
     .split(/\s+/)
     .map((word) =>
       word
         .split('-')
-        .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase() : part))
+        .map((part) => {
+          if (!part) return part;
+          if (/^(?:pov|ppv)$/i.test(part)) return 'POV';
+          return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+        })
         .join('-')
     )
     .join(' ');
@@ -325,9 +376,10 @@ function normalizeAudioSuffix(params: {
 
   if (includeVoiceover) {
     const exactLine = narratorLine.trim();
+    const endsSentence = /[.!?]["'”’)\]]*$/.test(exactLine);
     return {
       bodyWithoutAudio,
-      audioLine: `Audio: Voiceover says: "${exactLine}". Ambient: ${cleanedSfx.replace(/\.+$/, '')}.`,
+      audioLine: `Audio: Voiceover says: "${exactLine}"${endsSentence ? '' : '.'} Ambient: ${cleanedSfx.replace(/\.+$/, '')}.`,
     };
   }
   return {
@@ -346,6 +398,7 @@ export function buildVideoBatchPrompt(params: {
   includeVoiceover: boolean;
   priorEndingSummary?: string;
   subtitleSpec?: SubtitleStyleSpec;
+  loopOpeningHook?: string;
 }): string {
   const {
     batchScenes,
@@ -356,6 +409,7 @@ export function buildVideoBatchPrompt(params: {
     includeVoiceover,
     priorEndingSummary,
     subtitleSpec,
+    loopOpeningHook,
   } = params;
 
   const castLines =
@@ -435,16 +489,22 @@ export function buildVideoBatchPrompt(params: {
     ...(priorEndingSummary ? ['', `PREVIOUS SCENE HANDOFF: ${priorEndingSummary}`] : []),
     '',
     'CRITICAL RULES:',
-    `1. startFramePrompt (100% FROZEN STILL OPENING KEYFRAME, 40-55 words, consistent across all clips): Open Subject-First with Shot Framing + Camera Angle + Subject & Starting Pose (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."), then Setting & that location's locked Lighting, then end with the exact style name LAST (${styleProfile.artStyle}), followed by ${aspectFlag}. Never write the phrase "locked art style" or substitute a different style phrase (like "hyper-realistic photography"). Zero motion words, zero camera movement verbs, zero audio cues, zero meta labels like "Details:" or "Palette:".`,
-    `2. i2vMotionPrompt (CONTINUOUS ${clipSec}s MOTION, 30-45 words, consistent across all clips): Always start with "(~${clipSec}s clip) " and describe continuous physical action evolving directly from the exact prop, character, outfit, and setting in startFramePrompt, PLUS one smooth camera movement written inside a full natural sentence paced for ${clipSec} seconds (never a bare fragment like "Static." or "Slow Push-In."). Keep lighting consistent. Do NOT write an Audio: line inside i2vMotionPrompt if you fill ambientSfx, or write a clean ambient-only SFX. The pipeline appends the Audio line and ${aspectFlag}.`,
-    `3. ambientSfx: 4-10 concrete words describing realistic foley/room tone ONLY (no spoken words, no square brackets). ${includeVoiceover ? 'The pipeline automatically appends the exact spoken Voiceover line.' : 'No spoken dialogue.'}`,
-    '4. EXACT VISUAL MATCH: Every visual detail MUST fit the shot size (do NOT claim microscopic hooks are visible in a wide shot across a room). Never show future inventions or unintroduced characters before their firstScene. Always match the exact prop in the beat line (and read-only next beat context when provided).',
-    '5. HEADER SYNC: shotType and cameraAngle MUST match the opening framing words of startFramePrompt exactly. Always use valid cameraAngle labels (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder) - never put "macro" or "tracking" in cameraAngle, and never duplicate Over-the-Shoulder in both shotType and cameraAngle (use Eye-Level when no tilt is stated). Keep background walls and palette consistent across batches unless the location changes. Vary shotType and cameraAngle across consecutive beats (within and across scenes) so no 3 clips in a row repeat the same static framing.',
-    `6. YEAR STAMP: ONLY when a beat's own textSpan explicitly contains a 4-digit year (e.g. 1941, 1968), set yearStamp and include crisp foreground title-card overlay lettering (never painted on background walls) reading that exact year in ${typoText} inside startFramePrompt. NEVER add year bars, black rectangular plates, monospace pixel dates, or title cards on beats without an explicit 4-digit year in their own line (even after phrases like "Nine years later").`,
-    '7. Keep brand/alphanumeric names intact (e.g. "3M", never "3 M"). Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes. Format the cameraMovement JSON field in Title Case (e.g. "Slow Push-In", "Static"), while keeping camera wording natural lowercase inside i2vMotionPrompt prose.',
-    '8. SPEAKER & EMOTION TRACKING: Keep short follow-up dialogue quotes (like "Why?" or a sharp reply) on the actual speaker implied by the previous scene and narration; do NOT switch speakers arbitrarily. Match facial expressions and body reactions strictly to who actually won, lost, or reacted in the story.',
-    '9. IDIOMATIC ACTIONS & PROP STATES: Interpret idiomatic phrases by their real meaning (for example, "pays for 12 eggs" means paying coins or money for eggs, NOT handing back 12 physical eggs). Preserve explicitly stated prop states across subsequent scenes (for example, "boiled beans" stay boiled or steaming, never "dried beans"). When a lock is picked open or unshackled, show it springing OPEN or falling loose (NEVER "clicking into place"). NEVER write unfilmable abstractions in startFramePrompt or i2vMotionPrompt (no "contrasted with the memory of", "to signify a hidden strength", "holding the legacy together").',
-    '10. LOCATION CONTINUITY: Keep consecutive resolution or dialogue beats inside the same active location unless the narration explicitly moves somewhere else. Once a room goes dark during a night blackout, air-raid, or storm, keep it DARK in subsequent scenes of that same night (candlelight, emergency glow, dead/unlit overhead fluorescent tubes): NEVER revert to earlier daytime "warm sunlight" until dawn or a new era. Use dedicated vignette locations for modern moral analogies ("Today, whenever a...") instead of forcing modern passengers/students into historical rooms; NEVER teleport a historical hidden object (such as a brass token, amber bottle, or tape reel) onto a modern subway bench, library shelf, or bag: keep the frame on the modern person reacting OR cut cleanly back to the prop inside its actual historical hiding place or museum.',
+    `1. startFramePrompt (100% FROZEN STILL OPENING KEYFRAME, 40-55 words, consistent across all clips): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear, mobile-readable silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..." - never repeat "Wide Shot, High-Angle shot of"), add natural foreground depth/parallax framing when fitting (doorway edge, drifting dust motes, smoke wisps, foliage, silhouettes), then Setting & that location's locked Lighting, and place the exact style name ONCE at the very end (${styleProfile.artStyle}), followed by ${aspectFlag}. Never echo the style's color/lighting phrases mid-sentence before repeating it, never write "locked art style", and never substitute a different style phrase (like "hyper-realistic photography"). Zero motion words (never "swirling actively"), zero camera movement verbs, zero audio cues, zero meta labels like "Details:" or "Palette:".`,
+    `2. i2vMotionPrompt (ACTION-FIRST CONTINUOUS ${clipSec}s MOTION, 30-45 words, consistent across all clips): Always start with "(~${clipSec}s clip) " and focus purely on what MOVES next — do NOT waste words re-describing static outfits, wall textures, or base room layouts already locked in startFramePrompt. Stage clear physical cause-and-effect motion evolving directly from the exact prop and character in startFramePrompt, keep the frame alive with restrained micro-life and foreground parallax motion (steady breath, fabric shift, pulsing glow, tiny floating cells, dust motes, smoke, sparks, rain, or shadows crossing the lens — NEVER write "remains static" or "remains perfectly still" for the main subject, anatomical model, or prop), favor broad silhouette-clear gestures and single clean hand-object contacts (avoid intricate multi-finger choreography), and pair with ONE single dominant AI-safe camera move written inside a full natural sentence paced for ${clipSec} seconds (never a bare fragment like "Static." or "Slow Push-In."). Use high-speed/slow-motion physics wording on split-second impacts, strikes, or shatters. Keep lighting consistent. Do NOT write an Audio: line inside i2vMotionPrompt if you fill ambientSfx, or write a clean ambient-only SFX. The pipeline appends the Audio line and ${aspectFlag}.`,
+    '3. SINGLE DOMINANT AI-SAFE CAMERA MOVE (NEVER STACK OR CONTRADICT): Choose ONE primary camera move matched to the beat\'s emotional role and NEVER combine competing camera axes OR opposite directions on the same axis (never "pulls back in a slow push-in", never "tracks laterally mimicking handheld POV", never "pan left while zooming in and orbiting"). NEVER repeat the same cameraMovement label on two consecutive clips. Options: Slow Push-In / Dolly-In (tension, dread, psychological focus, reveal); Lateral Parallax Truck (streets, crowds, interiors with foreground/background depth); Subtle 30-Degree Arc (hero subject or key prop isolation); Handheld POV with subtle breathing sway (first-person dread, historical immersion, dark-rule tension - spell "POV", never "PPV"); Crane Boom Up or Pedestal Down (scale reveal, dramatic shift); Macro Penetration Push-In (anatomy, physics, mechanism cutaways); Whip Pan or brief Impact Micro-Shake (physical hits, shock reveals, sudden turns); or Locked-Off Static strictly for tight facial/object Close-Ups (never Wide shots of sweeping action).',
+    `4. ambientSfx: 4-10 concrete words describing realistic foley/room tone ONLY (no spoken words, no square brackets). ${includeVoiceover ? 'The pipeline automatically appends the exact spoken Voiceover line.' : 'No spoken dialogue.'}`,
+    '5. EXACT VISUAL MATCH: Every visual detail MUST fit the shot size (do NOT claim microscopic hooks are visible in a wide shot across a room). Never show future inventions or unintroduced characters before their firstScene. Always match the exact prop in the beat line (and read-only next beat context when provided).',
+    '6. HEADER SYNC: shotType and cameraAngle MUST match the opening framing words of startFramePrompt exactly. Always use valid cameraAngle labels (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder) - never put "macro" or "tracking" in cameraAngle, and never duplicate Over-the-Shoulder in both shotType and cameraAngle (use Eye-Level when no tilt is stated). Keep background walls and palette consistent across batches unless the location changes. Vary shotType and cameraAngle across consecutive beats (within and across scenes) so no 3 clips in a row repeat the same static framing.',
+    `7. YEAR STAMP: ONLY when a beat's own textSpan explicitly contains a 4-digit year (e.g. 1941, 1968), set yearStamp and include crisp foreground graphic title-card overlay lettering (never carved into stone, walls, or props "at bottom") reading that exact year in ${typoText} inside startFramePrompt. NEVER add year bars, black rectangular plates, monospace pixel dates, or title cards on beats without an explicit 4-digit year in their own line (even after phrases like "Nine years later").`,
+    '8. Keep brand/alphanumeric names intact (e.g. "3M", never "3 M"). Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes. Format the cameraMovement JSON field in Title Case with ONE primary move (e.g. "Slow Push-In", "Lateral Parallax Truck", "Subtle 30-Degree Arc", "Handheld POV", "Crane Boom Up", "Locked-Off Static"), while keeping camera wording natural lowercase inside i2vMotionPrompt prose.',
+    '9. SPEAKER & EMOTION TRACKING: Keep short follow-up dialogue quotes (like "Why?" or a sharp reply) on the actual speaker implied by the previous scene and narration; do NOT switch speakers arbitrarily. Match facial expressions and body reactions strictly to who actually won, lost, or reacted in the story. Keep iconic character anatomy and gear accurate (e.g. no chest optic iris on a character whose glowing eye sits on their face; no invented capes on capeless speedsters). EXPRESSION TRANSITIONS & ANCHORED EYE GAZE: Instead of static emotion adjectives ("looks scared"), describe a restrained physical expression transition over the clip (e.g. neutral gaze shifting to widening eyes, parting lips, tightening jaw, or slight eyebrow raise) plus an explicit gaze anchor (locked into lens, tracking off-frame left/right, or cast downward then lifting chin). ZERO audio leaks or meta-commentary words in visual/motion prose (never write "shutter sound", "thunder vibration", "hums with", "as he realizes", "in realization", "signifying", "to emphasize the", "emphasizing the", or "nature of the").',
+    '10. IDIOMATIC ACTIONS & PROP STATES: Interpret idiomatic phrases by their real meaning (for example, "pays for 12 eggs" means paying coins or money for eggs, NOT handing back 12 physical eggs). Preserve explicitly stated prop states across subsequent scenes (for example, "boiled beans" stay boiled or steaming, never "dried beans"). When a lock is picked open or unshackled, show it springing OPEN or falling loose (NEVER "clicking into place"). NEVER write unfilmable abstractions in startFramePrompt or i2vMotionPrompt (no "contrasted with the memory of", "to signify a hidden strength", "holding the legacy together").',
+    '11. LOCATION CONTINUITY: Keep consecutive resolution or dialogue beats inside the same active location unless the narration explicitly moves somewhere else. Once a room goes dark during a night blackout, air-raid, or storm, keep it DARK in subsequent scenes of that same night (candlelight, emergency glow, dead/unlit overhead fluorescent tubes): NEVER revert to earlier daytime "warm sunlight" until dawn or a new era. Use dedicated vignette locations for modern moral analogies ("Today, whenever a...") instead of forcing modern passengers/students into historical rooms; NEVER teleport a historical hidden object (such as a brass token, amber bottle, or tape reel) onto a modern subway bench, library shelf, or bag: keep the frame on the modern person reacting OR cut cleanly back to the prop inside its actual historical hiding place or museum.',
+    ...(loopOpeningHook
+      ? [
+          `12. LOOP ENDING TO HOOK: On the VERY FINAL beat of the last scene, visually echo the opening hook motif, subject silhouette, and framing (${loopOpeningHook}) so the video loops seamlessly back into Scene 1 Beat 1.`,
+        ]
+      : []),
     '',
     'SCENES & BEATS TO WRITE:',
     sceneLines,
@@ -521,8 +581,27 @@ export function validateAndPolishVideoScenes(
         );
       }
 
-      // 4-digit Year Stamp enforcement & non-year title-card stripping (ignores model numbers like IBM 1401)
-      const finalYearStamp = extractExplicitYearStamp(pb.textSpan);
+      // 4-digit Year Stamp enforcement & non-year title-card stripping (ignores model numbers like IBM 1401 even across split beats)
+      let finalYearStamp = extractExplicitYearStamp(pb.textSpan);
+      if (finalYearStamp && planned.narratorLine) {
+        const yrDigits = finalYearStamp.replace(/[^0-9]/g, '');
+        if (yrDigits.length === 4) {
+          const narrMatch = planned.narratorLine.match(
+            new RegExp(`(.{0,24})\\b${escapeRegExp(yrDigits)}\\b`, 'i')
+          );
+          if (narrMatch) {
+            const beforeInNarr = narrMatch[1] || '';
+            const isModelPrefix = /\b(?:model|series|type|mark|mk|version|ver|no\.?|number|num|code|unit)\s+$/i.test(
+              beforeInNarr
+            );
+            const brandInNarr = beforeInNarr.match(/\b([A-Z]{2,6})\s+$/);
+            const YEAR_PREPS = new Set(['IN', 'ON', 'AT', 'BY', 'OF', 'TO', 'AS', 'FROM', 'INTO', 'NEAR', 'OVER', 'PAST', 'DURING', 'BEFORE', 'AFTER', 'AROUND', 'UNTIL', 'SINCE', 'CIRCA', 'YEAR', 'THE', 'AND', 'BUT', 'FOR', 'NOR', 'YET', 'SO']);
+            if (isModelPrefix || (brandInNarr && !YEAR_PREPS.has(brandInNarr[1]))) {
+              finalYearStamp = undefined;
+            }
+          }
+        }
+      }
       if (finalYearStamp && !new RegExp(escapeRegExp(finalYearStamp), 'i').test(startFrame)) {
         startFrame = `${startFrame.replace(/[.,;:\s]+$/, '')}. Title-card lettering reads "${finalYearStamp}" in ${typoDesc}.`;
       } else if (!finalYearStamp) {
@@ -560,9 +639,34 @@ export function validateAndPolishVideoScenes(
           .trim();
       }
 
-      startFrame = deduplicateSentences(startFrame).replace(/[.,;:\s]+$/, '').trim();
+      startFrame = polishStoryboardProse(deduplicateSentences(startFrame))
+        .replace(/[.,;:\s]+$/, '')
+        .trim();
       // Ensure locked art style medium prefix is preserved (re-attaches prefix when model echoed only palette tail)
       const fullArtStyle = (styleProfile.artStyle || '').trim();
+      if (fullArtStyle) {
+        // Strip earlier exact duplicate comma-separated style clauses echoed before the final fullArtStyle tail
+        const styleClauses = fullArtStyle
+          .split(',')
+          .map((c) => c.trim())
+          .filter((c) => c.length >= 16);
+        for (const clause of styleClauses) {
+          const rx = new RegExp(escapeRegExp(clause), 'gi');
+          const matches = startFrame.match(rx);
+          if (matches && matches.length >= 2) {
+            let kept = 0;
+            startFrame = startFrame
+              .replace(new RegExp(`,?\\s*${escapeRegExp(clause)}(?=[,.;!?]|$)`, 'gi'), (m) => {
+                kept += 1;
+                return kept < matches.length ? '' : m;
+              })
+              .replace(/\s+,/g, ',')
+              .replace(/,\s*,+/g, ',')
+              .replace(/\s{2,}/g, ' ')
+              .trim();
+          }
+        }
+      }
       if (fullArtStyle && !new RegExp(escapeRegExp(fullArtStyle), 'i').test(startFrame)) {
         const splitMatch = fullArtStyle.match(/^(.+?)\s+(in|with)\s+(.+)$/i);
         const styleHead = splitMatch ? splitMatch[1].trim() : fullArtStyle;
@@ -613,11 +717,13 @@ export function validateAndPolishVideoScenes(
       startFrame = `${startFrame}.${subtitleStartDirective} ${aspectFlag}`;
 
       // 2. Sync shotType and cameraAngle directly from the Start Frame opening text
-      const { shotType, cameraAngle } = syncShotMetadataWithStartFrame(
+      const syncedMeta = syncShotMetadataWithStartFrame(
         startFrame,
         raw?.shotType,
         raw?.cameraAngle
       );
+      const shotType = formatCameraMovementTitleCase(syncedMeta.shotType).replace(/\bOver-The-Shoulder\b/g, 'Over-the-Shoulder');
+      const cameraAngle = syncedMeta.cameraAngle;
 
       // 3. Clean & structure Flow Motion prompt
       let motionRaw = (raw?.i2vMotionPrompt || '').replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
@@ -645,18 +751,27 @@ export function validateAndPolishVideoScenes(
       });
 
       const cameraMovement = formatCameraMovementTitleCase(raw?.cameraMovement);
-      let motionBody = deduplicateSentences(bodyWithoutAudio)
-        .replace(/\b(?:static|locked[\s-]?off)\s+(zoom(?:[\s-]?(?:in|out))?|pan(?:ning)?|tilt(?:ing)?|dolly(?:ing)?|push[\s-]?in|pull[\s-]?back|track(?:ing)?)\b/gi, 'smooth $1')
-        .replace(/\b(slow|gentle|subtle)\s+smooth\s+/gi, '$1 ')
-        .trim();
+      let motionBody = polishStoryboardProse(
+        deduplicateSentences(bodyWithoutAudio)
+          .replace(/\b(?:static|locked[\s-]?off)\s+(zoom(?:[\s-]?(?:in|out))?|pan(?:ning)?|tilt(?:ing)?|dolly(?:ing)?|push[\s-]?in|pull[\s-]?back|track(?:ing)?)\b/gi, 'smooth $1')
+          .replace(/\b(slow|gentle|subtle)\s+smooth\s+/gi, '$1 ')
+          .replace(
+            /\b(Slow Push-In|Lateral Parallax Truck|Subtle 30-Degree Arc|Crane Boom Up|Crane Boom Down|Pedestal Down|Macro Penetration Push-In|Impact Micro-Shake|Whip Pan|Locked-Off Static)\b/g,
+            (m) => m.toLowerCase()
+          )
+          .replace(/\bHandheld\s+POV\b/g, 'handheld POV')
+          .trim()
+      );
+      const moveLower = cameraMovement.toLowerCase();
+      const moveArt = indefiniteArticle(moveLower);
       if (!motionBody) {
         motionBody = /\b(?:static|locked[\s-]?off|still|hold\s+steady)\b/i.test(cameraMovement)
           ? `Subtle continuous movement unfolds across the frame while the camera holds steady for ${beatClipSec} seconds.`
-          : `Subtle continuous movement unfolds across the frame with a ${cameraMovement.toLowerCase()} while lighting remains steady.`;
+          : `Subtle continuous movement unfolds across the frame with ${moveArt} ${moveLower} while lighting remains steady.`;
       } else if (!CAMERA_MOVE_VERB_RE.test(motionBody)) {
         motionBody = /\b(?:static|locked[\s-]?off|still|hold\s+steady)\b/i.test(cameraMovement)
           ? `${motionBody.replace(/[.,;:\s]+$/, '')}. The camera holds steady for ${beatClipSec} seconds.`
-          : `${motionBody.replace(/[.,;:\s]+$/, '')}. Camera performs a ${cameraMovement.toLowerCase()} over ${beatClipSec} seconds.`;
+          : `${motionBody.replace(/[.,;:\s]+$/, '')}. Camera performs ${moveArt} ${moveLower} over ${beatClipSec} seconds.`;
       }
 
       const subtitleMotionDirective = subtitleSpec
@@ -772,6 +887,35 @@ export function findVideoContinuityIssues(
         code: 'static_motion_prompt',
         message: 'Flow Motion prompt lacks continuous physical action or camera movement.',
       });
+    } else if (
+      (() => {
+        const freezeMatch = motionBody.match(
+          /\b([a-z][a-z'-]*)\s+remains?\s+(?:perfectly\s+|completely\s+|entirely\s+)?(?:static|still|motionless|frozen)\b/i
+        );
+        if (!freezeMatch) return false;
+        const subj = freezeMatch[1].toLowerCase();
+        return !/^(?:camera|frame|lens|shot|view|subtitle|subtitles|text|caption|captions|overlay|lighting|light|tripod|microphone)$/.test(
+          subj
+        );
+      })()
+    ) {
+      issues.push({
+        sceneIndex,
+        beatIndex: b.beatIndex,
+        code: 'static_motion_prompt',
+        message: 'Subject or scene "remains still/static"; replace with restrained micro-life (breathing, drifting dust, pulsing glow, or shifting light).',
+      });
+    }
+
+    // 2b. Stacked / conflicting camera axes in a single clip
+    const conflictingAxes = detectConflictingCameraMoves(motionBody);
+    if (conflictingAxes.length >= 2) {
+      issues.push({
+        sceneIndex,
+        beatIndex: b.beatIndex,
+        code: 'conflicting_camera_moves',
+        message: `Stacks conflicting camera moves (${conflictingAxes.join(' + ')}) in one clip; pick ONE dominant AI-safe camera movement.`,
+      });
     }
 
     // 3. Missing Audio cue
@@ -841,7 +985,7 @@ export function findVideoContinuityIssues(
 
     // 8. Unfilmable abstractions inside Start Frame or Flow Motion prose
     const absMatch = `${startFrame} ${motionBody}`.match(
-      /\b(?:memory\s+of\s+the\s+[a-z]+|to\s+signify\b|signif(?:y|ies|ying)\s+a?\s*hidden|holding\s+the\s+legacy\s+together|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:forgotten|protection|past|sacrifices?|memory|passage|history|time|legacy)|unseen\s+presence)\b/i
+      /\b(?:memory\s+of\s+the\s+[a-z]+|to\s+signify\b|signif(?:y|ies|ying)\b|holding\s+the\s+legacy\s+together|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:forgotten|protection|past|sacrifices?|memory|passage|history|time|legacy)|unseen\s+presence|as\s+(?:he|she|they)\s+realizes?\b|in\s+realization\b|shutter\s+sound\b|thunder\s+vibration\b|hums?\s+with\b|to\s+emphasize\s+the\b|emphasizing\s+the\b|nature\s+of\s+the\b|looping\s+the\s+(?:scene|shot|frame)\s+back|start\s+of\s+the\s+journey|back\s+to\s+the\s+beginning)\b/i
     );
     if (absMatch) {
       issues.push({
@@ -966,10 +1110,11 @@ export function buildVideoPolishPrompt(
     `Rewrite ONLY the flagged ${clipSec}s Google Flow video beats below to fix their issues. Return JSON matching { scenes: [{ sceneIndex, beats: [{ beatIndex, ... }] }] }.`,
     `Style: ${styleProfile.artStyle}. Palette: ${styleProfile.colorPalette}. Lighting: ${styleProfile.lighting}.`,
     'Rules:',
-    `- startFramePrompt: 100% frozen still opening frame, Subject-First with explicit shot framing & angle, location lighting, art style last (${styleProfile.artStyle}), ending with ${aspectFlag}.`,
-    `- i2vMotionPrompt: Start with "(~${clipSec}s clip) ", describe continuous physical action evolving from startFramePrompt + one smooth camera move fitting ${clipSec}s, ending with ${aspectFlag}.`,
+    `- startFramePrompt: 100% frozen still opening frame, Subject-First with explicit shot framing & angle, mid-action silhouette pose & anchored eye gaze, location lighting, art style last (${styleProfile.artStyle}), ending with ${aspectFlag}.`,
+    `- i2vMotionPrompt: Start with "(~${clipSec}s clip) ", action-first continuous physical motion evolving from startFramePrompt (do not re-describe static outfits/backgrounds) + restrained expression transition/micro-life + ONE single dominant AI-safe camera move fitting ${clipSec}s, ending with ${aspectFlag}.`,
     '- Keep ambientSfx concrete foley/room tone only (no spoken words, no square brackets).',
     '- Vary shotType and cameraAngle if repeated_framing is flagged.',
+    '- Fix conflicting_camera_moves by removing stacked/competing camera axes and keeping ONE single dominant AI-safe camera movement (Slow Push-In, Lateral Parallax Truck, Subtle 30-Degree Arc, Handheld POV, Crane Boom Up, Macro Penetration Push-In, Whip Pan / Impact Micro-Shake, or Locked-Off Static for subtle micro-expressions).',
     '- Fix teleported_prop by removing the historical object from the modern analogy room (subway bench, library shelf, bag) and either staying on the modern person reacting OR cutting cleanly back to the prop inside its established historical hiding place or museum.',
     '- Fix unfilmable_abstraction by replacing abstract phrases ("memory of", "to signify", "legacy together") with concrete visible motion or prop details.',
     '- Fix lighting_contradiction by keeping ceiling fluorescent tubes unlit/dead and omitting warm/golden sunlight during ongoing power outages and blackouts, using phone/candle/flashlight/emergency glow instead.',
@@ -1206,17 +1351,43 @@ export async function executeVideoStoryboardPipeline(
   } else {
     if (existingCkpt) clearGroundedCheckpoint(checkpointKey);
     onStatusMessage?.('Building Video Story Bible...');
-    const rawBible = await executeGeminiSchemaCall<RawBible>({
-      apiKey,
-      prompt: buildCompactBiblePrompt(req, plan.plannedScenes, plan.authorNotes),
-      modelQuality: req.modelQuality,
-      responseSchema: COMPACT_BIBLE_SCHEMA,
-      temperature: 0.25,
-      thinkingLevel: 'low',
-      errorContext: 'Building Video Story Bible',
-      userSignal,
-      onStatusMessage,
-    });
+    const biblePrompt = buildCompactBiblePrompt(req, plan.plannedScenes, plan.authorNotes);
+    const isRecoverableOutputErr = (err: unknown): boolean => {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
+    };
+    let rawBible: RawBible;
+    try {
+      rawBible = await executeGeminiSchemaCall<RawBible>({
+        apiKey,
+        prompt: biblePrompt,
+        modelQuality: req.modelQuality,
+        responseSchema: COMPACT_BIBLE_SCHEMA,
+        temperature: 0.25,
+        thinkingLevel: 'low',
+        maxTokens: 16384,
+        maxStreamChars: 32000,
+        errorContext: 'Building Video Story Bible',
+        userSignal,
+        onStatusMessage,
+      });
+    } catch (err) {
+      if (!isRecoverableOutputErr(err) || userSignal?.aborted) throw err;
+      onStatusMessage?.('Video Story Bible looped or hit output limit; retrying with tighter focus...');
+      rawBible = await executeGeminiSchemaCall<RawBible>({
+        apiKey,
+        prompt: biblePrompt,
+        modelQuality: req.modelQuality,
+        responseSchema: COMPACT_BIBLE_SCHEMA,
+        temperature: 0.15,
+        thinkingLevel: 'low',
+        maxTokens: 16384,
+        maxStreamChars: 32000,
+        errorContext: 'Building Video Story Bible',
+        userSignal,
+        onStatusMessage,
+      });
+    }
     const normalized = normalizeCompactBible(
       rawBible,
       req,
@@ -1266,28 +1437,111 @@ export async function executeVideoStoryboardPipeline(
       ? `Scene ${lastCompleted.index} Beat ${lastBeat.beatIndex} ended on ${lastBeat.shotType} (${lastBeat.cameraAngle}) at ${lastBeat.locationId || 'setting'}.${priorNarration}`
       : undefined;
 
-    onStatusMessage?.(`Writing Google Flow video prompts (Scenes ${startNum}-${endNum})...`);
-    const rawBatch = await executeGeminiSchemaCall<RawVideoBatch>({
-      apiKey,
-      prompt: buildVideoBatchPrompt({
-        batchScenes: batch,
-        allPlannedScenes: plan.plannedScenes,
-        bible,
-        styleProfile,
-        aspectFlag,
-        clipSec,
-        includeVoiceover,
-        priorEndingSummary,
-        subtitleSpec,
-      }),
-      modelQuality: req.modelQuality,
-      responseSchema: VIDEO_BATCH_SCHEMA,
-      temperature: 0.3,
-      thinkingLevel: 'low',
-      errorContext: `Writing Video Scenes ${startNum}-${endNum}`,
-      userSignal,
-      onStatusMessage,
-    });
+    const isFinalBatch = bIdx === batches.length - 1;
+    let loopOpeningHook: string | undefined;
+    if (req.loopEndingToHook && isFinalBatch && plan.plannedScenes.length > 1) {
+      const openingBeat = completedScenes[0]?.beats?.[0] || plan.plannedScenes[0]?.beats?.[0];
+      if (openingBeat && 'startFramePrompt' in openingBeat && openingBeat.startFramePrompt) {
+        const cleanedHook = openingBeat.startFramePrompt
+          .replace(/\s*Embedded subtitle overlay reading\s+"[^"]*"[^.]*\.?/gi, '')
+          .replace(/\s*--ar\s+\d+:\d+\s*$/i, '')
+          .trim();
+        let snippet = cleanedHook;
+        if (snippet.length > 240) {
+          const cut = snippet.slice(0, 240);
+          const boundary = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf(', '), cut.lastIndexOf(' '));
+          snippet = (boundary > 100 ? cut.slice(0, boundary) : cut).replace(/[,;:\s]+$/, '');
+        }
+        loopOpeningHook = `${openingBeat.shotType || 'Opening shot'} - ${snippet}`;
+      } else if (openingBeat) {
+        loopOpeningHook = `"${openingBeat.textSpan}"`;
+      } else {
+        loopOpeningHook = `"${plan.plannedScenes[0]?.narratorLine}"`;
+      }
+    }
+
+    const batchLabel = startNum === endNum ? `Scene ${startNum}` : `Scenes ${startNum}-${endNum}`;
+    onStatusMessage?.(`Writing Google Flow video prompts (${batchLabel})...`);
+    const isRecoverableBatchTruncation = (err: unknown): boolean => {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
+    };
+    const runVideoBatchWithRetry = async (
+      subBatch: PlannedClipScene[],
+      subPriorSummary: string | undefined,
+      subLoopHook: string | undefined,
+      temp: number,
+      hasRetriedSingle: boolean
+    ): Promise<RawVideoBatch> => {
+      const subStart = subBatch[0].index;
+      const subEnd = subBatch[subBatch.length - 1].index;
+      const subLabel = subStart === subEnd ? `Scene ${subStart}` : `Scenes ${subStart}-${subEnd}`;
+      const subBeatCount = subBatch.reduce((sum, sc) => sum + sc.beats.length, 0);
+      const maxStreamChars = Math.max(24000, subBeatCount * 4500);
+      try {
+        return await executeGeminiSchemaCall<RawVideoBatch>({
+          apiKey,
+          prompt: buildVideoBatchPrompt({
+            batchScenes: subBatch,
+            allPlannedScenes: plan.plannedScenes,
+            bible,
+            styleProfile,
+            aspectFlag,
+            clipSec,
+            includeVoiceover,
+            priorEndingSummary: subPriorSummary,
+            subtitleSpec,
+            loopOpeningHook: subLoopHook,
+          }),
+          modelQuality: req.modelQuality,
+          responseSchema: VIDEO_BATCH_SCHEMA,
+          temperature: temp,
+          thinkingLevel: 'low',
+          maxTokens: 16384,
+          maxStreamChars,
+          errorContext: `Writing Video ${subLabel}`,
+          userSignal,
+          onStatusMessage,
+        });
+      } catch (err) {
+        if (!isRecoverableBatchTruncation(err) || userSignal?.aborted) {
+          throw err;
+        }
+        if (subBatch.length > 1) {
+          const mid = Math.ceil(subBatch.length / 2);
+          const left = subBatch.slice(0, mid);
+          const right = subBatch.slice(mid);
+          onStatusMessage?.(
+            `Batch ${subLabel} looped or hit output limit; splitting into smaller batches to recover...`
+          );
+          const leftRaw = await runVideoBatchWithRetry(left, subPriorSummary, undefined, 0.2, false);
+          const leftLast = left[left.length - 1];
+          const rightSummary = `Scene ${leftLast.index} ended narration: "${leftLast.narratorLine}".`;
+          const rightRaw = await runVideoBatchWithRetry(right, rightSummary, subLoopHook, 0.2, false);
+          return {
+            scenes: [
+              ...(Array.isArray(leftRaw?.scenes) ? leftRaw.scenes : []),
+              ...(Array.isArray(rightRaw?.scenes) ? rightRaw.scenes : []),
+            ],
+          };
+        }
+        if (!hasRetriedSingle) {
+          onStatusMessage?.(
+            `Scene ${subStart} looped or hit output limit; retrying with tighter focus...`
+          );
+          return runVideoBatchWithRetry(subBatch, subPriorSummary, subLoopHook, 0.15, true);
+        }
+        throw err;
+      }
+    };
+
+    const rawBatch = await runVideoBatchWithRetry(
+      batch,
+      priorEndingSummary,
+      loopOpeningHook,
+      0.3,
+      false
+    );
 
     const polishedBatch = validateAndPolishVideoScenes(
       Array.isArray(rawBatch?.scenes) ? rawBatch.scenes : [],
@@ -1334,78 +1588,134 @@ export async function executeVideoStoryboardPipeline(
   let detectedIssues = findVideoContinuityIssues(finalScenes, bible);
 
   if (detectedIssues.length > 0 && !req.quotaSaverMode) {
-    try {
-      await paceGeminiStep({ apiKey, userSignal, onStatusMessage });
-      onStatusMessage?.(`Polishing ${detectedIssues.length} flagged video beat(s)...`);
-      const rawPolish = await executeGeminiSchemaCall<RawVideoBatch>({
-        apiKey,
-        prompt: buildVideoPolishPrompt(
-          detectedIssues,
+    // Group issues by unique beat and chunk into <= 12 beats per call to prevent token truncation / silent drop on long scripts
+    const issuesByBeat = new Map<string, VideoContinuityIssue[]>();
+    for (const iss of detectedIssues) {
+      const key = `${iss.sceneIndex}:${iss.beatIndex}`;
+      const list = issuesByBeat.get(key);
+      if (list) list.push(iss);
+      else issuesByBeat.set(key, [iss]);
+    }
+    const beatKeys = Array.from(issuesByBeat.keys());
+    const POLISH_CHUNK_SIZE = 12;
+    const chunks: VideoContinuityIssue[][] = [];
+    for (let i = 0; i < beatKeys.length; i += POLISH_CHUNK_SIZE) {
+      const chunkIssues: VideoContinuityIssue[] = [];
+      for (const k of beatKeys.slice(i, i + POLISH_CHUNK_SIZE)) {
+        chunkIssues.push(...(issuesByBeat.get(k) || []));
+      }
+      if (chunkIssues.length > 0) chunks.push(chunkIssues);
+    }
+
+    const isRecoverablePolishErr = (err: unknown): boolean => {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
+    };
+
+    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+      if (userSignal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
+      const chunkIssues = chunks[cIdx];
+      const chunkBeatCount = new Set(chunkIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
+      const chunkMaxStreamChars = Math.max(24000, chunkBeatCount * 4500);
+      const chunkLabel =
+        chunks.length > 1
+          ? `Polishing ${chunkBeatCount} flagged video beat(s) (${cIdx + 1}/${chunks.length})...`
+          : `Polishing ${chunkBeatCount} flagged video beat(s)...`;
+      try {
+        await paceGeminiStep({ apiKey, userSignal, onStatusMessage });
+        onStatusMessage?.(chunkLabel);
+        const polishPrompt = buildVideoPolishPrompt(
+          chunkIssues,
           finalScenes,
           bible,
           styleProfile,
           aspectFlag,
           clipSec,
           subtitleSpec
-        ),
-        modelQuality: req.modelQuality,
-        responseSchema: VIDEO_BATCH_SCHEMA,
-        temperature: 0.25,
-        thinkingLevel: 'low',
-        errorContext: 'Polishing Flagged Video Beats',
-        userSignal,
-        onStatusMessage,
-      });
+        );
+        let rawPolish: RawVideoBatch;
+        try {
+          rawPolish = await executeGeminiSchemaCall<RawVideoBatch>({
+            apiKey,
+            prompt: polishPrompt,
+            modelQuality: req.modelQuality,
+            responseSchema: VIDEO_BATCH_SCHEMA,
+            temperature: 0.25,
+            thinkingLevel: 'low',
+            maxTokens: 16384,
+            maxStreamChars: chunkMaxStreamChars,
+            errorContext: 'Polishing Flagged Video Beats',
+            userSignal,
+            onStatusMessage,
+          });
+        } catch (innerErr) {
+          if (!isRecoverablePolishErr(innerErr) || userSignal?.aborted) throw innerErr;
+          onStatusMessage?.(`Polish chunk ${cIdx + 1}/${chunks.length} looped or hit output limit; retrying tightly...`);
+          rawPolish = await executeGeminiSchemaCall<RawVideoBatch>({
+            apiKey,
+            prompt: polishPrompt,
+            modelQuality: req.modelQuality,
+            responseSchema: VIDEO_BATCH_SCHEMA,
+            temperature: 0.15,
+            thinkingLevel: 'low',
+            maxTokens: 16384,
+            maxStreamChars: chunkMaxStreamChars,
+            errorContext: 'Polishing Flagged Video Beats',
+            userSignal,
+            onStatusMessage,
+          });
+        }
 
-      const polishItems = Array.isArray(rawPolish?.scenes) ? rawPolish.scenes : [];
-      if (polishItems.length > 0) {
-        const flaggedBeatKeys = new Set(
-          detectedIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)
-        );
-        const polishSceneIdxSet = new Set(polishItems.map((p) => p.sceneIndex).filter(Boolean));
-        const plannedToPolish = plan.plannedScenes.filter((s) => polishSceneIdxSet.has(s.index));
-        const repolished = validateAndPolishVideoScenes(
-          polishItems,
-          plannedToPolish,
-          bible,
-          styleProfile,
-          aspectFlag,
-          clipSec,
-          includeVoiceover,
-          subtitleSpec
-        );
-        const rawPolishBeatKeys = new Set<string>();
-        for (const pScene of polishItems) {
-          for (const pBeat of pScene.beats || []) {
-            if (pScene.sceneIndex && pBeat.beatIndex) {
-              const key = `${pScene.sceneIndex}:${pBeat.beatIndex}`;
-              if (flaggedBeatKeys.has(key)) rawPolishBeatKeys.add(key);
+        const polishItems = Array.isArray(rawPolish?.scenes) ? rawPolish.scenes : [];
+        if (polishItems.length > 0) {
+          const flaggedBeatKeys = new Set(
+            chunkIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)
+          );
+          const polishSceneIdxSet = new Set(polishItems.map((p) => p.sceneIndex).filter(Boolean));
+          const plannedToPolish = plan.plannedScenes.filter((s) => polishSceneIdxSet.has(s.index));
+          const repolished = validateAndPolishVideoScenes(
+            polishItems,
+            plannedToPolish,
+            bible,
+            styleProfile,
+            aspectFlag,
+            clipSec,
+            includeVoiceover,
+            subtitleSpec
+          );
+          const rawPolishBeatKeys = new Set<string>();
+          for (const pScene of polishItems) {
+            for (const pBeat of pScene.beats || []) {
+              if (pScene.sceneIndex && pBeat.beatIndex) {
+                const key = `${pScene.sceneIndex}:${pBeat.beatIndex}`;
+                if (flaggedBeatKeys.has(key)) rawPolishBeatKeys.add(key);
+              }
             }
           }
-        }
-        const repolishedByScene = new Map(repolished.map((s) => [s.index, s]));
-        finalScenes = finalScenes.map((existingScene) => {
-          const repScene = repolishedByScene.get(existingScene.index);
-          if (!repScene) return existingScene;
-          const mergedBeats = existingScene.beats.map((existingBeat) => {
-            const key = `${existingScene.index}:${existingBeat.beatIndex}`;
-            if (!rawPolishBeatKeys.has(key)) return existingBeat;
-            const replacement = repScene.beats.find((rb) => rb.beatIndex === existingBeat.beatIndex);
-            return replacement || existingBeat;
+          const repolishedByScene = new Map(repolished.map((s) => [s.index, s]));
+          finalScenes = finalScenes.map((existingScene) => {
+            const repScene = repolishedByScene.get(existingScene.index);
+            if (!repScene) return existingScene;
+            const mergedBeats = existingScene.beats.map((existingBeat) => {
+              const key = `${existingScene.index}:${existingBeat.beatIndex}`;
+              if (!rawPolishBeatKeys.has(key)) return existingBeat;
+              const replacement = repScene.beats.find((rb) => rb.beatIndex === existingBeat.beatIndex);
+              return replacement || existingBeat;
+            });
+            return {
+              ...existingScene,
+              beats: mergedBeats,
+            };
           });
-          return {
-            ...existingScene,
-            beats: mergedBeats,
-          };
-        });
-        detectedIssues = findVideoContinuityIssues(finalScenes, bible);
+        }
+      } catch (err) {
+        if (userSignal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw err;
+        }
+        console.warn(`Video polish chunk ${cIdx + 1}/${chunks.length} skipped after error:`, err);
       }
-    } catch (err) {
-      if (userSignal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
-        throw err;
-      }
-      console.warn('Video polish pass skipped after error:', err);
     }
+    detectedIssues = findVideoContinuityIssues(finalScenes, bible);
   }
 
   finalScenes = stampVideoIssues(finalScenes, detectedIssues);

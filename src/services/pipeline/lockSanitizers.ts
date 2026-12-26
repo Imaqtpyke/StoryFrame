@@ -499,11 +499,21 @@ export function planNarrationClips(req: GenerateStoryRequest): {
         let bestIdx = mid;
         let bestScore = Number.POSITIVE_INFINITY;
         const GOOD_PREPS = /^(?:in|with|from|across|into|on|at|to|over|under|through|against|beside|around|for|by|as|before|after|until|while|that|which|where|and|but)$/i;
+        const HARD_STRAND_END_RE = /^(?:a|an|the|of|to|in|on|at|for|with|from|into|onto|by|as|his|her|its|their|our|my|your)$/i;
         for (let k = Math.max(2, words.length - cap); k <= Math.min(cap, words.length - 2); k++) {
           const left = words.slice(0, k).join(' ');
           const right = words.slice(k).join(' ');
+          const lastWordClean = (words[k - 1] || '').replace(/[^a-z0-9'-]/gi, '').toLowerCase();
+          const prevRaw = (words[k - 1] || '').replace(/[^a-z0-9.]/gi, '');
+          const nextRaw = (words[k] || '').replace(/[^a-z0-9]/gi, '');
           let score = Math.abs(k - mid) * 2;
-          if (hasInvalidSplitEnding(left, right).invalid) score += 120;
+          if (/^\d{4}$/.test(nextRaw) && (/^(?:model|series|type|mark|mk|version|ver|no\.?|number|num|code|unit)$/i.test(prevRaw) || (/^[A-Z]{2,6}$/.test(prevRaw) && !/^(?:IN|ON|AT|BY|OF|TO|AS|FROM|INTO|NEAR|OVER|PAST|YEAR|THE|AND|BUT|FOR|NOR|YET|SO)$/.test(prevRaw)))) {
+            score += 300;
+          } else if (HARD_STRAND_END_RE.test(lastWordClean)) {
+            score += 260;
+          } else if (hasInvalidSplitEnding(left, right).invalid) {
+            score += 120;
+          }
           if (GOOD_PREPS.test(words[k])) score -= 10;
           if (score < bestScore) {
             bestScore = score;

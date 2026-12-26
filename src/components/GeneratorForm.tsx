@@ -75,23 +75,6 @@ const ASPECT_RATIO_OPTIONS: DropdownOption[] = [
   { value: 'long', label: '16:9 Long' },
 ];
 
-const VIDEO_DURATIONS: DropdownOption[] = [
-  { value: '3', label: '3 seconds', sublabel: 'Flow fast cut' },
-  { value: '4', label: '4 seconds' },
-  { value: '5', label: '5 seconds', sublabel: 'Standard' },
-  { value: '6', label: '6 seconds' },
-  { value: '7', label: '7 seconds' },
-  { value: '8', label: '8 seconds' },
-  { value: '9', label: '9 seconds' },
-  { value: '10', label: '10 seconds', sublabel: 'Extended' },
-  { value: '11', label: '11 seconds' },
-  { value: '12', label: '12 seconds' },
-  { value: '13', label: '13 seconds' },
-  { value: '14', label: '14 seconds' },
-  { value: '15', label: '15 seconds', sublabel: 'Max clip' },
-  { value: 'custom', label: 'Custom seconds' },
-];
-
 const GEMINI_MODEL_OPTIONS: DropdownOption[] = [
   {
     value: 'standard',
@@ -167,15 +150,7 @@ export default function GeneratorForm({
   const initialVideoDurationStr = initialValues?.targetVideoDuration
     ? String(initialValues.targetVideoDuration)
     : '5';
-  const initialVideoDurationIsPreset = VIDEO_DURATIONS.some(
-    (opt) => opt.value !== 'custom' && opt.value === initialVideoDurationStr
-  );
-  const [videoDurationValue, setVideoDurationValue] = useState(
-    initialVideoDurationIsPreset ? initialVideoDurationStr : 'custom'
-  );
-  const [customVideoSeconds, setCustomVideoSeconds] = useState(
-    initialVideoDurationIsPreset ? '' : initialVideoDurationStr
-  );
+  const [customVideoSeconds, setCustomVideoSeconds] = useState(initialVideoDurationStr);
   const [videoVoiceoverAudio, setVideoVoiceoverAudio] = useState<boolean>(
     initialValues?.videoVoiceoverAudio !== undefined ? Boolean(initialValues.videoVoiceoverAudio) : true
   );
@@ -240,17 +215,9 @@ export default function GeneratorForm({
       setGenerationMode(initialValues.generationMode ?? 'image');
       setBeatMode(initialValues.beatMode ?? 'automatic');
       if (initialValues.targetVideoDuration !== undefined) {
-        const strVal = String(initialValues.targetVideoDuration);
-        if (VIDEO_DURATIONS.some((opt) => opt.value !== 'custom' && opt.value === strVal)) {
-          setVideoDurationValue(strVal);
-          setCustomVideoSeconds('');
-        } else {
-          setVideoDurationValue('custom');
-          setCustomVideoSeconds(strVal);
-        }
+        setCustomVideoSeconds(String(initialValues.targetVideoDuration));
       } else {
-        setVideoDurationValue('5');
-        setCustomVideoSeconds('');
+        setCustomVideoSeconds('5');
       }
       const loadedQuality = initialValues.modelQuality as string | undefined;
       setModelQuality(
@@ -369,10 +336,7 @@ export default function GeneratorForm({
       return;
     }
 
-    const parsedVideoDuration =
-      videoDurationValue === 'custom'
-        ? Math.max(3, Math.min(15, Number(customVideoSeconds) || 5))
-        : Number(videoDurationValue) || 5;
+    const parsedVideoDuration = Math.max(3, Math.min(15, Number(customVideoSeconds) || 5));
 
     try {
       const { presets, overwritten } = saveStylePreset({
@@ -410,14 +374,7 @@ export default function GeneratorForm({
       setGenerationMode(applied.generationMode);
     }
     if (typeof applied.targetVideoDuration === 'number' && applied.targetVideoDuration > 0) {
-      const strVal = String(applied.targetVideoDuration);
-      if (VIDEO_DURATIONS.some((opt) => opt.value === strVal)) {
-        setVideoDurationValue(strVal);
-        setCustomVideoSeconds('');
-      } else {
-        setVideoDurationValue('custom');
-        setCustomVideoSeconds(strVal);
-      }
+      setCustomVideoSeconds(String(applied.targetVideoDuration));
     }
     setPresetFeedback({
       type: 'success',
@@ -491,19 +448,15 @@ export default function GeneratorForm({
     let targetVideoDuration: number | undefined;
 
     if (generationMode === 'video') {
-      if (videoDurationValue === 'custom') {
-        const num = parseFloat(customVideoSeconds);
-        if (!num || isNaN(num) || num < 3 || num > 15) {
-          setFormValidationNotice(
-            'Clip duration must be between 3 and 15 seconds.'
-          );
-          return;
-        }
-        targetVideoDuration = Math.round(num);
-      } else {
-        targetVideoDuration = parseInt(videoDurationValue, 10) || 5;
+      const num = parseFloat(customVideoSeconds);
+      if (!num || isNaN(num) || num < 3 || num > 15) {
+        setFormValidationNotice(
+          'Clip duration must be between 3 and 15 seconds.'
+        );
+        return;
       }
-      durationMode = 'preset';
+      targetVideoDuration = Math.round(num);
+      durationMode = 'custom';
       durationSeconds = targetVideoDuration;
     } else {
       durationMode = 'automatic';
@@ -631,10 +584,7 @@ export default function GeneratorForm({
 
   const spokenStoryForCount = stripInlineBeatMarkers(story, beatMode === 'custom');
   const wordCount = spokenStoryForCount.split(/\s+/).filter(Boolean).length;
-  const resolvedClipSeconds =
-    videoDurationValue === 'custom'
-      ? Math.max(1, Number(customVideoSeconds) || 5)
-      : Number(videoDurationValue) || 5;
+  const resolvedClipSeconds = Math.max(1, Number(customVideoSeconds) || 5);
   const directorControlsSummary =
     generationMode === 'video'
       ? `${beatMode === 'automatic' ? 'Auto Beats' : 'Manual Beats'} · ${format === 'short' ? '9:16' : '16:9'} · ${resolvedClipSeconds}s Clips`
@@ -1063,41 +1013,29 @@ export default function GeneratorForm({
 
                   {generationMode === 'video' ? (
                     <div className="space-y-3.5">
-                      <div className="space-y-2">
-                        <CustomDropdown
-                          id="video-duration-select"
-                          label="Clip Duration"
-                          options={VIDEO_DURATIONS}
-                          selectedValue={videoDurationValue}
-                          onSelect={setVideoDurationValue}
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="custom-video-numeric-input"
+                          className="block font-display text-xs text-[#9C9C96]"
+                        >
+                          Clip Duration (3-15 seconds)
+                        </label>
+                        <input
+                          type="number"
+                          min={3}
+                          max={15}
+                          id="custom-video-numeric-input"
+                          value={customVideoSeconds}
+                          onChange={(e) => setCustomVideoSeconds(e.target.value)}
                           disabled={isLoading}
+                          placeholder="e.g. 5"
+                          className="w-full px-3.5 h-[40px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
+                          required
                         />
                         {resolvedClipSeconds <= 3 && (
-                          <p className="text-[11px] text-[#9C9C96] leading-relaxed">
+                          <p className="text-[11px] text-[#9C9C96] leading-relaxed pt-0.5">
                             3s clips split narration into ~6 to 8 spoken words per cut so voiceover fits comfortably.
                           </p>
-                        )}
-                        {videoDurationValue === 'custom' && (
-                          <div className="pt-1 space-y-1.5">
-                            <label
-                              htmlFor="custom-video-numeric-input"
-                              className="block font-display text-xs text-[#9C9C96]"
-                            >
-                              Custom Clip Duration (3-15 seconds)
-                            </label>
-                            <input
-                              type="number"
-                              min={3}
-                              max={15}
-                              id="custom-video-numeric-input"
-                              value={customVideoSeconds}
-                              onChange={(e) => setCustomVideoSeconds(e.target.value)}
-                              disabled={isLoading}
-                              placeholder="e.g. 3"
-                              className="w-full px-3.5 h-[40px] bg-[#0C0C0B] text-[#F5F5F0] placeholder:text-[#666660] border border-white/15 focus:border-white rounded-[3px] focus:outline-none text-xs sm:text-sm font-mono transition-colors"
-                              required
-                            />
-                          </div>
                         )}
                       </div>
                     </div>

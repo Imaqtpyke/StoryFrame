@@ -20,7 +20,8 @@ import {
   validateAndPolishImageScenes,
 } from '../services/imageStoryboardPipeline';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
-import { normalizeRewrittenBeat } from '../services/beatRewriteService';
+import { buildSingleBeatRewritePrompt, normalizeRewrittenBeat } from '../services/beatRewriteService';
+import { buildBeatPatternDirective } from '../services/storyAdapter';
 import { generateProductionMarkdown } from '../services/markdownExport';
 import {
   getGeminiExecutionChain,
@@ -3344,6 +3345,331 @@ runTest('Strips block-letters 2058 stray year, normalizes close-up/macro cameraA
 
   const polishPrompt = buildTargetedPolishPrompt(issues, testScenes, bible, styleProfile, '--ar 9:16');
   assert.ok(polishPrompt.includes('Fix unnamed_aged_character'));
+});
+
+// Viral still-frame cinematography upgrade: mid-action pose, silhouette clarity, anchored eye gaze, foreground depth, and Story Adapter cues
+runTest('Image batch, polish, Story Adapter, and rewrite prompts enforce mid-action staging, anchored gaze, and foreground depth without camera motion leaks', () => {
+  const req: GenerateStoryRequest = {
+    story: 'What if gravity reversed for ten seconds across the city?',
+    characterStyle: 'Crisp editorial 3D illustration',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Reverse Gravity',
+      archetype: 'what_if_speculative',
+      artStyle: 'Crisp editorial 3D illustration',
+      colorPalette: 'steel blue and warm sunlit concrete',
+      lighting: 'bright crisp daylight from upper-right',
+      era: 'Contemporary',
+      setting: 'Downtown Crosswalk',
+      worldStyle: 'Crisp editorial 3D illustration',
+      cast: [],
+      locations: [
+        {
+          id: 'crosswalk',
+          name: 'Downtown Crosswalk',
+          locationType: 'exterior',
+          visualLock: 'Wide city crosswalk framed by glass towers and streetlamps',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  const batchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: req.story,
+        estimatedSeconds: 4,
+        beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 4 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(batchPrompt.includes('MID-ACTION POSE, ANCHORED GAZE & FOREGROUND DEPTH'));
+  assert.ok(batchPrompt.includes('silhouette posture'));
+  assert.ok(batchPrompt.includes('eye-gaze anchor'));
+  assert.ok(batchPrompt.includes('parallax depth'));
+  assert.ok(batchPrompt.includes('ZERO camera motion verbs'));
+
+  const coldOpenDir = buildBeatPatternDirective({
+    sceneIndex: 1,
+    beatIndex: 1,
+    pattern: 'cold_open_anomaly',
+    scaleTier: 'environment_wide',
+    preferCutawayLocation: false,
+  });
+  const reactionDir = buildBeatPatternDirective({
+    sceneIndex: 1,
+    beatIndex: 2,
+    pattern: 'everyman_reaction',
+    scaleTier: 'everyman_reaction',
+    preferCutawayLocation: false,
+  });
+  assert.ok(coldOpenDir.includes('mid-action') && coldOpenDir.includes('foreground depth'));
+  assert.ok(reactionDir.includes('micro-expression') && reactionDir.includes('anchored eye gaze'));
+
+  const rewritePrompt = buildSingleBeatRewritePrompt({
+    result: {
+      title: 'Reverse Gravity',
+      totalDurationSeconds: 4,
+      styleProfile,
+      characterSheet: {},
+      locationSheet: {},
+      scenes: [],
+      generationMode: 'image',
+      storyBible: bible,
+      timingSource: 'estimated',
+    },
+    scene: {
+      index: 1,
+      narratorLine: req.story,
+      estimatedSeconds: 4,
+      beats: [],
+    },
+    beat: {
+      beatIndex: 1,
+      textSpan: req.story,
+      imagePrompt: 'Wide shot of crosswalk. --ar 9:16',
+      estimatedSeconds: 4,
+      shotType: 'Wide Shot',
+      cameraAngle: 'Eye-Level',
+    },
+    prevBeat: null,
+    nextBeat: null,
+    format: 'short',
+    instruction: 'Make it more dramatic',
+  });
+  assert.ok(rewritePrompt.includes('caught mid-action'));
+  assert.ok(rewritePrompt.includes('anchored eye gaze'));
+  assert.ok(rewritePrompt.includes('ZERO camera motion verbs'));
+});
+
+runTest('Round 1 Snyder torture fixes: strips trailing year from cast names, protects compound/verb/pronoun splits, polishes duplicate framing & articles, and enforces angle variety + peak poses', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1918, Diana stood inside the shrine.',
+    format: 'short',
+    platform: 'tiktok',
+    characterStyle: 'Gritty high-contrast cinematic still',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Hidden Shrine',
+      archetype: 'mystery_thriller',
+      artStyle: 'Gritty high-contrast cinematic still',
+      colorPalette: 'slate blue and antique gold',
+      lighting: 'cold torchlight from upper-left',
+      era: '1918',
+      setting: 'Ancient Shrine Interior',
+      worldStyle: 'Gritty high-contrast cinematic still',
+      cast: [
+        {
+          id: 'diana_1918',
+          name: 'Diana 1918',
+          role: 'Warrior',
+          visualLock: 'Woman in bronze armor',
+          shortLock: 'woman in bronze armor',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'agent_007',
+          name: 'Agent 007',
+          role: 'Spy',
+          visualLock: 'Man in dark coat',
+          shortLock: 'man in dark coat',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'shrine',
+          name: 'Ancient Shrine Interior',
+          locationType: 'interior',
+          visualLock: 'a damp vaulted stone shrine',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+  assert.equal(bible.cast[0].name, 'Diana');
+  assert.equal(bible.cast[1].name, 'Agent 007');
+
+  // Split guards caught in Round 1
+  assert.equal(hasInvalidSplitEnding('Today, few visitors inside a sleek science', 'museum ever imagine').invalid, true);
+  assert.equal(hasInvalidSplitEnding('Emergency amber lamps pulsed softly off dead', 'overhead ceiling tubes').invalid, true);
+  assert.equal(hasInvalidSplitEnding('She brushed cobwebs off a hidden bronze relief etched', 'with a warning glyph').invalid, true);
+  assert.equal(hasInvalidSplitEnding('behind thousands of silent parademon', 'silhouettes stretching far').invalid, true);
+  assert.equal(hasInvalidSplitEnding('and she tightened', 'her grip on the golden Lasso').invalid, true);
+  assert.equal(hasInvalidSplitEnding('Sparks exploded outward as it', 'crashed across the roof').invalid, true);
+  // Valid sentence ending on "dead." still allowed
+  assert.equal(hasInvalidSplitEnding('The lights went dead.', 'Then smoke drifted upward.').invalid, false);
+
+  // Prose normalization on Image Mode
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'Diana raised a shield.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Diana raised a shield.',
+            estimatedSeconds: 4,
+            locationId: 'shrine',
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            imagePrompt:
+              'Wide Shot, High-Angle shot of Diana wearing a armored shield inside Ancient Shrine Interior interior under cold torchlight, Gritty high-contrast cinematic still.',
+          },
+        ],
+      },
+    ],
+    [{ index: 1, narratorLine: 'Diana raised a shield.', estimatedSeconds: 4, beats: [{ beatIndex: 1, textSpan: 'Diana raised a shield.', estimatedSeconds: 4 }] }],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  const p = polished[0].beats[0].imagePrompt;
+  assert.ok(p.startsWith('Wide high-angle shot of'), `Got: ${p}`);
+  assert.ok(p.includes('an armored shield'), `Got: ${p}`);
+  assert.ok(!/Interior\s+interior/i.test(p), `Got: ${p}`);
+
+  // Angle variety + peak pose directive in batch prompt
+  const batchPrompt = buildBatchPromptsRequest(
+    [{ index: 1, narratorLine: 'Diana stepped forward.', estimatedSeconds: 4, beats: [{ beatIndex: 1, textSpan: 'Diana stepped forward.', estimatedSeconds: 4 }] }],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(batchPrompt.includes('NEVER default to 3 or more Eye-Level shots in a row'));
+  assert.ok(batchPrompt.includes('beginning the motion of'));
+
+  // Figurative "swallowed the horizon" must not trigger open-jaw missing_beat_action warning
+  const figurativeIssues = findImageContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'Outside the cave, cold storm clouds swallowed the horizon.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'swallowed the horizon',
+            estimatedSeconds: 4,
+            locationId: 'shrine',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt:
+              'Wide low-angle shot of dark storm clouds rolling across the distant ridge under cold moonlight, Gritty high-contrast cinematic still. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.equal(
+    figurativeIssues.some((i) => i.code === 'missing_beat_action'),
+    false,
+    `Figurative "swallowed the horizon" should not flag open-jaw: ${JSON.stringify(figurativeIssues)}`
+  );
+
+  // Viral torture split guards: spongy, loose, shredded, hear
+  assert.equal(hasInvalidSplitEnding('Months later, bone-building cells replace that spongy', 'collar with dense mineral tissue').invalid, true);
+  assert.equal(hasInvalidSplitEnding('Parked cars, loose', 'glass, and vast walls of seawater').invalid, true);
+  assert.equal(hasInvalidSplitEnding('while roaring winds shredded', 'steel bridges overhead.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('Keep walking straight until you hear', 'your own front door latch click open.').invalid, true);
+  assert.ok(batchPrompt.includes('never etched or carved onto props, slate, or walls'));
+});
+
+runTest('500-word torture regressions: subtitle directives never double on re-validation and unanchored/high-above stay joined', () => {
+  const subtitleSpec = buildSubtitleStyleSpec('TikTok', '--ar 9:16');
+  const req: GenerateStoryRequest = {
+    story: 'What if gravity vanished for five seconds? Dry leaves lift above the streetlights.',
+    format: 'short',
+    platform: 'tiktok',
+    characterStyle: 'Glossy 3D educational animation',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Zero Gravity',
+      archetype: 'what_if_speculative',
+      artStyle: 'Glossy 3D educational animation',
+      colorPalette: 'Vibrant blues and warm amber',
+      lighting: 'Crisp daylight',
+      era: '2026',
+      setting: 'Sunny city avenue',
+      worldStyle: 'Glossy 3D educational animation',
+      locations: [
+        {
+          id: 'street',
+          name: 'City Street',
+          locationType: 'exterior',
+          visualLock: 'wide asphalt avenue lined with glass towers and trees',
+          moodTag: 'Crisp daylight',
+        },
+      ],
+      cast: [],
+      props: [],
+    },
+    req
+  );
+  const planned = [
+    {
+      index: 1,
+      narratorLine: 'Dry leaves lift above the streetlights.',
+      estimatedSeconds: 4,
+      beats: [{ beatIndex: 1, textSpan: 'Dry leaves lift above the streetlights.', estimatedSeconds: 4 }],
+    },
+  ];
+  const initialScenes = [
+    {
+      index: 1,
+      narratorLine: 'Dry leaves lift above the streetlights.',
+      estimatedSeconds: 4,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Dry leaves lift above the streetlights.',
+          estimatedSeconds: 4,
+          locationId: 'street',
+          shotType: 'Low-Angle Wide Shot',
+          cameraAngle: 'Low-Angle',
+          imagePrompt:
+            'Low-angle wide shot of dry maple leaves lifting into crisp blue air above tall streetlights, Glossy 3D educational animation.',
+        },
+      ],
+    },
+  ];
+
+  const pass1 = validateAndPolishImageScenes(initialScenes, planned, bible, styleProfile, '--ar 9:16', subtitleSpec);
+  const pass2 = validateAndPolishImageScenes(pass1, planned, bible, styleProfile, '--ar 9:16', subtitleSpec);
+  const finalPrompt = pass2[0].beats[0].imagePrompt;
+  const occurrences = (finalPrompt.match(/Embedded subtitle overlay reading/g) || []).length;
+  assert.equal(occurrences, 1, `Expected exactly 1 subtitle directive after re-validation, got ${occurrences}: ${finalPrompt}`);
+
+  assert.equal(hasInvalidSplitEnding('leaving unanchored', 'rainwater and topsoil').invalid, true);
+  assert.equal(hasInvalidSplitEnding('and dry leaves high', 'above the streetlights.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('The paper kite flew high.', 'Then wind shifted east.').invalid, false);
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');

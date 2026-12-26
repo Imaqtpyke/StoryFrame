@@ -60,7 +60,6 @@ interface ResultsViewProps {
   onCancelGeneration?: () => void;
   onUpdateBeat?: (sceneIndex: number, beatIndex: number, updatedBeat: Beat) => void;
   onOpenAssistant?: () => void;
-  onOpenVideoStudio?: () => void;
 }
 
 export default function ResultsView({
@@ -75,7 +74,6 @@ export default function ResultsView({
   onCancelGeneration,
   onUpdateBeat,
   onOpenAssistant,
-  onOpenVideoStudio,
 }: ResultsViewProps) {
   const { apiKey, modelQuality } = useApiKey();
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null);
@@ -1288,7 +1286,6 @@ export default function ResultsView({
           {isStoryboardFinished && (
             <ResultsExportStrip
               onOpenAssistant={onOpenAssistant}
-              onOpenVideoStudio={onOpenVideoStudio}
               onDownloadMarkdown={downloadMarkdownExport}
               exportFilename={exportFilenameInput}
               defaultExportFilename={defaultMarkdownFilename}

@@ -577,6 +577,21 @@ const TRAILING_ADJECTIVES = new Set([
   'custom',
   'chemical',
   'active',
+  'dead',
+  'spongy',
+  'loose',
+  'unanchored',
+  'rigid',
+  'glossy',
+  'crowded',
+  'burnt',
+  'sweet',
+  'rubber',
+  'clear',
+  'solar',
+  'violent',
+  'bruised',
+  'calm',
 ]);
 
 const TRAILING_LINKING_OR_AUX_VERBS = new Set([
@@ -976,6 +991,22 @@ const TRAILING_TRANSITIVE_VERBS = new Set([
   'replaces',
   'replaced',
   'replacing',
+  'tighten',
+  'tightens',
+  'tightened',
+  'tightening',
+  'etch',
+  'etches',
+  'etched',
+  'etching',
+  'shred',
+  'shreds',
+  'shredded',
+  'shredding',
+  'hear',
+  'hears',
+  'heard',
+  'hearing',
 ]);
 
 const COMPOUND_NOUN_PAIRS = new Set([
@@ -1145,6 +1176,12 @@ const COMPOUND_NOUN_PAIRS = new Set([
   'dark:roast',
   'roast:coffee',
   'out:there',
+  'science:museum',
+  'history:museum',
+  'art:museum',
+  'bronze:relief',
+  'warning:glyph',
+  'parademon:silhouettes',
 ]);
 
 const QUANTITY_NUMBER_WORD_RE =
@@ -1170,7 +1207,12 @@ function isSplitSecondOrdinal(prevClean: string, lastClean: string, nextClean: s
 function isProperNameBeforeNumber(lastToken: string, nextClean: string): boolean {
   if (!lastToken || !nextClean) return false;
   const bare = lastToken.replace(/^["'“‘(\[]+/, '');
-  return /^[A-Z][a-z]+$/.test(bare) && /^\d+$/.test(nextClean);
+  if (!/^\d+$/.test(nextClean)) return false;
+  if (/^[A-Z][a-z]+$/.test(bare)) return true;
+  if (/^[A-Z]{2,6}$/.test(bare) && !/^(?:IN|ON|AT|BY|OF|TO|AS|OR|IF|IS|IT|NO|SO|UP|VS|THE|AND|BUT|FOR|NOR|YET|FROM|INTO|NEAR|OVER|PAST|YEAR)$/.test(bare)) {
+    return true;
+  }
+  return false;
 }
 
 function isMultiWordPrepositionSplit(prevClean: string, lastClean: string, nextClean: string): boolean {
@@ -1184,6 +1226,10 @@ function isMultiWordPrepositionSplit(prevClean: string, lastClean: string, nextC
   if (lastClean === 'inside' && nextClean === 'of') return true;
   if (lastClean === 'in' && nextClean === 'order') return true;
   if (prevClean === 'in' && lastClean === 'order' && nextClean === 'to') return true;
+  if (lastClean === 'high' && nextClean === 'above') return true;
+  if (lastClean === 'far' && nextClean === 'above') return true;
+  if (lastClean === 'straight' && /^(?:out|toward|towards|into|back|through|past)$/.test(nextClean)) return true;
+  if (lastClean === 'right' && /^(?:across|through|into|onto|behind|beside|under|over|past)$/.test(nextClean)) return true;
   return false;
 }
 
@@ -1321,7 +1367,13 @@ export function hasInvalidSplitEnding(
   if (nextBeatText && isPossessiveEnding(lastClean)) {
     return { invalid: true, token: lastClean, reason: 'ends on possessive noun' };
   }
-  if (nextBeatText && isAdjectiveLike(lastClean)) {
+  const endsWithTerminalPunct = /[.!?]["'”’)\]]*$/.test(lastTok);
+  if (
+    nextBeatText &&
+    !(lastClean === 'dead' && (endsWithClausePunct || endsWithTerminalPunct)) &&
+    !(lastClean === 'clear' && nextClean === 'without') &&
+    isAdjectiveLike(lastClean)
+  ) {
     return { invalid: true, token: lastClean, reason: 'ends on adjective' };
   }
   if (nextBeatText && isAdverbLike(lastClean)) {
@@ -1369,7 +1421,7 @@ export function hasInvalidSplitEnding(
     nextBeatText &&
     !endsWithClausePunct &&
     QUANTITY_NUMBER_WORD_RE.test(lastClean) &&
-    !/^(?:and|or|but|in|on|at|to|from|for|of|by|with|into|over|under|was|were|is|are|had|has)$/i.test(nextClean)
+    !/^(?:and|or|but|in|on|at|to|from|for|of|by|with|into|over|under|was|were|is|are|had|has|suffered|died|fell|survived|lost|left|went|came|ran|fled|stood|sat|hit|struck|broke|burned|sank)$/i.test(nextClean)
   ) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits number from following noun' };
   }
@@ -1380,6 +1432,14 @@ export function hasInvalidSplitEnding(
     nextClean === 'and'
   ) {
     return { invalid: true, token: 'five and', reason: 'splits fractional quantity phrase' };
+  }
+  if (
+    nextBeatText &&
+    !endsWithClausePunct &&
+    lastClean === 'it' &&
+    /^(?:is|was|has|had|will|would|can|could|looked|looks|seems|seemed|feels|felt|means|meant|works|worked|shows|showed|remembers|mimics|takes|took|turns|turned|crashed|crash|crashes|exploded|explodes|shattered|shatters|fell|falls|struck|strikes|hit|hits|burst|bursts|glowed|glows|pulsed|pulses|vanished|vanishes|opened|opens|closed|closes|dropped|drops|slid|slides|landed|lands|flew|flies|raced|races|tore|tears|cracked|cracks|ripped|rips|slammed|slams|began|begins)$/.test(nextClean)
+  ) {
+    return { invalid: true, token: `it ${nextClean}`, reason: 'splits subject pronoun "it" from verb' };
   }
   if (nextBeatText && !endsWithClausePunct && isPossessiveEnding(nextClean) && !STRANDED_FUNCTION_WORDS.has(lastClean)) {
     return { invalid: true, token: `${lastClean} ${nextClean}`, reason: 'splits modifier from possessive noun' };
@@ -1682,7 +1742,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2200;
           } else if (
             lastClean === 'it' &&
-            /^(?:is|was|has|had|will|would|can|could|looked|looks|seems|seemed|feels|felt|means|meant|works|worked|shows|showed|remembers|mimics|takes|took|turns|turned)$/.test(nextClean)
+            /^(?:is|was|has|had|will|would|can|could|looked|looks|seems|seemed|feels|felt|means|meant|works|worked|shows|showed|remembers|mimics|takes|took|turns|turned|crashed|crash|crashes|exploded|explodes|shattered|shatters|fell|falls|struck|strikes|hit|hits|burst|bursts|glowed|glows|pulsed|pulses|vanished|vanishes|opened|opens|closed|closes|dropped|drops|slid|slides|landed|lands|flew|flies|raced|races|tore|tears|cracked|cracks|ripped|rips|slammed|slams|began|begins)$/.test(nextClean)
           ) {
             chunkCost += 2200;
           } else if (
