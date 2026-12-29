@@ -668,15 +668,15 @@ export function buildCompactBiblePrompt(
     'Rules:',
     '- Auto-detect the best archetype for this story (storyMode is auto).',
     '- If the user specified a visual style below, preserve it faithfully in artStyle and worldStyle without overriding it into photorealism.',
-    '- CONCRETE GARMENTS & NO BAKED-IN POSES: For every cast member (including recurring named factions or groups like "Wealthy Dome Residents", "Townspeople", or "Bank Clerks" when shown in scenes), write ONLY concrete, camera-visible baseline physical traits: approx age in full words (like "13-year-old girl", never shorthand like "13yo"), hair/headwear, SPECIFIC garment pieces and colors (e.g. "faded charcoal wool overcoats, flat grey caps, and scuffed black boots" — NEVER vague era labels like "20th-century work clothes" or "period attire"), and visible recurring accessories/devices they always wear (if every citizen wears a chest meter, include it consistently on named citizens too unless excluded). NEVER bake temporary postures or actions (like "hunched over", "crouching", "running", "crying") or temporary injuries/paint/damage into the base visualLock or shortLock.',
-    '- Provide shortLock (8-12 concrete words naming the exact signature garment color/silhouette — NEVER degrading into vague "grey clothes") for wide/distant shots and visualLock (1 concrete sentence) for medium/close shots.',
+    '- CONCRETE GARMENTS, FACE/BUILD & NO BAKED-IN POSES: For every cast member (including recurring named factions or groups like "Wealthy Dome Residents", "Townspeople", or "Bank Clerks" when shown in scenes), write ONLY concrete, camera-visible baseline physical traits: approx age in full words (like "45-year-old man" or "13-year-old girl", never shorthand like "13yo"), build/face shape/skin tone, hair style/color/hairline, facial hair or clean-shaven, SPECIFIC garment pieces with colors/materials/collar-sleeve cut and footwear (e.g. "lean pale 45-year-old man with receding dark brown hair, clean-shaven gaunt face, unbuttoned white cotton hospital shirt with rolled sleeves, drab grey wool trousers, and worn brown slippers" — NEVER vague era labels like "20th-century work clothes" or "period attire", and NEVER thin one-clause locks that drop face, build, or trousers), and visible recurring accessories/devices they always wear (if every citizen wears a chest meter, include it consistently on named citizens too unless excluded). NEVER bake temporary postures or actions (like "hunched over", "crouching", "running", "crying") or temporary injuries/paint/damage into the base visualLock or shortLock.',
+    '- Provide shortLock (10-16 concrete words naming age, hair/face, and exact signature garment colors/silhouettes — NEVER degrading into vague "grey clothes") for wide/distant shots and visualLock (1-2 concrete sentences covering face/build, hair, exact top/bottom garments, and footwear) for medium/close shots.',
     '- Set accurate firstSceneIndex (1-based integer) on EVERY cast member, location, and prop: if a character, vehicle, or setting is explicitly named or central in Scene 1\'s opening hook, set firstSceneIndex to 1 so Scene 1 can illustrate the hook cleanly. Only use firstSceneIndex > 1 for elements NOT yet introduced in Scene 1.',
-    '- Include EVERY distinct physical setting actually shown in the narration as its own location across ALL genres (for example, public throne hall vs. private birth/bedchamber, exterior glass domes vs. glass dome interior, bank exterior vs. bank teller counter, or ship deck vs. capsized hull), and omit unused locations never visited by any beat. NEVER collapse more than half the story into one room, and NEVER bake post-disaster damage ("flooded", "upside-down", "wreckage", "capsized") into a location used BEFORE the accident.',
+    '- Include EVERY distinct physical setting actually shown in the narration as its own location across ALL genres (for example, public throne hall vs. private birth/bedchamber, hospital room vs. home study/living room, exterior glass domes vs. glass dome interior, bank exterior vs. bank teller counter, or ship deck vs. capsized hull), and omit unused locations never visited by any beat. NEVER collapse more than half the story into one room, and NEVER bake post-disaster damage ("flooded", "upside-down", "wreckage", "capsized") into a location used BEFORE the accident. For science/medical/mechanism stories (archetype "science_anatomy_explainer") where narration explains internal organs, pathogens, or biological/mechanical processes (such as a virus destroying the hippocampus), include a dedicated anatomical/microscopic cutaway location rendered in the locked art style so beats illustrate the mechanism directly instead of a generic monitor or plastic table model.',
     '- When a fable, parable, or lesson shifts at the end to brief real-world or modern analogy examples (for example, a friend buying lunch, a relative helping move, or a boss giving a day off at an office), include concise standalone vignette locations for those analogies instead of forcing them into the main historical or fable locations.',
-    '- For every location, explicitly set locationType to "interior" or "exterior", write shortLock and visualLock as a SINGULAR concrete architectural noun phrase with specific materials matching the art style (never plural fragments, never contradictory smooth/glossy polish on low-poly/PS1/rough styles), never contradict the room architecture with its lighting (do NOT write "windowless" if keyLightDirection uses light from a window), NEVER soften a power outage or blackout into a "power flicker" (and never leave streetlights lit during a streetlight shutoff) and NEVER assign glowing or flickering overhead fluorescent/artificial lights to a blackout or streetlight-off location (use unlit fixtures, emergency glow, flashlight/phone beams, or candlelight instead, and keep a stalled subway train stopped rather than speeding), set keyLightDirection as a PURE neutral baseline directional lighting phrase ONLY (no mood adjectives after semicolons; for outdoor spaces that span multiple times of day like noon, sunset, overcast, and night, keep baseline light neutral daylight so each scene can shift lighting cleanly to match the narration), and set firstSceneIndex.',
+    '- For every location, explicitly set locationType to "interior" or "exterior", write shortLock and visualLock as a SINGULAR concrete architectural noun phrase naming wall color/material, floor material, ceiling/light fixture, window placement or windowless status, and 2-3 fixed furniture or structural anchors matching the art style (so rooms stay visually distinct and furniture never rotates between stools, tables, and desks; never plural fragments, never contradictory smooth/glossy polish on low-poly/PS1/rough styles), never contradict the room architecture with its lighting (do NOT write "windowless" if keyLightDirection uses light from a window), NEVER soften a power outage or blackout into a "power flicker" (and never leave streetlights lit during a streetlight shutoff) and NEVER assign glowing or flickering overhead fluorescent/artificial lights to a blackout or streetlight-off location (use unlit fixtures, emergency glow, flashlight/phone beams, or candlelight instead, and keep a stalled subway train stopped rather than speeding), set keyLightDirection as a PURE neutral baseline directional lighting phrase ONLY (no mood adjectives after semicolons; for outdoor spaces that span multiple times of day like noon, sunset, overcast, and night, keep baseline light neutral daylight so each scene can shift lighting cleanly to match the narration), and set firstSceneIndex.',
     '- Keep global lighting concise and neutral; never mix contradictory time-of-day cues (like midday sun and moonlight together) in one lighting phrase.',
-    '- Include stateChanges for ALL real physical, wardrobe, companion, or life-stage changes starting at the EXACT scene where they visibly happen in the narration: (a) injuries/weathering/rescue (do NOT start hospital bandages or rescue gear before rescuers arrive; add an entry for every affected survivor); (b) biological states like pregnancy (visible rounded belly beneath draped clothing, hands cradling stomach); (c) age/growth stages (infant -> child/youth -> adult, explicitly noting that adult traits like "athletic build" or "bearded" and child traits like "young girl/boy" MUST NOT leak onto the wrong life stage); (d) captivity states (chained -> freed); (e) added/removed outerwear or costumes (putting on a heavy coat, cloak, armor, or white body paint) so affected characters keep it across subsequent scenes until removed; and (f) perched or held companion animals (e.g. a crow perched on a character\'s shoulder) until the scene where they depart. Keep background guards/soldiers dressed to match the story\'s historical era and commander\'s uniform (no anachronistic metallic plate armor in 19th-century settings). Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg", "visibly pregnant with a rounded belly", or "wearing a heavy navy wool coat"). ALWAYS set untilSceneIndex to end historical clothing, injuries, and companion states BEFORE multi-decade time jumps or modern analogy vignettes.',
-    '- RECURRING FACTION CAST & CONCRETE PROPS: Include key recurring props AND concise cast entries for named sibling groups, creatures, or factions mentioned in the narration (so prompts do not fall back to vague "three deities", "wealthy figures", or "anonymous banker"), each with accurate firstSceneIndex. For EVERY recurring prop, lock concrete physical hardware in shortLock: material, color, scale, attachment/base, and display mechanism (e.g. "palm-sized rusted iron chest meter on crossed leather straps with rolling white number drums", "eight-foot oxidized bronze-framed standing mirror bolted to a cracked concrete plinth") so props never morph between shots.',
+    '- Include stateChanges for ALL real physical, wardrobe, companion, or life-stage changes starting at the EXACT scene where they visibly happen in the narration: (a) injuries/weathering/rescue (do NOT start hospital bandages or rescue gear before rescuers arrive; add an entry for every affected survivor); (b) biological states like pregnancy (visible rounded belly beneath draped clothing, hands cradling stomach); (c) age/growth stages (infant -> child/youth -> adult, explicitly noting that adult traits like "athletic build" or "bearded" and child traits like "young girl/boy" MUST NOT leak onto the wrong life stage); (d) captivity states (chained -> freed); (e) added/removed outerwear or costumes, or setting wardrobe shifts (e.g. changing from a hospital shirt to a home wool cardigan/sweater when moving from a hospital ward to a home study, or putting on a heavy coat, cloak, armor, or white body paint) so affected characters keep it across subsequent scenes until removed; and (f) perched or held companion animals (e.g. a crow perched on a character\'s shoulder) until the scene where they depart. Keep background guards/soldiers dressed to match the story\'s historical era and commander\'s uniform (no anachronistic metallic plate armor in 19th-century settings). Write each visibleChange as a short third-person visual phrase without repeating the character\'s name (e.g. "visibly injured right leg", "visibly pregnant with a rounded belly", or "wearing a dark olive knit cardigan over a collared shirt"). ALWAYS set untilSceneIndex to end historical clothing, injuries, and companion states BEFORE multi-decade time jumps or modern analogy vignettes.',
+    '- RECURRING FACTION CAST & CONCRETE PROPS: Include key recurring props AND concise cast entries for named sibling groups, creatures, or factions mentioned in the narration (so prompts do not fall back to vague "three deities", "wealthy figures", or "anonymous banker"), each with accurate firstSceneIndex. For EVERY recurring prop, lock concrete physical hardware in shortLock: exact color, material, scale, attachment/base, and display mechanism (e.g. "worn brown leather-bound diary with brass clasp and yellowed lined pages", "glossy black upright wooden piano with chipped ivory keys and brass pedals", "palm-sized rusted iron chest meter on crossed leather straps with rolling white number drums") so props never change color or morph between shots.',
     '- Provide cohesive yearStampTypography (fontStyle, color, plate) matching the story era and art style so any beat mentioning a year gets consistent title-card lettering.',
     '- Keep every description crisp, tactile, and camera-visible.',
     '',
@@ -766,7 +766,7 @@ export function buildBatchPromptsRequest(
   return [
     'Write ONE self-contained, natural-language Text-to-Image prompt for EVERY beat below.',
     'Core Rules:',
-    `1. SUBJECT-FIRST WITH CONSISTENT FRAMING & STYLE-NATIVE SURFACES, 45-65 WORDS: Open EVERY prompt directly with Shot Framing + Camera Angle + Subject & Concrete Action (e.g. "Wide eye-level shot of...", "Medium low-angle shot of...", "Close-up high-angle shot of..." — NEVER clunky "Wide shot from a low-angle of..." or "Medium shot from an eye-level angle of..."), then Setting & Lighting, and place the locked Art Style LAST (${styleProfile.artStyle}). Never put shot framing only in metadata, and never start with a standalone style/palette sentence. Weave concrete garment/prop locks AND tactile surface cues native to "${styleProfile.artStyle}" directly into scene nouns (${surfaceGuidance}). Tie colors from "${styleProfile.colorPalette}" directly to physical objects instead of listing floating colors. Aim for 45-55 words on Wide shots and 55-70 words on Medium/Close-ups.`,
+    `1. SUBJECT-FIRST WITH CONSISTENT FRAMING & STYLE-NATIVE SURFACES, 50-72 WORDS: Open EVERY prompt directly with Shot Framing + Camera Angle + Subject & Concrete Action (e.g. "Wide eye-level shot of...", "Medium low-angle shot of...", "Close-up high-angle shot of..." — NEVER clunky "Wide shot from a low-angle of..." or "Medium shot from an eye-level angle of..."), then Setting & Lighting, and place the locked Art Style LAST (${styleProfile.artStyle}). Never put shot framing only in metadata, and never start with a standalone style/palette sentence. On EVERY Wide, Medium, and Medium Close-Up beat naming a cast member, weave their locked hair/face AND exact garment specifics (never write a bare character name alone, and never swap locked garments like a white shirt into a hospital gown), weave 2+ fixed architectural/furniture anchors from the active location (walls, floor, fixed desk/bed/window — never let hospital walls bleed into a home study or invent rotating stools/chairs), and keep EVERY recurring prop's exact locked color and material (never flip a brown leather diary into black leather or a black upright piano into mahogany wood). Weave tactile surface cues native to "${styleProfile.artStyle}" directly into scene nouns (${surfaceGuidance}). Tie colors from "${styleProfile.colorPalette}" directly to physical objects instead of listing floating colors. Aim for 50-60 words on Wide shots and 55-75 words on Medium/Close-ups.${bible.archetype === 'science_anatomy_explainer' ? ' When narration explains an internal organ, pathogen, or biological/mechanical process (such as a virus destroying the hippocampus), stage a clear 3D anatomical cross-section or macro cutaway rendered in the locked art style instead of a generic monitor or plastic table model.' : ''}`,
     '2. Natural prose only: weave 2-3 smooth, grammatically clean sentences with NO spliced mid-sentence periods, NO choppy trailing lighting fragments (never end a beat with a bare fragment like "Harsh artificial overhead lighting."), and NO blind location-lock pasting that breaks spatial grammar (never write "stepping firmly onto an interior room" — write "stepping onto the floor inside the glass dome"). NEVER write meta prefixes or labels inside imagePrompt (no "Wide:", "Close:", "Palette:", "Base Lighting:", "Key-Light:", "Details:", or "directly inside the imagePrompt"). NEVER write empty buzzwords (no 8K, 4K, masterpiece, ultra-detailed, hyperrealistic, trending on artstation).',
     '3. REAL NAMES ONLY (NO SNAKE_CASE): Keep JSON ids strictly inside the locationId/castIds fields. Inside imagePrompt and visualFocus, ALWAYS write the human name (e.g. "Poon Lim", "Roy Lucas", "diving bell") along with their appearance lock — NEVER write snake_case ids like poon_lim or diving_bell.',
     '4. DYNAMIC TIME-OF-DAY & LIGHTING OVERRIDE (NO CONTRADICTIONS): Treat each location\'s locked light as a BASELINE DEFAULT ONLY. Whenever the narration explicitly shifts time of day, weather, or light sources ("at noon", "by sunset", "overcast clouds", "bright morning sun", "bright afternoon sun", "until midnight", "turned off the streetlights", "pitch dark", "candles", "blackout"), the narration\'s light ALWAYS OVERRIDES the location\'s default light! For example: morning sun uses crisp low-angle golden morning light (NEVER midday or afternoon sun); noon uses harsh vertical midday sunlight; sunset uses low-angle amber/orange horizon light casting long thirty-foot shadows; overcast uses flat grey diffused sky; bright afternoon sun uses clear warm daylight; midnight / turned-off streetlights / pitch dark / blackout uses dark unlit poles and deep gloom lit ONLY by small candle flames, emergency amber, or flashlights — and ONCE night/midnight/pitch darkness begins, KEEP ALL subsequent scenes dark or candlelit until the narration explicitly reaches morning, dawn, or a time jump (NEVER revert a midnight candle scene back to "late sun" or "amber sunbeams", and NEVER stamp "harsh artificial overhead lighting" onto sunset, bright sun, or dark streetlight-off beats!). When a lighting transition happens mid-scene, keep pre-event beats in the PRIOR lighting before the darkness hits. NEVER mix contradictory sunlight and moonlight in the same frame, NEVER duplicate "under ... under ..." prepositions, NEVER pair "pitch darkness" with "harsh overhead light", NEVER depict glowing or flickering overhead fluorescent tubes or lit streetlights during a power outage/blackout/streetlight shutoff, NEVER put interior fluorescent light onto exterior ocean/sky/rig shots, and NEVER put blue underwater light onto above-water vessel decks.',
@@ -775,7 +775,7 @@ export function buildBatchPromptsRequest(
     '7. STATE TIMELINE ON ALL SHOT SIZES: Keep cast in clean pre-event baseline BEFORE a state change range. During an active range, LAYER active stateChanges ON TOP OF the character\'s locked base outfit and hair (never drop their shirt, shorts, dress, or hair when adding sunburn, dirt, weathering, white paint, or injuries) on BOTH Wide AND Close shots, and revert after untilSceneIndex if specified. Do NOT show hospital bandages, medical monitors, or rescue gear until the beat where rescuers/doctors actually reach the survivor.',
     '8. HOLD ONE LOCATION PER SCENE & NEVER BOUNCE (A -> B -> A): Keep all beats inside the same scene at the same location unless the narration physically moves or enters a new space (a clean one-way A -> B transition into a cabin, wreck, diving bell, or chamber is good; NEVER jump away for a single passing phrase like "and more monsoon storms" or "engineers in Houston" and jump right back A -> B -> A). If a character simply hears a sound from outside or afar (like a distant bell or storm), keep them inside their current room reacting toward a window or door instead of teleporting outdoors early. When a parallel cutaway scene temporarily visits another location (e.g. Character A in Tent -> Character B in Tomb -> back to Character A), resume Character A at their own previous location rather than the cutaway room. Match underwater narration with underwater views, ship-sinking beats with intact-to-sinking ship/water, and post-rescue/recovery beats with safe shoreline/hospital settings (never put distant crash wreckage behind a clearing miles away, or put a recovering survivor back inside the fatal chamber).',
     '9. 180-DEGREE SCREEN DIRECTION: Maintain consistent travel direction (e.g. moving left-to-right across the frame) and consistent left/right character facing in two-character exchanges so cuts feel seamless.',
-    '10. WIDE VS CLOSE DETAIL: On Wide Establishing and Wide Shot frames, use the shorter concrete distant-shot character/location description (preserving exact garment silhouettes/colors — NEVER reverting to vague "grey clothes" — and keeping active state changes visible). On Medium Shot, Close-Up, and Extreme Close-Up, use the fuller close-shot description and concrete prop hardware.',
+    '10. WIDE VS CLOSE DETAIL: On Wide Establishing and Wide Shot frames, use the shorter concrete distant-shot character/location description (preserving exact garment silhouettes/colors and 2+ fixed room anchors — NEVER reverting to vague "grey clothes" or bare character names — and keeping active state changes visible). On Medium Shot, Close-Up, and Extreme Close-Up, use the fuller close-shot description and exact locked prop color/hardware.',
     '11. MODERN / COMMEMORATIVE & ANALOGY BEATS: When narration mentions "today", "commemorated", "annual", or a modern analogy ("whenever a classmate/friend/stranger..."), depict anonymous modern people in that standalone vignette setting instead of reusing historical or aged lead characters; NEVER teleport a historical hidden object (such as a buried hourglass, cobalt glass vial, relic, or letter) into a modern commuter\'s bag, library bookshelf, desk, or room — either keep the frame on the modern person reacting, or cut cleanly back to the prop inside its actual historical hiding place (e.g. floor drain, floorboard, safe) or museum display. If narration describes a power outage or turned-off streetlights, turn off overhead fluorescent lights and streetlamps and use flashlights, candle flames, phone beams, emergency glow, or window light, with stalled subway trains stopped rather than speeding.',
     '12. CONCRETE VISIBLE ACTION, MID-ACTION POSE, ANCHORED GAZE & FOREGROUND DEPTH: For EVERY beat, write visualFocus BEFORE imagePrompt (1 crisp line naming the exact camera-capturable physical object/action — never abstract emotions or thoughts). Catch subjects mid-action at a decisive peak physical pose (clenching his fist, mid-stride, mid-gesture, drawing a blade, stepping off a ledge) with broad, mobile-readable silhouette posture — NEVER passive warm-up phrasing ("beginning the motion of", "preparing to", "about to start") or stiff idle standing. PATTERN INTERRUPT ON SHORT PIVOT BEATS: on short 1-3 word pivot beats (like "Until yesterday." or "Then everything changed."), NEVER repeat a generic filler wide crowd shot — cut to a sharp pattern-interrupt Close-Up or Low-Angle visual hook framing the upcoming catalyst prop or approaching lead character. Replace generic emotion words ("looks scared") with a concrete micro-expression and explicit eye-gaze anchor (e.g. eyes locked straight into the lens, gaze darting off-frame left, narrowed brows, parted lips, tightened jaw). When natural for the location, include subtle foreground/background depth layering (framing past a doorway edge, foliage, suspended dust motes, smoke wisps, sparks, or rain streaks) so every still frame has rich parallax depth. Every action or event beat (pregnant, gave birth, swallowed, chained, freed, married, hid, confronted, forged, war began) MUST show a clear physical verb, gesture, prop interaction, or body state directly depicting its textSpan — NEVER collapse an event into a character standing idly in a room. Never rewind an already-completed action or prop state in a later beat (e.g. do not re-pry a broken lock, and do not show a vial "being sealed" after an earlier beat already introduced it as sealed). Keep a character\'s real first name visible in EVERY beat even after they age (write "elderly Haru", "older Clara", or "sixty-four-year-old Mireille Laurent", NEVER bare anonymous labels like "an elderly woman" or "a middle-aged man"). Do NOT put shot sizes or lens words ("close-up", "macro", "wide") inside cameraAngle — use camera angles only (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder). If a later scene shows someone shoving a closed door open, do NOT show that doorway already open in the preceding scene. Match exit/entry direction to the narration: if a character or animal already indoors "bursts through" a window, skylight, or door to escape, show them exiting outward/upward, NEVER flying or entering inward. Match staircase and footstep direction accurately (boots thundering "up" stairs point upward toward the landing; "descend" points downward). NEVER repeat the same shotType AND cameraAngle on consecutive beats in the same location, and NEVER default to 3 or more Eye-Level shots in a row (across OR within scenes) — actively alternate Low-Angle for towering/heroic/menacing subjects, High-Angle or Overhead for scale/vulnerability, Over-the-Shoulder for exchanges, and Eye-Level for grounded human reactions. Vary the pose and subject action so consecutive frames never look like clones.',
     '13. PG-13 DRAMATIC STAGING, ZERO AUDIO/THOUGHT LEAKS & FROZEN STILL MOMENT: For intense/mythological/dark beats (swallowing, devouring, curses, chains, battles), stage clear dramatic PG-13 physical silhouettes and actions (e.g. head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattering iron chains in sparks, raising a bronze blade) instead of blanking the beat out into a standing portrait. NEVER write unfilmable mental states, essay commentary, or audio/sound cues in still-image prompts (no "as he believes", "as she realizes", "highlights his transformation", "unseen presence", "vibrations signify", "floorboards creaking", "clicking into motion", "click to a halt", "heavy click", "loud crashing sound", "time stands still", "collective unease", "seems forgotten", "transformative sensation", "visual environment", "absolute clarity", "praying the clouds stay", "reflecting on a hidden memory", "moment of introspection", "symbolizing a legacy", "representing the passage of history", "to represent four hours"). Respect life-stage, era & spatial reality: NEVER copy adult locks ("athletic build", "bearded", "muscular") onto an infant/newborn/child, NEVER leak an older/future cast entry\'s accessories (such as elderly spectacles or greying hair) backward onto the younger version of that character in earlier scenes, and NEVER copy child locks ("young girl/boy") onto a newborn/infant; depict age progression visibly (newborn -> child -> youth -> adult); match background guards/soldiers to the story\'s historical era (no anachronistic metallic armor in 19th-century scenes); keep characters faithful to their story allegiance (never put an opposing ally on the enemy side); never depict viewing distant outdoor peaks from inside a closed windowless hall; on Extreme Close-Ups, frame ONLY hands, faces, or objects (never full-body outfits). Still images only: capture ONE frozen instant — ZERO camera motion verbs, ZERO motion blur, ZERO multi-step sequences (no pan, tilt, zoom, dolly, tracking shot, "blur of motion", "motion blur", "spin rapidly", "dim and flicker out one by one" — instead describe one frozen instant such as "blurred dial needle mid-tick" or "half the streetlamps dark while one last bulb glows dimly") and ZERO audio/SFX/dialogue directives. Depict elapsed time spans ("four hours", "ten seconds", "five days") via concrete physical posture, lighting, fatigue, or progress — NEVER invent literal digital timers, clocks, or stopwatches unless narration mentions one.',
@@ -878,6 +878,8 @@ export function polishStoryboardProse(text: string): string {
     // Collapse duplicated location type suffixes like "Nuclear Silo Interior interior"
     .replace(/\b(Interior)\s+interior\b/gi, '$1')
     .replace(/\b(Exterior)\s+exterior\b/gi, '$1')
+    // Fix common LLM grammar slip "lighting dimmers" -> "lighting dims"
+    .replace(/\b(lighting|lights?)\s+dimmers\b/gi, (_m, noun: string) => `${noun} dims`)
     // Fix "a" before common vowel-sound visual adjectives and camera terms
     .replace(
       /\b([Aa])\s+(impact|armored|ancient|iron|amber|electric|obsidian|oil|intense|alien|overhead|empty|echoing|open|icy|arc|orbit|ominous|orange|upright|exposed|exhausted|angular|asymmetrical|abandoned|underground|underwater|ember|unlit|emerald|indigo|ivory|oak|ash)\b/g,
@@ -1755,7 +1757,9 @@ export interface ImageContinuityIssue {
     | 'teleported_prop'
     | 'unnamed_aged_character'
     | 'spatial_grammar_glitch'
-    | 'repeated_angle_run';
+    | 'repeated_angle_run'
+    | 'missing_character_appearance'
+    | 'prop_color_drift';
   message: string;
 }
 
@@ -1872,7 +1876,7 @@ const AGE_STATE_CONTRADICTION_RE =
   /\b(?:infant|newborn|baby|toddler)(?:\s+(?:god|goddess|boy|girl|child|son|daughter|heir))?\s+(?:with|having|bearing|displaying|showing)\s+(?:an?\s+)?(?:athletic\s+build|muscular(?:\s+build)?|broad[-\s]shouldered|bearded|full[-\s]grown)\b|\byoung\s+(?:girl|boy)\b[^.!?]{0,65}\b(?:wrapped\s+in\s+(?:a\s+)?(?:soft\s+|warm\s+)?(?:white\s+)?(?:woolen\s+)?blanket\s+in\s+(?:her|his)\s+arms|swaddled\s+in\s+(?:her|his)\s+arms|newborn\s+(?:baby|infant|daughter|son))\b/i;
 
 const UNFILMABLE_ABSTRACTION_RE =
-  /\b(?:as\s+(?:he|she|they)\s+believes?|highlights?\s+(?:his|her|their)\s+transformation|unseen\s+(?:(?:divine|magical|dark|mystical)\s+)?(?:pressure|force|influence|power|presence|hum)|resonates?\s+through|internal\s+struggle|sense\s+of\s+(?:destiny|authority|purpose|dread|urgency|calm|unease|foreboding|resolve|duty|wonder|depth)|(?:feeling|rush|lingering)\s+(?:of\s+)?dread|lingering\s+dread|quiet\s+ache(?:\s+of\s+[a-z]+)?|pale\s+chill\s+of\s+[a-z]+|sharp\s+jolt\s+of\s+[a-z]+|cold\s+knot\s+of\s+[a-z]+|crushing\s+burden\s+of\s+[a-z]+|aching\s+hollow\s+chest|weight\s+of\s+memory|faint\s+tremor|distant\s+rumble\s+of\s+[a-z]+|realizes?\s+that|decides?\s+that|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:passage|history|time|legacy|struggle|empires?|memory|past|loss|hope|freedom)|signif(?:y|ies|ying)\b|blur\s+of\s+motion|motion\s+blur|(?:floorboards?|wood|boards?|hinges?|stairs?|beams?|timber|rafters?|hull|steel|roof|joists?|girders?|shed|barn|house|cabin|hut|building|structure|walls?)\s+(?:creak(?:s|ed|ing)?|groan(?:s|ed|ing)?)|structural\s+groaning|(?:groaning|creaking)\s+(?:[a-z-]+\s+){0,3}(?:beams?|wood|timber|rafters?|floorboards?|hull|steel|roof|joists?|girders?|support)|metallic\s+whine|eerie\s+silence|silence\s+echo(?:ed|es|ing)?|continues?\s+to\s+persist|radiates?\s+(?:a\s+)?quiet\s+strength|embodies?\s+(?:the\s+)?spirit|to\s+represent\s+(?:[a-z0-9]+\s+){1,4}(?:hours?|days?|weeks?|months?|years?|time|labor|passage|struggle)|time\s+stands\s+still|collective\s+unease|seems?\s+forgotten|transformative\s+sensation|visual\s+environment|absolute\s+clarity|praying\s+(?:the\s+)?[a-z]+\s+(?:above\s+)?stay|clicking\s+into\s+motion|click\s+to\s+a\s+halt|heavy\s+click|loud\s+crashing\s+sound|crashing\s+sound|listens?\s+to\s+the\s+sounds?\s+of\b|the\s+sounds?\s+of\s+(?:heavy\s+)?[a-z]+\b|flicker(?:s|ing)?\s+out\s+one\s+by\s+one|spin(?:s|ning)?\s+rapidly|as\s+the\s+(?:scene|shot|frame)\s+cuts?|reflecting\s+on\s+(?:a\s+)?(?:[a-z]+,?\s+){0,3}memor(?:y|ies)|moment\s+of\s+introspection)\b/i;
+  /\b(?:as\s+(?:he|she|they)\s+believes?|highlights?\s+(?:his|her|their)\s+transformation|highlighting\s+the\b|capturing\s+a\s+moment\s+of\b|conveying\s+(?:[a-z]+\s+){0,2}(?:confusion|dread|fear|grief|strain|tension|emotion|feeling|panic|sorrow|despair|anxiety|disorientation)|expression\s+shifting\s+from\b|unseen\s+(?:(?:divine|magical|dark|mystical)\s+)?(?:pressure|force|influence|power|presence|hum)|resonates?\s+through|internal\s+struggle|sense\s+of\s+(?:destiny|authority|purpose|dread|urgency|calm|unease|foreboding|resolve|duty|wonder|depth)|(?:feeling|rush|lingering)\s+(?:of\s+)?dread|lingering\s+dread|quiet\s+ache(?:\s+of\s+[a-z]+)?|pale\s+chill\s+of\s+[a-z]+|sharp\s+jolt\s+of\s+[a-z]+|cold\s+knot\s+of\s+[a-z]+|crushing\s+burden\s+of\s+[a-z]+|aching\s+hollow\s+chest|weight\s+of\s+memory|faint\s+tremor|distant\s+rumble\s+of\s+[a-z]+|realizes?\s+that|decides?\s+that|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:passage|history|time|legacy|struggle|empires?|memory|past|loss|hope|freedom)|signif(?:y|ies|ying)\b|blur\s+of\s+motion|motion\s+blur|(?:floorboards?|wood|boards?|hinges?|stairs?|beams?|timber|rafters?|hull|steel|roof|joists?|girders?|shed|barn|house|cabin|hut|building|structure|walls?)\s+(?:creak(?:s|ed|ing)?|groan(?:s|ed|ing)?)|structural\s+groaning|(?:groaning|creaking)\s+(?:[a-z-]+\s+){0,3}(?:beams?|wood|timber|rafters?|floorboards?|hull|steel|roof|joists?|girders?|support)|metallic\s+whine|eerie\s+silence|silence\s+echo(?:ed|es|ing)?|continues?\s+to\s+persist|radiates?\s+(?:a\s+)?quiet\s+strength|embodies?\s+(?:the\s+)?spirit|to\s+represent\s+(?:[a-z0-9]+\s+){1,4}(?:hours?|days?|weeks?|months?|years?|time|labor|passage|struggle)|time\s+stands\s+still|collective\s+unease|seems?\s+forgotten|transformative\s+sensation|visual\s+environment|absolute\s+clarity|praying\s+(?:the\s+)?[a-z]+\s+(?:above\s+)?stay|clicking\s+into\s+motion|click\s+to\s+a\s+halt|heavy\s+click|loud\s+crashing\s+sound|crashing\s+sound|listens?\s+to\s+the\s+sounds?\s+of\b|the\s+sounds?\s+of\s+(?:heavy\s+)?[a-z]+\b|flicker(?:s|ing)?\s+out\s+one\s+by\s+one|spin(?:s|ning)?\s+rapidly|as\s+the\s+(?:scene|shot|frame)\s+cuts?|reflecting\s+on\s+(?:a\s+)?(?:[a-z]+,?\s+){0,3}memor(?:y|ies)|moment\s+of\s+introspection)\b/i;
 
 const SPATIAL_LOCK_PASTE_RE =
   /\b(?:stepping|standing|walking|pacing|kneeling|sitting|resting)\s+(?:firmly\s+|softly\s+|quietly\s+|slowly\s+)?onto\s+(?:an?|the)\s+(?:[a-z0-9-]+,?\s+){0,5}(?:interior\s+room|room|interior|hallway|chamber|building)\b/i;
@@ -1934,6 +1938,151 @@ export const RETRO_3D_STYLE_RE =
 
 export const RETRO_3D_CONTAMINATION_RE =
   /\b(?:pixelated\s+textures?|dithered\s+shadows?|faceted\s+polygon(?:\s+edges|s)?|low[-\s]poly(?:gon)?\s+(?:geometry|mesh|surfaces?)|blocky\s+polygons?)\b/i;
+
+export const RETRO_3D_BLUR_CONTAMINATION_RE =
+  /\b(?:background\s+is\s+blurred|blurred\s+background|rapid,?\s+blurred\s+movement)\b/i;
+
+const APPEARANCE_MARKER_RE =
+  /\b(?:shirt|gown|coat|overcoat|jacket|blazer|sweater|cardigan|vest|hoodie|trousers|pants|jeans|skirt|dress|suit|apron|robe|cloak|uniform|tunic|toga|cap|hat|helmet|glasses|spectacles|scarf|boots|shoes|slippers|hair|beard|mustache|braid|ponytail|bald|receding|poncho|parka|blouse|tie|collar|sleeves)\b/gi;
+
+const PROP_COLOR_FAMILY: Record<string, string> = {
+  brown: 'brown',
+  tan: 'brown',
+  chestnut: 'brown',
+  mahogany: 'brown',
+  walnut: 'brown',
+  oak: 'brown',
+  black: 'black',
+  ebony: 'black',
+  jet: 'black',
+  white: 'white',
+  ivory: 'white',
+  cream: 'white',
+  red: 'red',
+  crimson: 'red',
+  maroon: 'red',
+  scarlet: 'red',
+  burgundy: 'red',
+  blue: 'blue',
+  navy: 'blue',
+  cobalt: 'blue',
+  green: 'green',
+  olive: 'green',
+  emerald: 'green',
+  yellow: 'yellow',
+  gold: 'yellow',
+  amber: 'yellow',
+  grey: 'grey',
+  gray: 'grey',
+  silver: 'grey',
+  charcoal: 'grey',
+};
+
+const PROP_COLOR_WORD_PATTERN = Object.keys(PROP_COLOR_FAMILY).join('|');
+const PROP_COLOR_NOUN_RE = new RegExp(
+  `\\b(${PROP_COLOR_WORD_PATTERN})\\s+(?:(?:worn|glossy|matte|faded|dark|light|old|aged|upright|heavy|wooden|leather(?:-bound)?|metal|iron|brass|plastic|cloth|velvet|linen|painted|lacquered|scuffed|chipped)\\s+){0,3}(diary|journal|notebook|ledger|book|piano|leather|watch|bottle|vial|box|case|bag|lantern|lamp|ring|key|sword|blade|coin|letter|phone|mirror|chair|desk|table|clock|tape|reel|camera|radio|glasses|envelope|pen)\\b`,
+  'gi'
+);
+
+export function findMissingCharacterAppearanceMessages(
+  promptText: string,
+  shotType: string | undefined,
+  sceneIndex: number,
+  bible: StoryBible
+): string[] {
+  const shotLow = (shotType || '').toLowerCase();
+  if (
+    !promptText ||
+    shotLow.includes('close-up') ||
+    shotLow.includes('macro') ||
+    shotLow.includes('over-the-shoulder')
+  ) {
+    return [];
+  }
+  const messages: string[] = [];
+  const promptLow = promptText.toLowerCase();
+  const activeStates = (bible.stateTimeline || []).filter(
+    (st) => sceneIndex >= st.fromSceneIndex && (!st.untilSceneIndex || sceneIndex <= st.untilSceneIndex)
+  );
+  for (const member of bible.cast || []) {
+    const cleanName = member.name.replace(/\s*\([^)]*\)\s*/g, '').trim();
+    if (cleanName.length < 3) continue;
+    const nameRx = new RegExp(`\\b${escapeRegExp(cleanName)}(?=$|[\\s.,;:!?)'"])`, 'i');
+    if (!nameRx.test(promptText)) continue;
+    const lockSource = `${member.visualLock || ''} ${member.shortLock || ''}`;
+    const lockMarkers = Array.from(
+      new Set((lockSource.toLowerCase().match(APPEARANCE_MARKER_RE) || []).map((w) => w.toLowerCase()))
+    );
+    // Require 2+ concrete garment/hair markers in the Story Bible lock so minimal mocks are never flagged
+    if (lockMarkers.length < 2) continue;
+    const stateMarkers = activeStates
+      .filter((st) => st.castId === member.id)
+      .flatMap((st) => (st.condition.toLowerCase().match(APPEARANCE_MARKER_RE) || []).map((w) => w.toLowerCase()));
+    const expectedMarkers = Array.from(new Set([...lockMarkers, ...stateMarkers]));
+    const hasAny = expectedMarkers.some((marker) => new RegExp(`\\b${escapeRegExp(marker)}\\b`, 'i').test(promptLow));
+    if (!hasAny) {
+      messages.push(
+        `${member.name} is named without locked hair or clothing specifics; weave their Story Bible appearance lock (${member.shortLock || member.visualLock}).`
+      );
+    }
+  }
+  return messages;
+}
+
+export function findPropColorDriftMessages(promptText: string, bible: StoryBible): string[] {
+  if (!promptText || !(bible.props || []).length) return [];
+  const messages: string[] = [];
+  const promptPairs: Array<{ color: string; family: string; noun: string }> = [];
+  PROP_COLOR_NOUN_RE.lastIndex = 0;
+  let pm: RegExpExecArray | null;
+  while ((pm = PROP_COLOR_NOUN_RE.exec(promptText)) !== null) {
+    const color = pm[1].toLowerCase();
+    const noun = pm[2].toLowerCase();
+    const family = PROP_COLOR_FAMILY[color];
+    if (family) promptPairs.push({ color, family, noun });
+  }
+  if (promptPairs.length === 0) return [];
+
+  for (const prop of bible.props || []) {
+    const lockText = `${prop.name || ''} ${prop.shortLock || ''}`;
+    const lockPairs: Array<{ color: string; family: string; noun: string }> = [];
+    PROP_COLOR_NOUN_RE.lastIndex = 0;
+    let lm: RegExpExecArray | null;
+    while ((lm = PROP_COLOR_NOUN_RE.exec(lockText)) !== null) {
+      const color = lm[1].toLowerCase();
+      const noun = lm[2].toLowerCase();
+      const family = PROP_COLOR_FAMILY[color];
+      if (family) lockPairs.push({ color, family, noun });
+    }
+    if (lockPairs.length === 0) continue;
+
+    // Also associate prop name head noun (e.g. "diary" on "Clive's Diary") with the primary locked color
+    const primaryLock = lockPairs[0];
+    const extraNouns = (prop.name || '')
+      .toLowerCase()
+      .match(/\b(?:diary|journal|notebook|ledger|book|piano|watch|bottle|vial|box|case|bag|lantern|lamp|ring|key|sword|blade|coin|letter|phone|mirror|chair|desk|table|clock|tape|reel|camera|radio|glasses|envelope|pen)\b/g);
+    const lockedNouns = new Set(lockPairs.map((lp) => lp.noun));
+    for (const en of extraNouns || []) lockedNouns.add(en);
+
+    for (const pp of promptPairs) {
+      if (!lockedNouns.has(pp.noun)) continue;
+      const matchingLock = lockPairs.find((lp) => lp.noun === pp.noun) || primaryLock;
+      if (pp.family !== matchingLock.family) {
+        // Ensure the locked color isn't also explicitly describing this same noun
+        const hasLockedColorForNoun = promptPairs.some(
+          (other) => other.noun === pp.noun && other.family === matchingLock.family
+        );
+        if (!hasLockedColorForNoun) {
+          messages.push(
+            `Prop "${prop.name}" drifted from locked "${matchingLock.color}" to "${pp.color} ${pp.noun}"; restore its Story Bible lock (${prop.shortLock}).`
+          );
+          break;
+        }
+      }
+    }
+  }
+  return messages;
+}
 
 export function buildStyleNativeSurfaceGuidance(
   artStyle: string,
@@ -2181,7 +2330,10 @@ export function findImageContinuityIssues(
           });
         }
       }
-      if (!RETRO_3D_STYLE_RE.test(`${bible.styleTag || ''} ${bible.worldStyle || ''} ${bible.styleFamily || ''}`)) {
+      const isRetro3DStyle = RETRO_3D_STYLE_RE.test(
+        `${bible.styleTag || ''} ${bible.worldStyle || ''} ${bible.styleFamily || ''}`
+      );
+      if (!isRetro3DStyle) {
         const retroMatch = promptText.match(RETRO_3D_CONTAMINATION_RE);
         if (retroMatch) {
           issues.push({
@@ -2191,6 +2343,32 @@ export function findImageContinuityIssues(
             message: `Retro-3D term "${retroMatch[0]}" clashes with "${bible.worldStyle || bible.styleFamily}"; replace with surface cues native to that art style.`,
           });
         }
+      } else if (RETRO_3D_BLUR_CONTAMINATION_RE.test(promptText)) {
+        const blurMatch = promptText.match(RETRO_3D_BLUR_CONTAMINATION_RE);
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'style_contamination',
+          message: `Optical blur phrase "${blurMatch?.[0] || 'blurred background'}" clashes with crisp retro low-poly 3D rendering; keep edges faceted and sharp.`,
+        });
+      }
+
+      // 5b. Missing locked character appearance specifics on Wide/Medium beats & locked prop color drift
+      for (const msg of findMissingCharacterAppearanceMessages(promptText, b.shotType, sc.index, bible)) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'missing_character_appearance',
+          message: msg,
+        });
+      }
+      for (const msg of findPropColorDriftMessages(promptText, bible)) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'prop_color_drift',
+          message: msg,
+        });
       }
 
       // 6. Unresolved snake_case identifier leaked into prompt text
@@ -2631,8 +2809,14 @@ export function buildTargetedPolishPrompt(
   const validLocs = bible.locations
     .map(
       (l) =>
-        `- ${l.id} (${l.name}) [${(l.locationType || 'exterior').toUpperCase()}] [lighting: ${l.moodTag || styleProfile.lighting}] [firstScene: ${l.firstSceneIndex || 1}]`
+        `- ${l.id} (${l.name}) [${(l.locationType || 'exterior').toUpperCase()}] [lighting: ${l.moodTag || styleProfile.lighting}] [firstScene: ${l.firstSceneIndex || 1}]: ${l.visualLock}`
     )
+    .join('\n');
+  const castLockLines = (bible.cast || [])
+    .map((c) => `- ${c.name} (${c.role}, firstScene ${c.firstSceneIndex || 1}): ${c.visualLock}`)
+    .join('\n');
+  const propLockLines = (bible.props || [])
+    .map((p) => `- ${p.name} (firstScene ${p.firstSceneIndex || 1}): ${p.shortLock}`)
     .join('\n');
 
   return [
@@ -2644,20 +2828,24 @@ export function buildTargetedPolishPrompt(
     '- Fix location whiplash by keeping the beat at the same location as the surrounding beats in that scene.',
     '- Fix duplicate_consecutive_beat by changing the shot size, camera angle, or concrete physical subject so it clearly contrasts with the previous beat (catch subjects mid-action with clear silhouette posture, anchored eye gaze, and natural foreground depth when fitting).',
     '- Fix repeated_angle_run by changing BOTH the cameraAngle JSON field AND the opening framing words of imagePrompt away from Eye-Level (e.g. switch to "Low-Angle" / "Low-angle...", "High-Angle" / "High-angle...", "Overhead" / "Overhead...", or "Over-the-Shoulder" / "Over-the-shoulder...").',
-    '- Fix style_contamination by replacing mismatched photoreal lens/skin terms (85mm, bokeh, skin pores, DSLR, film grain) OR mismatched retro-3D terms (pixelated textures, dithered shadows, faceted polygons) with style-native wording matching the locked art style.',
+    '- Fix style_contamination by replacing mismatched photoreal lens/skin terms (85mm, bokeh, skin pores, DSLR, film grain), optical blur on retro low-poly 3D, OR mismatched retro-3D terms (pixelated textures, dithered shadows, faceted polygons) with style-native wording matching the locked art style.',
     '- Fix snake_case_leak by replacing any raw snake_case id with the real human character/object name and its concise visual description.',
     '- Fix missing_beat_action by staging a clear PG-13 camera-visible physical action, gesture, or biological state directly depicting the beat narration (e.g. rounded pregnant belly cradled with both hands, head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattered iron chains in sparks, newborn in birthing chamber).',
     '- Fix age_state_contradiction by removing adult traits ("athletic build", "muscular", "bearded") or child traits ("young girl/boy") from any infant or newborn beat.',
-    '- Fix unfilmable_abstraction by replacing mental/meta/audio/motion-blur phrases ("as he believes", "highlights his transformation", "unseen presence", "vibrations signify", "floorboards creaking", "symbolizing a legacy", "representing the passage of history", "blur of motion") with a concrete visible expression, anchored eye gaze, pose, or prop.',
+    '- Fix unfilmable_abstraction by replacing mental/meta/audio/motion-blur phrases ("as he believes", "highlights his transformation", "highlighting the", "capturing a moment of", "conveying nervous confusion", "expression shifting from", "unseen presence", "vibrations signify", "floorboards creaking", "symbolizing a legacy", "representing the passage of history", "blur of motion") with a concrete visible expression, anchored eye gaze, pose, or prop.',
     '- Fix stray_year_stamp by removing any hallucinated year, plaque, cardboard, scrap, paper rectangle, or letterpress lettering on beats without a 4-digit year in narration.',
     '- Fix lighting_contradiction by turning off overhead fluorescent lights (unlit ceiling tubes) during power outages/blackouts, using phone/flashlight/emergency glow instead, keeping stalled subway trains stopped, and never teleporting historical props into modern bags.',
     '- Fix teleported_prop by removing the historical object from the modern analogy room (library shelf, subway bag, office desk) and instead keeping the frame on the modern person reacting OR cutting cleanly back to the prop inside its established historical hiding place or museum.',
     '- Fix unnamed_aged_character by keeping the character\'s real first name in the prompt alongside their aged description (e.g. "older Clara", "elderly Haru", "sixty-four-year-old Mireille Laurent").',
     '- Fix omitted_state_lock by visibly layering the required active character state (pregnancy, outerwear, companion animal, soot/dirt, harness, headlamp, bandage/injury) on top of their base appearance in every Wide/Medium beat where that character appears.',
+    '- Fix missing_character_appearance by weaving the named character\'s locked hair/face and exact garment specifics from Cast below into the beat prompt.',
+    '- Fix prop_color_drift by restoring the prop\'s exact locked color and material from Props below.',
     '- Advance the action forward from Previous beat: NEVER rewind an already-completed step (for example, do not re-pry or re-break a padlock after chains already snapped in the previous beat).',
     '- Keep prompts self-contained natural prose (2-4 sentences), zero meta prefixes (no Wide:, Close:, Palette:, Base Lighting:, directly inside the imagePrompt), zero empty buzzwords, zero motion/audio cues, ending with ' + aspectFlag,
     '- Return exact sceneIndex, beatIndex, and updated visualFocus for every rewritten beat.',
     '',
+    ...(castLockLines ? ['Cast:', castLockLines, ''] : []),
+    ...(propLockLines ? ['Props:', propLockLines, ''] : []),
     'Locations:',
     validLocs,
     '',

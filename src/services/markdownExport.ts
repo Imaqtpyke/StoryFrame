@@ -526,7 +526,14 @@ export function generateProductionMarkdown(
     lines.push('');
   } else {
     for (const cue of stateGraph.overlayCues) {
-      const kindLabel = cue.kind === 'note' ? 'NOTE' : cue.kind === 'sign' ? 'SIGN' : 'QUOTE';
+      const kindLabel =
+        cue.kind === 'title_card'
+          ? 'TITLE CARD'
+          : cue.kind === 'note'
+            ? 'NOTE'
+            : cue.kind === 'sign'
+              ? 'SIGN'
+              : 'QUOTE';
       const shot = cue.shotType ? ` · ${cue.shotType}` : '';
       lines.push(
         `- **Scene ${cue.sceneIndex} · Beat ${cue.beatIndex} [${kindLabel}]** (${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(cue.endSec)}${shot}): "${cue.text}"`

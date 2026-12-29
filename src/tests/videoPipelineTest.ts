@@ -3335,6 +3335,227 @@ runTest('Rounds 7-20 video regressions: 9 non-year prefixes and unseen hum / col
   assert.ok(issues.some((i) => i.code === 'unfilmable_abstraction'), `Expected unseen hum flagged: ${JSON.stringify(issues)}`);
 });
 
+runTest('Clive Wearing specificity, Video PROPS/cutaway wiring, continuity checks, and split-quote + yearStamp overlays', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1995, a virus destroyed his hippocampus. He carries a diary everywhere, crossing out old entries and writing, "I am now completely awake for the first time."',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+    targetVideoDuration: 3,
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Infinite Moment',
+      archetype: 'science_anatomy_explainer',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'clinical greys and muted warm wood',
+      lighting: 'overhead fluorescent',
+      era: '1995',
+      setting: 'Hospital Room',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'clive',
+          name: 'Clive Wearing',
+          role: 'Protagonist',
+          visualLock: 'Lean pale 45-year-old man with receding dark brown hair, gaunt clean-shaven face, unbuttoned white cotton hospital shirt, drab grey wool trousers, and brown slippers.',
+          shortLock: '45-year-old man with receding dark hair in white hospital shirt and grey trousers',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'room',
+          name: 'Hospital Room',
+          locationType: 'interior',
+          visualLock: 'a windowless pale grey plastered hospital room with linoleum floor, metal hospital bed, and scarred oak desk',
+          shortLock: 'pale grey hospital room',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        {
+          id: 'diary',
+          name: "Clive's Diary",
+          shortLock: 'worn brown leather-bound journal with cream pages and brass clasp',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'piano',
+          name: 'Black Upright Piano',
+          shortLock: 'glossy black upright piano with ivory keys and brass pedals',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  // 1. Video batch prompt includes full visualLock for cast & locations, PROPS block, and SCIENCE/ANATOMY CUTAWAY RULE
+  const batchPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 1,
+        narratorLine: req.story,
+        estimatedSeconds: 6,
+        beats: [{ beatIndex: 1, textSpan: 'In 1995, a virus destroyed his hippocampus.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: false,
+  });
+  assert.ok(batchPrompt.includes('PROPS (lock exact color'), 'Video batch prompt must include PROPS block');
+  assert.ok(batchPrompt.includes('worn brown leather-bound journal'), 'Video batch prompt must list prop shortLock');
+  assert.ok(batchPrompt.includes('drab grey wool trousers'), 'Video batch prompt must pass full cast visualLock');
+  assert.ok(batchPrompt.includes('metal hospital bed, and scarred oak desk'), 'Video batch prompt must pass full location visualLock');
+  assert.ok(batchPrompt.includes('SCIENCE/ANATOMY CUTAWAY RULE'), 'Video batch prompt must wire science anatomy cutaway rule');
+
+  // 2. Validator catches start-frame motion leaks, meta words, retro-3D blur, 2x identical shot+angle+move, missing appearance, and prop color drift
+  const scenes = [
+    {
+      index: 1,
+      narratorLine: 'In 1995, Clive sat in the room.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'In 1995, Clive sat in the room.',
+          estimatedSeconds: 3,
+          yearStamp: '1995',
+          locationId: 'room',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          cameraMovement: 'Subtle 30-Degree Arc',
+          startFramePrompt:
+            'Medium eye-level shot of Clive Wearing sitting at a table with a worn black leather diary, his expression shifting from blank to startled, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt:
+            '(~3s clip) Clive blinks nervously, conveying nervous confusion as the camera executes a subtle 30-degree arc. Audio: Fluorescent hum, no spoken dialogue. --ar 9:16',
+          imagePrompt:
+            '(~3s clip) Clive blinks nervously, conveying nervous confusion as the camera executes a subtle 30-degree arc. Audio: Fluorescent hum, no spoken dialogue. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'He writes aggressively.',
+          estimatedSeconds: 3,
+          locationId: 'room',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          cameraMovement: 'Subtle 30-Degree Arc',
+          startFramePrompt:
+            'Medium eye-level shot of Clive Wearing with receding dark hair in his white hospital shirt, pen nib dragging aggressively across paper while the background is blurred, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt:
+            '(~3s clip) His hand scribbles rapidly across the page with rapid, blurred movement while the camera arcs gently. Audio: Scratching pen, no spoken dialogue. --ar 9:16',
+          imagePrompt:
+            '(~3s clip) His hand scribbles rapidly across the page with rapid, blurred movement while the camera arcs gently. Audio: Scratching pen, no spoken dialogue. --ar 9:16',
+        },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'He carries a diary everywhere, crossing out old entries and writing, "I am now completely awake for the first time."',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'He carries a diary everywhere, crossing out old entries',
+          estimatedSeconds: 3,
+          locationId: 'room',
+          shotType: 'Close-Up',
+          cameraAngle: 'High-Angle',
+          cameraMovement: 'Slow Push-In',
+          startFramePrompt:
+            'Close-up high-angle shot of hands holding a worn brown leather-bound journal over the scarred oak desk, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt:
+            '(~3s clip) Pen scratches a thick ink line across a diary line as the camera performs a slow push-in. Audio: Pen scratching paper, no spoken dialogue. --ar 9:16',
+          imagePrompt:
+            '(~3s clip) Pen scratches a thick ink line across a diary line as the camera performs a slow push-in. Audio: Pen scratching paper, no spoken dialogue. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'and writing, "I am now completely awake',
+          estimatedSeconds: 3,
+          locationId: 'room',
+          shotType: 'Extreme Close-Up',
+          cameraAngle: 'Overhead',
+          cameraMovement: 'Lateral Parallax Truck',
+          startFramePrompt:
+            'Extreme close-up overhead shot of ink letters forming on yellowed diary paper beside a brass clasp, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt:
+            '(~3s clip) The pen tip glides across the page while the camera trucks laterally over the desk. Audio: Soft pen nib, no spoken dialogue. --ar 9:16',
+          imagePrompt:
+            '(~3s clip) The pen tip glides across the page while the camera trucks laterally over the desk. Audio: Soft pen nib, no spoken dialogue. --ar 9:16',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'for the first time."',
+          estimatedSeconds: 3,
+          locationId: 'room',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Low-Angle',
+          cameraMovement: 'Crane Boom Up',
+          startFramePrompt:
+            'Medium low-angle shot of Clive Wearing with receding dark hair in his white hospital shirt lifting the pen from his brown leather diary inside the pale grey hospital room, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt:
+            '(~3s clip) Clive lowers his hand to the scarred oak desk as the camera cranes upward slightly. Audio: Quiet room tone, no spoken dialogue. --ar 9:16',
+          imagePrompt:
+            '(~3s clip) Clive lowers his hand to the scarred oak desk as the camera cranes upward slightly. Audio: Quiet room tone, no spoken dialogue. --ar 9:16',
+        },
+      ],
+    },
+  ];
+
+  const issues = findVideoContinuityIssues(scenes, bible);
+  assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'missing_character_appearance'));
+  assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'prop_color_drift'));
+  assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'motion_in_start_frame'));
+  assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'unfilmable_abstraction'));
+  assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'repeated_framing'));
+  assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'motion_in_start_frame'));
+  assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 2 && i.code === 'style_contamination'));
+  assert.ok(!issues.some((i) => i.sceneIndex === 2), `Scene 2 clean beats should have 0 issues, got: ${JSON.stringify(issues.filter((i) => i.sceneIndex === 2))}`);
+
+  // 3. Video polish prompt includes Cast, Props, and full Location locks
+  const polishPrompt = buildVideoPolishPrompt(issues, scenes, bible, styleProfile, '--ar 9:16', 3);
+  assert.ok(polishPrompt.includes('Cast:') && polishPrompt.includes('drab grey wool trousers'));
+  assert.ok(polishPrompt.includes('Props:') && polishPrompt.includes('worn brown leather-bound journal'));
+  assert.ok(polishPrompt.includes('metal hospital bed, and scarred oak desk'));
+
+  // 4. SceneStateGraph + Markdown export capture explicit yearStamp TITLE CARD and split-beat quote NOTE
+  const result = {
+    title: 'The Infinite Moment',
+    totalDurationSeconds: 15,
+    generationMode: 'video' as const,
+    videoWorkflow: 'i2v' as const,
+    targetVideoDuration: 3,
+    styleProfile,
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: bible,
+    scenes,
+  };
+  const graph = buildSceneStateGraph(result);
+  const yearCue = graph.overlayCues.find((c) => c.kind === 'title_card' && c.text === '1995');
+  assert.ok(yearCue, `Expected explicit yearStamp 1995 title_card cue: ${JSON.stringify(graph.overlayCues)}`);
+  const splitQuoteCue = graph.overlayCues.find((c) =>
+    c.text.toLowerCase().includes('i am now completely awake for the first time')
+  );
+  assert.ok(splitQuoteCue, `Expected split-beat quote cue recovered across Scene 2 Beats 2-3: ${JSON.stringify(graph.overlayCues)}`);
+  assert.equal(splitQuoteCue.beatIndex, 2);
+  assert.equal(splitQuoteCue.startSec, 9);
+  assert.equal(splitQuoteCue.endSec, 15);
+  assert.equal(splitQuoteCue.kind, 'note');
+
+  const md = generateProductionMarkdown(result, 'short', 'TikTok');
+  assert.ok(md.includes('[TITLE CARD]') && md.includes('"1995"'));
+  assert.ok(md.includes('[NOTE]') && md.includes('I am now completely awake for the first time'));
+});
+
 (async () => {
   let chunkCount = 0;
   const encoder = new TextEncoder();

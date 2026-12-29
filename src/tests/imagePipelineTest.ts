@@ -5055,5 +5055,201 @@ runTest('Rounds 7-20 torture sweep regressions: 9 non-year prefixes, meta stateC
   assert.equal(hasInvalidSplitEnding('beside a curious stray', 'fox near the dock').invalid, true);
 });
 
+runTest('Clive Wearing specificity & continuity regressions (Image Mode): Story Bible locks, missing appearance, prop color drift, retro-3D blur, meta wording, lighting dimmers fix', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1995, a brain infection destroyed Clive Wearing\'s hippocampus. He writes in his brown leather diary and plays his black upright piano.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+  const biblePrompt = buildCompactBiblePrompt(req, [
+    {
+      index: 1,
+      narratorLine: req.story,
+      estimatedSeconds: 6,
+      beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 6 }],
+    },
+  ]);
+  assert.ok(biblePrompt.includes('build/face shape/skin tone'));
+  assert.ok(biblePrompt.includes('2-3 fixed furniture or structural anchors'));
+  assert.ok(biblePrompt.includes('anatomical/microscopic cutaway location'));
+
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Infinite Moment',
+      archetype: 'science_anatomy_explainer',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'clinical greys and muted warm wood',
+      lighting: 'overhead fluorescent',
+      era: '1995',
+      setting: 'Hospital Room',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'clive',
+          name: 'Clive Wearing',
+          role: 'Protagonist',
+          visualLock: 'Lean pale 45-year-old man with receding dark brown hair, gaunt clean-shaven face, unbuttoned white cotton hospital shirt, drab grey wool trousers, and brown slippers.',
+          shortLock: '45-year-old man with receding dark hair in white hospital shirt and grey trousers',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'room',
+          name: 'Hospital Room',
+          locationType: 'interior',
+          visualLock: 'a windowless pale grey plastered hospital room with linoleum floor, ceiling fluorescent tube, metal hospital bed, and scarred oak table',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        {
+          id: 'diary',
+          name: "Clive's Diary",
+          shortLock: 'worn brown leather-bound journal with cream lined pages and brass clasp',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'piano',
+          name: 'Black Upright Piano',
+          shortLock: 'glossy black upright piano with chipped ivory keys and brass pedals',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  // Batch prompt includes specificity + science anatomy cutaway guidance
+  const batchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: req.story,
+        estimatedSeconds: 6,
+        beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 6 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(batchPrompt.includes('3D anatomical cross-section or macro cutaway'));
+  assert.ok(batchPrompt.includes('weave their locked hair/face AND exact garment specifics'));
+
+  // Prose typo fix: "lighting dimmers" -> "lighting dims"
+  assert.equal(
+    polishStoryboardProse('Clive sits motionless while the lighting dimmers slowly.'),
+    'Clive sits motionless while the lighting dims slowly.'
+  );
+
+  // Validator catches missing character appearance, prop color drift, retro-3D blur, and meta wording
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'Clive sat in the room.',
+        estimatedSeconds: 9,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Clive sat in the room.',
+            estimatedSeconds: 3,
+            locationId: 'room',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium eye-level shot of Clive Wearing sitting at a table with a worn black leather diary, highlighting the lack of information recorded, PS1 retro low-poly 3D. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'His expression shifted.',
+            estimatedSeconds: 3,
+            locationId: 'room',
+            shotType: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            imagePrompt:
+              'Close-up high-angle shot of Clive Wearing with his expression shifting from blank to startled, capturing a moment of intense mental strain while the background is blurred, PS1 retro low-poly 3D. --ar 9:16',
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'He plays the piano.',
+            estimatedSeconds: 3,
+            locationId: 'room',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt:
+              'Wide low-angle shot of Clive Wearing with receding dark hair in his white hospital shirt and grey trousers playing a mahogany piano inside the pale grey hospital room with linoleum floor and metal bed, PS1 retro low-poly 3D. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 1 && i.code === 'missing_character_appearance'),
+    `Expected missing_character_appearance on beat 1: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 1 && i.code === 'prop_color_drift'),
+    `Expected brown->black diary prop_color_drift on beat 1: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 1 && i.code === 'unfilmable_abstraction'),
+    `Expected "highlighting the" unfilmable_abstraction on beat 1: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    !issues.some((i) => i.beatIndex === 2 && i.code === 'missing_character_appearance'),
+    `Close-Up beat 2 should not trigger missing_character_appearance: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'style_contamination'),
+    `Expected blurred background style_contamination on PS1 retro-3D beat 2: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'),
+    `Expected expression shifting / capturing a moment of on beat 2: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    !issues.some((i) => i.beatIndex === 3 && i.code === 'missing_character_appearance'),
+    `Beat 3 includes hair/shirt/trousers and must not trigger missing_character_appearance: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 3 && i.code === 'prop_color_drift'),
+    `Expected black->mahogany piano prop_color_drift on beat 3: ${JSON.stringify(issues)}`
+  );
+
+  const polishPrompt = buildTargetedPolishPrompt(
+    issues,
+    [
+      {
+        index: 1,
+        narratorLine: 'Clive sat in the room.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Clive sat in the room.',
+            estimatedSeconds: 3,
+            locationId: 'room',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt: 'Medium eye-level shot of Clive Wearing, PS1 retro low-poly 3D. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(polishPrompt.includes('Cast:') && polishPrompt.includes('receding dark brown hair'));
+  assert.ok(polishPrompt.includes('Props:') && polishPrompt.includes('brown leather-bound journal'));
+});
+
 console.log('\nAll Text-to-Image behavior tests passed!');
+
 

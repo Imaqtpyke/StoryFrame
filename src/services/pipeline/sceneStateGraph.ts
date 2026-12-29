@@ -2,7 +2,7 @@ import { Beat, StoryBibleCastMember, StoryBibleLocation, StoryBibleProp, StoryGe
 
 export type BeatZone = 'interior' | 'exterior' | 'diagram' | 'unknown';
 export type LightingTemp = 'warm' | 'cool' | 'neutral' | 'unknown';
-export type OverlayCueKind = 'quote' | 'note' | 'sign';
+export type OverlayCueKind = 'quote' | 'note' | 'sign' | 'title_card';
 
 export type SceneStateAnomalyCode =
   | 'location_whiplash'
@@ -107,7 +107,7 @@ const TRANSITION_CUE_RE = /\b(meanwhile|outside|inside|later|across|back at|runs
 const GARMENT_COLOR_RE = /\b((?:dark|light|bright|pale|deep|faded|navy|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|tan|beige|olive|maroon|crimson|teal|gold|silver|mustard|burgundy|charcoal|cream|plaid)\s+(?:(?:button[- ]?up|button[- ]?down|collared|polo|flannel|cotton|wool|denim|leather|silk|linen|knitted|knit|long[- ]?sleeved?|short[- ]?sleeved?|sleeveless|zip[- ]?up|dress|work|casual|formal|plain|fitted|oversized)\s+){0,2}(?:vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench))\b/gi;
 const GARMENT_NOUN_RE = /\b(vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench)\b/i;
 
-const NOTE_CONTEXT_RE = /\b(note|notes|letter|sticky|card|message|text(?:ed|s)?|writes?|wrote|written|reads?|slip|paper|label|envelope|memo|post-?it)\b/i;
+const NOTE_CONTEXT_RE = /\b(note|notes|letter|sticky|card|message|text(?:ed|s)?|writes?|wrote|written|writing|diary|journal|entr(?:y|ies)|reads?|slip|paper|label|envelope|memo|post-?it)\b/i;
 const SIGN_CONTEXT_RE = /\b(sign|signs|banner|poster|plaque|headline|billboard|screen|chalkboard|marquee|board|labeled|labelled|neon)\b/i;
 const QUOTED_TEXT_RE = /["“]([^"”\n]{2,90})["”]/g;
 
@@ -476,6 +476,19 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
         endSec,
         beat.shotType
       );
+      const cleanYearStamp = (beat.yearStamp || '').trim();
+      if (cleanYearStamp) {
+        beatOverlays.unshift({
+          sceneIndex: scene.index,
+          beatIndex: beat.beatIndex,
+          key,
+          text: cleanYearStamp,
+          startSec,
+          endSec,
+          kind: 'title_card',
+          shotType: beat.shotType,
+        });
+      }
 
       if (zone === 'interior') interiorCount++;
       else if (zone === 'exterior') exteriorCount++;
@@ -676,6 +689,63 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
       sceneNodes.push(node);
       nodes.push(node);
       byKey[key] = node;
+    }
+
+    // Recover quoted notes/signs/quotes split across consecutive beats in the same scene
+    if (beats.length > 1 && scene.narratorLine) {
+      const existingSceneTexts = new Set(
+        sceneNodes.flatMap((n) => n.overlayTexts.map((c) => c.text.toLowerCase()))
+      );
+      const sceneLevelCues = extractOverlaysFromText(
+        scene.narratorLine,
+        scene.index,
+        beats[0].beatIndex,
+        sceneNodes[0]?.startSec ?? 0,
+        sceneNodes[sceneNodes.length - 1]?.endSec ?? 0,
+        sceneNodes[0]?.shotType
+      );
+      if (sceneLevelCues.length > 0) {
+        const narrLow = scene.narratorLine.toLowerCase();
+        const beatRanges: Array<{ node: BeatStateNode; charStart: number; charEnd: number }> = [];
+        let cursor = 0;
+        for (let bIdx = 0; bIdx < beats.length; bIdx++) {
+          const span = (beats[bIdx].textSpan || '').trim().toLowerCase();
+          if (!span) continue;
+          const pos = narrLow.indexOf(span, cursor);
+          const startPos = pos >= 0 ? pos : narrLow.indexOf(span);
+          if (startPos >= 0) {
+            beatRanges.push({
+              node: sceneNodes[bIdx],
+              charStart: startPos,
+              charEnd: startPos + span.length,
+            });
+            cursor = startPos + span.length;
+          }
+        }
+        for (const cue of sceneLevelCues) {
+          const cueLow = cue.text.toLowerCase();
+          if (existingSceneTexts.has(cueLow)) continue;
+          existingSceneTexts.add(cueLow);
+          const qIdx = narrLow.indexOf(cueLow);
+          const qEnd = qIdx >= 0 ? qIdx + cueLow.length : -1;
+          const overlapping =
+            qIdx >= 0
+              ? beatRanges.filter((r) => r.charEnd > qIdx && r.charStart < qEnd)
+              : [];
+          const firstNode = overlapping[0]?.node || sceneNodes[0];
+          const lastNode = overlapping[overlapping.length - 1]?.node || sceneNodes[sceneNodes.length - 1];
+          const resolvedCue: OverlayTextCue = {
+            ...cue,
+            beatIndex: firstNode.beatIndex,
+            key: firstNode.key,
+            startSec: firstNode.startSec,
+            endSec: lastNode.endSec,
+            shotType: firstNode.shotType,
+          };
+          firstNode.overlayTexts.push(resolvedCue);
+          overlayCues.push(resolvedCue);
+        }
+      }
     }
 
     // Detect garment disappearance across consecutive beats when a cast member reappears with a different garment
