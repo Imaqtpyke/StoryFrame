@@ -102,7 +102,7 @@ const LEASH_RE = /\bleash(?:ed|es)?\b/i;
 const NO_LEASH_RE = /\b(unleashed|off[- ]leash|no leash|without a leash)\b/i;
 const LEASH_COMPANION_RE = /\b(dog|puppy|hound|pup|cat|kitten|pet|vacuum|cleaner|creature|animal|beast|mummy|dracula|monster|wolf|fox|bear|goat|pig|robot)\b/i;
 
-const TRANSITION_CUE_RE = /\b(meanwhile|outside|inside|later|across|back at|runs? to|walks? to|enters?|exits?|steps? out|heads? to|arrives?|cut to|switches? to|inside the|out onto)\b/i;
+const TRANSITION_CUE_RE = /\b(meanwhile|outside|inside|later|across|back at|runs? to|walks? to|enters?|exits?|steps? out|heads? to|arrives?|spotted|cut to|switches? to|inside the|out onto)\b/i;
 
 const GARMENT_COLOR_RE = /\b((?:dark|light|bright|pale|deep|faded|navy|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|tan|beige|olive|maroon|crimson|teal|gold|silver|mustard|burgundy|charcoal|cream|plaid)\s+(?:(?:button[- ]?up|button[- ]?down|collared|polo|flannel|cotton|wool|denim|leather|silk|linen|knitted|knit|long[- ]?sleeved?|short[- ]?sleeved?|sleeveless|zip[- ]?up|dress|work|casual|formal|plain|fitted|oversized)\s+){0,2}(?:vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench))\b/gi;
 const GARMENT_NOUN_RE = /\b(vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench)\b/i;

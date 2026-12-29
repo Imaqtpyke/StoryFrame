@@ -3556,6 +3556,116 @@ runTest('Clive Wearing specificity, Video PROPS/cutaway wiring, continuity check
   assert.ok(md.includes('[NOTE]') && md.includes('I am now completely awake for the first time'));
 });
 
+runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-stamp screen ban, anchor/blur validators, OTS cameraAngle skip', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1972, Manfred sailed his yacht beside the radio telephone.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+    targetVideoDuration: 3,
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Silent Voyage of Sayo',
+      archetype: 'mystery_survival',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'ocean blue and weathered olive',
+      lighting: 'overcast daylight',
+      era: '1972',
+      setting: 'Yacht Cabin',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'manfred',
+          name: 'Manfred Fritz Bajorat',
+          role: 'Protagonist',
+          visualLock: '59-year-old weathered man with short greying hair in an olive green windbreaker and dark trousers.',
+          shortLock: '59-year-old man with greying hair in olive windbreaker and dark trousers',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'cabin',
+          name: 'Yacht Cabin',
+          locationType: 'interior',
+          visualLock: 'a varnished teak yacht cabin with curved brass porthole and bolted chart table',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [],
+    },
+    req
+  );
+
+  const scenes = [
+    {
+      index: 1,
+      narratorLine: req.story,
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'In 1972, Manfred sailed his yacht',
+          estimatedSeconds: 3,
+          yearStamp: '1972',
+          locationId: 'cabin',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Over-the-Shoulder',
+          cameraMovement: 'Slow Push-In',
+          startFramePrompt:
+            'Medium over-the-shoulder shot past Manfred Fritz Bajorat toward the structural anchors and chart table, blurred in the foreground, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt:
+            '(~3s clip) Camera pushes gently toward the chart table. Audio: Creaking hull timber, no spoken dialogue. --ar 9:16',
+          imagePrompt:
+            '(~3s clip) Camera pushes gently toward the chart table. Audio: Creaking hull timber, no spoken dialogue. --ar 9:16',
+        },
+      ],
+    },
+  ];
+
+  const batchPrompt = buildVideoBatchPrompt({
+    batchScenes: scenes.map((sc) => ({
+      index: sc.index,
+      narratorLine: sc.narratorLine,
+      estimatedSeconds: sc.estimatedSeconds,
+      beats: sc.beats.map((b) => ({
+        beatIndex: b.beatIndex,
+        textSpan: b.textSpan,
+        estimatedSeconds: b.estimatedSeconds,
+      })),
+    })),
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: false,
+  });
+  assert.ok(batchPrompt.includes('2+ fixed wall, floor, or furniture details'));
+  assert.ok(batchPrompt.includes('zero optical background or foreground blur'));
+  assert.ok(batchPrompt.includes('never carved or displayed on radios, monitors, screens, dials'));
+
+  const issues = findVideoContinuityIssues(scenes, bible);
+  assert.ok(
+    !issues.some((i) => i.code === 'missing_character_appearance'),
+    `Over-the-Shoulder in cameraAngle must skip missing_character_appearance: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.code === 'unfilmable_abstraction'),
+    `Expected "structural anchors" unfilmable_abstraction: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.code === 'style_contamination'),
+    `Expected "blurred in the foreground" style_contamination: ${JSON.stringify(issues)}`
+  );
+
+  const polishPrompt = buildVideoPolishPrompt(issues, scenes, bible, styleProfile, '--ar 9:16', 3);
+  assert.ok(polishPrompt.includes('2+ fixed wall, floor, or furniture details'));
+});
+
 (async () => {
   let chunkCount = 0;
   const encoder = new TextEncoder();

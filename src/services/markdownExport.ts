@@ -503,7 +503,14 @@ export function generateProductionMarkdown(
       const beatNode = stateGraph.byKey[`S${scene.index}B${beat.beatIndex}`];
       if (beatNode && beatNode.overlayTexts.length > 0) {
         for (const cue of beatNode.overlayTexts) {
-          const kindLabel = cue.kind === 'note' ? 'NOTE' : cue.kind === 'sign' ? 'SIGN' : 'QUOTE';
+          const kindLabel =
+            cue.kind === 'title_card'
+              ? 'TITLE CARD'
+              : cue.kind === 'note'
+                ? 'NOTE'
+                : cue.kind === 'sign'
+                  ? 'SIGN'
+                  : 'QUOTE';
           lines.push(
             `- **Overlay Note (${kindLabel}):** "${cue.text}" (${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(cue.endSec)})`
           );

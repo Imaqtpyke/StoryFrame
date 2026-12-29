@@ -3597,7 +3597,7 @@ runTest('Round 1 Snyder torture fixes: strips trailing year from cast names, pro
   assert.equal(hasInvalidSplitEnding('Parked cars, loose', 'glass, and vast walls of seawater').invalid, true);
   assert.equal(hasInvalidSplitEnding('while roaring winds shredded', 'steel bridges overhead.').invalid, true);
   assert.equal(hasInvalidSplitEnding('Keep walking straight until you hear', 'your own front door latch click open.').invalid, true);
-  assert.ok(batchPrompt.includes('never etched or carved onto props, slate, or walls'));
+  assert.ok(batchPrompt.includes('never etched, carved, or displayed on radios, monitors, screens, dials, props, slate, or walls'));
 });
 
 runTest('500-word torture regressions: subtitle directives never double on re-validation and unanchored/high-above stay joined', () => {
@@ -5073,7 +5073,7 @@ runTest('Clive Wearing specificity & continuity regressions (Image Mode): Story 
     },
   ]);
   assert.ok(biblePrompt.includes('build/face shape/skin tone'));
-  assert.ok(biblePrompt.includes('2-3 fixed furniture or structural anchors'));
+  assert.ok(biblePrompt.includes('2-3 fixed furniture or room details'));
   assert.ok(biblePrompt.includes('anatomical/microscopic cutaway location'));
 
   const { bible, styleProfile } = normalizeCompactBible(
@@ -5248,6 +5248,227 @@ runTest('Clive Wearing specificity & continuity regressions (Image Mode): Story 
   );
   assert.ok(polishPrompt.includes('Cast:') && polishPrompt.includes('receding dark brown hair'));
   assert.ok(polishPrompt.includes('Props:') && polishPrompt.includes('brown leather-bound journal'));
+});
+
+runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS cameraAngle, title card inline label, meta state filter, compound splits, blur/anchor/spotted checks', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1972, Manfred Fritz Bajorat sailed across the Atlantic. Decades later in 2016, fishermen spotted his drifting yacht.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+
+  // 1. normalizeCompactBible drops "Transitioning to ..." meta state changes
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Silent Voyage of Sayo',
+      archetype: 'mystery_survival',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'weathered ocean blue and faded olive',
+      lighting: 'overcast daylight',
+      era: '1972',
+      setting: 'Yacht Cabin',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'manfred_young',
+          name: 'Manfred Fritz Bajorat (Young)',
+          role: 'Protagonist',
+          visualLock: '30-year-old tanned man with short dark brown hair wearing a navy cotton polo shirt, khaki trousers, and brown leather loafers.',
+          shortLock: '30-year-old man with short dark hair in navy polo, khaki trousers, and loafers',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'manfred_older',
+          name: 'Manfred Fritz Bajorat (Older)',
+          role: 'Protagonist',
+          visualLock: '59-year-old weathered man with short greying hair wearing an olive green windbreaker, dark canvas trousers, and worn deck boots.',
+          shortLock: '59-year-old man with greying hair in olive green windbreaker and dark trousers',
+          firstSceneIndex: 2,
+        },
+      ],
+      stateChanges: [
+        {
+          castId: 'manfred_older',
+          fromSceneIndex: 1,
+          visibleChange: 'Transitioning to older appearance with grey hair and windbreaker',
+        },
+        {
+          castId: 'manfred_older',
+          fromSceneIndex: 2,
+          visibleChange: 'salt-crusted cheeks and chapped lips',
+        },
+      ],
+      locations: [
+        {
+          id: 'cabin',
+          name: 'Yacht Cabin',
+          locationType: 'interior',
+          visualLock: 'a cramped varnished teak yacht cabin with curved brass porthole, bolted chart table, and radio telephone mounted above the bunk',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'ocean',
+          name: 'Open Ocean',
+          locationType: 'exterior',
+          visualLock: 'flat grey Atlantic ocean swells stretching under overcast sky with the drifting yacht hull ahead',
+          firstSceneIndex: 2,
+        },
+      ],
+      props: [
+        {
+          id: 'radio',
+          name: 'Radio Telephone',
+          shortLock: 'grey marine radio telephone with coiled black handset cord and analog tuning dial',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+  const timeline = bible.stateTimeline || [];
+  assert.ok(
+    !timeline.some((s) => /transitioning\s+to/i.test(s.condition)),
+    `Meta "Transitioning to..." state change should be dropped: ${JSON.stringify(timeline)}`
+  );
+  assert.ok(
+    timeline.some((s) => /salt-crusted/i.test(s.condition)),
+    'Concrete physical state change should be preserved'
+  );
+
+  // 2. Batch prompt avoids "architectural/furniture anchors" and forbids year cards on radios/monitors/screens/dials
+  const batchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: req.story,
+        estimatedSeconds: 6,
+        beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 6 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(batchPrompt.includes('2+ fixed wall, floor, or furniture details'));
+  assert.ok(!batchPrompt.includes('architectural/furniture anchors'));
+  assert.ok(batchPrompt.includes('never etched, carved, or displayed on radios, monitors, screens, dials'));
+
+  // 3. Continuity validator checks
+  const scenes = [
+    {
+      index: 1,
+      narratorLine: 'In 1972, Manfred sailed his yacht.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'In 1972, Manfred sailed his yacht.',
+          estimatedSeconds: 3,
+          yearStamp: '1972',
+          locationId: 'cabin',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          imagePrompt:
+            'Medium eye-level shot of Manfred Fritz Bajorat with short dark brown hair in a navy polo shirt and khaki trousers beside the varnished teak chart table inside the yacht cabin, with crisp flat upper-frame overlay reading "1972", PS1 retro low-poly 3D. --ar 9:16',
+        },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'He stood near the radio. Fishermen spotted the drifting yacht.',
+      estimatedSeconds: 12,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Years later, he stood near the radio.',
+          estimatedSeconds: 3,
+          locationId: 'cabin',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Low-Angle',
+          imagePrompt:
+            'Medium low-angle shot of Manfred Fritz Bajorat with short greying hair in an olive green windbreaker and dark canvas trousers resting a hand on the varnished teak chart table beside the structural anchors of the yacht cabin, PS1 retro low-poly 3D. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'He stared at the dial.',
+          estimatedSeconds: 3,
+          locationId: 'cabin',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Over-the-Shoulder',
+          imagePrompt:
+            'Medium over-the-shoulder shot past Manfred Fritz Bajorat toward the grey marine radio telephone mounted above the bunk inside the yacht cabin, PS1 retro low-poly 3D. --ar 9:16',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'The handset swung gently.',
+          estimatedSeconds: 3,
+          locationId: 'cabin',
+          shotType: 'Close-Up',
+          cameraAngle: 'High-Angle',
+          imagePrompt:
+            'Close-up high-angle shot of the coiled black handset cord hanging beside the porthole, blurred in the foreground with weathered teak wood, PS1 retro low-poly 3D. --ar 9:16',
+        },
+        {
+          beatIndex: 4,
+          textSpan: 'Fishermen spotted the drifting yacht.',
+          estimatedSeconds: 3,
+          locationId: 'ocean',
+          shotType: 'Wide Shot',
+          cameraAngle: 'Eye-Level',
+          imagePrompt:
+            'Wide eye-level shot of fishermen aboard a trawler staring across flat grey Atlantic ocean swells toward the drifting yacht hull under overcast daylight, PS1 retro low-poly 3D. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const issues = findImageContinuityIssues(scenes, bible);
+  assert.ok(
+    !issues.some((i) => i.sceneIndex === 2 && i.beatIndex === 1 && i.code === 'missing_character_appearance'),
+    `Active older sibling windbreaker must not false-positive against young sibling: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.sceneIndex === 2 && i.beatIndex === 1 && i.code === 'unfilmable_abstraction'),
+    `Expected "structural anchors" unfilmable_abstraction on S2B1: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    !issues.some((i) => i.sceneIndex === 2 && i.beatIndex === 2 && i.code === 'missing_character_appearance'),
+    `Over-the-Shoulder in cameraAngle must skip missing_character_appearance: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.sceneIndex === 2 && i.beatIndex === 3 && i.code === 'style_contamination'),
+    `Expected "blurred in the foreground" style_contamination on PS1 retro-3D beat S2B3: ${JSON.stringify(issues)}`
+  );
+
+  // 4. Compound noun split guards
+  assert.equal(hasInvalidSplitEnding('the grey marine radio', 'telephone mounted on the wall').invalid, true);
+  assert.equal(hasInvalidSplitEnding('battered by dry ocean', 'winds for forty years').invalid, true);
+  assert.equal(hasInvalidSplitEnding('his final distress', 'call never reached shore').invalid, true);
+
+  // 5. Markdown export labels inline yearStamp cue as TITLE CARD (not QUOTE) and graph accepts "spotted" transition
+  const result = {
+    title: 'The Silent Voyage of Sayo',
+    totalDurationSeconds: 15,
+    generationMode: 'image' as const,
+    styleProfile,
+    characterSheet: {},
+    locationSheet: {},
+    storyBible: bible,
+    scenes,
+  };
+  const graph = buildSceneStateGraph(result);
+  assert.ok(
+    !graph.anomalies.some((i) => i.code === 'location_whiplash' && i.sceneIndex === 2),
+    `"spotted" should count as a valid transition cue without location_whiplash: ${JSON.stringify(graph.anomalies)}`
+  );
+  const md = generateProductionMarkdown(result, 'short', 'TikTok');
+  assert.ok(
+    md.includes('**Overlay Note (TITLE CARD):** "1972"'),
+    'Inline beat overlay note for yearStamp must read TITLE CARD instead of QUOTE'
+  );
+  assert.ok(!md.includes('**Overlay Note (QUOTE):** "1972"'));
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');
