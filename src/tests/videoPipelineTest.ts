@@ -2545,6 +2545,796 @@ runTest('3s 5-story torture regressions: dominant slash camera move, no doubled 
   );
 });
 
+runTest('Stop-Motion Video Mode torture fixes: dedupes inline Ambient, ignores Leica 1932, cleans Nora Young, flags sound-of & consecutive Static', () => {
+  const style = 'Stop-motion miniature claymation with hand-sculpted felt textures and tactile matte props style';
+  const req: GenerateStoryRequest = {
+    story: 'In 1946, Nora tucked a Leica 1932 rangefinder inside her satchel.',
+    format: 'short',
+    platform: 'tiktok',
+    characterStyle: style,
+    durationMode: 'automatic',
+    generationMode: 'video',
+    targetVideoDuration: 5,
+    videoVoiceoverAudio: true,
+    yearStamp: true,
+    storyMode: 'auto',
+    modelQuality: 'flash31lite',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Night Switchman's Signal",
+      archetype: 'character_narrative',
+      artStyle: style,
+      colorPalette: 'ochre, cobalt, charcoal',
+      lighting: 'soft lamp glow',
+      era: '1946',
+      setting: 'railway station',
+      cast: [
+        {
+          id: 'nora_young',
+          name: 'Nora (Youth)',
+          role: 'Protagonist',
+          visualLock: 'Twelve-year-old Nora in a faded ochre wool cape.',
+          shortLock: 'twelve-year-old Nora in ochre cape',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'vault',
+          name: 'Brick Boiler Vault',
+          locationType: 'interior',
+          visualLock: 'windowless brick boiler chamber with iron grate',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  // 1. Pre-Audio inline "Ambient: ..." is stripped (never duplicated), "Nora Young" cleaned, "Leica 1932" not year-stamped
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Locked-Off Static',
+            locationId: 'vault',
+            startFramePrompt: `Close-up eye-level shot of Nora Young hiding a Leica 1932 rangefinder inside the vault, ${style}. --ar 9:16`,
+            i2vMotionPrompt:
+              'Nora Young wedges the rangefinder into the bricks while dust motes drift. Ambient: soft scraping of stone on stone. The camera holds steady for 5 seconds.',
+            ambientSfx: 'soft scraping of stone on stone',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'High-Angle',
+            cameraMovement: 'Locked-Off Static',
+            locationId: 'vault',
+            startFramePrompt: `Medium high-angle shot of twelve-year-old Nora listening to the sharp sound of shattering glass with pixelated textures, ${style}. --ar 9:16`,
+            i2vMotionPrompt:
+              'Nora whips her head toward the ceiling as dust shakes loose while the camera holds steady for 5 seconds.',
+            ambientSfx: 'glass shatter, creaking wood',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Beside a Leica 1932 rangefinder, Nora hid the valve.',
+        estimatedSeconds: 10,
+        beats: [
+          { beatIndex: 1, textSpan: 'Beside a Leica 1932 rangefinder,', estimatedSeconds: 5 },
+          { beatIndex: 2, textSpan: 'Nora hid the valve.', estimatedSeconds: 5 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    5,
+    true
+  );
+
+  const b1 = polished[0].beats[0];
+  assert.equal(b1.yearStamp, undefined, 'Leica 1932 must not set yearStamp in Video Mode');
+  assert.ok(!/\bNora\s+Young\b/i.test(`${b1.startFramePrompt} ${b1.i2vMotionPrompt}`), `Fake surname Nora Young leaked: ${b1.startFramePrompt}`);
+  const ambientMatches = (b1.i2vMotionPrompt || '').match(/\bAmbient\s*:/gi) || [];
+  assert.equal(ambientMatches.length, 1, `Ambient: must appear exactly once, got ${ambientMatches.length}: ${b1.i2vMotionPrompt}`);
+
+  // 2. Auditor flags consecutive Locked-Off Static, "sound of shattering glass", and retro-3D "pixelated textures" on stop_motion
+  const issues = findVideoContinuityIssues(polished, bible);
+  assert.ok(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'repeated_framing'),
+    `Expected consecutive Locked-Off Static to be flagged: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'),
+    `Expected "sound of shattering glass" to be flagged: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'style_contamination'),
+    `Expected "pixelated textures" on stop_motion to be flagged: ${JSON.stringify(issues)}`
+  );
+});
+
+runTest('Minimalist Flat 3s 16:9 Video Mode Round 3 fixes: Patent/Room non-year, loop year-circle strip, and groaning beams flag', () => {
+  const style = 'Minimalist flat geometric vector illustration with bold mid-century block silhouettes and crisp negative space style';
+  const req: GenerateStoryRequest = {
+    story: 'In 1884, Ivo checked Patent 1889 inside Room 1892.',
+    format: 'long',
+    platform: 'youtube',
+    characterStyle: style,
+    durationMode: 'automatic',
+    generationMode: 'video',
+    targetVideoDuration: 3,
+    videoVoiceoverAudio: true,
+    yearStamp: true,
+    autoSubtitles: true,
+    loopEndingToHook: true,
+    storyMode: 'auto',
+    modelQuality: 'flash31lite',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Glassmaker's Pact",
+      archetype: 'character_narrative',
+      artStyle: style,
+      colorPalette: 'slate, amber, cobalt',
+      lighting: 'crisp directional light',
+      era: '1884',
+      setting: 'glassworks',
+      cast: [
+        { id: 'mara', name: 'Mara', role: 'Protagonist', visualLock: 'Sixteen-year-old Mara in a beige tunic.', firstSceneIndex: 1 },
+      ],
+      locations: [
+        { id: 'glassworks', name: 'Vaulted Glassworks', locationType: 'interior', visualLock: 'high-ceilinged iron-girdered chamber', firstSceneIndex: 1 },
+      ],
+    },
+    req
+  );
+
+  // 1. Loop prompt explicitly forbids copying Scene 1 year badges onto the final beat
+  const batchPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 16,
+        narratorLine: 'Mara shielded inside the dark glassworks.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Mara shielded inside the dark glassworks.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 16:9',
+    clipSec: 3,
+    includeVoiceover: true,
+    loopOpeningHook: 'Medium shot - sixteen-year-old Mara holding an iron rod',
+  });
+  assert.ok(/NEVER copy Scene 1's year stamp/i.test(batchPrompt), 'Loop rule must forbid copying Scene 1 year badge');
+
+  // 2. Patent 1889 & Room 1892 ignored as year stamps; copied "crisp black circle with 1884 printed inside at bottom" stripped on non-year final loop beat
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'glassworks',
+            startFramePrompt: `Close-up high-angle shot of Patent 1889 on a ledger inside Room 1892, ${style}. --ar 16:9`,
+            i2vMotionPrompt: 'Ivo traces the brass page while the camera pushes in slowly.',
+            ambientSfx: 'paper rustle',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Subtle 30-Degree Arc',
+            locationId: 'glassworks',
+            startFramePrompt: `Medium eye-level shot of Mara looking up at the groaning beams, crisp black circle with 1884 printed inside at bottom, ${style}. --ar 16:9`,
+            i2vMotionPrompt: 'Mara tilts her chin upward at the structural groaning while the camera arcs gently around her.',
+            ambientSfx: 'hollow wood creak',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Ivo checked Patent 1889 inside Room 1892.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'checked Patent 1889 inside Room 1892.', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: 'Mara shielded inside the dark glassworks.', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 16:9',
+    3,
+    true
+  );
+
+  assert.equal(polished[0].beats[0].yearStamp, undefined, 'Patent 1889 / Room 1892 must not emit yearStamp');
+  assert.ok(
+    !/circle with 1884/i.test(polished[0].beats[1].startFramePrompt || ''),
+    `Copied Scene 1 year circle must be stripped on final non-year beat: ${polished[0].beats[1].startFramePrompt}`
+  );
+  const issues = findVideoContinuityIssues(polished, bible);
+  assert.ok(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'),
+    `Expected groaning beams / structural groaning to be flagged in Video Mode: ${JSON.stringify(issues)}`
+  );
+
+  // 3. Hallucinated wall calendar year display stripped, mislabeled "year 1892" fixed to "number 1892", and embedded subtitle reading "beams groaned" does NOT false-flag
+  const microPolished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 2,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'glassworks',
+            startFramePrompt: `Medium eye-level shot of an iron-bound door featuring a white plate with the black geometric sans-serif year 1892, ${style}. --ar 16:9`,
+            i2vMotionPrompt: 'Dust drifts gently past the brass latch as the camera pushes in slowly.',
+            ambientSfx: 'soft dawn breeze',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            cameraMovement: 'Lateral Parallax Truck',
+            locationId: 'glassworks',
+            startFramePrompt: `Wide high-angle shot of a desolate cobbled alley at dusk, calendar display on wall reading 1941 in clean geometric font on a white plate, silhouettes of three figures entering, ${style}. --ar 16:9`,
+            i2vMotionPrompt: 'Long block shadows lengthen across the stone floor while the camera trucks smoothly left.',
+            ambientSfx: 'distant footsteps on cobbles',
+          },
+          {
+            beatIndex: 3,
+            shotType: 'Low-Angle Shot',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'Crane Boom Up',
+            locationId: 'glassworks',
+            startFramePrompt: `Low-angle shot looking up at dark geometric attic rafters lit by narrow shafts of moonlight, ${style}. --ar 16:9`,
+            i2vMotionPrompt: 'Dust motes drift down between the timber rafters as the camera booms up smoothly.',
+            ambientSfx: 'hollow timber creak',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 2,
+        narratorLine: 'Inside Room 1892, on November 2, while the ceiling beams groaned overhead.',
+        estimatedSeconds: 9,
+        beats: [
+          { beatIndex: 1, textSpan: 'inside Room 1892.', estimatedSeconds: 3 },
+          { beatIndex: 2, textSpan: 'On November 2,', estimatedSeconds: 3 },
+          { beatIndex: 3, textSpan: 'while the ceiling beams groaned overhead.', estimatedSeconds: 3 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 16:9',
+    3,
+    true,
+    buildSubtitleStyleSpec('YouTube', '--ar 16:9')
+  );
+  assert.ok(
+    /number 1892/i.test(microPolished[0].beats[0].startFramePrompt || '') &&
+      !/\byear 1892\b/i.test(microPolished[0].beats[0].startFramePrompt || ''),
+    `Expected "year 1892" normalized to "number 1892": ${microPolished[0].beats[0].startFramePrompt}`
+  );
+  assert.ok(
+    !/calendar display|1941/i.test(microPolished[0].beats[1].startFramePrompt || ''),
+    `Expected hallucinated 1941 wall calendar stripped: ${microPolished[0].beats[1].startFramePrompt}`
+  );
+  const subOnlyIssues = findVideoContinuityIssues(microPolished, bible);
+  assert.equal(
+    subOnlyIssues.some((i) => i.beatIndex === 3 && i.code === 'unfilmable_abstraction'),
+    false,
+    `Embedded subtitle reading "beams groaned" must NOT trigger false unfilmable_abstraction: ${JSON.stringify(subOnlyIssues)}`
+  );
+});
+
+runTest('Photoreal 35mm 4s Video Mode Round 4 fixes: tide pulls back false conflict, font overlay 1945 strip, ambient dedupe, and creaking steel hull flag', () => {
+  const style =
+    'Gritty 1970s 35mm Kodak documentary photography with muted teal-and-amber film grain and natural overcast contrast';
+  const styleProfile: StyleProfile = {
+    artStyle: style,
+    styleTag: '1970s 35mm Documentary',
+    colorPalette: 'muted teal and amber',
+    lighting: 'natural overcast light',
+    era: '1928',
+    setting: 'Cape Horn Pier',
+    eraAndSetting: '1928 - Cape Horn Pier',
+    styleFamily: 'photoreal',
+  };
+  const bible: StoryBible = {
+    storyGist: 'The Cape Horn Watch',
+    cast: [
+      {
+        id: 'tomas_old',
+        name: 'Tomas (Elder)',
+        role: 'Keeper',
+        visualLock: 'Fifty-seven-year-old man with grey mustache.',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'pier',
+        name: 'Cape Horn Pier',
+        locationType: 'exterior',
+        visualLock: 'wet timber pier against basalt cliffs',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: style,
+    styleTag: '1970s 35mm Documentary',
+    colorPalette: 'muted teal and amber',
+    lighting: 'natural overcast light',
+    era: '1928',
+    styleFamily: 'photoreal',
+    archetype: 'character_narrative',
+    assumptions: [],
+  };
+
+  // 1. Environmental "the tide pulls back" must NOT trigger conflicting_camera_moves with crane boom up
+  assert.deepEqual(
+    detectConflictingCameraMoves(
+      'The camera performs a slow crane boom up as sea spray mist rises while the tide pulls back from the crevices.'
+    ),
+    [],
+    'Environmental "tide pulls back" must not falsely conflict with crane boom up'
+  );
+  assert.deepEqual(
+    detectConflictingCameraMoves(
+      'The water surface shimmers and pulls back, exposing wet stones. The camera performs a subtle 30-degree arc.'
+    ),
+    [],
+    'Environmental "water surface shimmers and pulls back" must not falsely conflict with 30-degree arc'
+  );
+
+  // 2. Real camera push-in + pull-back still conflicts
+  assert.deepEqual(
+    detectConflictingCameraMoves('The camera pushes in slowly while it pulls back over the cliffs.'),
+    ['push-in', 'pull-back']
+  );
+
+  // 3. Strip stray non-year "Typewriter sans-serif mono overlay 1945 in bottom-left corner" and dedupe "Hollow metallic hollow metal"
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'pier',
+            startFramePrompt: `Wide high-angle shot of Tomas Elder on a wet pier watching a rusted freighter, Typewriter sans-serif mono overlay 1945 in bottom-left corner with dust noise, ${style}. --ar 9:16`,
+            i2vMotionPrompt: 'Dark waves ripple against the steel hull while the camera pushes in slowly.',
+            ambientSfx: 'Hollow metallic hollow metal floor clatter',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Handheld POV',
+            locationId: 'pier',
+            startFramePrompt: `Medium Eye-Level Shot of Tomas bracing against the wall, ${style}. --ar 9:16`,
+            i2vMotionPrompt: 'Tomas presses his ear to the stone as the creaking steel hull vibrates during handheld sway.',
+            ambientSfx: 'low harbor wind',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 4,
+        narratorLine: 'On October 14, an ocean freighter radioed.',
+        estimatedSeconds: 8,
+        beats: [
+          { beatIndex: 1, textSpan: 'On October 14, an ocean freighter radioed', estimatedSeconds: 4 },
+          { beatIndex: 2, textSpan: 'Tomas heard the creaking steel hull', estimatedSeconds: 4 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    4,
+    false
+  );
+
+  const sf1 = polished[0].beats[0].startFramePrompt || '';
+  assert.ok(!/mono overlay 1945|typewriter sans-serif|1945/i.test(sf1), `Stray 1945 overlay must be stripped: ${sf1}`);
+  assert.ok(!/Tomas Elder/i.test(sf1), `Fake surname "Tomas Elder" must be stripped: ${sf1}`);
+  assert.ok(
+    /Hollow metallic floor clatter/i.test(polished[0].beats[0].i2vMotionPrompt || ''),
+    `Expected duplicated "Hollow metallic hollow metal" collapsed: ${polished[0].beats[0].i2vMotionPrompt}`
+  );
+  assert.ok(
+    (polished[0].beats[1].startFramePrompt || '').startsWith('Medium eye-level shot of'),
+    `Capitalized framing header should normalize: ${polished[0].beats[1].startFramePrompt}`
+  );
+  const issues = findVideoContinuityIssues(polished, bible);
+  assert.ok(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'),
+    `Expected "creaking steel hull" to be flagged: ${JSON.stringify(issues)}`
+  );
+});
+
+runTest('Round 5 PS1 retro low-poly 3D video regressions: non-year prefixes, monospaced pixel block overlays, and Cistern Cellar cutback', () => {
+  // 1. Non-year identifier stamps must be ignored in video mode too
+  assert.equal(extractExplicitYearStamp('Ledger 1455'), undefined);
+  assert.equal(extractExplicitYearStamp('Canon 1488'), undefined);
+  assert.equal(extractExplicitYearStamp('Bell 1466'), undefined);
+  assert.equal(extractExplicitYearStamp('Lot 1510'), undefined);
+
+  const style =
+    'PS1 retro low-poly 3D with pixelated textures, faceted polygon edges, and dithered shadows';
+  const styleProfile: StyleProfile = {
+    artStyle: style,
+    styleTag: 'PS1 Retro Low-Poly 3D',
+    colorPalette: 'slate blue and warm ochre',
+    lighting: 'low oil-lamp light',
+    era: '1478 to 1519',
+    setting: 'Cistern Cellar',
+    eraAndSetting: '1478 to 1519 - Cistern Cellar',
+    styleFamily: 'stylized_3d',
+  };
+  const bible: StoryBible = {
+    storyGist: 'The Sundial and the Ledger',
+    cast: [
+      {
+        id: 'rami',
+        name: 'Rami',
+        role: 'Apprentice',
+        visualLock: 'lean young apprentice in wool tunic',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'cistern_cellar',
+        name: 'Cistern Cellar',
+        locationType: 'interior',
+        visualLock: 'windowless stone cistern cellar',
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'university_atrium',
+        name: 'University Atrium',
+        locationType: 'interior',
+        visualLock: 'modern glass university atrium',
+        firstSceneIndex: 2,
+      },
+    ],
+    props: [
+      {
+        id: 'sundial',
+        name: 'Brass Sundial',
+        shortLock: 'cracked brass pocket sundial',
+        firstSceneIndex: 1,
+      },
+    ],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: style,
+    styleTag: 'PS1 Retro Low-Poly 3D',
+    colorPalette: 'slate blue and warm ochre',
+    lighting: 'low oil-lamp light',
+    era: '1478 to 1519',
+    styleFamily: 'stylized_3d',
+    archetype: 'character_narrative',
+    assumptions: [],
+  };
+
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            locationId: 'cistern_cellar',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Push-In',
+            startFramePrompt:
+              "Medium eye-level shot of Rami opening a heavy ledger inside the Cistern Cellar, '1455' in monospaced pixel block font as a transparent overlay in the top-left, PS1 retro low-poly 3D with pixelated textures, faceted polygon edges, and dithered shadows. --ar 9:16",
+            i2vMotionPrompt: 'Rami opens the heavy ledger slowly.',
+          },
+          {
+            beatIndex: 2,
+            locationId: 'cistern_cellar',
+            shotType: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            cameraMovement: 'Static Hold',
+            startFramePrompt:
+              "Close-up high-angle shot of the Brass Sundial resting beside a wooden crate, Monospaced pixel block font in Off-white reading '1510', PS1 retro low-poly 3D with pixelated textures, faceted polygon edges, and dithered shadows. --ar 9:16",
+            i2vMotionPrompt: 'Static hold on the brass sundial on the crate.',
+          },
+        ],
+      },
+      {
+        sceneIndex: 2,
+        beats: [
+          {
+            beatIndex: 1,
+            locationId: 'university_atrium',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Pan',
+            startFramePrompt:
+              'Wide eye-level shot of modern students walking past glass display cases in the University Atrium, PS1 retro low-poly 3D with pixelated textures, faceted polygon edges, and dithered shadows. --ar 9:16',
+            i2vMotionPrompt: 'Students walk slowly past the glass case.',
+          },
+          {
+            beatIndex: 2,
+            locationId: 'cistern_cellar',
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static Hold',
+            startFramePrompt:
+              'Close-up eye-level shot of the Brass Sundial resting on a stone plinth inside the windowless Cistern Cellar, PS1 retro low-poly 3D with pixelated textures, faceted polygon edges, and dithered shadows. --ar 9:16',
+            i2vMotionPrompt: 'Dust drifts gently over the brass sundial.',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Rami opened Ledger 1455 inside the Cistern Cellar beside Lot 1510.',
+        estimatedSeconds: 12,
+        beats: [
+          { beatIndex: 1, textSpan: 'Rami opened Ledger 1455 inside the Cistern Cellar', estimatedSeconds: 6 },
+          { beatIndex: 2, textSpan: 'beside Lot 1510.', estimatedSeconds: 6 },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'In the University Atrium, students saw the sundial remembered in the Cistern Cellar.',
+        estimatedSeconds: 12,
+        beats: [
+          { beatIndex: 1, textSpan: 'In the University Atrium, students saw', estimatedSeconds: 6 },
+          { beatIndex: 2, textSpan: 'the sundial remembered in the Cistern Cellar.', estimatedSeconds: 6 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16',
+    6,
+    true
+  );
+
+  const sf1 = polished[0].beats[0].startFramePrompt || '';
+  const sf2 = polished[0].beats[1].startFramePrompt || '';
+  assert.ok(!/1455|monospaced pixel block/i.test(sf1), `Non-year 1455 pixel overlay must be stripped: ${sf1}`);
+  assert.ok(!/1510|monospaced pixel block/i.test(sf2), `Non-year 1510 pixel overlay must be stripped: ${sf2}`);
+
+  const issues = findVideoContinuityIssues(polished, bible);
+  assert.ok(
+    !issues.some((i) => i.code === 'teleported_prop'),
+    `Cistern Cellar plinth cutback must not false-flag teleported_prop: ${JSON.stringify(issues)}`
+  );
+
+  // 2. Paraphrased worldStyle without literal "PS1" must not self-flag retro-3D terms
+  const paraphrasedBible: StoryBible = {
+    ...bible,
+    worldStyle: 'Low-resolution geometry with dithering on shadow transitions',
+    styleTag: 'low-poly aesthetic',
+  };
+  const contamIssues = findVideoContinuityIssues(polished, paraphrasedBible);
+  assert.ok(
+    !contamIssues.some((i) => i.code === 'style_contamination'),
+    `Paraphrased PS1 worldStyle must not false-flag style_contamination: ${JSON.stringify(contamIssues)}`
+  );
+});
+
+runTest('Round 6 ukiyo-e 8s video regressions: kiln/barrel/sluice non-years, held title card strip, subject freeze, and unfilmable cues', () => {
+  assert.equal(extractExplicitYearStamp('Kiln 1842'), undefined);
+  assert.equal(extractExplicitYearStamp('Barrel 1877'), undefined);
+  assert.equal(extractExplicitYearStamp('Sluice 1861'), undefined);
+
+  const style =
+    'Traditional Japanese woodblock print ukiyo-e illustration with bold sumi-ink contours, flat mineral indigo and vermilion pigments, and visible washi paper grain';
+  const styleProfile: StyleProfile = {
+    artStyle: style,
+    styleTag: 'ukiyo-e',
+    colorPalette: 'indigo and vermilion',
+    lighting: 'soft overcast daylight',
+    era: '1864 to 1903',
+    setting: 'Coastal Kiln',
+    eraAndSetting: '1864 to 1903 - Coastal Kiln',
+    styleFamily: 'illustration_2d',
+  };
+  const bible: StoryBible = {
+    storyGist: 'The Salt Bridge and the Kiln',
+    cast: [
+      {
+        id: 'kenji_old',
+        name: 'Kenji (fifty-six)',
+        role: 'Elder',
+        visualLock: 'shaven head and scarred left brow',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'kiln_courtyard',
+        name: 'Kiln Courtyard',
+        locationType: 'exterior',
+        visualLock: 'soot-blackened courtyard with timber shed',
+        firstSceneIndex: 1,
+      },
+    ],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: style,
+    styleTag: 'ukiyo-e',
+    colorPalette: 'indigo and vermilion',
+    lighting: 'soft overcast daylight',
+    era: '1864 to 1903',
+    styleFamily: 'illustration_2d',
+    archetype: 'character_narrative',
+    assumptions: [],
+  };
+
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            locationId: 'kiln_courtyard',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Static Hold',
+            startFramePrompt: `Medium eye-level shot of Kenji (fifty-six) in 1903, standing at a ruined hearth, holding a Calligraphic brushstroke ink style 1903 title card, shaven head, ${style}. --ar 16:9`,
+            i2vMotionPrompt: 'Kenji stands perfectly still looking out toward the horizon line as rain falls gently around him.',
+          },
+          {
+            beatIndex: 2,
+            locationId: 'kiln_courtyard',
+            shotType: 'Close-Up',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'Slow Push-In',
+            startFramePrompt: `Close-up low-angle shot of Kenji kneeling, expression twisted in a quiet ache of grief beside the cellar door, ${style}. --ar 16:9`,
+            i2vMotionPrompt: 'The shed groans as loose ash shifts slowly across the wooden floorboards during a gentle push-in.',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'In 1903, Kenji stood at the ruined hearth past Barrel 1877.',
+        estimatedSeconds: 16,
+        beats: [
+          { beatIndex: 1, textSpan: 'In 1903, Kenji stood at the ruined hearth', estimatedSeconds: 8 },
+          { beatIndex: 2, textSpan: 'past Barrel 1877.', estimatedSeconds: 8 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 16:9',
+    8,
+    true
+  );
+
+  const sf1 = polished[0].beats[0].startFramePrompt || '';
+  assert.ok(!/Kenji\s*\(fifty-six\)/i.test(sf1), `Age parenthetical must be stripped: ${sf1}`);
+  assert.ok(!/holding a .*title card/i.test(sf1), `Physically held title card must be stripped: ${sf1}`);
+
+  const issues = findVideoContinuityIssues(polished, bible);
+  assert.ok(
+    issues.some((i) => i.beatIndex === 1 && i.code === 'static_motion_prompt'),
+    `Expected "Kenji stands perfectly still" to trigger static_motion_prompt: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'),
+    `Expected "quiet ache of grief" / "shed groans" to trigger unfilmable_abstraction: ${JSON.stringify(issues)}`
+  );
+});
+
+runTest('Rounds 7-20 video regressions: 9 non-year prefixes and unseen hum / cold knot flags', () => {
+  for (const label of ['Tram 1919', 'Booth 1944', 'Row 1988', 'Flat 2002', 'Tape 1998', 'Bench 2004', 'Shelf 2011', 'Node 2063', 'Module 2071']) {
+    assert.equal(extractExplicitYearStamp(label), undefined, `Expected no yearStamp for "${label}"`);
+  }
+  const style =
+    'Crisp 1990s hand-drawn cyberpunk anime cel animation with sharp ink lines, hard two-tone cel shadows, and vibrant cyan-and-magenta neon washes';
+  const styleProfile: StyleProfile = {
+    artStyle: style,
+    styleTag: 'cyberpunk anime',
+    colorPalette: 'cyan and magenta',
+    lighting: 'neon glow',
+    era: '2044',
+    setting: 'Sector Station',
+    eraAndSetting: '2044 - Sector Station',
+    styleFamily: 'illustration_2d',
+  };
+  const bible: StoryBible = {
+    storyGist: 'Cyberpunk Glass Visor',
+    cast: [{ id: 'kai', name: 'Kai', role: 'Courier', visualLock: 'young courier in jacket', firstSceneIndex: 1 }],
+    locations: [{ id: 'sector', name: 'Sector Station', locationType: 'interior', visualLock: 'concrete concourse', firstSceneIndex: 1 }],
+    props: [],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: style,
+    styleTag: 'cyberpunk anime',
+    colorPalette: 'cyan and magenta',
+    lighting: 'neon glow',
+    era: '2044',
+    styleFamily: 'illustration_2d',
+    archetype: 'character_narrative',
+    assumptions: [],
+  };
+  const polished = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            locationId: 'sector',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Push-In',
+            startFramePrompt: `Medium eye-level shot of Kai bracing near Module 2071 as an unseen hum pulses, ${style}. --ar 16:9`,
+            i2vMotionPrompt: 'Kai turns his head slowly as sparks flicker behind him during a gentle push-in.',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Kai braced near Module 2071.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Kai braced near Module 2071.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 16:9',
+    3,
+    false
+  );
+  assert.equal(polished[0].beats[0].yearStamp, undefined);
+  const issues = findVideoContinuityIssues(polished, bible);
+  assert.ok(issues.some((i) => i.code === 'unfilmable_abstraction'), `Expected unseen hum flagged: ${JSON.stringify(issues)}`);
+});
+
 (async () => {
   let chunkCount = 0;
   const encoder = new TextEncoder();

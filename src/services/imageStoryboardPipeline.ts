@@ -45,18 +45,31 @@ const YEAR_PREP_STOPWORDS = new Set([
   'BY', 'UNTIL', 'DURING', 'MID', 'EARLY', 'LATE', 'BETWEEN',
 ]);
 
+const TITLE_CASE_CALENDAR_WORDS = new Set([
+  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
+  'Year', 'Winter', 'Spring', 'Summer', 'Autumn', 'Fall', 'Century', 'Decade', 'Era', 'Mid', 'Early', 'Late',
+]);
+
 export function extractExplicitYearStamp(text: string): string | undefined {
   if (!text) return undefined;
   const re = new RegExp(YEAR_TOKEN_RE.source, 'gi');
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
-    const before = text.slice(Math.max(0, match.index - 24), match.index);
-    // Ignore product/model numbers like "IBM 1401", "Model 1900", "Series 2000", "Type 1950"
-    if (/\b(?:model|series|type|mark|mk|version|ver|no\.?|number|num|code|unit)\s+$/i.test(before)) {
+    const before = text.slice(Math.max(0, match.index - 28), match.index);
+    // Ignore product/model/document/identifier numbers like "IBM 1401", "Model 1900", "Patent 1889", "Room 1892", "Ledger 1455", "Canon 1488", "Bell 1466"
+    if (
+      /\b(?:model|series|type|mark|mk|version|ver|no\.?|number|num|code|unit|patent|room|suite|apt|apartment|platform|gate|track|pier|berth|dock|bay|ward|cell|vault|cellar|cistern|crypt|tomb|locker|box|case|file|claim|order|badge|route|highway|hwy|flight|train|bus|car|ship|hull|engine|locomotive|lot|plot|sector|zone|district|section|chapter|clause|article|page|line|item|part|batch|serial|ref|id|ext|port|channel|station|depot|hangar|building|bldg|tower|floor|level|deck|cabin|ledger|canon|bell|scroll|chart|map|tome|book|vol|volume|folio|codex|tablet|statue|monument|arch|bridge|quay|hatch|crate|pallet|parcel|bundle|tag|stamp|seal|key|ticket|pass|permit|license|deed|charter|writ|bill|act|statute|treaty|kiln|barrel|sluice|mill|forge|foundry|furnace|vat|cask|drum|keg|tank|weir|dam|canal|dike|levee|wharf|jetty|barn|shed|hut|shack|storehouse|warehouse|granary|stable|tram|booth|row|flat|tape|bench|shelf|node|module|terminal|pod|relay|drone|server|panel|console|beacon|airlock|shaft|tunnel|bunker|capsule|probe|shuttle)\s+$/i.test(
+        before
+      )
+    ) {
       continue;
     }
     const brandPrefix = before.match(/\b([A-Z]{2,6})\s+$/);
     if (brandPrefix && !YEAR_PREP_STOPWORDS.has(brandPrefix[1])) {
+      continue;
+    }
+    const titleBrandPrefix = before.match(/\b(?:a|an|the|her|his|their|my|this|that)\s+([A-Z][a-zA-Z0-9-]{1,16})\s+$/i);
+    if (titleBrandPrefix && /^[A-Z]/.test(titleBrandPrefix[1]) && !TITLE_CASE_CALENDAR_WORDS.has(titleBrandPrefix[1])) {
       continue;
     }
     return match[1].replace(/\s+/g, ' ').trim();
@@ -594,7 +607,15 @@ export function normalizeCompactBible(
       const fromSceneIndex = sanitizeFirstScene(sc?.fromSceneIndex);
       const untilSceneIndex = sanitizeFirstScene(sc?.untilSceneIndex);
       const normalizedCastId = slugId(cleanText(sc?.castId), 'char', 0);
-      if (!visibleChange || !fromSceneIndex) return null;
+      if (
+        !visibleChange ||
+        !fromSceneIndex ||
+        /\b(?:transitioning\s+out|age\s+transition|exits?\s+(?:the\s+)?story|leaves?\s+(?:the\s+)?story|appears?\s+later|replaced\s+by|no\s+longer\s+appears?)\b/i.test(
+          visibleChange
+        )
+      ) {
+        return null;
+      }
       const matchedCastId = castIds.has(normalizedCastId)
         ? normalizedCastId
         : cast.find((c) => c.name.toLowerCase() === cleanText(sc?.castId).toLowerCase())?.id;
@@ -740,13 +761,15 @@ export function buildBatchPromptsRequest(
     })
     .join('\n\n');
 
+  const surfaceGuidance = buildStyleNativeSurfaceGuidance(styleProfile.artStyle, styleProfile.styleFamily);
+
   return [
     'Write ONE self-contained, natural-language Text-to-Image prompt for EVERY beat below.',
     'Core Rules:',
-    `1. SUBJECT-FIRST WITH CONSISTENT FRAMING & STYLE-NATIVE SURFACES, 45-65 WORDS: Open EVERY prompt directly with Shot Framing + Camera Angle + Subject & Concrete Action (e.g. "Wide eye-level shot of...", "Medium low-angle shot of...", "Close-up high-angle shot of..." — NEVER clunky "Wide shot from a low-angle of..." or "Medium shot from an eye-level angle of..."), then Setting & Lighting, and place the locked Art Style LAST (${styleProfile.artStyle}). Never put shot framing only in metadata, and never start with a standalone style/palette sentence. Weave concrete garment/prop locks AND tactile surface cues native to "${styleProfile.artStyle}" directly into scene nouns (e.g. for PS1/low-poly use faceted polygon edges, pixelated textures, and dithered shadows — NEVER contradictory modern smooth words like "pristine smooth-surfaced" or "polished reflections"). Tie colors from "${styleProfile.colorPalette}" directly to physical objects instead of listing floating colors. Aim for 45-55 words on Wide shots and 55-70 words on Medium/Close-ups.`,
+    `1. SUBJECT-FIRST WITH CONSISTENT FRAMING & STYLE-NATIVE SURFACES, 45-65 WORDS: Open EVERY prompt directly with Shot Framing + Camera Angle + Subject & Concrete Action (e.g. "Wide eye-level shot of...", "Medium low-angle shot of...", "Close-up high-angle shot of..." — NEVER clunky "Wide shot from a low-angle of..." or "Medium shot from an eye-level angle of..."), then Setting & Lighting, and place the locked Art Style LAST (${styleProfile.artStyle}). Never put shot framing only in metadata, and never start with a standalone style/palette sentence. Weave concrete garment/prop locks AND tactile surface cues native to "${styleProfile.artStyle}" directly into scene nouns (${surfaceGuidance}). Tie colors from "${styleProfile.colorPalette}" directly to physical objects instead of listing floating colors. Aim for 45-55 words on Wide shots and 55-70 words on Medium/Close-ups.`,
     '2. Natural prose only: weave 2-3 smooth, grammatically clean sentences with NO spliced mid-sentence periods, NO choppy trailing lighting fragments (never end a beat with a bare fragment like "Harsh artificial overhead lighting."), and NO blind location-lock pasting that breaks spatial grammar (never write "stepping firmly onto an interior room" — write "stepping onto the floor inside the glass dome"). NEVER write meta prefixes or labels inside imagePrompt (no "Wide:", "Close:", "Palette:", "Base Lighting:", "Key-Light:", "Details:", or "directly inside the imagePrompt"). NEVER write empty buzzwords (no 8K, 4K, masterpiece, ultra-detailed, hyperrealistic, trending on artstation).',
     '3. REAL NAMES ONLY (NO SNAKE_CASE): Keep JSON ids strictly inside the locationId/castIds fields. Inside imagePrompt and visualFocus, ALWAYS write the human name (e.g. "Poon Lim", "Roy Lucas", "diving bell") along with their appearance lock — NEVER write snake_case ids like poon_lim or diving_bell.',
-    '4. DYNAMIC TIME-OF-DAY & LIGHTING OVERRIDE (NO CONTRADICTIONS): Treat each location\'s locked light as a BASELINE DEFAULT ONLY. Whenever the narration explicitly shifts time of day, weather, or light sources ("at noon", "by sunset", "overcast clouds", "bright afternoon sun", "turned off the streetlights", "candles", "blackout"), the narration\'s light ALWAYS OVERRIDES the location\'s default light! For example: noon uses harsh vertical midday sunlight; sunset uses low-angle amber/orange horizon light casting long thirty-foot shadows; overcast uses flat grey diffused sky; bright afternoon sun uses clear warm daylight; turned-off streetlights / blackout uses dark unlit poles and deep gloom lit ONLY by small candle flames, emergency amber, or flashlights — NEVER keep stamping "harsh artificial overhead lighting" onto sunset, bright sun, or dark streetlight-off beats! When a lighting transition happens mid-scene, keep pre-event beats in the PRIOR lighting before the darkness hits. NEVER mix contradictory sunlight and moonlight in the same frame, NEVER duplicate "under ... under ..." prepositions, NEVER pair "pitch darkness" with "harsh overhead light", NEVER depict glowing or flickering overhead fluorescent tubes or lit streetlights during a power outage/blackout/streetlight shutoff, NEVER put interior fluorescent light onto exterior ocean/sky/rig shots, and NEVER put blue underwater light onto above-water vessel decks.',
+    '4. DYNAMIC TIME-OF-DAY & LIGHTING OVERRIDE (NO CONTRADICTIONS): Treat each location\'s locked light as a BASELINE DEFAULT ONLY. Whenever the narration explicitly shifts time of day, weather, or light sources ("at noon", "by sunset", "overcast clouds", "bright morning sun", "bright afternoon sun", "until midnight", "turned off the streetlights", "pitch dark", "candles", "blackout"), the narration\'s light ALWAYS OVERRIDES the location\'s default light! For example: morning sun uses crisp low-angle golden morning light (NEVER midday or afternoon sun); noon uses harsh vertical midday sunlight; sunset uses low-angle amber/orange horizon light casting long thirty-foot shadows; overcast uses flat grey diffused sky; bright afternoon sun uses clear warm daylight; midnight / turned-off streetlights / pitch dark / blackout uses dark unlit poles and deep gloom lit ONLY by small candle flames, emergency amber, or flashlights — and ONCE night/midnight/pitch darkness begins, KEEP ALL subsequent scenes dark or candlelit until the narration explicitly reaches morning, dawn, or a time jump (NEVER revert a midnight candle scene back to "late sun" or "amber sunbeams", and NEVER stamp "harsh artificial overhead lighting" onto sunset, bright sun, or dark streetlight-off beats!). When a lighting transition happens mid-scene, keep pre-event beats in the PRIOR lighting before the darkness hits. NEVER mix contradictory sunlight and moonlight in the same frame, NEVER duplicate "under ... under ..." prepositions, NEVER pair "pitch darkness" with "harsh overhead light", NEVER depict glowing or flickering overhead fluorescent tubes or lit streetlights during a power outage/blackout/streetlight shutoff, NEVER put interior fluorescent light onto exterior ocean/sky/rig shots, and NEVER put blue underwater light onto above-water vessel decks.',
     '5. Respect Interior/Exterior location locks strictly! Never write "inside" or "indoor" for an [EXTERIOR] location (including phrases like "inside an open patch" or "inside a clearing"), and never write an open sky vista as the whole room for an [INTERIOR] location. When narration introduces a landmark structure (like glass domes or a towering bank), show its unmistakable exterior form first before cutting inside.',
     '6. NO SPOILERS / RESPECT enters Scene: NEVER depict or name any cast member, location, or prop in a scene number LOWER than its "enters Scene N". For general statements or advice (e.g. "leads to civilization", "twenty mushers"), use anonymous silhouettes or wide environmental cues instead of named future characters/shelters. Maintain internal scene-to-scene spatial continuity (never declare a plaza completely empty of pedestrians in Beat 1 and then place pedestrians walking across it in Beats 4-6 without framing it as a hypothetical or clear visual cutoff).',
     '7. STATE TIMELINE ON ALL SHOT SIZES: Keep cast in clean pre-event baseline BEFORE a state change range. During an active range, LAYER active stateChanges ON TOP OF the character\'s locked base outfit and hair (never drop their shirt, shorts, dress, or hair when adding sunburn, dirt, weathering, white paint, or injuries) on BOTH Wide AND Close shots, and revert after untilSceneIndex if specified. Do NOT show hospital bandages, medical monitors, or rescue gear until the beat where rescuers/doctors actually reach the survivor.',
@@ -755,11 +778,11 @@ export function buildBatchPromptsRequest(
     '10. WIDE VS CLOSE DETAIL: On Wide Establishing and Wide Shot frames, use the shorter concrete distant-shot character/location description (preserving exact garment silhouettes/colors — NEVER reverting to vague "grey clothes" — and keeping active state changes visible). On Medium Shot, Close-Up, and Extreme Close-Up, use the fuller close-shot description and concrete prop hardware.',
     '11. MODERN / COMMEMORATIVE & ANALOGY BEATS: When narration mentions "today", "commemorated", "annual", or a modern analogy ("whenever a classmate/friend/stranger..."), depict anonymous modern people in that standalone vignette setting instead of reusing historical or aged lead characters; NEVER teleport a historical hidden object (such as a buried hourglass, cobalt glass vial, relic, or letter) into a modern commuter\'s bag, library bookshelf, desk, or room — either keep the frame on the modern person reacting, or cut cleanly back to the prop inside its actual historical hiding place (e.g. floor drain, floorboard, safe) or museum display. If narration describes a power outage or turned-off streetlights, turn off overhead fluorescent lights and streetlamps and use flashlights, candle flames, phone beams, emergency glow, or window light, with stalled subway trains stopped rather than speeding.',
     '12. CONCRETE VISIBLE ACTION, MID-ACTION POSE, ANCHORED GAZE & FOREGROUND DEPTH: For EVERY beat, write visualFocus BEFORE imagePrompt (1 crisp line naming the exact camera-capturable physical object/action — never abstract emotions or thoughts). Catch subjects mid-action at a decisive peak physical pose (clenching his fist, mid-stride, mid-gesture, drawing a blade, stepping off a ledge) with broad, mobile-readable silhouette posture — NEVER passive warm-up phrasing ("beginning the motion of", "preparing to", "about to start") or stiff idle standing. PATTERN INTERRUPT ON SHORT PIVOT BEATS: on short 1-3 word pivot beats (like "Until yesterday." or "Then everything changed."), NEVER repeat a generic filler wide crowd shot — cut to a sharp pattern-interrupt Close-Up or Low-Angle visual hook framing the upcoming catalyst prop or approaching lead character. Replace generic emotion words ("looks scared") with a concrete micro-expression and explicit eye-gaze anchor (e.g. eyes locked straight into the lens, gaze darting off-frame left, narrowed brows, parted lips, tightened jaw). When natural for the location, include subtle foreground/background depth layering (framing past a doorway edge, foliage, suspended dust motes, smoke wisps, sparks, or rain streaks) so every still frame has rich parallax depth. Every action or event beat (pregnant, gave birth, swallowed, chained, freed, married, hid, confronted, forged, war began) MUST show a clear physical verb, gesture, prop interaction, or body state directly depicting its textSpan — NEVER collapse an event into a character standing idly in a room. Never rewind an already-completed action or prop state in a later beat (e.g. do not re-pry a broken lock, and do not show a vial "being sealed" after an earlier beat already introduced it as sealed). Keep a character\'s real first name visible in EVERY beat even after they age (write "elderly Haru", "older Clara", or "sixty-four-year-old Mireille Laurent", NEVER bare anonymous labels like "an elderly woman" or "a middle-aged man"). Do NOT put shot sizes or lens words ("close-up", "macro", "wide") inside cameraAngle — use camera angles only (Eye-Level, Low-Angle, High-Angle, Overhead, Over-the-Shoulder). If a later scene shows someone shoving a closed door open, do NOT show that doorway already open in the preceding scene. Match exit/entry direction to the narration: if a character or animal already indoors "bursts through" a window, skylight, or door to escape, show them exiting outward/upward, NEVER flying or entering inward. Match staircase and footstep direction accurately (boots thundering "up" stairs point upward toward the landing; "descend" points downward). NEVER repeat the same shotType AND cameraAngle on consecutive beats in the same location, and NEVER default to 3 or more Eye-Level shots in a row (across OR within scenes) — actively alternate Low-Angle for towering/heroic/menacing subjects, High-Angle or Overhead for scale/vulnerability, Over-the-Shoulder for exchanges, and Eye-Level for grounded human reactions. Vary the pose and subject action so consecutive frames never look like clones.',
-    '13. PG-13 DRAMATIC STAGING, ZERO AUDIO/THOUGHT LEAKS & FROZEN STILL MOMENT: For intense/mythological/dark beats (swallowing, devouring, curses, chains, battles), stage clear dramatic PG-13 physical silhouettes and actions (e.g. head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattering iron chains in sparks, raising a bronze blade) instead of blanking the beat out into a standing portrait. NEVER write unfilmable mental states, essay commentary, or audio/sound cues in still-image prompts (no "as he believes", "as she realizes", "highlights his transformation", "unseen presence", "vibrations signify", "floorboards creaking", "clicking into motion", "click to a halt", "heavy click", "loud crashing sound", "time stands still", "collective unease", "seems forgotten", "transformative sensation", "visual environment", "absolute clarity", "praying the clouds stay", "symbolizing a legacy", "representing the passage of history", "to represent four hours"). Respect life-stage, era & spatial reality: NEVER copy adult locks ("athletic build", "bearded", "muscular") onto an infant/newborn/child, and NEVER copy child locks ("young girl/boy") onto a newborn/infant; depict age progression visibly (newborn -> child -> youth -> adult); match background guards/soldiers to the story\'s historical era (no anachronistic metallic armor in 19th-century scenes); keep characters faithful to their story allegiance (never put an opposing ally on the enemy side); never depict viewing distant outdoor peaks from inside a closed windowless hall; on Extreme Close-Ups, frame ONLY hands, faces, or objects (never full-body outfits). Still images only: capture ONE frozen instant — ZERO camera motion verbs, ZERO motion blur, ZERO multi-step sequences (no pan, tilt, zoom, dolly, tracking shot, "blur of motion", "motion blur", "spin rapidly", "dim and flicker out one by one" — instead describe one frozen instant such as "blurred dial needle mid-tick" or "half the streetlamps dark while one last bulb glows dimly") and ZERO audio/SFX/dialogue directives. Depict elapsed time spans ("four hours", "ten seconds", "five days") via concrete physical posture, lighting, fatigue, or progress — NEVER invent literal digital timers, clocks, or stopwatches unless narration mentions one.',
+    '13. PG-13 DRAMATIC STAGING, ZERO AUDIO/THOUGHT LEAKS & FROZEN STILL MOMENT: For intense/mythological/dark beats (swallowing, devouring, curses, chains, battles), stage clear dramatic PG-13 physical silhouettes and actions (e.g. head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattering iron chains in sparks, raising a bronze blade) instead of blanking the beat out into a standing portrait. NEVER write unfilmable mental states, essay commentary, or audio/sound cues in still-image prompts (no "as he believes", "as she realizes", "highlights his transformation", "unseen presence", "vibrations signify", "floorboards creaking", "clicking into motion", "click to a halt", "heavy click", "loud crashing sound", "time stands still", "collective unease", "seems forgotten", "transformative sensation", "visual environment", "absolute clarity", "praying the clouds stay", "reflecting on a hidden memory", "moment of introspection", "symbolizing a legacy", "representing the passage of history", "to represent four hours"). Respect life-stage, era & spatial reality: NEVER copy adult locks ("athletic build", "bearded", "muscular") onto an infant/newborn/child, NEVER leak an older/future cast entry\'s accessories (such as elderly spectacles or greying hair) backward onto the younger version of that character in earlier scenes, and NEVER copy child locks ("young girl/boy") onto a newborn/infant; depict age progression visibly (newborn -> child -> youth -> adult); match background guards/soldiers to the story\'s historical era (no anachronistic metallic armor in 19th-century scenes); keep characters faithful to their story allegiance (never put an opposing ally on the enemy side); never depict viewing distant outdoor peaks from inside a closed windowless hall; on Extreme Close-Ups, frame ONLY hands, faces, or objects (never full-body outfits). Still images only: capture ONE frozen instant — ZERO camera motion verbs, ZERO motion blur, ZERO multi-step sequences (no pan, tilt, zoom, dolly, tracking shot, "blur of motion", "motion blur", "spin rapidly", "dim and flicker out one by one" — instead describe one frozen instant such as "blurred dial needle mid-tick" or "half the streetlamps dark while one last bulb glows dimly") and ZERO audio/SFX/dialogue directives. Depict elapsed time spans ("four hours", "ten seconds", "five days") via concrete physical posture, lighting, fatigue, or progress — NEVER invent literal digital timers, clocks, or stopwatches unless narration mentions one.',
     `14. Embedded Year Stamp Rule: ONLY when a beat narration explicitly contains a 4-digit year (<YYYY>), set yearStamp to that exact year string and include a sentence describing crisp foreground graphic title-card overlay lettering (never etched or carved onto props, slate, or walls) reading that exact year in ${typoText}. Do NOT add ANY title-card, cardboard, paper rectangle, plaque, scrap, or letterpress lettering reading any year on beats that lack a 4-digit year (including month/day dates like "On March 12," or "On November 4,").`,
     `15. End EVERY imagePrompt with the exact flag: ${aspectFlag}`,
     loopOpeningHook
-      ? `16. LOOP ENDING TO HOOK: On the VERY FINAL beat of the last scene, visually echo the opening hook motif/framing so the video loops cleanly back into Scene 1 Beat 1 (${loopOpeningHook}).`
+      ? `16. LOOP ENDING TO HOOK: On the VERY FINAL beat of the last scene, visually echo the opening hook motif/framing so the video loops cleanly back into Scene 1 Beat 1 (${loopOpeningHook}) — echo visual framing/motif ONLY and NEVER copy Scene 1's year stamp, date badge, or title-card text onto the final beat.`
       : '',
     prevBeatSummary ? `Previous Batch Continuity Handoff: ${prevBeatSummary}` : '',
     '',
@@ -838,14 +861,19 @@ export function polishStoryboardProse(text: string): string {
       /^(Extreme\s+Wide|Medium\s+Wide|Wide|Medium|Full)\s+shot,\s+(eye-level|low-angle|high-angle|overhead)\s+of\b/i,
       (_m, s: string, a: string) => `${s.charAt(0).toUpperCase() + s.slice(1).toLowerCase()} ${a.toLowerCase()} shot of`
     )
-    // Normalize clunky batch-tail framing syntax like "Wide shot from a low-angle of..." -> "Wide low-angle shot of..."
+    // Normalize clunky batch-tail framing syntax like "Wide shot from a low-angle of..." or "Wide establishing shot from a high-angle of..."
     .replace(
-      /^(Extreme\s+Wide|Medium\s+Wide|Wide|Medium|Full)\s+shot\s+from\s+(?:an?\s+)?(eye-level|low-angle|high-angle|overhead|over-the-shoulder|dutch\s+angle)(?:\s+(?:angle|view|perspective))?\s+of\b/i,
+      /^(Extreme\s+Wide|Medium\s+Wide|Wide|Medium|Full)(?:\s+establishing)?\s+shot\s+from\s+(?:an?\s+)?(eye-level|low-angle|high-angle|overhead|over-the-shoulder|dutch\s+angle)(?:\s+(?:angle|view|perspective))?\s+of\b/i,
       (_m, s: string, a: string) => `${s.charAt(0).toUpperCase() + s.slice(1).toLowerCase()} ${a.toLowerCase()} shot of`
     )
     .replace(
       /^(Medium\s+Close-Up|Extreme\s+Close-Up|Macro\s+Close-Up|Close-Up)\s+from\s+(?:an?\s+)?(eye-level|low-angle|high-angle|overhead|over-the-shoulder|dutch\s+angle)(?:\s+(?:angle|view|perspective))?\s+of\b/i,
       (_m, s: string, a: string) => `${s} ${a.toLowerCase()} shot of`
+    )
+    // Normalize capitalized framing headers like "Medium Eye-Level Shot of" / "Macro High-Angle Shot of"
+    .replace(
+      /^(Extreme\s+Wide|Medium\s+Wide|Extreme\s+Long|Medium\s+Close-Up|Extreme\s+Close-Up|Macro\s+Close-Up|Macro|Wide|Medium|Full)\s+(Eye-Level|Low-Angle|High-Angle|Overhead|Dutch\s+Angle|Over-the-Shoulder)\s+Shot(?=\s+of\b|,)/,
+      (_m, s: string, a: string) => `${s} ${a.toLowerCase()} shot`
     )
     // Collapse duplicated location type suffixes like "Nuclear Silo Interior interior"
     .replace(/\b(Interior)\s+interior\b/gi, '$1')
@@ -878,8 +906,15 @@ export function stripPromptMetaLeaksAndIds(prompt: string, bible: StoryBible): s
   // Expand telegraphic age shorthand like "13yo" -> "13-year-old"
   out = out.replace(/\b(\d{1,2})\s?yo\b/gi, '$1-year-old');
   // Replace leaked snake_case cast/location/prop IDs with real human names
+  const AGE_WORD_PAREN_SOURCE =
+    '(?:youth|young|child|kid|teen|adult|old|elder|elderly|senior|junior|(?:aged\\s+)?\\d{1,3}(?:\\s+years?\\s+old)?|1[0-9]{3}|20[0-9]{2}|(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?))';
+  const stripAgeParen = (label: string) =>
+    label
+      .replace(new RegExp(`\\s*\\(${AGE_WORD_PAREN_SOURCE}\\)\\s*`, 'gi'), ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   const idReplacements: Array<{ id: string; name: string }> = [
-    ...bible.cast.map((c) => ({ id: c.id, name: c.name })),
+    ...bible.cast.map((c) => ({ id: c.id, name: stripAgeParen(c.name) || c.name })),
     ...bible.locations.map((l) => ({ id: l.id, name: l.name })),
     ...(bible.props || []).map((p) => ({ id: p.id, name: p.name })),
   ]
@@ -889,6 +924,37 @@ export function stripPromptMetaLeaksAndIds(prompt: string, bible: StoryBible): s
   for (const { id, name } of idReplacements) {
     const idRx = new RegExp(`\\b${escapeRegExp(id)}\\b`, 'gi');
     out = out.replace(idRx, name);
+  }
+  // Clean accidental fake-surname or parenthetical age leaks (e.g. nora_young -> "Nora Young", tomas_old -> "Tomas Elder", "Elena (Youth)" -> "Elena", "Kenji (fifty-six)" -> "Kenji")
+  for (const member of bible.cast) {
+    const baseName = stripAgeParen(member.name);
+    if (!baseName) continue;
+    out = out.replace(
+      new RegExp(`\\b(${escapeRegExp(baseName)})\\s*\\(${AGE_WORD_PAREN_SOURCE}\\)`, 'gi'),
+      '$1'
+    );
+    const ageIdMatch = (member.id || '').match(/^([a-z0-9]+)_(young|youth|child|kid|teen|adult|old|elder|elderly|senior|junior)$/i);
+    const parenAgeMatch = (member.name || '').match(/\((youth|young|child|kid|teen|adult|old|elder|elderly|senior|junior)\)/i);
+    const suffixes = new Set<string>();
+    if (ageIdMatch) suffixes.add(ageIdMatch[2]);
+    if (parenAgeMatch) suffixes.add(parenAgeMatch[1]);
+    if (ageIdMatch && /^(?:old|elder|elderly|senior)$/i.test(ageIdMatch[2])) {
+      suffixes.add('elder');
+      suffixes.add('old');
+      suffixes.add('senior');
+    }
+    if (ageIdMatch && /^(?:young|youth|child|kid|teen)$/i.test(ageIdMatch[2])) {
+      suffixes.add('youth');
+      suffixes.add('young');
+    }
+    for (const suffix of suffixes) {
+      if (!new RegExp(`\\b${escapeRegExp(suffix)}\\b`, 'i').test(baseName)) {
+        out = out.replace(
+          new RegExp(`\\b(${escapeRegExp(baseName)})\\s+${escapeRegExp(suffix)}(?=\\b|'s\\b)`, 'gi'),
+          '$1'
+        );
+      }
+    }
   }
   // Collapse doubled articles (e.g. "the The Egg Seller" -> "the Egg Seller", "The The Egg Seller" -> "The Egg Seller")
   out = out.replace(/\b(the|a|an)(?:\s+\1)+\b/gi, '$1');
@@ -982,12 +1048,18 @@ export function validateAndPolishImageScenes(
         );
       }
 
-      // Embedded Year Stamp guarantee for beats mentioning a year (and strip stray stamps/cardboard/letterpress text on non-year beats)
-      const yearMatch = pb.textSpan.match(YEAR_TOKEN_RE);
-      const detectedYear = yearMatch ? yearMatch[1].replace(/\s+/g, ' ').trim() : generatedBeat?.yearStamp;
-      const finalYearStamp = yearMatch ? detectedYear : undefined;
+      // Embedded Year Stamp guarantee for beats mentioning a REAL calendar year (ignores model/serial numbers like "IBM 1401")
+      const prevBeatText = bIdx > 0 ? planned.beats[bIdx - 1]?.textSpan || '' : '';
+      const rawYearCandidate = extractExplicitYearStamp(pb.textSpan);
+      const isSplitBrandModelYear = Boolean(
+        rawYearCandidate &&
+          new RegExp(`^\\s*["'“‘(\\[\\-–—]*${escapeRegExp(rawYearCandidate)}\\b`).test(pb.textSpan) &&
+          /\b(?:[A-Z]{2,6}|model|series|type|mark|mk|version|ver|no\.?|number|num|code|unit)\s*$/i.test(prevBeatText.trim()) &&
+          !extractExplicitYearStamp(`${prevBeatText.trim()} ${pb.textSpan.trim()}`)
+      );
+      const finalYearStamp = !isSplitBrandModelYear ? rawYearCandidate : undefined;
       const hasStrayLetteringClause =
-        /(?:digital\s+)?title[-\s]card(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card\s+lettering|(?:letterpress|serif|sans[-\s]serif|typewriter|font|paper\s+rectangle|cardboard|scrap|plaque|plate|banner|band|stamp|note|sign|label|block\s+letters?|mosaic\s+letters?|carved\s+letters?|gold[-\s]leaf\s+letters?|imperial\s+[a-z\s]{0,20}letters?|lettering|letters?)(?:[^.!?]{0,95}?)\b(?:reads|reading|spelling|displays|displaying|shows|showing|featuring\s+the\s+text|with\s+the\s+text|text|written|inscribed|printed)\s+["']?(?:1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))["']?/i.test(
+        /(?:(?:foreground|graphic|crisp|clean|minimal|small|subtle|digital|bold)\s+)*title[-\s]card(?:\s+overlay)?(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card(?:\s+overlay)?\s+lettering|(?:letterpress|serif|sans[-\s]serif|typewriter|font|paper\s+rectangle|cardboard|scrap|plaque|plate|banner|band|stamp|note|sign|label|block\s+letters?|mosaic\s+letters?|carved\s+letters?|gold[-\s]leaf\s+letters?|imperial\s+[a-z\s]{0,20}letters?|lettering|letters?)(?:[^.!?]{0,95}?)\b(?:reads|reading|spelling|displays|displaying|shows|showing|featuring\s+the\s+text|with\s+the\s+text|text|written|inscribed|printed)\s+["']?(?:1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))["']?/i.test(
           prompt
         );
       if (finalYearStamp && !new RegExp(escapeRegExp(finalYearStamp), 'i').test(prompt)) {
@@ -1006,7 +1078,7 @@ export function validateAndPolishImageScenes(
             ' '
           )
           .replace(
-            /,?\s*(?:(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?,?\s*)?(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+|clean\s+|minimal\s+)?(?:digital\s+)?title[-\s]card(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
+            /,?\s*(?:(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?,?\s*)?(?:(?:as|while|featuring|displaying|showing|showcasing|with|and\s+showing)\s+(?:an?\s+)?(?:(?:[a-z-]+,?\s+){0,3}))?(?:an?\s+)?(?:(?:small|subtle|crisp|clean|minimal|digital|foreground|graphic|bold|sharp|white|black)\s+)*title[-\s]card(?:\s+overlay)?(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
             ''
           )
           .replace(
@@ -1014,6 +1086,7 @@ export function validateAndPolishImageScenes(
             ''
           )
           .replace(/(^|[.!?]\s+)(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?\s*[.,;:]?(?=\s|$)/gi, '$1')
+          .replace(/,?\s*\b(?:featuring|displaying|showing|with)\s+(?:an?\s+)?(?:[a-z-]+\s*){0,2}(?=,?\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi, '')
           .replace(/([.!?])\s*[.!?]+/g, '$1')
           .replace(/,\s*\./g, '.')
           .replace(/,\s*,+/g, ',')
@@ -1021,10 +1094,28 @@ export function validateAndPolishImageScenes(
           .replace(/^[.,;:\s]+/, '')
           .replace(/\s{2,}/g, ' ')
           .trim();
-        const cleanedNoStyle = prompt
+        let cleanedNoStyle = prompt
           .replace(/,?\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\s+[^.!?]+[.!?]?$/i, '')
-          .replace(/[.,;:\s]+$/, '')
           .trim();
+        if (styleProfile.artStyle) {
+          cleanedNoStyle = cleanedNoStyle
+            .replace(new RegExp(`[,.;\\s]*${escapeRegExp(styleProfile.artStyle)}[.!?]?$`, 'i'), '')
+            .trim();
+          const stubLeadWords = styleProfile.artStyle
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter((w) => w.length >= 3)
+            .slice(0, 2);
+          if (stubLeadWords.length >= 2) {
+            cleanedNoStyle = cleanedNoStyle
+              .replace(
+                new RegExp(`[,.;\\s]*${escapeRegExp(stubLeadWords[0])}[\\s-]+${escapeRegExp(stubLeadWords[1])}[^.!?]*[.!?]?$`, 'i'),
+                ''
+              )
+              .trim();
+          }
+        }
+        cleanedNoStyle = cleanedNoStyle.replace(/[.,;:\s]+$/, '').trim();
         const isStubAfterStrip =
           !cleanedNoStyle ||
           /\b(?:of|with|showing|featuring|displaying|for|at|on|in|from|under|by|near|to|and|a|an|the)$/i.test(
@@ -1065,7 +1156,7 @@ export function validateAndPolishImageScenes(
         .trim();
       prompt = polishStoryboardProse(prompt);
 
-      // Ensure locked art style tail is never dropped — and replace any partial trailing "rendered in <styleLead>..." instead of doubling it
+      // Ensure locked art style tail is never dropped — and replace any partial trailing style clause (with or without "rendered in") instead of doubling it
       if (styleProfile.artStyle && !hasCoreArtStyle(prompt, styleProfile.artStyle)) {
         const styleLeadWords = styleProfile.artStyle
           .toLowerCase()
@@ -1073,8 +1164,9 @@ export function validateAndPolishImageScenes(
           .filter((w) => w.length >= 3)
           .slice(0, 2);
         if (styleLeadWords.length >= 2) {
+          const leadPattern = `${escapeRegExp(styleLeadWords[0])}[\\s-]+${escapeRegExp(styleLeadWords[1])}`;
           const partialStyleTailRx = new RegExp(
-            `[,.;\\s]*(?:rendered|depicted|styled|illustrated)\\s+in\\s+${escapeRegExp(styleLeadWords[0])}\\s+${escapeRegExp(styleLeadWords[1])}[^.!?]*[.!?]?$`,
+            `[,.;\\s]*(?:(?:rendered|depicted|styled|illustrated)\\s+)?(?:in\\s+(?:an?\\s+|the\\s+)?)?${leadPattern}[^.!?]*[.!?]?$`,
             'i'
           );
           prompt = prompt.replace(partialStyleTailRx, '').trim();
@@ -1679,12 +1771,21 @@ function hasCoreArtStyle(prompt: string, artStyle: string): boolean {
   const styleClean = artStyle.trim();
   if (!styleClean) return true;
   if (new RegExp(escapeRegExp(styleClean), 'i').test(prompt)) return true;
+  const promptLow = prompt.toLowerCase();
+  // Require the leading medium prefix tokens (e.g. "ps1", "retro" for PS1 retro low-poly 3D) so surface-only echoes never drop the art style name
+  const leadTokens = styleClean
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !PROMPT_STOPWORDS.has(w))
+    .slice(0, 2);
+  if (leadTokens.length > 0 && !leadTokens.every((t) => promptLow.includes(t))) {
+    return false;
+  }
   const tokens = styleClean
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 4 && !PROMPT_STOPWORDS.has(w));
   if (tokens.length === 0) return true;
-  const promptLow = prompt.toLowerCase();
   let matched = 0;
   for (const t of tokens) {
     if (promptLow.includes(t)) matched += 1;
@@ -1771,7 +1872,7 @@ const AGE_STATE_CONTRADICTION_RE =
   /\b(?:infant|newborn|baby|toddler)(?:\s+(?:god|goddess|boy|girl|child|son|daughter|heir))?\s+(?:with|having|bearing|displaying|showing)\s+(?:an?\s+)?(?:athletic\s+build|muscular(?:\s+build)?|broad[-\s]shouldered|bearded|full[-\s]grown)\b|\byoung\s+(?:girl|boy)\b[^.!?]{0,65}\b(?:wrapped\s+in\s+(?:a\s+)?(?:soft\s+|warm\s+)?(?:white\s+)?(?:woolen\s+)?blanket\s+in\s+(?:her|his)\s+arms|swaddled\s+in\s+(?:her|his)\s+arms|newborn\s+(?:baby|infant|daughter|son))\b/i;
 
 const UNFILMABLE_ABSTRACTION_RE =
-  /\b(?:as\s+(?:he|she|they)\s+believes?|highlights?\s+(?:his|her|their)\s+transformation|unseen\s+(?:(?:divine|magical|dark|mystical)\s+)?(?:pressure|force|influence|power|presence)|internal\s+struggle|sense\s+of\s+destiny|feeling\s+of\s+dread|realizes?\s+that|decides?\s+that|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:passage|history|time|legacy|struggle|empires?|memory|past|loss|hope|freedom)|signif(?:y|ies|ying)\b|blur\s+of\s+motion|motion\s+blur|(?:floorboards?|wood|boards?|hinges?|stairs?)\s+creaking|continues?\s+to\s+persist|radiates?\s+(?:a\s+)?quiet\s+strength|embodies?\s+(?:the\s+)?spirit|to\s+represent\s+(?:[a-z0-9]+\s+){1,4}(?:hours?|days?|weeks?|months?|years?|time|labor|passage|struggle)|time\s+stands\s+still|collective\s+unease|seems?\s+forgotten|transformative\s+sensation|visual\s+environment|absolute\s+clarity|praying\s+(?:the\s+)?[a-z]+\s+(?:above\s+)?stay|clicking\s+into\s+motion|click\s+to\s+a\s+halt|heavy\s+click|loud\s+crashing\s+sound|crashing\s+sound|flicker(?:s|ing)?\s+out\s+one\s+by\s+one|spin(?:s|ning)?\s+rapidly|as\s+the\s+(?:scene|shot|frame)\s+cuts?)\b/i;
+  /\b(?:as\s+(?:he|she|they)\s+believes?|highlights?\s+(?:his|her|their)\s+transformation|unseen\s+(?:(?:divine|magical|dark|mystical)\s+)?(?:pressure|force|influence|power|presence|hum)|resonates?\s+through|internal\s+struggle|sense\s+of\s+(?:destiny|authority|purpose|dread|urgency|calm|unease|foreboding|resolve|duty|wonder|depth)|(?:feeling|rush|lingering)\s+(?:of\s+)?dread|lingering\s+dread|quiet\s+ache(?:\s+of\s+[a-z]+)?|pale\s+chill\s+of\s+[a-z]+|sharp\s+jolt\s+of\s+[a-z]+|cold\s+knot\s+of\s+[a-z]+|crushing\s+burden\s+of\s+[a-z]+|aching\s+hollow\s+chest|weight\s+of\s+memory|faint\s+tremor|distant\s+rumble\s+of\s+[a-z]+|realizes?\s+that|decides?\s+that|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:passage|history|time|legacy|struggle|empires?|memory|past|loss|hope|freedom)|signif(?:y|ies|ying)\b|blur\s+of\s+motion|motion\s+blur|(?:floorboards?|wood|boards?|hinges?|stairs?|beams?|timber|rafters?|hull|steel|roof|joists?|girders?|shed|barn|house|cabin|hut|building|structure|walls?)\s+(?:creak(?:s|ed|ing)?|groan(?:s|ed|ing)?)|structural\s+groaning|(?:groaning|creaking)\s+(?:[a-z-]+\s+){0,3}(?:beams?|wood|timber|rafters?|floorboards?|hull|steel|roof|joists?|girders?|support)|metallic\s+whine|eerie\s+silence|silence\s+echo(?:ed|es|ing)?|continues?\s+to\s+persist|radiates?\s+(?:a\s+)?quiet\s+strength|embodies?\s+(?:the\s+)?spirit|to\s+represent\s+(?:[a-z0-9]+\s+){1,4}(?:hours?|days?|weeks?|months?|years?|time|labor|passage|struggle)|time\s+stands\s+still|collective\s+unease|seems?\s+forgotten|transformative\s+sensation|visual\s+environment|absolute\s+clarity|praying\s+(?:the\s+)?[a-z]+\s+(?:above\s+)?stay|clicking\s+into\s+motion|click\s+to\s+a\s+halt|heavy\s+click|loud\s+crashing\s+sound|crashing\s+sound|listens?\s+to\s+the\s+sounds?\s+of\b|the\s+sounds?\s+of\s+(?:heavy\s+)?[a-z]+\b|flicker(?:s|ing)?\s+out\s+one\s+by\s+one|spin(?:s|ning)?\s+rapidly|as\s+the\s+(?:scene|shot|frame)\s+cuts?|reflecting\s+on\s+(?:a\s+)?(?:[a-z]+,?\s+){0,3}memor(?:y|ies)|moment\s+of\s+introspection)\b/i;
 
 const SPATIAL_LOCK_PASTE_RE =
   /\b(?:stepping|standing|walking|pacing|kneeling|sitting|resting)\s+(?:firmly\s+|softly\s+|quietly\s+|slowly\s+)?onto\s+(?:an?|the)\s+(?:[a-z0-9-]+,?\s+){0,5}(?:interior\s+room|room|interior|hallway|chamber|building)\b/i;
@@ -1788,7 +1889,7 @@ const NEGATED_OVERHEAD_RE =
   /\b(?:fading|failing|dying|dimming|extinguished|unlit|dead|off|without|no)\s+artificial\s+overhead\s+lighting\b|\bartificial\s+overhead\s+lighting\s+(?:fades?|dies?|dims?|flickers?\s+out)\b/i;
 
 const STRAY_LETTERING_YEAR_RE =
-  /(?:title[-\s]card|letterpress|serif|sans[-\s]serif|typewriter|font|paper\s+rectangle|cardboard|scrap|plaque|plate|banner|stamp|note|sign|label|block\s+letters?|mosaic\s+letters?|carved\s+letters?|gold[-\s]leaf\s+letters?|imperial\s+[a-z\s]{0,20}letters?|lettering|letters?)(?:[^.!?]{0,95}?)\b(?:reads|reading|spelling|displays|displaying|shows|showing|featuring\s+the\s+text|with\s+the\s+text|text|written|inscribed|printed)\s+["']?(1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))["']?/i;
+  /(?:title[-\s]card(?:\s+overlay)?(?:\s+lettering)?(?:[^.!?]{0,45}?)\b(?:reads|reading|spelling|displays|displaying|shows|showing)\s+["']?((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2})\b|(?:title[-\s]card|letterpress|serif|sans[-\s]serif|typewriter|font|paper\s+rectangle|cardboard|scrap|plaque|plate|banner|stamp|note|sign|label|block\s+letters?|mosaic\s+letters?|carved\s+letters?|gold[-\s]leaf\s+letters?|imperial\s+[a-z\s]{0,20}letters?|lettering|letters?)(?:[^.!?]{0,95}?)\b(?:reads|reading|spelling|displays|displaying|shows|showing|featuring\s+the\s+text|with\s+the\s+text|text|written|inscribed|printed)\s+["']?(1[0-9]{3}|20[0-9]{2}|[1-9][0-9]{2}\s?(?:AD|BC|BCE|CE))["']?)/i;
 
 const CHAINED_SPAN_RE = /\b(?:were\s+chained|chained\s+(?:inside|to|up|in))\b/i;
 const CHAINED_VISUAL_RE = /\b(?:chains?|shackles?|shackled|fetters?|manacles?|bound\s+in\s+iron)\b/i;
@@ -1827,6 +1928,35 @@ export const NON_PHOTOREAL_FAMILIES: ReadonlySet<VisualStyleFamily> = new Set([
 
 export const PHOTOREAL_CONTAMINATION_RE =
   /\b(?:85mm|50mm|35mm|24mm|f\/1\.4|f\/1\.8|f\/2\.0|f\/2\.8|bokeh|shallow\s+depth\s+of\s+field|depth\s+of\s+field|skin\s+pores|dslr|raw\s+photo|film\s+grain|anamorphic\s+lens)\b/i;
+
+export const RETRO_3D_STYLE_RE =
+  /\b(?:ps1|ps2|low[-\s]?poly|low[-\s]resolution\s+(?:geometry|textures?|polygons?)|dither(?:ed|ing)|pixel(?:ated)?|voxel|8[-\s]?bit|16[-\s]?bit|retro\s+(?:3d|game|gaming|console))\b/i;
+
+export const RETRO_3D_CONTAMINATION_RE =
+  /\b(?:pixelated\s+textures?|dithered\s+shadows?|faceted\s+polygon(?:\s+edges|s)?|low[-\s]poly(?:gon)?\s+(?:geometry|mesh|surfaces?)|blocky\s+polygons?)\b/i;
+
+export function buildStyleNativeSurfaceGuidance(
+  artStyle: string,
+  styleFamily?: VisualStyleFamily
+): string {
+  if (RETRO_3D_STYLE_RE.test(artStyle || '')) {
+    return 'faceted polygon edges, low-resolution pixelated textures, and dithered shadows — NEVER contradictory modern smooth words like "pristine smooth-surfaced" or "polished reflections"';
+  }
+  switch (styleFamily) {
+    case 'illustration_2d':
+      return 'clean hand-inked outlines, flat cel-shaded color fills, and soft painted or watercolor washes — NEVER 3D or PS1 gaming jargon like "pixelated textures", "dithered shadows", or "faceted polygons"';
+    case 'stop_motion':
+      return 'hand-sculpted clay seams, miniature fabric weave, and tactile matte props — NEVER 3D gaming jargon like "pixelated textures", "dithered shadows", or "faceted polygons"';
+    case 'minimalist_flat':
+      return 'crisp geometric silhouettes, flat solid color planes, and clean negative space — NEVER 3D gaming jargon like "pixelated textures", "dithered shadows", or "faceted polygons"';
+    case 'photoreal':
+      return 'grounded real-world surface textures (weathered wood grain, damp brick, coarse wool weave) — NEVER 3D gaming jargon like "pixelated textures", "dithered shadows", or "faceted polygons"';
+    case 'stylized_3d':
+      return 'beveled sculpted forms, matte painted shaders, and stylized cloth folds — NEVER retro PS1 jargon like "pixelated textures" or "dithered shadows"';
+    default:
+      return 'surface materials native to the locked art style — NEVER contradictory retro-gaming jargon like "pixelated textures", "dithered shadows", or "faceted polygons" unless the art style itself is PS1/pixel/low-poly';
+  }
+}
 
 export function stripPhotorealContamination(prompt: string, styleFamily?: VisualStyleFamily): string {
   if (!prompt || !styleFamily || !NON_PHOTOREAL_FAMILIES.has(styleFamily)) return prompt;
@@ -1934,6 +2064,22 @@ export function findImageContinuityIssues(
   const isStylized = Boolean(bible.styleFamily && NON_PHOTOREAL_FAMILIES.has(bible.styleFamily));
   const sharedStyleWords = collectSharedStyleWords(bible);
 
+  // Track ongoing night / midnight / blackout / pitch-dark continuity across consecutive scenes until dawn, morning, or a time jump
+  const ongoingNightBlackoutScenes = new Set<number>();
+  let inDarkNight = false;
+  for (const sc of scenes) {
+    const narr = sc.narratorLine || '';
+    if (/\b(?:morning|dawn|sunrise|daybreak|next\s+day|noon|midday|years?\s+later|decades?\s+later|months?\s+later|weeks?\s+later|today|nowadays)\b/i.test(narr)) {
+      inDarkNight = false;
+    }
+    if (/\b(?:midnight|turned\s+off\s+the\s+streetlights?|pitch\s+dark|power\s+outage|blackout|night\s+fell|in\s+the\s+dark\s+of\s+night)\b/i.test(narr)) {
+      inDarkNight = true;
+    }
+    if (inDarkNight) {
+      ongoingNightBlackoutScenes.add(sc.index);
+    }
+  }
+
   for (const sc of scenes) {
     const beats = sc.beats || [];
     for (let i = 0; i < beats.length; i++) {
@@ -2023,7 +2169,7 @@ export function findImageContinuityIssues(
         }
       }
 
-      // 5. Photoreal lens/skin contamination inside stylized art modes
+      // 5. Photoreal lens/skin contamination OR retro-3D/PS1 jargon bleeding into non-retro styles
       if (isStylized) {
         const contamMatch = promptText.match(PHOTOREAL_CONTAMINATION_RE);
         if (contamMatch) {
@@ -2032,6 +2178,17 @@ export function findImageContinuityIssues(
             beatIndex: b.beatIndex,
             code: 'style_contamination',
             message: `Photoreal term "${contamMatch[0]}" clashes with ${bible.styleFamily} style; use style-native phrasing instead.`,
+          });
+        }
+      }
+      if (!RETRO_3D_STYLE_RE.test(`${bible.styleTag || ''} ${bible.worldStyle || ''} ${bible.styleFamily || ''}`)) {
+        const retroMatch = promptText.match(RETRO_3D_CONTAMINATION_RE);
+        if (retroMatch) {
+          issues.push({
+            sceneIndex: sc.index,
+            beatIndex: b.beatIndex,
+            code: 'style_contamination',
+            message: `Retro-3D term "${retroMatch[0]}" clashes with "${bible.worldStyle || bible.styleFamily}"; replace with surface cues native to that art style.`,
           });
         }
       }
@@ -2097,8 +2254,13 @@ export function findImageContinuityIssues(
         });
       }
 
+      // Strip embedded subtitle directive before running visual-prose audits so literal spoken narration never triggers false visual flags
+      const promptVisual = promptText
+        .replace(/Embedded\s+subtitle\s+overlay\s+reading\s*"[^"]*"[\s\S]*?(?=\s*--ar\b|$)/gi, '')
+        .trim();
+
       // 9. Unfilmable mental state or abstract meta-narration
-      const absMatch = promptText.match(UNFILMABLE_ABSTRACTION_RE);
+      const absMatch = promptVisual.match(UNFILMABLE_ABSTRACTION_RE);
       if (absMatch) {
         issues.push({
           sceneIndex: sc.index,
@@ -2108,20 +2270,21 @@ export function findImageContinuityIssues(
         });
       }
 
-      // 10. Stray hallucinated year stamp on a beat without a 4-digit year in narration
-      if (!YEAR_TOKEN_RE.test(spanText)) {
-        const strayMatch = promptText.match(STRAY_LETTERING_YEAR_RE);
+      // 10. Stray hallucinated year stamp on a beat without a real 4-digit calendar year in narration
+      if (!extractExplicitYearStamp(spanText)) {
+        const strayMatch = promptVisual.match(STRAY_LETTERING_YEAR_RE);
         if (strayMatch) {
+          const strayDateLabel = strayMatch[1] || strayMatch[2] || strayMatch[0];
           issues.push({
             sceneIndex: sc.index,
             beatIndex: b.beatIndex,
             code: 'stray_year_stamp',
-            message: `Hallucinated year "${strayMatch[1]}" on a non-year beat; remove all date/cardboard/letterpress/title-card text.`,
+            message: `Hallucinated year "${strayDateLabel}" on a non-year beat; remove all date/cardboard/letterpress/title-card text.`,
           });
         }
       }
 
-      // 11. Power outage / streetlight shutoff / sunset lighting contradiction
+      // 11. Power outage / streetlight shutoff / sunset / ongoing-night / morning-vs-afternoon lighting contradiction
       const isPowerOrStreetlightOut =
         POWER_OUTAGE_NARR_RE.test(sc.narratorLine || '') || POWER_OUTAGE_NARR_RE.test(spanText);
       const isPostShutoffCandleBeat =
@@ -2129,8 +2292,17 @@ export function findImageContinuityIssues(
           sc.narratorLine || ''
         ) &&
         /\b(?:candle|candles|spark|gloom|darkness|flashlight|emergency|turned\s+off\s+the\s+streetlights?)\b/i.test(
-          `${spanText} ${promptText}`
+          `${spanText} ${promptVisual}`
         );
+      const isSunlightDuringOngoingNight =
+        ongoingNightBlackoutScenes.has(sc.index) &&
+        !/\b(?:before\s+midnight|earlier\s+that\s+day)\b/i.test(sc.narratorLine || '') &&
+        /\b(?:late\s+sun|sun\s+casts|amber\s+sunbeams?|sunbeams|bright\s+sunlight|warm\s+sunlight|midday\s+sun(?:light)?|afternoon\s+sun(?:light)?|direct\s+overhead\s+sunlight|morning\s+sun(?:light)?)\b/i.test(
+          promptVisual
+        );
+      const isMorningVsMiddayAfternoon =
+        /\b(?:morning\s+sun|at\s+dawn|at\s+sunrise)\b/i.test(sc.narratorLine || '') &&
+        /\b(?:midday\s+sun(?:light)?|afternoon\s+sun(?:light)?|sunset\s+light)\b/i.test(promptText);
       if (isPowerOrStreetlightOut && ACTIVE_FLUORESCENT_RE.test(promptText) && !NEGATED_FLUORESCENT_RE.test(promptText)) {
         issues.push({
           sceneIndex: sc.index,
@@ -2150,6 +2322,22 @@ export function findImageContinuityIssues(
           code: 'lighting_contradiction',
           message:
             'Streetlight-shutoff / candle beat still uses harsh artificial overhead lighting; use dark unlit poles and warm flickering candlelight only.',
+        });
+      } else if (isSunlightDuringOngoingNight) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'lighting_contradiction',
+          message:
+            'Ongoing midnight/blackout scene reverted to sunlight; keep it dark with unlit lamps, moonlight, or warm candle/flashlight glow.',
+        });
+      } else if (isMorningVsMiddayAfternoon) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: b.beatIndex,
+          code: 'lighting_contradiction',
+          message:
+            'Morning-sun scene uses midday/afternoon/sunset lighting; replace with crisp low-angle bright morning sunlight.',
         });
       } else if (
         /\b(?:by\s+sunset|at\s+sunset|as\s+the\s+sun\s+sets)\b/i.test(sc.narratorLine || '') &&
@@ -2202,12 +2390,12 @@ export function findImageContinuityIssues(
         }
       }
 
-      // 11c. Aged named character anonymized as "an elderly woman" / "a 64-year-old woman" without their name
+      // 11c. Aged named character anonymized as "an elderly/older woman" / "a 64-year-old woman" without their name
       if (
-        /\b(?:years\s+later|silver[-\s]haired|white[-\s]haired|silver[-\s]templed|gray[-\s]haired|graying|elderly|middle[-\s]aged)\b/i.test(
+        /\b(?:years\s+later|silver[-\s]haired|silver[-\s]streaked|white[-\s]haired|white[-\s]streaked|silver[-\s]templed|gray[-\s]haired|grey[-\s]haired|graying|elderly|middle[-\s]aged)\b/i.test(
           sc.narratorLine || ''
         ) &&
-        /\b(?:elderly|middle[-\s]aged|frail|old|(?:fifty|sixty|seventy|eighty|[4-9][0-9])[-\s]year[-\s]old)\s+(?:woman|man)\b/i.test(
+        /\b(?:elderly|older|aging|aged|middle[-\s]aged|frail|old|silver[-\s]haired|white[-\s]haired|gray[-\s]haired|grey[-\s]haired|(?:fifty|sixty|seventy|eighty|[4-9][0-9])(?:-[a-z]+)?[-\s]year[-\s]old)\s+(?:woman|man)\b/i.test(
           promptText
         )
       ) {
@@ -2237,30 +2425,72 @@ export function findImageContinuityIssues(
     );
     const WEARABLE_STATE_RE =
       /\b(?:coat|jacket|raincoat|cloak|parka|apron|sling|bandage|handkerchief|gauze|harness|headlamp|cast|scarf)\b/i;
+    const LOWER_BODY_STATE_RE =
+      /\b(?:ankle|foot|feet|boot|boots|shoe|shoes|leg|legs|knee|knees|shin|calf|trouser|trousers|pants|hem|sock|socks)\b/i;
+    const FOREARM_WRIST_STATE_RE = /\b(?:forearm|arm|elbow|wrist)\b/i;
+    const HEAD_TORSO_STATE_RE = /\b(?:face|head|neck|shoulder|cheek|brow|jaw|eye|hair|coat|parka|cloak|jacket)\b/i;
+    const FACE_HAND_CU_RE =
+      /\b(?:face|eyes|eyebrows|cheekbones|cheeks|jaw|lips|forehead|hair|hands?|fingers?|wrist)\b/i;
+    const FACE_ONLY_CU_RE =
+      /\b(?:face|eyes|eyebrows|cheekbones|cheeks|jaw|lips|forehead|profile)\b/i;
+    const ARM_VISIBLE_RE =
+      /\b(?:arm|forearm|elbow|wrist|hands|fingers?|sleeve|sleeves)\b|\bhand\b(?!-(?:drawn|inked|painted|sculpted|crafted|colored|tinted|made|held|lettered))/i;
     if (activeSceneStates.length > 0 && beats.length > 0) {
       for (const st of activeSceneStates) {
         const member = castById.get(st.castId);
         if (!member) continue;
-        const memberNameRx = new RegExp(`\\b${escapeRegExp(member.name)}(?=$|[\\s.,;:!?)'"])`, 'i');
+        const cleanMemberName = member.name.replace(/\s*\([^)]*\)\s*/g, '').trim();
+        const memberNameRx = new RegExp(
+          `\\b(?:${escapeRegExp(member.name)}${cleanMemberName && cleanMemberName !== member.name ? `|${escapeRegExp(cleanMemberName)}` : ''})(?=$|[\\s.,;:!?)'"])`,
+          'i'
+        );
         const characterBeats = beats.filter(
           (bt) => (bt.castIds || []).includes(st.castId) || memberNameRx.test(bt.imagePrompt || '')
         );
         if (characterBeats.length === 0) continue;
+        const isLowerBodyState = LOWER_BODY_STATE_RE.test(st.condition);
+        const isForearmOnlyState =
+          FOREARM_WRIST_STATE_RE.test(st.condition) && !HEAD_TORSO_STATE_RE.test(st.condition);
+        const eligibleBeats =
+          isLowerBodyState || isForearmOnlyState
+            ? characterBeats.filter((bt) => {
+                const shotLow = (bt.shotType || '').toLowerCase();
+                const pLow = (bt.imagePrompt || '').toLowerCase();
+                if (
+                  isLowerBodyState &&
+                  shotLow.includes('close-up') &&
+                  FACE_HAND_CU_RE.test(pLow) &&
+                  !LOWER_BODY_STATE_RE.test(pLow)
+                ) {
+                  return false;
+                }
+                if (
+                  isForearmOnlyState &&
+                  shotLow.includes('close-up') &&
+                  FACE_ONLY_CU_RE.test(pLow) &&
+                  !ARM_VISIBLE_RE.test(pLow)
+                ) {
+                  return false;
+                }
+                return true;
+              })
+            : characterBeats;
+        if (eligibleBeats.length === 0) continue;
         const markerWords = extractStateMarkerWords(st.condition);
         if (markerWords.length < 2) continue;
-        const combinedCharPrompts = characterBeats
+        const combinedCharPrompts = eligibleBeats
           .map((bt) => (bt.imagePrompt || '').toLowerCase())
           .join(' ');
         const hasAnyMarker = markerWords.some((mw) => combinedCharPrompts.includes(mw));
         if (!hasAnyMarker) {
           issues.push({
             sceneIndex: sc.index,
-            beatIndex: characterBeats[0].beatIndex,
+            beatIndex: eligibleBeats[0].beatIndex,
             code: 'omitted_state_lock',
             message: `${member.name} is missing active state "${st.condition}" in Scene ${sc.index}; layer it onto the character's base appearance.`,
           });
-        } else if (WEARABLE_STATE_RE.test(st.condition) && sc.index > st.fromSceneIndex && characterBeats.length >= 2) {
-          for (const bt of characterBeats) {
+        } else if (WEARABLE_STATE_RE.test(st.condition) && sc.index > st.fromSceneIndex && eligibleBeats.length >= 2) {
+          for (const bt of eligibleBeats) {
             const shotLow = (bt.shotType || '').toLowerCase();
             if (shotLow.includes('close-up')) continue;
             const pLow = (bt.imagePrompt || '').toLowerCase();
@@ -2413,7 +2643,8 @@ export function buildTargetedPolishPrompt(
     '- Remove any premature character or location named before its firstScene; replace with anonymous silhouettes or an already-introduced setting fitting the narration.',
     '- Fix location whiplash by keeping the beat at the same location as the surrounding beats in that scene.',
     '- Fix duplicate_consecutive_beat by changing the shot size, camera angle, or concrete physical subject so it clearly contrasts with the previous beat (catch subjects mid-action with clear silhouette posture, anchored eye gaze, and natural foreground depth when fitting).',
-    '- Fix style_contamination by replacing photoreal lens/skin terms (85mm, bokeh, skin pores, DSLR, film grain) with style-native wording matching the locked art style.',
+    '- Fix repeated_angle_run by changing BOTH the cameraAngle JSON field AND the opening framing words of imagePrompt away from Eye-Level (e.g. switch to "Low-Angle" / "Low-angle...", "High-Angle" / "High-angle...", "Overhead" / "Overhead...", or "Over-the-Shoulder" / "Over-the-shoulder...").',
+    '- Fix style_contamination by replacing mismatched photoreal lens/skin terms (85mm, bokeh, skin pores, DSLR, film grain) OR mismatched retro-3D terms (pixelated textures, dithered shadows, faceted polygons) with style-native wording matching the locked art style.',
     '- Fix snake_case_leak by replacing any raw snake_case id with the real human character/object name and its concise visual description.',
     '- Fix missing_beat_action by staging a clear PG-13 camera-visible physical action, gesture, or biological state directly depicting the beat narration (e.g. rounded pregnant belly cradled with both hands, head tilted back with jaws wide open lowering a glowing swaddled silhouette, shattered iron chains in sparks, newborn in birthing chamber).',
     '- Fix age_state_contradiction by removing adult traits ("athletic build", "muscular", "bearded") or child traits ("young girl/boy") from any infant or newborn beat.',

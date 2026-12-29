@@ -18,6 +18,7 @@ import {
 } from './groundedCheckpoint';
 import {
   buildCompactBiblePrompt,
+  buildStyleNativeSurfaceGuidance,
   buildSubtitleStyleSpec,
   cleanStyleDescription,
   cleanText,
@@ -30,6 +31,8 @@ import {
   PHOTOREAL_CONTAMINATION_RE,
   polishStoryboardProse,
   RawBible,
+  RETRO_3D_CONTAMINATION_RE,
+  RETRO_3D_STYLE_RE,
   SNAKE_CASE_LEAK_RE,
   stripModelSubtitleDuplicates,
   stripPhotorealContamination,
@@ -138,7 +141,7 @@ const START_FRAME_MOTION_LEAK_RE =
 const CAMERA_AXIS_DETECTORS: ReadonlyArray<{ axis: string; rx: RegExp }> = [
   {
     axis: 'dolly/zoom',
-    rx: /\b(?:(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+|steadily\s+)?(?:pushes?\s+in|pulls?\s+(?:back|out)|zooms?|dollies?)|(?:slow|gentle|smooth|subtle|macro|crash|dramatic|steady)\s+(?:dolly[\s-]?(?:in|out)|push[\s-]?in|pull[\s-]?(?:back|out)|zoom[\s-]?(?:in|out))|dolly(?:ing)?\s+(?:in|out|forward|backward)|push(?:es|ing)?[\s-]?in|pull(?:s|ing)?[\s-]?(?:back|out)|crash[\s-]?zoom(?:s|ing)?|punch(?:es|ing)?[\s-]?in|zoom(?:s|ing)?\s+(?:in|out))\b/i,
+    rx: /\b(?:(?:camera|lens|shot|view)\s+(?:slowly\s+|gently\s+|smoothly\s+|steadily\s+)?(?:pushes?\s+in|pulls?\s+(?:back|out)|zooms?|dollies?)|(?:slow|gentle|smooth|subtle|macro|crash|dramatic|steady)\s+(?:dolly[\s-]?(?:in|out)|push[\s-]?in|pull[\s-]?(?:back|out)|zoom[\s-]?(?:in|out))|dolly(?:ing)?\s+(?:in|out|forward|backward)|push(?:es|ing)?[\s-]?in|(?<!\b(?:tide|water|surface|waves?|sea|ocean|fog|mist|smoke|clouds?|curtains?|doors?|crowd|he|she|they|hand|arm|head|shoulders?|body)\s)(?<!\b(?:tide|water|surface|waves?|sea|ocean)\s+[a-z]+\s+and\s)pull(?:s|ing)?[\s-]?(?:back|out)|crash[\s-]?zoom(?:s|ing)?|punch(?:es|ing)?[\s-]?in|zoom(?:s|ing)?\s+(?:in|out))\b/i,
   },
   {
     axis: 'lateral truck',
@@ -165,7 +168,7 @@ const CAMERA_AXIS_DETECTORS: ReadonlyArray<{ axis: string; rx: RegExp }> = [
 const HAS_PUSH_IN_RE =
   /\b(?:push(?:es|ing)?[\s-]?in|dolly(?:ing)?\s+(?:in|forward)|zoom(?:s|ing)?\s+in|punch(?:es|ing)?[\s-]?in)\b/i;
 const HAS_PULL_BACK_RE =
-  /\b(?:pull(?:s|ing)?[\s-]?(?:back|out)|dolly(?:ing)?\s+(?:out|backward)|zoom(?:s|ing)?\s+out)\b/i;
+  /\b(?:(?<!\b(?:tide|water|surface|waves?|sea|ocean|fog|mist|smoke|clouds?|curtains?|doors?|crowd|he|she|they|hand|arm|head|shoulders?|body)\s)(?<!\b(?:tide|water|surface|waves?|sea|ocean)\s+[a-z]+\s+and\s)pull(?:s|ing)?[\s-]?(?:back|out)|dolly(?:ing)?\s+(?:out|backward)|zoom(?:s|ing)?\s+out)\b/i;
 
 const EXPLICIT_STATIC_CAMERA_RE =
   /\b(?:camera\s+(?:holds?|stays?|remains?|is)\s+(?:completely\s+|perfectly\s+|rigidly\s+)?(?:static|still|locked|steady|motionless|fixed)|locked[\s-]off\s+(?:static\s+)?(?:camera|frame|shot)|motionless\s+camera)\b/i;
@@ -356,14 +359,19 @@ function normalizeAudioSuffix(params: {
 }): { bodyWithoutAudio: string; audioLine: string } {
   const { rawMotion, ambientSfx, narratorLine, includeVoiceover } = params;
   const audioSplit = rawMotion.match(/\bAudio\s*:\s*([\s\S]*)$/i);
-  const bodyWithoutAudio = (audioSplit ? rawMotion.slice(0, audioSplit.index) : rawMotion)
+  const preAudio = audioSplit ? rawMotion.slice(0, audioSplit.index) : rawMotion;
+  const inlineAmbientMatch = preAudio.match(/\bAmbient\s*:\s*([^.!?]+)[.!?]?/i);
+  const bodyWithoutAudio = preAudio
+    .replace(/\b(?:Ambient|SFX|Sound)\s*:\s*[^.!?]+[.!?]?/gi, ' ')
     .replace(/\s*\[[^\]]{1,40}\]\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
     .replace(/[.,;:\s]+$/, '')
     .trim();
 
   const rawAudioTail = audioSplit ? audioSplit[1] : '';
-  const cleanedSfx = cleanText(
+  const rawSfx = cleanText(
     ambientSfx ||
+      (inlineAmbientMatch ? inlineAmbientMatch[1] : '') ||
       rawAudioTail
         .replace(/voiceover\s*(?:says|reads)?\s*:\s*["“]?[^"”]*["”]?[.;]?\s*/gi, '')
         .replace(/["“][^"”]{10,}["”][.;]?\s*/g, '')
@@ -373,6 +381,11 @@ function normalizeAudioSuffix(params: {
         .replace(/^[.,;:\s]+|[.,;:\s]+$/g, ''),
     'subtle natural room tone and soft movement foley'
   );
+  const cleanedSfx = rawSfx
+    .replace(/\b([a-z]{3,})\s+(?:metal|metallic)\s+\1\s+(?:metal|metallic)\b/gi, '$1 metallic')
+    .replace(/\b([a-z]{3,}\s+[a-z]{3,})\s+\1\b/gi, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 
   if (includeVoiceover) {
     const exactLine = narratorLine.trim();
@@ -489,8 +502,8 @@ export function buildVideoBatchPrompt(params: {
     ...(priorEndingSummary ? ['', `PREVIOUS SCENE HANDOFF: ${priorEndingSummary}`] : []),
     '',
     'CRITICAL RULES:',
-    `1. startFramePrompt (100% FROZEN STILL OPENING KEYFRAME, 40-55 words, consistent across all clips): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear, mobile-readable silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..." - never repeat "Wide Shot, High-Angle shot of"), add natural foreground depth/parallax framing when fitting (doorway edge, drifting dust motes, smoke wisps, foliage, silhouettes), then Setting & Lighting (let explicit narration time-of-day or lighting cues like noon, sunset, overcast sky, bright afternoon sun, turned-off streetlights, or candles OVERRIDE the location's baseline light), and place the exact style name ONCE at the very end (${styleProfile.artStyle}), followed by ${aspectFlag}. Match surface materials to ${styleProfile.artStyle} (for example, on low-poly/PS1/pixel styles describe faceted surfaces, blocky geometry, and low-resolution pixelated textures — never contradictory terms like "pristine smooth-surfaced"). Never echo the style's color/lighting phrases mid-sentence before repeating it, never write "locked art style", and never substitute a different style phrase (like "hyper-realistic photography"). Zero motion words (never "swirling actively"), zero camera movement verbs, zero audio cues, zero meta labels like "Details:" or "Palette:".`,
-    `2. i2vMotionPrompt (ACTION-FIRST CONTINUOUS ${clipSec}s MOTION, 30-45 words, consistent across all clips): Always start with "(~${clipSec}s clip) " and focus purely on what MOVES next — do NOT waste words re-describing static outfits, wall textures, or base room layouts already locked in startFramePrompt. Stage clear physical cause-and-effect motion evolving directly from the exact prop and character in startFramePrompt, keep the frame alive with restrained micro-life and foreground parallax motion (steady breath, fabric shift, pulsing glow, tiny floating cells, dust motes, smoke, sparks, rain, or shadows crossing the lens — NEVER write "remains static" or "remains perfectly still" for the main subject, anatomical model, or prop), favor broad silhouette-clear gestures and single clean hand-object contacts (avoid intricate multi-finger choreography), and pair with ONE single dominant AI-safe camera move written inside a full natural sentence paced for ${clipSec} seconds (never a bare fragment like "Static." or "Slow Push-In."). Use high-speed/slow-motion physics wording on split-second impacts, strikes, or shatters. Keep lighting consistent. Do NOT write an Audio: line inside i2vMotionPrompt if you fill ambientSfx, or write a clean ambient-only SFX. The pipeline appends the Audio line and ${aspectFlag}.`,
+    `1. startFramePrompt (100% FROZEN STILL OPENING KEYFRAME, 40-55 words, consistent across all clips): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear, mobile-readable silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..." - never repeat "Wide Shot, High-Angle shot of"), add natural foreground depth/parallax framing when fitting (doorway edge, drifting dust motes, smoke wisps, foliage, silhouettes), then Setting & Lighting (let explicit narration time-of-day or lighting cues like noon, sunset, overcast sky, bright afternoon sun, turned-off streetlights, or candles OVERRIDE the location's baseline light), and place the exact style name ONCE at the very end (${styleProfile.artStyle}), followed by ${aspectFlag}. Match surface materials to ${styleProfile.artStyle} (${buildStyleNativeSurfaceGuidance(styleProfile.artStyle, styleProfile.styleFamily)}). Never echo the style's color/lighting phrases mid-sentence before repeating it, never write "locked art style", and never substitute a different style phrase (like "hyper-realistic photography"). Zero motion words (never "swirling actively"), zero camera movement verbs, zero audio cues, zero meta labels like "Details:" or "Palette:".`,
+    `2. i2vMotionPrompt (ACTION-FIRST CONTINUOUS ${clipSec}s MOTION, 30-45 words, consistent across all clips): Always start with "(~${clipSec}s clip) " and focus purely on what MOVES next — do NOT waste words re-describing static outfits, wall textures, or base room layouts already locked in startFramePrompt. Stage clear physical cause-and-effect motion evolving directly from the exact prop and character in startFramePrompt, keep the frame alive with restrained micro-life and foreground parallax motion (steady breath, fabric shift, pulsing glow, tiny floating cells, dust motes, smoke, sparks, rain, or shadows crossing the lens — NEVER write "remains static" or "remains perfectly still" for the main subject, anatomical model, or prop), favor broad silhouette-clear gestures and single clean hand-object contacts (avoid intricate multi-finger choreography), and pair with ONE single dominant AI-safe camera move written inside a full natural sentence paced for ${clipSec} seconds (never a bare fragment like "Static." or "Slow Push-In."). Use high-speed/slow-motion physics wording on split-second impacts, strikes, or shatters. Keep lighting consistent. Do NOT write "Audio:" or "Ambient:" inside i2vMotionPrompt (put foley strictly in the ambientSfx JSON field; the pipeline appends Audio and ${aspectFlag} automatically). Always use real character names (never turn cast IDs like nora_young into fake surnames like "Nora Young").`,
     '3. SINGLE DOMINANT AI-SAFE CAMERA MOVE (NEVER STACK OR CONTRADICT): Choose ONE primary camera move matched to the beat\'s emotional role and NEVER combine competing camera axes OR opposite directions on the same axis (never "pulls back in a slow push-in", never "tracks laterally mimicking handheld POV", never "pan left while zooming in and orbiting"). NEVER repeat the same cameraMovement label on two consecutive clips. Options: Slow Push-In / Dolly-In (tension, dread, psychological focus, reveal); Lateral Parallax Truck (streets, crowds, interiors with foreground/background depth); Subtle 30-Degree Arc (hero subject or key prop isolation); Handheld POV with subtle breathing sway (first-person dread, historical immersion, dark-rule tension - spell "POV", never "PPV"); Crane Boom Up or Pedestal Down (scale reveal, dramatic shift); Macro Penetration Push-In (anatomy, physics, mechanism cutaways); Whip Pan or brief Impact Micro-Shake (physical hits, shock reveals, sudden turns); or Locked-Off Static strictly for tight facial/object Close-Ups (never Wide shots of sweeping action).',
     `4. ambientSfx: 4-10 concrete words describing realistic foley/room tone ONLY (no spoken words, no square brackets). ${includeVoiceover ? 'The pipeline automatically appends the exact spoken Voiceover line.' : 'No spoken dialogue.'}`,
     '5. EXACT VISUAL MATCH: Every visual detail MUST fit the shot size (do NOT claim microscopic hooks are visible in a wide shot across a room). Never show future inventions or unintroduced characters before their firstScene. Always match the exact prop in the beat line (and read-only next beat context when provided).',
@@ -502,7 +515,7 @@ export function buildVideoBatchPrompt(params: {
     '11. LOCATION CONTINUITY: Keep consecutive resolution or dialogue beats inside the same active location unless the narration explicitly moves somewhere else. TIME-OF-DAY LIGHTING OVERRIDE: whenever a beat names a specific time of day or lighting shift ("At noon", "By sunset", "clouds stay thick", "bright afternoon sun", "turned off the streetlights", "candles"), let THAT narration cue override the location baseline lighting (never paint a sunset or streetlight-shutoff scene with "harsh artificial overhead lighting"). Once a room or street goes dark during a night blackout, streetlight shutoff, air-raid, or storm, keep it DARK in subsequent scenes of that same night (candlelight, emergency glow, dead/unlit lamps or fluorescent tubes): NEVER revert to earlier daytime "warm sunlight" until dawn or a new era. Use dedicated vignette locations for modern moral analogies ("Today, whenever a...") instead of forcing modern passengers/students into historical rooms; NEVER teleport a historical hidden object (such as a brass token, amber bottle, or tape reel) onto a modern subway bench, library shelf, or bag: keep the frame on the modern person reacting OR cut cleanly back to the prop inside its actual historical hiding place or museum.',
     ...(loopOpeningHook
       ? [
-          `12. LOOP ENDING TO HOOK: On the VERY FINAL beat of the last scene, visually echo the opening hook motif, subject silhouette, and framing (${loopOpeningHook}) so the video loops seamlessly back into Scene 1 Beat 1.`,
+          `12. LOOP ENDING TO HOOK: On the VERY FINAL beat of the last scene, visually echo the opening hook motif, subject silhouette, and framing (${loopOpeningHook}) so the video loops seamlessly back into Scene 1 Beat 1 — echo visual framing/motif ONLY and NEVER copy Scene 1's year stamp, date badge, circle, or title-card text onto the final beat.`,
         ]
       : []),
     '',
@@ -591,9 +604,10 @@ export function validateAndPolishVideoScenes(
           );
           if (narrMatch) {
             const beforeInNarr = narrMatch[1] || '';
-            const isModelPrefix = /\b(?:model|series|type|mark|mk|version|ver|no\.?|number|num|code|unit)\s+$/i.test(
-              beforeInNarr
-            );
+            const isModelPrefix =
+              /\b(?:model|series|type|mark|mk|version|ver|no\.?|number|num|code|unit|patent|room|suite|apt|apartment|platform|gate|track|pier|berth|dock|bay|ward|cell|vault|cellar|cistern|crypt|tomb|locker|box|case|file|claim|order|badge|route|highway|hwy|flight|train|bus|car|ship|hull|engine|locomotive|lot|plot|sector|zone|district|section|chapter|clause|article|page|line|item|part|batch|serial|ref|id|ext|port|channel|station|depot|hangar|building|bldg|tower|floor|level|deck|cabin|ledger|canon|bell|scroll|chart|map|tome|book|vol|volume|folio|codex|tablet|statue|monument|arch|bridge|quay|hatch|crate|pallet|parcel|bundle|tag|stamp|seal|key|ticket|pass|permit|license|deed|charter|writ|bill|act|statute|treaty|kiln|barrel|sluice|mill|forge|foundry|furnace|vat|cask|drum|keg|tank|weir|dam|canal|dike|levee|wharf|jetty|barn|shed|hut|shack|storehouse|warehouse|granary|stable|tram|booth|row|flat|tape|bench|shelf|node|module|terminal|pod|relay|drone|server|panel|console|beacon|airlock|shaft|tunnel|bunker|capsule|probe|shuttle)\s+$/i.test(
+                beforeInNarr
+              );
             const brandInNarr = beforeInNarr.match(/\b([A-Z]{2,6})\s+$/);
             const YEAR_PREPS = new Set(['IN', 'ON', 'AT', 'BY', 'OF', 'TO', 'AS', 'FROM', 'INTO', 'NEAR', 'OVER', 'PAST', 'DURING', 'BEFORE', 'AFTER', 'AROUND', 'UNTIL', 'SINCE', 'CIRCA', 'YEAR', 'THE', 'AND', 'BUT', 'FOR', 'NOR', 'YET', 'SO']);
             if (isModelPrefix || (brandInNarr && !YEAR_PREPS.has(brandInNarr[1]))) {
@@ -606,13 +620,13 @@ export function validateAndPolishVideoScenes(
         startFrame = `${startFrame.replace(/[.,;:\s]+$/, '')}. Title-card lettering reads "${finalYearStamp}" in ${typoDesc}.`;
       } else if (!finalYearStamp) {
         if (
-          /(?:digital\s+)?title[-\s]card(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card\s+lettering/i.test(
+          /(?:(?:foreground|graphic|crisp|clean|minimal|small|subtle|digital|bold)\s+)*title[-\s]card(?:\s+overlay)?(?:\s+lettering)?\s+(?:reads|reading|displays|displaying|shows|showing)\b|title[-\s]card(?:\s+overlay)?\s+lettering/i.test(
             startFrame
           )
         ) {
           startFrame = startFrame
             .replace(
-              /,?\s*(?:(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?,?\s*)?(?:(?:featuring|displaying|showing|with|and\s+showing)\s+)?(?:an?\s+)?(?:small\s+|subtle\s+|crisp\s+|clean\s+|minimal\s+)?(?:digital\s+)?title[-\s]card(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
+              /,?\s*(?:(?:in|at|near|along)\s+the\s+(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?,?\s*)?(?:(?:as|while|featuring|displaying|showing|showcasing|with|and\s+showing)\s+)?(?:an?\s+)?(?:(?:small|subtle|crisp|clean|minimal|digital|foreground|graphic|bold)\s+)*title[-\s]card(?:\s+overlay)?(?:\s+lettering)?\b[^.!?]*?(?=,\s*(?:rendered|depicted|styled|captured|shown|built|modeled)\s+in\b|[.!?]|$)/gi,
               ''
             )
             .replace(
@@ -620,24 +634,64 @@ export function validateAndPolishVideoScenes(
               '$1'
             );
         }
-        // Also strip stray non-year monospace/pixel year bars
-        if (/\b(?:monospace\s+pixel|pixel\s+font|black\s+rectangular\s+(?:background\s+)?bar)\b/i.test(startFrame)) {
+        // Strip stray year-stamped circles/badges/plates (including copied Scene 1 loop hook year badges)
+        if (/\b(?:circle|badge|box|bar|banner|plate|band|rectangle|square)\s+with\s+["']?(?:1[0-9]{3}|20[0-9]{2})["']?/i.test(startFrame)) {
+          startFrame = startFrame.replace(
+            /,?\s*(?:(?:with|featuring|showing|displaying)\s+)?(?:an?\s+)?(?:(?:crisp|clean|bold|minimal|small|subtle|black|white|dark|ivory|circular|flat)\s+)*(?:circle|badge|box|bar|banner|plate|band|rectangle|square)\s+with\s+["']?(?:1[0-9]{3}|20[0-9]{2})["']?\s*(?:(?:printed|written|displayed|shown|set)\s+)?(?:inside\s+)?(?:(?:at|in|near|along)\s+(?:the\s+)?(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame|margin))?)?/gi,
+            ''
+          );
+        }
+        // Strip hallucinated wall calendar year displays on non-year beats (e.g. "calendar display on wall reading 1941 in clean geometric font on a white plate")
+        if (/\bcalendar(?:\s+display)?(?:\s+on\s+(?:the\s+)?wall)?\s+(?:reading|showing|displaying)\s+["']?(?:1[0-9]{3}|20[0-9]{2})["']?/i.test(startFrame)) {
+          startFrame = startFrame.replace(
+            /,?\s*(?:(?:with|featuring|showing|displaying)\s+)?(?:an?\s+)?(?:wall\s+)?calendar(?:\s+display)?(?:\s+on\s+(?:the\s+)?wall)?\s+(?:reading|showing|displaying)\s+["']?(?:1[0-9]{3}|20[0-9]{2})["']?(?:\s+in\s+[^.,;!?]+)?(?:\s+on\s+[^.,;!?]+)?/gi,
+            ''
+          );
+        }
+        // Fix mislabeled room/patent/model numbers called "year 1892" on non-year beats (keep as "number 1892" if 1892 is in narration, otherwise strip)
+        if (/\byear\s+(?:1[0-9]{3}|20[0-9]{2})\b/i.test(startFrame)) {
+          startFrame = startFrame.replace(
+            /\byear\s+(1[0-9]{3}|20[0-9]{2})\b/gi,
+            (_match, num: string) =>
+              new RegExp(`\\b${escapeRegExp(num)}\\b`).test(pb.textSpan) ? `number ${num}` : ''
+          );
+        }
+        // Strip stray font-overlay year badges on non-year beats (e.g. "Typewriter sans-serif mono overlay 1945 in bottom-left corner with dust noise")
+        if (/\b(?:typewriter|sans[-\s]?serif|serif|mono(?:space)?|digital|graphic|text|font)\b[^.!?]{0,45}\boverlay\s+["']?(?:1[0-9]{3}|20[0-9]{2})["']?/i.test(startFrame)) {
+          startFrame = startFrame.replace(
+            /,?\s*(?:(?:with|featuring|showing|displaying)\s+)?(?:an?\s+)?(?:[a-z-]+\s+){0,4}\b(?:typewriter|sans[-\s]?serif|serif|mono(?:space)?|digital|graphic|text|font)\b[^.!?]{0,45}\boverlay\s+["']?(?:1[0-9]{3}|20[0-9]{2})["']?(?:\s+(?:in|at|near|along)\s+[^.,;!?]+)?/gi,
+            ''
+          );
+        }
+        // Also strip stray non-year monospaced/pixel year bars & overlays
+        if (/\b(?:monospaced?\s+pixel|pixel\s+(?:block\s+)?font|black\s+rectangular\s+(?:background\s+)?bar)\b/i.test(startFrame)) {
           startFrame = startFrame
             .replace(
-              /,?\s*(?:(?:with|featuring|showing|displaying)\s+)?(?:a\s+)?(?:bright\s+|bold\s+|crisp\s+)?(?:white|ivory|yellow|amber|black)?\s*["“]?\d{4}["”]?\s*(?:text\s+)?(?:in\s+)?(?:monospace\s+|retro\s+)?(?:pixel\s+)?font\s+(?:on|over)\s+(?:a\s+)?black\s+rectangular(?:\s+background)?\s+bar(?:\s+(?:at|in|near)\s+the\s+(?:bottom|top|upper|lower)(?:\s+(?:corner|edge|frame))?)?/gi,
+              /,?\s*(?:(?:with|featuring|showing|displaying)\s+)?(?:a\s+)?(?:bright\s+|bold\s+|crisp\s+)?(?:white|ivory|yellow|amber|black)?\s*["“']?\d{4}["”']?\s*(?:text\s+)?(?:in\s+)?(?:monospaced?\s+|retro\s+)?(?:pixel\s+)?(?:block\s+)?font(?:\s+as\s+a\s+transparent\s+overlay)?(?:\s+(?:on|over)\s+(?:a\s+)?black\s+rectangular(?:\s+background)?\s+bar)?(?:\s+(?:at|in|near)\s+(?:the\s+)?(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame))?)?/gi,
               ''
             )
             .replace(
-              /\.?\s*(?:Bright\s+)?(?:White|Ivory|Yellow|Amber)?\s*["“]?\d{4}["”]?\s+text\s+in\s+(?:monospace\s+)?pixel\s+font[^.!?]*[.!?]?/gi,
+              /,?\s*(?:monospaced?\s+|retro\s+)?pixel\s+(?:block\s+)?font(?:\s+in\s+[a-z-]+)?\s+(?:reading|displaying|showing)\s+["“']?\d{4}["”']?(?:\s+(?:at|in|near)\s+(?:the\s+)?(?:bottom|top|upper|lower)(?:[-\s](?:left|right|center))?(?:\s+(?:corner|edge|frame))?)?/gi,
+              ''
+            )
+            .replace(
+              /\.?\s*(?:Bright\s+)?(?:White|Ivory|Yellow|Amber)?\s*["“']?\d{4}["”']?\s+text\s+in\s+(?:monospaced?\s+)?pixel\s+font[^.!?]*[.!?]?/gi,
               ''
             );
         }
         startFrame = startFrame
           .replace(/([.!?])\s*[.!?]+/g, '$1')
           .replace(/,\s*\./g, '.')
+          .replace(/,\s*,+/g, ',')
           .replace(/\s{2,}/g, ' ')
           .trim();
       }
+      // Never let a character physically hold a graphic title card inside the scene
+      startFrame = startFrame
+        .replace(/,?\s*\bholding\s+(?:a|an)\s+[^.,;!?]{0,70}\btitle[\s-]+card\b/gi, '')
+        .replace(/,\s*,+/g, ',')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
 
       startFrame = polishStoryboardProse(deduplicateSentences(startFrame))
         .replace(/[.,;:\s]+$/, '')
@@ -855,6 +909,12 @@ export function findVideoContinuityIssues(
       .replace(/^\(\s*~?\s*\d+\s*s(?:\s+clip)?\s*\)\s*/i, '')
       .replace(/\bAudio\s*:.*$/i, '')
       .trim();
+    const startFrameVisual = startFrame
+      .replace(/Embedded\s+subtitle\s+overlay\s+reading\s*"[^"]*"[\s\S]*?(?=\s*--ar\b|$)/gi, '')
+      .trim();
+    const motionVisual = motionBody
+      .replace(/Keep\s+the\s+embedded\s+subtitle\s*"[^"]*"[\s\S]*$/gi, '')
+      .trim();
 
     // 1. Spoilers before firstSceneIndex
     for (const cid of b.castIds || []) {
@@ -890,7 +950,7 @@ export function findVideoContinuityIssues(
     } else if (
       (() => {
         const freezeMatch = motionBody.match(
-          /\b([a-z][a-z'-]*)\s+remains?\s+(?:perfectly\s+|completely\s+|entirely\s+)?(?:static|still|motionless|frozen)\b/i
+          /\b([a-z][a-z'-]*)\s+(?:remains?|stays?|stands?|sits?)\s+(?:perfectly\s+|completely\s+|entirely\s+)?(?:static|still|motionless|frozen)\b/i
         );
         if (!freezeMatch) return false;
         const subj = freezeMatch[1].toLowerCase();
@@ -929,7 +989,7 @@ export function findVideoContinuityIssues(
     }
 
     // 4. Leftover motion wording inside frozen Start Frame
-    if (START_FRAME_MOTION_LEAK_RE.test(startFrame)) {
+    if (START_FRAME_MOTION_LEAK_RE.test(startFrameVisual)) {
       issues.push({
         sceneIndex,
         beatIndex: b.beatIndex,
@@ -959,8 +1019,40 @@ export function findVideoContinuityIssues(
       }
     }
 
-    // 6. Photoreal contamination on stylized art
-    if (isStylized && (PHOTOREAL_CONTAMINATION_RE.test(startFrame) || PHOTOREAL_CONTAMINATION_RE.test(motion))) {
+    // 5b. Consecutive Locked-Off Static clips, Locked-Off Static on a Wide Shot, OR 3+ consecutive identical dynamic cameraMovement clips
+    const curMove = (b.cameraMovement || '').trim().toLowerCase();
+    const isLockedStatic = /^locked[-\s]?off\s+static$/i.test(curMove);
+    if (isLockedStatic && /\bwide\b/i.test(b.shotType || '')) {
+      issues.push({
+        sceneIndex,
+        beatIndex: b.beatIndex,
+        code: 'repeated_framing',
+        message: 'Uses "Locked-Off Static" on a Wide Shot; reserve Locked-Off Static for tight Close-Ups and use Lateral Parallax Truck, Slow Push-In, or Crane Boom Up on Wide Shots.',
+      });
+    } else if (i >= 1) {
+      const prevMove = (flatBeats[i - 1].beat.cameraMovement || '').trim().toLowerCase();
+      if (isLockedStatic && /^locked[-\s]?off\s+static$/i.test(prevMove)) {
+        issues.push({
+          sceneIndex,
+          beatIndex: b.beatIndex,
+          code: 'repeated_framing',
+          message: `Repeats "${b.cameraMovement}" on consecutive clips; switch this clip to a dynamic AI-safe camera movement (Slow Push-In, Lateral Parallax Truck, Subtle 30-Degree Arc, or Handheld POV).`,
+        });
+      } else if (i >= 2 && curMove && curMove !== 'static' && curMove === prevMove) {
+        const prev2Move = (flatBeats[i - 2].beat.cameraMovement || '').trim().toLowerCase();
+        if (curMove === prev2Move) {
+          issues.push({
+            sceneIndex,
+            beatIndex: b.beatIndex,
+            code: 'repeated_framing',
+            message: `Repeats "${b.cameraMovement}" for 3 consecutive clips; switch to a contrasting camera movement.`,
+          });
+        }
+      }
+    }
+
+    // 6. Photoreal contamination on stylized art OR retro-3D jargon on non-retro styles
+    if (isStylized && (PHOTOREAL_CONTAMINATION_RE.test(startFrameVisual) || PHOTOREAL_CONTAMINATION_RE.test(motionVisual))) {
       issues.push({
         sceneIndex,
         beatIndex: b.beatIndex,
@@ -968,9 +1060,20 @@ export function findVideoContinuityIssues(
         message: 'Photoreal lens or skin term clashes with the locked stylized art mode.',
       });
     }
+    if (!RETRO_3D_STYLE_RE.test(`${bible.styleTag || ''} ${bible.worldStyle || ''} ${bible.styleFamily || ''}`)) {
+      const retroMatch = `${startFrameVisual} ${motionVisual}`.match(RETRO_3D_CONTAMINATION_RE);
+      if (retroMatch) {
+        issues.push({
+          sceneIndex,
+          beatIndex: b.beatIndex,
+          code: 'style_contamination',
+          message: `Retro-3D term "${retroMatch[0]}" clashes with "${bible.worldStyle || bible.styleFamily}"; use style-native surface wording.`,
+        });
+      }
+    }
 
     // 7. Raw snake_case ID leak
-    const snakeMatch = `${startFrame} ${motion}`.match(SNAKE_CASE_LEAK_RE);
+    const snakeMatch = `${startFrameVisual} ${motionVisual}`.match(SNAKE_CASE_LEAK_RE);
     if (snakeMatch) {
       issues.push({
         sceneIndex,
@@ -983,9 +1086,9 @@ export function findVideoContinuityIssues(
     const parentScene = scenes.find((s) => s.index === sceneIndex);
     const parentNarr = parentScene?.narratorLine || '';
 
-    // 8. Unfilmable abstractions inside Start Frame or Flow Motion prose
-    const absMatch = `${startFrame} ${motionBody}`.match(
-      /\b(?:memory\s+of\s+the\s+[a-z]+|to\s+signify\b|signif(?:y|ies|ying)\b|holding\s+the\s+legacy\s+together|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:forgotten|protection|past|sacrifices?|memory|passage|history|time|legacy)|unseen\s+presence|as\s+(?:he|she|they)\s+realizes?\b|in\s+realization\b|shutter\s+sound\b|thunder\s+vibration\b|hums?\s+with\b|to\s+emphasize\s+the\b|emphasizing\s+the\b|nature\s+of\s+the\b|looping\s+the\s+(?:scene|shot|frame)\s+back|start\s+of\s+the\s+journey|back\s+to\s+the\s+beginning)\b/i
+    // 8. Unfilmable abstractions & visual-prose audio leaks inside Start Frame or Flow Motion prose (excluding literal embedded subtitle text)
+    const absMatch = `${startFrameVisual} ${motionVisual}`.match(
+      /\b(?:memory\s+of\s+the\s+[a-z]+|to\s+signify\b|signif(?:y|ies|ying)\b|holding\s+the\s+legacy\s+together|symboliz(?:e|es|ing)\s+[^.,;!?]{1,40}|representing\s+(?:the\s+)?(?:forgotten|protection|past|sacrifices?|memory|passage|history|time|legacy)|unseen\s+(?:presence|hum)|resonates?\s+through|as\s+(?:he|she|they)\s+realizes?\b|in\s+realization\b|shutter\s+sound\b|thunder\s+vibration\b|hums?\s+with\b|(?:the\s+)?(?:sharp\s+|loud\s+|faint\s+|distant\s+)?sounds?\s+of\s+[a-z]+\b|(?:floorboards?|wood|boards?|hinges?|stairs?|beams?|timber|rafters?|hull|steel|roof|joists?|girders?|shed|barn|house|cabin|hut|building|structure|walls?)\s+(?:creak(?:s|ed|ing)?|groan(?:s|ed|ing)?)|structural\s+groaning|(?:groaning|creaking)\s+(?:[a-z-]+\s+){0,3}(?:beams?|wood|timber|rafters?|floorboards?|hull|steel|roof|joists?|girders?|support)|metallic\s+whine|(?:feeling|rush|lingering)\s+(?:of\s+)?dread|lingering\s+dread|quiet\s+ache(?:\s+of\s+[a-z]+)?|pale\s+chill\s+of\s+[a-z]+|sharp\s+jolt\s+of\s+[a-z]+|cold\s+knot\s+of\s+[a-z]+|crushing\s+burden\s+of\s+[a-z]+|aching\s+hollow\s+chest|weight\s+of\s+memory|faint\s+tremor|distant\s+rumble\s+of\s+[a-z]+|eerie\s+silence|silence\s+echo(?:ed|es|ing)?|to\s+emphasize\s+the\b|emphasizing\s+the\b|nature\s+of\s+the\b|looping\s+the\s+(?:scene|shot|frame)\s+back|start\s+of\s+the\s+journey|back\s+to\s+the\s+beginning)\b/i
     );
     if (absMatch) {
       issues.push({
@@ -1005,12 +1108,12 @@ export function findVideoContinuityIssues(
     const isActiveOverheadInBlackout =
       (/\b(?:power\s+outage|blackout|completely\s+dead)\b/i.test(combinedBeatText) || isStreetlightShutoff) &&
       /\b(?:flickering|glowing|bright|harsh|buzzing|lit)\s+(?:overhead\s+)?(?:fluorescent|artificial\s+overhead|overhead\s+artificial|streetlights?)\b|\b(?:harsh|buzzing)\s+fluorescent\s+overhead\b|\bharsh\s+artificial\s+overhead\s+lighting\b/i.test(
-        `${startFrame} ${motionBody}`
+        `${startFrameVisual} ${motionVisual}`
       ) &&
       !/\b(?:unlit|dead|dark|off|extinguished)\s+(?:overhead\s+)?(?:fluorescent|streetlights?|lamps?)\b|\b(?:fluorescent|streetlights?)\s+(?:lights?|tubes?)?\s*(?:overhead\s+)?(?:are|is|go|went)\s+(?:dark|dead|off|unlit|extinguished)\b/i.test(
-        startFrame
+        startFrameVisual
       ) &&
-      !/\b(?:before\s+(?:she|he|they)\s+replied|snap\s+off|die\s+out)\b/i.test(`${b.textSpan || ''} ${motionBody}`);
+      !/\b(?:before\s+(?:she|he|they)\s+replied|snap\s+off|die\s+out)\b/i.test(`${b.textSpan || ''} ${motionVisual}`);
     const isSunsetWithArtificialOverhead =
       /\b(?:by\s+sunset|at\s+sunset|during\s+sunset|dusk)\b/i.test(combinedBeatText) &&
       /\bharsh\s+artificial\s+overhead\s+lighting\b/i.test(`${startFrame} ${motionBody}`);
@@ -1037,8 +1140,8 @@ export function findVideoContinuityIssues(
     if (
       /\b(?:today|nowadays|whenever\s+(?:a|an|someone))\b/i.test(parentNarr) &&
       loc &&
-      !/\b(?:museum|gallery|exhibit|archive|vault)\b/i.test(loc.name || '') &&
-      !/\b(?:museum|gallery|exhibit|display\s+case|floorboard|tile|cavity|drain|cabinet|panel|granite\s+stone|niche)\b/i.test(
+      !/\b(?:museum|gallery|exhibit|archive|vault|cellar|crypt|tomb|atrium)\b/i.test(loc.name || '') &&
+      !/\b(?:museum|gallery|exhibit|display\s+case|floorboard|tile|cavity|drain|cabinet|panel|granite\s+stone|niche|plinth)\b/i.test(
         startFrame
       )
     ) {
@@ -1456,6 +1559,10 @@ export async function executeVideoStoryboardPipeline(
       if (openingBeat && 'startFramePrompt' in openingBeat && openingBeat.startFramePrompt) {
         const cleanedHook = openingBeat.startFramePrompt
           .replace(/\s*Embedded subtitle overlay reading\s+"[^"]*"[^.]*\.?/gi, '')
+          .replace(
+            /,?\s*(?:(?:with|featuring|showing|displaying)\s+)?(?:an?\s+)?(?:(?:crisp|clean|bold|minimal|small|subtle|black|white|dark|ivory|circular|flat)\s+)*(?:title[-\s]card(?:\s+overlay)?(?:\s+lettering)?|circle|badge|box|bar|banner|plate|band|rectangle|square)\s+(?:reads|reading|displays|displaying|with)\s+[^.!?]*?(?=,|\.|--ar|$)/gi,
+            ''
+          )
           .replace(/\s*--ar\s+\d+:\d+\s*$/i, '')
           .trim();
         let snippet = cleanedHook;

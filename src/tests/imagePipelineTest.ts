@@ -8,12 +8,15 @@ import { buildCheckpointKey } from '../services/groundedCheckpoint';
 import {
   buildBatchPromptsRequest,
   buildCompactBiblePrompt,
+  buildStyleNativeSurfaceGuidance,
   buildSubtitleStyleSpec,
   buildTargetedPolishPrompt,
   cleanStyleDescription,
+  extractExplicitYearStamp,
   findImageContinuityIssues,
   mergePolishedBeats,
   normalizeCompactBible,
+  polishStoryboardProse,
   stripPhotorealContamination,
   stripPromptBuzzwords,
   stripPromptMetaLeaksAndIds,
@@ -3920,6 +3923,1136 @@ runTest('Debt of Shadows audit regressions: style dedupe, framing normalization,
     shadowBeats.every((b) => !/\bhunched$/i.test(b.trim())),
     `Must not split "hunched || over", got: ${JSON.stringify(shadowBeats)}`
   );
+});
+
+runTest('Mina Choice 191-word torture regressions: IBM 1401 non-year, no double style tail, facial CU lower-body skip, ongoing-night/morning lighting checks, introspection leak, and 5 splits', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1927, Mina guarded an IBM 1401 brass ledger.',
+    format: 'short',
+    platform: 'tiktok',
+    characterStyle: 'Retro low-poly PS1 pixelated graphics style with hand-painted dithering graphics',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "Mina's Choice",
+      archetype: 'character_narrative',
+      artStyle: 'Retro low-poly PS1 pixelated graphics style with hand-painted dithering graphics',
+      colorPalette: 'Muted slate and yellow',
+      lighting: 'Neutral daylight',
+      era: '1927',
+      setting: 'Observatory town',
+      worldStyle: 'Retro low-poly PS1 pixelated style with hand-painted dithering graphics',
+      cast: [
+        {
+          id: 'mina_14',
+          name: 'Mina (age 14)',
+          role: 'Protagonist',
+          visualLock: 'Fourteen-year-old Mina in a grey linen dress.',
+          shortLock: 'fourteen-year-old Mina in a grey linen dress',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        { id: 'vault', name: 'Iron Vault', locationType: 'interior', visualLock: 'cramped iron chamber', firstSceneIndex: 1 },
+        { id: 'dome', name: 'Glass Dome', locationType: 'interior', visualLock: 'faceted glass dome interior', firstSceneIndex: 1 },
+      ],
+      stateChanges: [
+        {
+          castId: 'mina_14',
+          fromSceneIndex: 5,
+          untilSceneIndex: 9,
+          visibleChange: 'red cloth bandage wrapped around right ankle',
+        },
+      ],
+    },
+    req
+  );
+
+  // 1 & 2. IBM 1401 must NOT become yearStamp 1401, and partial "in a retro low-poly PS1 pixelated style" tail must NOT double
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 3,
+        narratorLine: 'Tall Glass Wardens recorded every debt beside an IBM 1401 brass ledger.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'beside an IBM 1401 brass ledger.',
+            estimatedSeconds: 3,
+            locationId: 'vault',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Over-the-Shoulder',
+            imagePrompt:
+              'Medium over-the-shoulder shot of a Warden opening a brass ledger in a retro low-poly PS1 pixelated style. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 3,
+        narratorLine: 'Tall Glass Wardens recorded every debt beside an IBM 1401 brass ledger.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'beside an IBM 1401 brass ledger.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  const p = polished[0].beats[0];
+  assert.equal(p.yearStamp, undefined, `IBM 1401 must not emit yearStamp 1401`);
+  assert.ok(!/Title-card lettering reads "1401"/i.test(p.imagePrompt), `Must not stamp 1401: ${p.imagePrompt}`);
+  const ps1Matches = p.imagePrompt.match(/retro low-poly ps1 pixelated style/gi) || [];
+  assert.equal(ps1Matches.length, 1, `Expected single non-doubled style tail, got ${ps1Matches.length}: ${p.imagePrompt}`);
+
+  // 3, 4, 5 & 7. Facial CU skips ankle bandage check; midnight->candle sunlight reversion caught; morning-vs-afternoon caught; introspection leak caught
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 7,
+        narratorLine: 'From inside her timber cottage, she heard a loud crashing sound as the Wardens turned off the streetlights.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'From inside her timber cottage,',
+            estimatedSeconds: 2,
+            locationId: 'vault',
+            shotType: 'Medium Shot',
+            cameraAngle: 'High-Angle',
+            imagePrompt: 'Medium high-angle shot of fourteen-year-old Mina in her grey dress with a red cloth bandage on her ankle in candlelight. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'she heard a loud crashing sound',
+            estimatedSeconds: 2,
+            locationId: 'vault',
+            shotType: 'Close-Up',
+            cameraAngle: 'Low-Angle',
+            castIds: ['mina_14'],
+            imagePrompt: 'Close-up low-angle shot of fourteen-year-old Mina with dark hair, eyes widened and cheekbones lit by soft candlelight. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 9,
+        narratorLine: 'Then Mina stepped inside the glass observatory dome and lit one tallow candle.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'stepped inside the glass observatory dome,',
+            estimatedSeconds: 3,
+            locationId: 'dome',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            castIds: ['mina_14'],
+            imagePrompt: 'Wide eye-level shot of fourteen-year-old Mina with her red ankle bandage as the sun casts long amber beams across the dome in the late sun. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 10,
+        narratorLine: 'Forty years later, elderly Mina stood in the bright morning sun.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'in the bright morning sun.',
+            estimatedSeconds: 3,
+            locationId: 'dome',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt: 'Medium low-angle shot of fifty-four-year-old Mina gazing toward the bright afternoon sun, reflecting on a deep, hidden memory. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+
+  assert.equal(
+    issues.some((i) => i.sceneIndex === 7 && i.code === 'omitted_state_lock'),
+    false,
+    `Face Close-Up must not falsely require ankle bandage when Medium shot shows it: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.sceneIndex === 9 && i.beatIndex === 1 && i.code === 'lighting_contradiction'),
+    `Ongoing-night Scene 9 reverting to late sun must be flagged: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.sceneIndex === 10 && i.beatIndex === 1 && i.code === 'lighting_contradiction'),
+    `Morning-sun Scene 10 using afternoon sun must be flagged: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.sceneIndex === 10 && i.beatIndex === 1 && i.code === 'unfilmable_abstraction'),
+    `Introspection/hidden memory leak must be flagged: ${JSON.stringify(issues)}`
+  );
+
+  // 6. All 5 newly uncovered beat-split guards
+  assert.equal(hasInvalidSplitEnding('pulled on a heavy yellow oilskin', 'raincoat as a black crow perched').invalid, true);
+  assert.equal(hasInvalidSplitEnding('she heard a loud', 'crashing sound outside').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a wave of collective', 'unease gripped the crowd').invalid, true);
+  assert.equal(hasInvalidSplitEnding('as time stood', 'still in the pitch dark.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('and she tore', 'her ankle on jagged stone').invalid, true);
+});
+
+runTest('Harbor Keeper 500-word 2D cel-animation torture test fixes (style guidance, month/day card, audio leak, forearm CU, 9 splits)', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1938, Tomas tended the lantern.',
+    format: 'short',
+    platform: 'tiktok',
+    characterStyle: '1990s hand-drawn cel animation with muted watercolor backgrounds',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+    modelQuality: 'flash31lite',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Harbor Keeper',
+      artStyle: '1990s hand-drawn cel animation with muted watercolor backgrounds',
+      colorPalette: 'slate blue, muted ochre, weathered granite',
+      lighting: 'overcast coastal light',
+      cast: [
+        {
+          id: 'tomas',
+          name: 'Tomas',
+          role: 'Protagonist',
+          visualLock: 'Thirty-eight-year-old Tomas in a heavy olive waxed parka.',
+          shortLock: 'Tomas in a heavy olive waxed parka',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'harbor',
+          name: 'Granite Harbor',
+          locationType: 'exterior',
+          visualLock: 'wet granite seawall beside mist-shrouded waters',
+          firstSceneIndex: 1,
+        },
+      ],
+      stateChanges: [
+        {
+          castId: 'tomas',
+          fromSceneIndex: 8,
+          untilSceneIndex: 17,
+          visibleChange: 'white linen cloth bandage wrapped around his left forearm',
+        },
+      ],
+    },
+    req
+  );
+
+  // 1. Style-native surface guidance for 2D cel animation forbids PS1 jargon; PS1 still gets PS1 jargon
+  const celGuidance = buildStyleNativeSurfaceGuidance(styleProfile.artStyle, styleProfile.styleFamily);
+  assert.ok(/hand-inked|cel-shaded|watercolor/i.test(celGuidance), `Expected 2D cel guidance: ${celGuidance}`);
+  const ps1Guidance = buildStyleNativeSurfaceGuidance('retro low-poly PS1 pixelated style', 'stylized_3d');
+  assert.ok(/faceted polygon edges/i.test(ps1Guidance), `Expected PS1 guidance: ${ps1Guidance}`);
+
+  const batchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: 'In 1938, Tomas tended the lantern.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'In 1938, Tomas tended the lantern.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.ok(batchPrompt.includes('STYLE-NATIVE SURFACES'), 'Batch prompt must retain STYLE-NATIVE SURFACES heading');
+  assert.ok(
+    batchPrompt.includes('clean hand-inked outlines'),
+    '2D cel animation batch prompt must inject 2D cel-shaded surface guidance'
+  );
+
+  // 2. Month/day title-card overlay on "On March 14," is stripped deterministically
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 4,
+        narratorLine: 'On March 14, Tomas pulled on a heavy olive waxed parka.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'On March 14,',
+            estimatedSeconds: 2,
+            locationId: 'harbor',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Wide eye-level shot of the wet granite seawall under overcast skies as a crisp foreground graphic title-card overlay lettering reads March 14 in Typewriter serif font on a transparent black ink plate, rendered in 1990s hand-drawn cel animation with muted watercolor backgrounds style. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 4,
+        narratorLine: 'On March 14, Tomas pulled on a heavy olive waxed parka.',
+        estimatedSeconds: 4,
+        beats: [{ beatIndex: 1, textSpan: 'On March 14,', estimatedSeconds: 2 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.equal(polished[0].beats[0].yearStamp, undefined, 'March 14 must not emit a yearStamp');
+  assert.ok(
+    !/title[-\s]card|March 14/i.test(polished[0].beats[0].imagePrompt),
+    `Expected March 14 title-card overlay to be stripped: ${polished[0].beats[0].imagePrompt}`
+  );
+
+  // 3, 4 & 5. Auditor flags retro-3D bleed on 2D cel, month/day title card, audio leak, and skips forearm bandage on face-only CU
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 4,
+        narratorLine: 'On March 14, Tomas listened inside the lighthouse.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'On March 14,',
+            estimatedSeconds: 2,
+            locationId: 'harbor',
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            imagePrompt:
+              'Wide high-angle shot of the wet granite pier with pixelated textures and dithered shadows as title-card overlay lettering reads "March 14" in 1990s hand-drawn cel animation style. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'Tomas listened inside the lighthouse.',
+            estimatedSeconds: 2,
+            locationId: 'harbor',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt:
+              'Medium low-angle shot of Tomas as he listens to the sound of heavy iron boots climbing the stone stairwell in 1990s hand-drawn cel animation style. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 10,
+        narratorLine: 'Then silence.',
+        estimatedSeconds: 2,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Then silence.',
+            estimatedSeconds: 2,
+            locationId: 'harbor',
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-Level',
+            castIds: ['tomas'],
+            imagePrompt:
+              'Close-up eye-level shot of Tomas with furrowed eyebrows, tight jaw, and darting eyes beside a speckled barn owl perched on his right shoulder in 1990s hand-drawn cel animation style. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+
+  assert.ok(
+    issues.some((i) => i.sceneIndex === 4 && i.beatIndex === 1 && i.code === 'style_contamination'),
+    `Expected retro-3D style_contamination on 2D cel animation: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.sceneIndex === 4 && i.beatIndex === 1 && i.code === 'stray_year_stamp'),
+    `Expected stray_year_stamp on March 14 title-card overlay: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.sceneIndex === 4 && i.beatIndex === 2 && i.code === 'unfilmable_abstraction'),
+    `Expected unfilmable_abstraction on "listens to the sound of": ${JSON.stringify(issues)}`
+  );
+  assert.equal(
+    issues.some((i) => i.sceneIndex === 10 && i.beatIndex === 1 && i.code === 'omitted_state_lock'),
+    false,
+    `Face-only Close-Up must not falsely require left forearm bandage: ${JSON.stringify(issues)}`
+  );
+
+  const polishPrompt = buildTargetedPolishPrompt(issues, [], bible, styleProfile, '--ar 9:16');
+  assert.ok(
+    polishPrompt.includes('Fix repeated_angle_run'),
+    'Targeted polish prompt must include explicit repeated_angle_run instructions'
+  );
+
+  // 6. All 9 newly uncovered beat-split guards from the 500-word Harbor Keeper script
+  assert.equal(hasInvalidSplitEnding('pulled on a heavy olive', 'waxed parka before stepping outside').invalid, true);
+  assert.equal(hasInvalidSplitEnding('as a speckled', 'barn owl landed on his shoulder').invalid, true);
+  assert.equal(hasInvalidSplitEnding('as she bolted', 'the heavy oak hatch shut.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('Tomas walked bent over along', 'the wet granite seawall').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a massive storm', 'wave cracked the seawall').invalid, true);
+  assert.equal(hasInvalidSplitEnding('on the rebuilt', 'dry granite pier at dawn').invalid, true);
+  assert.equal(hasInvalidSplitEnding('wearing a clean', 'grey surveyor coat,').invalid, true);
+  assert.equal(hasInvalidSplitEnding('inside a locked', 'museum glass case.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('they carry the same', 'steady resolve down the aisle.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('pulled on a heavy olive waxed', 'parka as a speckled barn owl').invalid, true);
+  assert.equal(hasInvalidSplitEnding('At noon under thick grey overcast', 'clouds, Tomas walked').invalid, true);
+  assert.equal(hasInvalidSplitEnding('the speckled barn', 'owl burst upward').invalid, true);
+});
+
+runTest('Stop-Motion dual-mode torture fixes: Leica 1932 non-year, Nora Young fake-surname cleanup, older woman flag, sense of authority, and 10 splits', () => {
+  const req: GenerateStoryRequest = {
+    story: 'In 1946, twelve-year-old Nora tucked a Leica 1932 rangefinder inside her satchel.',
+    format: 'short',
+    platform: 'tiktok',
+    characterStyle: 'Stop-motion miniature claymation with hand-sculpted felt textures and tactile matte props style',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+    modelQuality: 'flash31lite',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Night Switchman's Signal",
+      artStyle: 'Stop-motion miniature claymation with hand-sculpted felt textures and tactile matte props style',
+      colorPalette: 'ochre, cobalt, charcoal',
+      lighting: 'soft practical lamp light',
+      cast: [
+        {
+          id: 'nora_young',
+          name: 'Nora (Youth)',
+          role: 'Protagonist',
+          visualLock: 'Twelve-year-old Nora in a faded ochre wool cape.',
+          shortLock: 'twelve-year-old Nora in an ochre cape',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'nora_senior',
+          name: 'Nora (Senior)',
+          role: 'Protagonist',
+          visualLock: 'Fifty-eight-year-old Nora with silver-streaked hair and a brass monocle.',
+          shortLock: 'fifty-eight-year-old Nora with brass monocle',
+          firstSceneIndex: 16,
+        },
+      ],
+      locations: [
+        {
+          id: 'tower',
+          name: 'Brick Signal Tower',
+          locationType: 'exterior',
+          visualLock: 'weathered red brick signal tower beside railway tracks',
+          firstSceneIndex: 1,
+        },
+      ],
+    },
+    req
+  );
+
+  // 1 & 2. Leica 1932 must NOT become yearStamp 1932, and "Nora Young" / "nora_young" must clean cleanly to "Nora"
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 2,
+        narratorLine: 'At bright morning sunrise, Nora tucked a Leica 1932 rangefinder inside her satchel.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'beside a Leica 1932 rangefinder',
+            estimatedSeconds: 2,
+            locationId: 'tower',
+            shotType: 'Close-Up',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Close-up eye-level shot of twelve-year-old Nora Young placing a Leica 1932 rangefinder beside nora_young satchel, Stop-motion miniature claymation with hand-sculpted felt textures and tactile matte props style. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 2,
+        narratorLine: 'At bright morning sunrise, Nora tucked a Leica 1932 rangefinder inside her satchel.',
+        estimatedSeconds: 4,
+        beats: [{ beatIndex: 1, textSpan: 'beside a Leica 1932 rangefinder', estimatedSeconds: 2 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  assert.equal(polished[0].beats[0].yearStamp, undefined, 'Leica 1932 must not emit yearStamp 1932');
+  assert.ok(!/\bNora\s+Young\b|\bnora_young\b/i.test(polished[0].beats[0].imagePrompt), `Fake surname leaked: ${polished[0].beats[0].imagePrompt}`);
+
+  // 3 & 4. "an older woman" in Scene 16 flagged as unnamed_aged_character; "sense of authority" flagged as unfilmable_abstraction
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 16,
+        narratorLine: 'Thirty years later, fifty-eight-year-old Nora with silver-streaked hair stood outside the brick signal tower.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'with silver-streaked hair',
+            estimatedSeconds: 2,
+            locationId: 'tower',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium eye-level shot of an older woman with silver-streaked hair demonstrating a sense of authority outside the brick signal tower, Stop-motion miniature claymation style. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(
+    issues.some((i) => i.code === 'unnamed_aged_character'),
+    `Expected "an older woman" to be flagged as unnamed_aged_character: ${JSON.stringify(issues)}`
+  );
+  assert.ok(
+    issues.some((i) => i.code === 'unfilmable_abstraction'),
+    `Expected "sense of authority" to be flagged as unfilmable_abstraction: ${JSON.stringify(issues)}`
+  );
+
+  // 5. All 10 new split boundaries protected for both Image and Video pipelines
+  assert.equal(hasInvalidSplitEnding('polished a cracked cobalt', 'glass lantern outside').invalid, true);
+  assert.equal(hasInvalidSplitEnding('pulled on a faded ochre', 'wool cape as a cat perched').invalid, true);
+  assert.equal(hasInvalidSplitEnding('as a copper-collared', 'tabby cat perched lightly').invalid, true);
+  assert.equal(hasInvalidSplitEnding('holding her steaming boiled', 'chestnuts close to her chest.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a heavy iron switch', 'gate slammed shut').invalid, true);
+  assert.equal(hasInvalidSplitEnding('tied a dark blue wool', 'sling tightly around her arm').invalid, true);
+  assert.equal(hasInvalidSplitEnding('climbed into the dim loft lit', 'only by one flickering match').invalid, true);
+  assert.equal(hasInvalidSplitEnding('on the rebuilt railway', 'platform wearing a jacket').invalid, true);
+  assert.equal(hasInvalidSplitEnding('wearing a neat', 'navy inspector jacket').invalid, true);
+  assert.equal(hasInvalidSplitEnding('whenever a sleepy', 'commuter checks a watch').invalid, true);
+});
+
+runTest('Minimalist Flat 16:9 Round 3 torture fixes: Patent/Room non-year, stub rebuild with standalone style, bare partial style dedupe, groaning beams, and 9 splits', () => {
+  const style = 'Minimalist flat geometric vector illustration with bold mid-century block silhouettes and crisp negative space style';
+  const req: GenerateStoryRequest = {
+    story: 'In 1884, Ivo checked Patent 1889 inside Room 1892.',
+    format: 'long',
+    platform: 'youtube',
+    characterStyle: style,
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    autoSubtitles: true,
+    loopEndingToHook: true,
+    storyMode: 'auto',
+    modelQuality: 'flash31lite',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: "The Glassmaker's Pact",
+      artStyle: style,
+      colorPalette: 'slate, amber, cobalt',
+      lighting: 'crisp directional light',
+      cast: [
+        { id: 'mara', name: 'Mara', role: 'Protagonist', visualLock: 'Sixteen-year-old Mara in a burgundy vest.', firstSceneIndex: 1 },
+      ],
+      locations: [
+        { id: 'courtyard', name: 'Stone Courtyard', locationType: 'exterior', visualLock: 'stone-paved open courtyard with guild stalls', firstSceneIndex: 1 },
+      ],
+    },
+    req
+  );
+
+  // 1, 2 & 3. Patent 1889 & Room 1892 are NOT yearStamps; stripping November 2 title-card before standalone style sentence triggers stub rebuild; bare partial style tail does NOT double
+  const polished = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'Master Ivo checked Patent 1889 inside Room 1892.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'checked Patent 1889',
+            estimatedSeconds: 2,
+            locationId: 'courtyard',
+            shotType: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            imagePrompt: `Close-up high-angle shot of Master Ivo inspecting Patent 1889 on a brass ledger. Minimalist flat geometric vector illustration. --ar 16:9`,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'inside Room 1892.',
+            estimatedSeconds: 2,
+            locationId: 'courtyard',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt: `Wide low-angle shot of Mara stepping into Room 1892, ${style}. --ar 16:9`,
+          },
+          {
+            beatIndex: 3,
+            textSpan: 'On November 2,',
+            estimatedSeconds: 2,
+            locationId: 'courtyard',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt: `Medium eye-level shot of a crisp foreground graphic title-card overlay reading November 2. ${style}. --ar 16:9`,
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Master Ivo checked Patent 1889 inside Room 1892.',
+        estimatedSeconds: 6,
+        beats: [
+          { beatIndex: 1, textSpan: 'checked Patent 1889', estimatedSeconds: 2 },
+          { beatIndex: 2, textSpan: 'inside Room 1892.', estimatedSeconds: 2 },
+          { beatIndex: 3, textSpan: 'On November 2,', estimatedSeconds: 2 },
+        ],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 16:9'
+  );
+
+  assert.equal(polished[0].beats[0].yearStamp, undefined, 'Patent 1889 must not emit yearStamp 1889');
+  assert.equal(polished[0].beats[1].yearStamp, undefined, 'Room 1892 must not emit yearStamp 1892');
+  const styleHits = polished[0].beats[0].imagePrompt.match(/Minimalist flat geometric vector illustration/gi) || [];
+  assert.equal(styleHits.length, 1, `Bare partial style sentence must not double: ${polished[0].beats[0].imagePrompt}`);
+  assert.ok(
+    !/Medium eye-level shot of\./i.test(polished[0].beats[2].imagePrompt) &&
+      /stone-paved open courtyard/i.test(polished[0].beats[2].imagePrompt),
+    `Expected stub rebuild after stripping November 2 title-card: ${polished[0].beats[2].imagePrompt}`
+  );
+
+  // 4. Groaning beams & plural "sounds of" caught as unfilmable_abstraction, while literal subtitle text is ignored
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 10,
+        narratorLine: 'The ceiling beams groaned overhead.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'beams groaned overhead.',
+            estimatedSeconds: 3,
+            locationId: 'courtyard',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt: `Wide low-angle shot of Mara staring up at groaning beams while the sounds of boots approach below, ${style}. --ar 16:9`,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'while the ceiling beams groaned overhead.',
+            estimatedSeconds: 3,
+            locationId: 'courtyard',
+            shotType: 'Low-Angle Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt: `Low-angle shot looking up at heavy dark timber beams silhouetted against moonlight, ${style}. Embedded subtitle overlay reading "while the ceiling beams groaned overhead." in clean white geometric sans-serif font. --ar 16:9`,
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(
+    issues.some((i) => i.beatIndex === 1 && i.code === 'unfilmable_abstraction'),
+    `Expected "groaning beams" / "sounds of" to be flagged: ${JSON.stringify(issues)}`
+  );
+  assert.equal(
+    issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'),
+    false,
+    `Embedded subtitle reading "beams groaned" must NOT trigger false unfilmable_abstraction: ${JSON.stringify(issues)}`
+  );
+
+  // 4b. Dangling "featuring a sharp," after stripping month/day title-card is cleaned cleanly
+  const danglingFixed = validateAndPolishImageScenes(
+    [
+      {
+        index: 3,
+        narratorLine: 'On November 2, Mara walked the street.',
+        estimatedSeconds: 2,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'On November 2,',
+            estimatedSeconds: 2,
+            locationId: 'courtyard',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt: `Wide eye-level shot of a narrow cobbled street between tall brick facades featuring a sharp, crisp white title-card overlay reading November 2, rendered in ${style}. --ar 16:9`,
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 3,
+        narratorLine: 'On November 2, Mara walked the street.',
+        estimatedSeconds: 2,
+        beats: [{ beatIndex: 1, textSpan: 'On November 2,', estimatedSeconds: 2 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 16:9'
+  );
+  assert.ok(
+    !/featuring\s+a\s+sharp\b/i.test(danglingFixed[0].beats[0].imagePrompt),
+    `Expected dangling "featuring a sharp," removed: ${danglingFixed[0].beats[0].imagePrompt}`
+  );
+
+  // 5. All 9 Round 3 split boundaries protected
+  assert.equal(hasInvalidSplitEnding('poured steaming molten', 'amber glass beside a microscope').invalid, true);
+  assert.equal(hasInvalidSplitEnding('as Mara paid', 'for four silver lenses').invalid, true);
+  assert.equal(hasInvalidSplitEnding('as a brass-winged', 'clockwork sparrow landed').invalid, true);
+  assert.equal(hasInvalidSplitEnding('At midday, glaring vertical', 'sunlight baked the alley').invalid, true);
+  assert.equal(hasInvalidSplitEnding('while Mara carried the cooled', 'cracked amber shard').invalid, true);
+  assert.equal(hasInvalidSplitEnding('the streetlamps went', 'dead across the alley').invalid, true);
+  assert.equal(hasInvalidSplitEnding('while the ceiling', 'beams groaned overhead.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('the clockwork sparrow burst', 'outward through the skylight').invalid, true);
+  assert.equal(hasInvalidSplitEnding('a visibly pregnant', 'Mara gave birth').invalid, true);
+});
+
+runTest('Photoreal 35mm Round 4 torture fixes: (Youth)/(Elder) & fake-surname cleanup, framing header case, hull/whine/silence flags, and 6 splits', () => {
+  const style =
+    'Gritty 1970s 35mm Kodak documentary photography with muted teal-and-amber film grain and natural overcast contrast';
+  const req: GenerateStoryRequest = {
+    story: 'In 1928, Tomas climbed the ladder beside Cape Horn.',
+    characterStyle: style,
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    autoSubtitles: false,
+  };
+  const { bible } = normalizeCompactBible(
+    {
+      title: 'The Cape Horn Watch',
+      archetype: 'character_narrative',
+      artStyle: style,
+      colorPalette: 'muted teal and amber',
+      lighting: 'natural overcast light',
+      era: '1928 and 1963',
+      setting: 'Cape Horn Watchtower',
+      worldStyle: style,
+      cast: [
+        {
+          id: 'tomas_old',
+          name: 'Tomas (Elder)',
+          role: 'Elder Keeper',
+          visualLock: 'Fifty-seven-year-old man with grey mustache and brass monocle.',
+          firstSceneIndex: 13,
+        },
+        {
+          id: 'elena_young',
+          name: 'Elena (Youth)',
+          role: 'Sister',
+          visualLock: 'Fourteen-year-old girl wearing olive skirt.',
+          firstSceneIndex: 3,
+        },
+      ],
+      locations: [
+        {
+          id: 'watchtower',
+          name: 'Watchtower Interior',
+          locationType: 'interior',
+          visualLock: 'a damp stone watchtower',
+          firstSceneIndex: 2,
+        },
+      ],
+    },
+    req
+  );
+
+  // 1. Strip leaked (Youth)/(Elder) parentheticals & unparenthesized fake surname "Tomas Elder"
+  assert.equal(
+    stripPromptMetaLeaksAndIds('Elena (Youth) watches Tomas Elder adjust his coat beside Tomas (Elder).', bible),
+    'Elena watches Tomas adjust his coat beside Tomas.'
+  );
+
+  // 2. Lowercase capitalized framing headers
+  assert.equal(
+    polishStoryboardProse('Medium Eye-Level Shot of Tomas crouching beside the floorboard.'),
+    'Medium eye-level shot of Tomas crouching beside the floorboard.'
+  );
+  assert.equal(
+    polishStoryboardProse('Macro High-Angle Shot of the bent device.'),
+    'Macro high-angle shot of the bent device.'
+  );
+
+  // 3. Catch groaning vertical timber support beam, metallic whine, rush of dread, and eerie silence
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 8,
+        narratorLine: 'Tomas heard the creaking steel hull.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'heard the creaking steel hull',
+            estimatedSeconds: 3,
+            locationId: 'watchtower',
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt: `Wide low-angle shot of Tomas bracing against a groaning vertical timber support beam, ${style}. --ar 9:16`,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'and silence echoed',
+            estimatedSeconds: 3,
+            locationId: 'watchtower',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt: `Medium eye-level shot of Tomas standing while an eerie silence fills the watchtower, ${style}. --ar 9:16`,
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(issues.some((i) => i.beatIndex === 1 && i.code === 'unfilmable_abstraction'));
+  assert.ok(issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'));
+
+  // 4. Round 4 split guards
+  assert.equal(hasInvalidSplitEnding('By sunset, orange storm', 'clouds bruised the sky').invalid, true);
+  assert.equal(hasInvalidSplitEnding('only one sputtering kerosene', 'wick lit the soaked floor').invalid, true);
+  assert.equal(hasInvalidSplitEnding('and felt a cold rush', 'of dread as Elena whispered').invalid, true);
+  assert.equal(hasInvalidSplitEnding('with Model 1954 lying', 'bent between them.').invalid, true);
+  assert.equal(hasInvalidSplitEnding('and a brass monocle clipped', 'above his right eye.').invalid, true);
+});
+
+runTest('Round 5 PS1 retro low-poly 3D regressions: non-year prefixes, PS1 prefix restoration, high-angle framing, and split guards', () => {
+  // 1. Non-year ledger/canon/bell/cellar/lot identifiers must never become year stamps
+  assert.equal(extractExplicitYearStamp('Rami opened Ledger 1455 beside the lamp.'), undefined);
+  assert.equal(extractExplicitYearStamp('They recited Canon 1488 in the courtyard.'), undefined);
+  assert.equal(extractExplicitYearStamp('Bell 1466 cracked across its iron lip.'), undefined);
+  assert.equal(extractExplicitYearStamp('He dragged Lot 1510 into Cistern 1502.'), undefined);
+  assert.equal(extractExplicitYearStamp('In 1478, the eclipse darkened the square.'), '1478');
+  assert.equal(extractExplicitYearStamp('By 1519, Rami had white hair.'), '1519');
+
+  // 2. Surface-only PS1 echoes must NOT suppress restoring the "PS1 retro low-poly 3D" medium prefix
+  const style = 'PS1 retro low-poly 3D with pixelated textures, faceted polygon edges, and dithered shadows';
+  const req: GenerateStoryRequest = {
+    story: 'In 1478, Rami studied Ledger 1455.',
+    characterStyle: style,
+    format: 'short',
+    platform: 'Instagram Reels',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'The Sundial and the Ledger',
+      archetype: 'character_narrative',
+      artStyle: style,
+      colorPalette: 'slate blue and warm ochre',
+      lighting: 'low oil-lamp light',
+      era: '1478 to 1519',
+      setting: 'Courtyard',
+      worldStyle: style,
+      cast: [
+        {
+          id: 'rami',
+          name: 'Rami',
+          role: 'Apprentice',
+          visualLock: 'lean dark-haired apprentice in wool tunic',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'courtyard',
+          name: 'Courtyard',
+          locationType: 'exterior',
+          visualLock: 'limestone courtyard with stone arches',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [],
+    },
+    req
+  );
+  const validated = validateAndPolishImageScenes(
+    [
+      {
+        index: 1,
+        narratorLine: 'Rami opened Ledger 1455.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Rami opened Ledger 1455.',
+            estimatedSeconds: 3,
+            locationId: 'courtyard',
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            imagePrompt:
+              'Wide establishing shot from a high-angle of Rami opening a heavy book on a stone table, rendered with faceted polygon edges, low-resolution pixelated textures, and dithered shadows. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Rami opened Ledger 1455.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Rami opened Ledger 1455.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible,
+    styleProfile,
+    '--ar 9:16'
+  );
+  const outPrompt = validated[0].beats[0].imagePrompt;
+  assert.match(outPrompt, /PS1 retro low-poly 3D/i, `PS1 prefix must be restored when only surface words appear: ${outPrompt}`);
+  assert.match(outPrompt, /^Wide high-angle shot of /i, `Expected normalized framing header: ${outPrompt}`);
+  assert.ok(!/1455\s+title|year\s+1455/i.test(outPrompt), `Ledger 1455 must not stamp a year title card: ${outPrompt}`);
+
+  // 3. Direct polishStoryboardProse check for "Wide establishing shot from a high-angle of"
+  assert.equal(
+    polishStoryboardProse('Wide establishing shot from a high-angle of the courtyard.'),
+    'Wide high-angle shot of the courtyard.'
+  );
+
+  // 4. Round 5 split guards
+  assert.equal(hasInvalidSplitEnding('ink staining her right', 'knuckles as she turned').invalid, true);
+  assert.equal(hasInvalidSplitEnding('iron shackles clamped tight', 'around both wrists').invalid, true);
+  assert.equal(hasInvalidSplitEnding('only a low', 'hiss of steam escaped').invalid, true);
+  assert.equal(hasInvalidSplitEnding('his whispered', 'promise hung in the rain').invalid, true);
+  assert.equal(hasInvalidSplitEnding('against the carved', 'limestone plinth').invalid, true);
+
+  // 5. Paraphrased PS1 worldStyle must not false-flag style_contamination on its own retro-3D terms
+  const imgIssues = findImageContinuityIssues(validated, {
+    ...bible,
+    worldStyle: 'Low-resolution geometry with dithering on shadow transitions',
+    styleTag: 'low-poly aesthetic',
+  });
+  assert.ok(
+    !imgIssues.some((i) => i.code === 'style_contamination'),
+    `Paraphrased PS1 worldStyle must not false-flag style_contamination: ${JSON.stringify(imgIssues)}`
+  );
+});
+
+runTest('Round 6 ukiyo-e woodblock 16:9 regressions: kiln/barrel/sluice non-years, age-word parens, unfilmable flags, and split guards', () => {
+  // 1. Industrial/waterway/storage nouns must never produce year stamps
+  assert.equal(extractExplicitYearStamp('Inside the courtyard of Kiln 1842, he hauled a jar.'), undefined);
+  assert.equal(extractExplicitYearStamp('He rolled planks past Barrel 1877.'), undefined);
+  assert.equal(extractExplicitYearStamp('He knelt beside Sluice 1861.'), undefined);
+  assert.equal(extractExplicitYearStamp('In 1864, seventeen-year-old Kenji crossed the bridge.'), '1864');
+  assert.equal(extractExplicitYearStamp('In 1903, fifty-six-year-old Kenji returned.'), '1903');
+
+  // 2. Spelled-out & numeric age parentheticals ("Kenji (seventeen)", "Kenji (fifty-six)") must strip cleanly
+  const style =
+    'Traditional Japanese woodblock print ukiyo-e illustration with bold sumi-ink contours, flat mineral indigo and vermilion pigments, and visible washi paper grain';
+  const req: GenerateStoryRequest = {
+    story: 'In 1864, Kenji carried raw mineral indigo.',
+    characterStyle: style,
+    format: 'long',
+    platform: 'YouTube',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+  const { bible } = normalizeCompactBible(
+    {
+      title: 'The Salt Bridge and the Kiln',
+      archetype: 'character_narrative',
+      artStyle: style,
+      colorPalette: 'indigo and vermilion',
+      lighting: 'soft overcast daylight',
+      era: '1864 to 1903',
+      setting: 'Coastal Kiln',
+      worldStyle: style,
+      cast: [
+        {
+          id: 'kenji_young',
+          name: 'Kenji (seventeen)',
+          role: 'Apprentice',
+          visualLock: 'lean apprentice in indigo kimono',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'kenji_old',
+          name: 'Kenji (fifty-six)',
+          role: 'Elder',
+          visualLock: 'shaven head and scarred left brow',
+          firstSceneIndex: 12,
+        },
+      ],
+      locations: [
+        {
+          id: 'drying_shed',
+          name: 'Drying Shed',
+          locationType: 'interior',
+          visualLock: 'windowless wooden drying shed',
+          firstSceneIndex: 5,
+        },
+      ],
+      props: [],
+    },
+    req
+  );
+  assert.equal(
+    stripPromptMetaLeaksAndIds('Kenji (seventeen) watches Kenji (fifty-six) by the hearth.', bible),
+    'Kenji watches Kenji by the hearth.'
+  );
+
+  // 3. Round 6 unfilmable phrases flagged
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 5,
+        narratorLine: 'Every floorboard gave a faint tremor.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Every floorboard gave a faint tremor.',
+            estimatedSeconds: 3,
+            locationId: 'drying_shed',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt: `Medium eye-level shot of Hana standing as the wooden floorboard gives a faint tremor, ${style}. --ar 16:9`,
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(issues.some((i) => i.code === 'unfilmable_abstraction'));
+
+  // 4. Round 6 compound split guards
+  assert.equal(hasInvalidSplitEnding('beside a spotted stray', 'dog while smoke clung').invalid, true);
+  assert.equal(hasInvalidSplitEnding('shaven head, scarred left', 'brow, and rusted copper').invalid, true);
+  assert.equal(hasInvalidSplitEnding('laid down her faded vermilion', 'obi beside the ashes').invalid, true);
+  assert.equal(hasInvalidSplitEnding('jar sits behind low', 'glass under track lights').invalid, true);
+  assert.equal(hasInvalidSplitEnding('hauled a cracked stoneware', 'jar packed with planks').invalid, true);
+  assert.equal(hasInvalidSplitEnding('dipped her brush into cold', 'tidal mud and sealed it').invalid, true);
+  assert.equal(hasInvalidSplitEnding('over her soot-stained', 'apron near the kiln').invalid, true);
+  assert.equal(hasInvalidSplitEnding('tucked a rusted copper', 'ladle through his sash').invalid, true);
+});
+
+runTest('Rounds 7-20 torture sweep regressions: 9 non-year prefixes, meta stateChanges filter, year paren strip, unseen hum/regret, and split guards', () => {
+  // 1. All 9 non-year identifier prefixes uncovered across Rounds 7, 8, 9, 11, and 18
+  for (const text of [
+    'past Tram 1919',
+    'inside Booth 1944',
+    'Inside Row 1988,',
+    'opened Flat 2002',
+    'discovered Tape 1998',
+    'behind Bench 2004',
+    'into Shelf 2011',
+    'near glowing Node 2063.',
+    'from Module 2071.',
+  ]) {
+    assert.equal(extractExplicitYearStamp(text), undefined, `Expected no yearStamp for "${text}"`);
+  }
+  assert.equal(extractExplicitYearStamp('In 1994, Marco entered.'), '1994');
+  assert.equal(extractExplicitYearStamp('In 2079, Kai watched the sunrise.'), '2079');
+
+  // 2. Meta stateChanges ("Transitioning out of story", "Age transition from 19 to 41 years old") must be dropped
+  const style =
+    'Soft hand-painted watercolor storybook illustration with visible paper bloom, delicate sepia ink outlines, and translucent pastel washes';
+  const req: GenerateStoryRequest = {
+    story: 'In 1994, Marco carried a thermos.',
+    characterStyle: style,
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+  const { bible } = normalizeCompactBible(
+    {
+      title: 'VHS Thermos Mystery',
+      archetype: 'character_narrative',
+      artStyle: style,
+      colorPalette: 'teal and amber',
+      lighting: 'muted tungsten',
+      era: '1994 to 2016',
+      setting: 'Repair Garage',
+      worldStyle: style,
+      cast: [
+        {
+          id: 'marco_young',
+          name: 'Marco (1994)',
+          role: 'Tech',
+          visualLock: 'lean young man in dark jacket',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'garage',
+          name: 'Repair Garage',
+          locationType: 'interior',
+          visualLock: 'windowless repair garage',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [],
+      stateChanges: [
+        { castId: 'marco_young', fromSceneIndex: 1, visibleChange: 'Transitioning out of story' },
+        { castId: 'marco_young', fromSceneIndex: 1, visibleChange: 'Age transition from 19 to 41 years old' },
+        { castId: 'marco_young', fromSceneIndex: 2, visibleChange: 'wearing a heavy wool coat' },
+      ],
+    },
+    req
+  );
+  assert.equal(bible.stateTimeline?.length, 1, `Meta stateChanges must be filtered out: ${JSON.stringify(bible.stateTimeline)}`);
+  assert.equal(bible.stateTimeline?.[0].condition, 'wearing a heavy wool coat');
+
+  // 3. Year parenthetical strip ("Marco (1994)" -> "Marco")
+  assert.equal(stripPromptMetaLeaksAndIds('Marco (1994) opens the garage door.', bible), 'Marco opens the garage door.');
+
+  // 4. Unseen hum & pale chill of regret flagged
+  const issues = findImageContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'An unseen hum filled the garage.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'An unseen hum filled the garage.',
+            estimatedSeconds: 3,
+            locationId: 'garage',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt: `Medium eye-level shot of Marco standing as an unseen hum resonates through the room, ${style}. --ar 9:16`,
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'Regret showed on her face.',
+            estimatedSeconds: 3,
+            locationId: 'garage',
+            shotType: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            imagePrompt: `Close-up high-angle shot of her face showing a pale chill of regret, ${style}. --ar 9:16`,
+          },
+        ],
+      },
+    ],
+    bible
+  );
+  assert.ok(issues.some((i) => i.beatIndex === 1 && i.code === 'unfilmable_abstraction'));
+  assert.ok(issues.some((i) => i.beatIndex === 2 && i.code === 'unfilmable_abstraction'));
+
+  // 5. Split guards
+  assert.equal(hasInvalidSplitEnding('while a spotted calico', 'cat trotted behind').invalid, true);
+  assert.equal(hasInvalidSplitEnding('beside a curious stray', 'fox near the dock').invalid, true);
 });
 
 console.log('\nAll Text-to-Image behavior tests passed!');
