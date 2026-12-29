@@ -42,6 +42,8 @@ import {
   markBeatCopied,
 } from '../services/copiedBeatsStorage';
 import { rewriteSingleBeatPrompt } from '../services/beatRewriteService';
+import { polishFlaggedImageStoryboard } from '../services/imageStoryboardPipeline';
+import { polishFlaggedVideoStoryboard } from '../services/videoStoryboardPipeline';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
 import { ResultsExportStrip } from './results/ResultsExportStrip';
@@ -59,6 +61,7 @@ interface ResultsViewProps {
   generationStatusMessage?: string | null;
   onCancelGeneration?: () => void;
   onUpdateBeat?: (sceneIndex: number, beatIndex: number, updatedBeat: Beat) => void;
+  onUpdateScenes?: (updatedScenes: Scene[]) => void;
   onOpenAssistant?: () => void;
 }
 
@@ -73,6 +76,7 @@ export default function ResultsView({
   generationStatusMessage,
   onCancelGeneration,
   onUpdateBeat,
+  onUpdateScenes,
   onOpenAssistant,
 }: ResultsViewProps) {
   const { apiKey, modelQuality } = useApiKey();
@@ -118,6 +122,28 @@ export default function ResultsView({
   const [rewriteInstruction, setRewriteInstruction] = useState<string>('');
   const [rewriteError, setRewriteError] = useState<string | null>(null);
   const [rewriteSuccess, setRewriteSuccess] = useState<{ beatKey: string; message: string } | null>(null);
+
+  // Batch Fix Flagged Beats state
+  const [isFixingFlagged, setIsFixingFlagged] = useState(false);
+  const [fixFlaggedStatus, setFixFlaggedStatus] = useState<string | null>(null);
+  const [fixFlaggedFeedback, setFixFlaggedFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const fixFlaggedAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      fixFlaggedAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    fixFlaggedAbortRef.current?.abort();
+    setIsFixingFlagged(false);
+    setFixFlaggedStatus(null);
+    setFixFlaggedFeedback(null);
+  }, [storyFingerprint]);
   const [isDesktopRewriteOpen, setIsDesktopRewriteOpen] = useState<boolean>(false);
   const rewriteAbortRef = useRef<AbortController | null>(null);
 
@@ -350,6 +376,94 @@ export default function ResultsView({
     () => flatBeatRefs.filter(({ scene, beat }) => isBeatFlagged(scene, beat)).length,
     [flatBeatRefs, includeVoiceoverAudio, result.targetVideoDuration]
   );
+
+  const issueFlaggedBeatsCount = useMemo(
+    () => flatBeatRefs.filter(({ beat }) => Boolean(beat.flaggedIssue && beat.flaggedIssue.trim())).length,
+    [flatBeatRefs]
+  );
+
+  const handleFixFlaggedBeats = async () => {
+    if (isFixingFlagged || !onUpdateScenes || !result.storyBible || issueFlaggedBeatsCount === 0) return;
+    if (!apiKey || !apiKey.trim()) {
+      setFixFlaggedFeedback({
+        kind: 'error',
+        message: 'Add your Gemini API key in Settings before fixing flagged beats.',
+      });
+      return;
+    }
+
+    fixFlaggedAbortRef.current?.abort();
+    const controller = new AbortController();
+    fixFlaggedAbortRef.current = controller;
+    const requestFingerprint = storyFingerprintRef.current;
+
+    setIsFixingFlagged(true);
+    setFixFlaggedFeedback(null);
+    setFixFlaggedStatus(`Polishing ${issueFlaggedBeatsCount} flagged ${issueFlaggedBeatsCount === 1 ? 'beat' : 'beats'}...`);
+
+    try {
+      const polishResult =
+        result.generationMode === 'video'
+          ? await polishFlaggedVideoStoryboard({
+              result,
+              format,
+              platform,
+              apiKey,
+              modelQuality,
+              userSignal: controller.signal,
+              onStatusMessage: (msg) => setFixFlaggedStatus(msg),
+            })
+          : await polishFlaggedImageStoryboard({
+              result,
+              format,
+              platform,
+              apiKey,
+              modelQuality,
+              userSignal: controller.signal,
+              onStatusMessage: (msg) => setFixFlaggedStatus(msg),
+            });
+
+      if (
+        controller.signal.aborted ||
+        fixFlaggedAbortRef.current !== controller ||
+        storyFingerprintRef.current !== requestFingerprint
+      ) {
+        return;
+      }
+
+      onUpdateScenes(polishResult.scenes);
+
+      const resolvedCount = Math.max(0, polishResult.beforeBeatCount - polishResult.afterBeatCount);
+      const message =
+        polishResult.beforeBeatCount === 0
+          ? 'All stale beat notes were cleared.'
+          : polishResult.afterBeatCount === 0
+            ? `Resolved all ${polishResult.beforeBeatCount} flagged ${polishResult.beforeBeatCount === 1 ? 'beat' : 'beats'}.`
+            : resolvedCount > 0
+              ? `Fixed ${resolvedCount} of ${polishResult.beforeBeatCount} flagged beats. ${polishResult.afterBeatCount} still need review.`
+              : `No flags could be cleared automatically. ${polishResult.afterBeatCount} still need review.`;
+
+      setFixFlaggedFeedback({ kind: 'success', message });
+      scheduleUiTimer(() => {
+        setFixFlaggedFeedback((curr) => (curr?.kind === 'success' ? null : curr));
+      }, 6000);
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'AbortError' || controller.signal.aborted) return;
+      console.error('Fix Flagged Beats failed:', err);
+      const rawMessage = err instanceof Error ? err.message : '';
+      const friendly =
+        rawMessage && /story bible/i.test(rawMessage)
+          ? rawMessage
+          : 'Could not fix flagged beats right now. Your existing prompts were kept unchanged.';
+      setFixFlaggedFeedback({ kind: 'error', message: friendly });
+    } finally {
+      if (fixFlaggedAbortRef.current === controller) {
+        setIsFixingFlagged(false);
+        setFixFlaggedStatus(null);
+      }
+    }
+  };
 
   const defaultMarkdownFilename = useMemo(
     () =>
@@ -990,22 +1104,70 @@ export default function ResultsView({
               </div>
 
               {isStoryboardFinished && (
-                <span
-                  id="offline-prompt-health-status"
-                  className={`inline-flex items-center gap-1 text-[11px] font-mono ${
-                    flaggedBeatsCount > 0 ? 'text-amber-300' : 'text-emerald-400'
-                  }`}
-                  title="Checked locally with zero Gemini API calls"
-                >
-                  {flaggedBeatsCount > 0 ? (
-                    <span>{flaggedBeatsCount} {flaggedBeatsCount === 1 ? 'beat' : 'beats'} to review</span>
-                  ) : (
-                    <>
-                      <Check size={11} />
-                      <span>All beats ready</span>
-                    </>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {issueFlaggedBeatsCount > 0 && Boolean(result.storyBible) && Boolean(onUpdateScenes) && (
+                    <button
+                      type="button"
+                      id="fix-flagged-beats-btn"
+                      onClick={() => void handleFixFlaggedBeats()}
+                      disabled={isFixingFlagged}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-display font-medium rounded-[3px] text-amber-200 hover:text-black bg-amber-950/40 hover:bg-amber-400 border border-amber-500/45 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                      title="Ask the currently selected Gemini model to rewrite only the beats with flagged continuity notes"
+                    >
+                      <RefreshCw size={11} className={isFixingFlagged ? 'animate-spin shrink-0' : 'shrink-0'} />
+                      <span>
+                        {isFixingFlagged
+                          ? 'Fixing Flagged Beats...'
+                          : `Fix Flagged Beats (${issueFlaggedBeatsCount})`}
+                      </span>
+                    </button>
                   )}
-                </span>
+                  <span
+                    id="offline-prompt-health-status"
+                    className={`inline-flex items-center gap-1 text-[11px] font-mono ${
+                      flaggedBeatsCount > 0 ? 'text-amber-300' : 'text-emerald-400'
+                    }`}
+                    title="Checked locally with zero Gemini API calls"
+                  >
+                    {flaggedBeatsCount > 0 ? (
+                      <span>{flaggedBeatsCount} {flaggedBeatsCount === 1 ? 'beat' : 'beats'} to review</span>
+                    ) : (
+                      <>
+                        <Check size={11} />
+                        <span>All beats ready</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {isStoryboardFinished && (isFixingFlagged && fixFlaggedStatus || fixFlaggedFeedback) && (
+            <div
+              id="fix-flagged-feedback"
+              role={fixFlaggedFeedback?.kind === 'error' ? 'alert' : 'status'}
+              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[3px] border text-xs font-display ${
+                fixFlaggedFeedback?.kind === 'error'
+                  ? 'bg-red-950/35 border-red-500/40 text-red-200'
+                  : isFixingFlagged
+                    ? 'bg-amber-950/25 border-amber-500/35 text-amber-200'
+                    : 'bg-emerald-950/30 border-emerald-500/35 text-emerald-200'
+              }`}
+            >
+              <span>
+                {isFixingFlagged
+                  ? fixFlaggedStatus || 'Fixing flagged beats...'
+                  : fixFlaggedFeedback?.message}
+              </span>
+              {fixFlaggedFeedback?.kind === 'error' && issueFlaggedBeatsCount > 0 && !isFixingFlagged && (
+                <button
+                  type="button"
+                  onClick={() => void handleFixFlaggedBeats()}
+                  className="px-2.5 py-1 text-xs font-display font-medium bg-[#1f1f1d] hover:bg-[#2a2a27] text-white border border-white/20 rounded-[3px] transition-colors shrink-0 cursor-pointer"
+                >
+                  Retry
+                </button>
               )}
             </div>
           )}

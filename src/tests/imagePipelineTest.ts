@@ -16,6 +16,7 @@ import {
   findImageContinuityIssues,
   mergePolishedBeats,
   normalizeCompactBible,
+  polishFlaggedImageScenes,
   polishStoryboardProse,
   stripPhotorealContamination,
   stripPromptBuzzwords,
@@ -5471,6 +5472,162 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
   assert.ok(!md.includes('**Overlay Note (QUOTE):** "1972"'));
 });
 
-console.log('\nAll Text-to-Image behavior tests passed!');
+(async () => {
+  const req: GenerateStoryRequest = {
+    story: 'Clive Wearing sat at his oak desk in the hospital room.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+  };
+  const { bible, styleProfile } = normalizeCompactBible(
+    {
+      title: 'Polish Helper Test',
+      archetype: 'science_anatomy_explainer',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'clinical greys and muted oak',
+      lighting: 'overhead fluorescent',
+      era: '1995',
+      setting: 'Hospital Room',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'clive',
+          name: 'Clive Wearing',
+          role: 'Protagonist',
+          visualLock: '45-year-old man with receding dark hair in a white cotton shirt and grey trousers.',
+          shortLock: '45-year-old man with receding dark hair in white shirt and grey trousers',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'room',
+          name: 'Hospital Room',
+          locationType: 'interior',
+          visualLock: 'pale grey hospital room with linoleum floor and oak desk',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [],
+    },
+    req
+  );
+  const plannedScenes = [
+    {
+      index: 1,
+      narratorLine: req.story,
+      estimatedSeconds: 3,
+      beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 3 }],
+    },
+  ];
+  const cleanScenes = [
+    {
+      index: 1,
+      narratorLine: req.story,
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: req.story,
+          estimatedSeconds: 3,
+          locationId: 'room',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          flaggedIssue: 'Stale old note',
+          imagePrompt:
+            'Medium eye-level shot of Clive Wearing with receding dark hair in a white cotton shirt and grey trousers seated at the oak desk in the pale grey hospital room with linoleum floor, PS1 retro low-poly 3D. --ar 9:16',
+        },
+      ],
+    },
+  ];
+
+  // 1. Clean board clears stale flaggedIssue with 0 LLM calls
+  let calls = 0;
+  const staleCleared = await polishFlaggedImageScenes({
+    scenes: cleanScenes,
+    plannedScenes,
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    apiKey: 'test-key',
+    executeCall: async () => {
+      calls++;
+      return { scenes: [] };
+    },
+  });
+  assert.equal(calls, 0);
+  assert.equal(staleCleared.beforeBeatCount, 0);
+  assert.equal(staleCleared.scenes[0].beats[0].flaggedIssue, undefined);
+
+  // 2. Flagged beat ("structural anchors") gets polished and cleared
+  const flaggedScenes = [
+    {
+      ...cleanScenes[0],
+      beats: [
+        {
+          ...cleanScenes[0].beats[0],
+          flaggedIssue: undefined,
+          imagePrompt:
+            'Medium eye-level shot of Clive Wearing beside the structural anchors of the hospital room, PS1 retro low-poly 3D. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const repaired = await polishFlaggedImageScenes({
+    scenes: flaggedScenes,
+    plannedScenes,
+    bible,
+    styleProfile,
+    aspectFlag: '--ar 9:16',
+    apiKey: 'test-key',
+    executeCall: async () => ({
+      scenes: [
+        {
+          sceneIndex: 1,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Medium Shot',
+              cameraAngle: 'Eye-Level',
+              locationId: 'room',
+              castIds: ['clive'],
+              visualFocus: 'Clive Wearing seated at the oak desk',
+              imagePrompt:
+                'Medium eye-level shot of Clive Wearing with receding dark hair in a white cotton shirt and grey trousers seated at the oak desk in the pale grey hospital room with linoleum floor, PS1 retro low-poly 3D. --ar 9:16',
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  assert.equal(repaired.beforeBeatCount, 1);
+  assert.equal(repaired.afterBeatCount, 0);
+  assert.equal(repaired.scenes[0].beats[0].flaggedIssue, undefined);
+
+  // 3. When all chunks fail in manual mode, throw so caller keeps existing prompts intact
+  await assert.rejects(
+    () =>
+      polishFlaggedImageScenes({
+        scenes: flaggedScenes,
+        plannedScenes,
+        bible,
+        styleProfile,
+        aspectFlag: '--ar 9:16',
+        apiKey: 'test-key',
+        throwOnAllChunksFailed: true,
+        executeCall: async () => {
+          throw new Error('Quota exceeded');
+        },
+      }),
+    /Quota exceeded/
+  );
+  console.log('PASS: polishFlaggedImageScenes clears stale notes, repairs flagged beats, and rejects on total chunk failure');
+  console.log('\nAll Text-to-Image behavior tests passed!');
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
 
 

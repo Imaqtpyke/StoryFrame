@@ -17,6 +17,7 @@ import {
   clampVideoBibleFirstScenes,
   detectConflictingCameraMoves,
   findVideoContinuityIssues,
+  polishFlaggedVideoScenes,
   splitVideoScenesEvenly,
   syncShotMetadataWithStartFrame,
   validateAndPolishVideoScenes,
@@ -3688,6 +3689,136 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
   );
   assert.ok(chunkCount < 20, `Expected early stream abort before chunk 20, got ${chunkCount}`);
   console.log('PASS: readGeminiSseStream aborts runaway repetition loops via maxStreamChars');
+
+  const vReq: GenerateStoryRequest = {
+    story: 'Manfred sat beside the chart table.',
+    characterStyle: 'PS1 retro low-poly 3D',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'video',
+    videoWorkflow: 'i2v',
+    targetVideoDuration: 3,
+  };
+  const { bible: vBible, styleProfile: vStyle } = normalizeCompactBible(
+    {
+      title: 'Video Polish Helper Test',
+      archetype: 'mystery_survival',
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'ocean blue and weathered olive',
+      lighting: 'overcast daylight',
+      era: '1972',
+      setting: 'Yacht Cabin',
+      worldStyle: 'PS1 retro low-poly 3D',
+      cast: [
+        {
+          id: 'manfred',
+          name: 'Manfred',
+          role: 'Protagonist',
+          visualLock: '59-year-old man with short greying hair in an olive green windbreaker and dark trousers.',
+          shortLock: '59-year-old man with greying hair in olive windbreaker and dark trousers',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'cabin',
+          name: 'Yacht Cabin',
+          locationType: 'interior',
+          visualLock: 'varnished teak yacht cabin with brass porthole and chart table',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [],
+    },
+    vReq
+  );
+  const vPlanned = [
+    {
+      index: 1,
+      narratorLine: vReq.story,
+      estimatedSeconds: 3,
+      beats: [{ beatIndex: 1, textSpan: vReq.story, estimatedSeconds: 3 }],
+    },
+  ];
+  const vFlagged = [
+    {
+      index: 1,
+      narratorLine: vReq.story,
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: vReq.story,
+          estimatedSeconds: 3,
+          locationId: 'cabin',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          cameraMovement: 'Slow Push-In',
+          startFramePrompt:
+            'Medium eye-level shot of Manfred beside the structural anchors of the cabin, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt:
+            '(~3s clip) Manfred sits quietly while the camera pushes forward slightly. Audio: Quiet hull creak, no spoken dialogue.',
+          imagePrompt:
+            '(~3s clip) Manfred sits quietly while the camera pushes forward slightly. Audio: Quiet hull creak, no spoken dialogue.',
+        },
+      ],
+    },
+  ];
+  const vRepaired = await polishFlaggedVideoScenes({
+    scenes: vFlagged,
+    plannedScenes: vPlanned,
+    bible: vBible,
+    styleProfile: vStyle,
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: false,
+    apiKey: 'test-key',
+    executeCall: async () => ({
+      scenes: [
+        {
+          sceneIndex: 1,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Medium Shot',
+              cameraAngle: 'Eye-Level',
+              cameraMovement: 'Slow Push-In',
+              locationId: 'cabin',
+              castIds: ['manfred'],
+              startFramePrompt:
+                'Medium eye-level shot of Manfred with short greying hair in an olive green windbreaker and dark trousers seated beside the chart table and brass porthole inside the varnished teak yacht cabin, PS1 retro low-poly 3D. --ar 9:16',
+              i2vMotionPrompt:
+                '(~3s clip) Manfred turns his head toward the brass porthole while the camera pushes forward gently. Audio: Quiet cabin ambience, no spoken dialogue.',
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  assert.equal(vRepaired.beforeBeatCount, 1);
+  assert.equal(vRepaired.afterBeatCount, 0);
+  assert.equal(vRepaired.scenes[0].beats[0].flaggedIssue, undefined);
+
+  await assert.rejects(
+    () =>
+      polishFlaggedVideoScenes({
+        scenes: vFlagged,
+        plannedScenes: vPlanned,
+        bible: vBible,
+        styleProfile: vStyle,
+        aspectFlag: '--ar 9:16',
+        clipSec: 3,
+        includeVoiceover: false,
+        apiKey: 'test-key',
+        throwOnAllChunksFailed: true,
+        executeCall: async () => {
+          throw new Error('Rate limited');
+        },
+      }),
+    /Rate limited/
+  );
+  console.log('PASS: polishFlaggedVideoScenes repairs flagged beats and rejects on total chunk failure');
   console.log('\nAll Text-to-Video pipeline tests passed!');
 })().catch((err) => {
   console.error(err);

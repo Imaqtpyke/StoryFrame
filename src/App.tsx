@@ -37,6 +37,7 @@ import {
   Beat,
   GenerateStoryRequest,
   HistoryItem,
+  Scene,
   StoryGenerationResult,
 } from './types';
 
@@ -470,6 +471,12 @@ function StoryFrameMain() {
     persistUpdatedResult({ ...current, scenes: updatedScenes }, current.title);
   };
 
+  const handleUpdateScenes = (updatedScenes: Scene[]) => {
+    const current = resultRef.current;
+    if (!current) return;
+    persistUpdatedResult({ ...current, scenes: updatedScenes }, current.title);
+  };
+
   const isForbidden =
     activePage === 'generator' && Boolean(errorMessage && isForbiddenError(errorMessage));
 
@@ -567,6 +574,7 @@ function StoryFrameMain() {
                 generationStatusMessage={generationStatusMessage}
                 onCancelGeneration={handleCancelRequest}
                 onUpdateBeat={handleUpdateBeat}
+                onUpdateScenes={handleUpdateScenes}
                 onOpenAssistant={() => setIsAssistantOpen(true)}
               />
             </Suspense>

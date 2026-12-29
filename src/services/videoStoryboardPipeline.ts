@@ -1785,137 +1785,27 @@ export async function executeVideoStoryboardPipeline(
   let detectedIssues = findVideoContinuityIssues(finalScenes, bible);
 
   if (detectedIssues.length > 0 && !req.quotaSaverMode) {
-    // Group issues by unique beat and chunk into <= 12 beats per call to prevent token truncation / silent drop on long scripts
-    const issuesByBeat = new Map<string, VideoContinuityIssue[]>();
-    for (const iss of detectedIssues) {
-      const key = `${iss.sceneIndex}:${iss.beatIndex}`;
-      const list = issuesByBeat.get(key);
-      if (list) list.push(iss);
-      else issuesByBeat.set(key, [iss]);
-    }
-    const beatKeys = Array.from(issuesByBeat.keys());
-    const POLISH_CHUNK_SIZE = 12;
-    const chunks: VideoContinuityIssue[][] = [];
-    for (let i = 0; i < beatKeys.length; i += POLISH_CHUNK_SIZE) {
-      const chunkIssues: VideoContinuityIssue[] = [];
-      for (const k of beatKeys.slice(i, i + POLISH_CHUNK_SIZE)) {
-        chunkIssues.push(...(issuesByBeat.get(k) || []));
-      }
-      if (chunkIssues.length > 0) chunks.push(chunkIssues);
-    }
-
-    const isRecoverablePolishErr = (err: unknown): boolean => {
-      const msg = err instanceof Error ? err.message : String(err ?? '');
-      return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
-    };
-
-    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-      if (userSignal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
-      const chunkIssues = chunks[cIdx];
-      const chunkBeatCount = new Set(chunkIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
-      const chunkMaxStreamChars = Math.max(24000, chunkBeatCount * 4500);
-      const chunkLabel =
-        chunks.length > 1
-          ? `Polishing ${chunkBeatCount} flagged video beat(s) (${cIdx + 1}/${chunks.length})...`
-          : `Polishing ${chunkBeatCount} flagged video beat(s)...`;
-      try {
-        await paceGeminiStep({ apiKey, userSignal, onStatusMessage });
-        onStatusMessage?.(chunkLabel);
-        const polishPrompt = buildVideoPolishPrompt(
-          chunkIssues,
-          finalScenes,
-          bible,
-          styleProfile,
-          aspectFlag,
-          clipSec,
-          subtitleSpec
-        );
-        let rawPolish: RawVideoBatch;
-        try {
-          rawPolish = await executeGeminiSchemaCall<RawVideoBatch>({
-            apiKey,
-            prompt: polishPrompt,
-            modelQuality: req.modelQuality,
-            responseSchema: VIDEO_BATCH_SCHEMA,
-            temperature: 0.25,
-            thinkingLevel: 'low',
-            maxTokens: 16384,
-            maxStreamChars: chunkMaxStreamChars,
-            errorContext: 'Polishing Flagged Video Beats',
-            userSignal,
-            onStatusMessage,
-          });
-        } catch (innerErr) {
-          if (!isRecoverablePolishErr(innerErr) || userSignal?.aborted) throw innerErr;
-          onStatusMessage?.(`Polish chunk ${cIdx + 1}/${chunks.length} looped or hit output limit; retrying tightly...`);
-          rawPolish = await executeGeminiSchemaCall<RawVideoBatch>({
-            apiKey,
-            prompt: polishPrompt,
-            modelQuality: req.modelQuality,
-            responseSchema: VIDEO_BATCH_SCHEMA,
-            temperature: 0.15,
-            thinkingLevel: 'low',
-            maxTokens: 16384,
-            maxStreamChars: chunkMaxStreamChars,
-            errorContext: 'Polishing Flagged Video Beats',
-            userSignal,
-            onStatusMessage,
-          });
-        }
-
-        const polishItems = Array.isArray(rawPolish?.scenes) ? rawPolish.scenes : [];
-        if (polishItems.length > 0) {
-          const flaggedBeatKeys = new Set(
-            chunkIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)
-          );
-          const polishSceneIdxSet = new Set(polishItems.map((p) => p.sceneIndex).filter(Boolean));
-          const plannedToPolish = plan.plannedScenes.filter((s) => polishSceneIdxSet.has(s.index));
-          const repolished = validateAndPolishVideoScenes(
-            polishItems,
-            plannedToPolish,
-            bible,
-            styleProfile,
-            aspectFlag,
-            clipSec,
-            includeVoiceover,
-            subtitleSpec
-          );
-          const rawPolishBeatKeys = new Set<string>();
-          for (const pScene of polishItems) {
-            for (const pBeat of pScene.beats || []) {
-              if (pScene.sceneIndex && pBeat.beatIndex) {
-                const key = `${pScene.sceneIndex}:${pBeat.beatIndex}`;
-                if (flaggedBeatKeys.has(key)) rawPolishBeatKeys.add(key);
-              }
-            }
-          }
-          const repolishedByScene = new Map(repolished.map((s) => [s.index, s]));
-          finalScenes = finalScenes.map((existingScene) => {
-            const repScene = repolishedByScene.get(existingScene.index);
-            if (!repScene) return existingScene;
-            const mergedBeats = existingScene.beats.map((existingBeat) => {
-              const key = `${existingScene.index}:${existingBeat.beatIndex}`;
-              if (!rawPolishBeatKeys.has(key)) return existingBeat;
-              const replacement = repScene.beats.find((rb) => rb.beatIndex === existingBeat.beatIndex);
-              return replacement || existingBeat;
-            });
-            return {
-              ...existingScene,
-              beats: mergedBeats,
-            };
-          });
-        }
-      } catch (err) {
-        if (userSignal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
-          throw err;
-        }
-        console.warn(`Video polish chunk ${cIdx + 1}/${chunks.length} skipped after error:`, err);
-      }
-    }
-    detectedIssues = findVideoContinuityIssues(finalScenes, bible);
+    const polishRun = await polishFlaggedVideoScenes({
+      scenes: finalScenes,
+      plannedScenes: plan.plannedScenes,
+      bible,
+      styleProfile,
+      aspectFlag,
+      clipSec,
+      includeVoiceover,
+      subtitleSpec,
+      apiKey,
+      modelQuality: req.modelQuality,
+      initialIssues: detectedIssues,
+      userSignal,
+      onStatusMessage,
+      throwOnAllChunksFailed: false,
+      paceBeforeChunk: true,
+    });
+    finalScenes = polishRun.scenes;
+  } else {
+    finalScenes = stampVideoIssues(finalScenes, detectedIssues);
   }
-
-  finalScenes = stampVideoIssues(finalScenes, detectedIssues);
   clearGroundedCheckpoint(checkpointKey);
 
   return buildVideoResult({
@@ -1930,5 +1820,268 @@ export async function executeVideoStoryboardPipeline(
     timingSource: plan.timingSource,
     totalPlannedScenes: plan.plannedScenes.length,
     isPartial: false,
+  });
+}
+
+export async function polishFlaggedVideoScenes(params: {
+  scenes: Scene[];
+  plannedScenes: PlannedClipScene[];
+  bible: StoryBible;
+  styleProfile: StyleProfile;
+  aspectFlag: '--ar 9:16' | '--ar 16:9';
+  clipSec: number;
+  includeVoiceover: boolean;
+  subtitleSpec?: SubtitleStyleSpec;
+  apiKey: string;
+  modelQuality?: GenerateStoryRequest['modelQuality'];
+  initialIssues?: VideoContinuityIssue[];
+  userSignal?: AbortSignal;
+  onStatusMessage?: (msg: string) => void;
+  throwOnAllChunksFailed?: boolean;
+  paceBeforeChunk?: boolean;
+  executeCall?: (opts: {
+    apiKey: string;
+    prompt: string;
+    modelQuality?: GenerateStoryRequest['modelQuality'];
+    responseSchema: Record<string, unknown>;
+    temperature: number;
+    thinkingLevel: 'low';
+    maxTokens: number;
+    maxStreamChars: number;
+    errorContext: string;
+    userSignal?: AbortSignal;
+    onStatusMessage?: (msg: string) => void;
+  }) => Promise<RawVideoBatch>;
+}): Promise<{
+  scenes: Scene[];
+  beforeBeatCount: number;
+  afterBeatCount: number;
+  remainingIssuesCount: number;
+}> {
+  const {
+    scenes,
+    plannedScenes,
+    bible,
+    styleProfile,
+    aspectFlag,
+    clipSec,
+    includeVoiceover,
+    subtitleSpec,
+    apiKey,
+    modelQuality,
+    userSignal,
+    onStatusMessage,
+    throwOnAllChunksFailed = true,
+    paceBeforeChunk = false,
+    executeCall = executeGeminiSchemaCall,
+  } = params;
+
+  const detectedIssues = params.initialIssues ?? findVideoContinuityIssues(scenes, bible);
+  const beforeBeatCount = new Set(detectedIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
+  if (detectedIssues.length === 0) {
+    return {
+      scenes: stampVideoIssues(scenes, []),
+      beforeBeatCount: 0,
+      afterBeatCount: 0,
+      remainingIssuesCount: 0,
+    };
+  }
+
+  let finalScenes = scenes;
+  const issuesByBeat = new Map<string, VideoContinuityIssue[]>();
+  for (const iss of detectedIssues) {
+    const key = `${iss.sceneIndex}:${iss.beatIndex}`;
+    const list = issuesByBeat.get(key);
+    if (list) list.push(iss);
+    else issuesByBeat.set(key, [iss]);
+  }
+  const beatKeys = Array.from(issuesByBeat.keys());
+  const POLISH_CHUNK_SIZE = 12;
+  const chunks: VideoContinuityIssue[][] = [];
+  for (let i = 0; i < beatKeys.length; i += POLISH_CHUNK_SIZE) {
+    const chunkIssues: VideoContinuityIssue[] = [];
+    for (const k of beatKeys.slice(i, i + POLISH_CHUNK_SIZE)) {
+      chunkIssues.push(...(issuesByBeat.get(k) || []));
+    }
+    if (chunkIssues.length > 0) chunks.push(chunkIssues);
+  }
+
+  const isRecoverablePolishErr = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
+  };
+
+  let succeededChunks = 0;
+  let lastError: unknown = null;
+
+  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+    if (userSignal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
+    const chunkIssues = chunks[cIdx];
+    const chunkBeatCount = new Set(chunkIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
+    const chunkMaxStreamChars = Math.max(24000, chunkBeatCount * 4500);
+    const chunkLabel =
+      chunks.length > 1
+        ? `Polishing ${chunkBeatCount} flagged video beat(s) (${cIdx + 1}/${chunks.length})...`
+        : `Polishing ${chunkBeatCount} flagged video beat(s)...`;
+    try {
+      if (paceBeforeChunk) {
+        await paceGeminiStep({ apiKey, userSignal, onStatusMessage });
+      }
+      onStatusMessage?.(chunkLabel);
+      const polishPrompt = buildVideoPolishPrompt(
+        chunkIssues,
+        finalScenes,
+        bible,
+        styleProfile,
+        aspectFlag,
+        clipSec,
+        subtitleSpec
+      );
+      let rawPolish: RawVideoBatch;
+      try {
+        rawPolish = await executeCall({
+          apiKey,
+          prompt: polishPrompt,
+          modelQuality,
+          responseSchema: VIDEO_BATCH_SCHEMA,
+          temperature: 0.25,
+          thinkingLevel: 'low',
+          maxTokens: 16384,
+          maxStreamChars: chunkMaxStreamChars,
+          errorContext: 'Polishing Flagged Video Beats',
+          userSignal,
+          onStatusMessage,
+        });
+      } catch (innerErr) {
+        if (!isRecoverablePolishErr(innerErr) || userSignal?.aborted) throw innerErr;
+        onStatusMessage?.(`Polish chunk ${cIdx + 1}/${chunks.length} looped or hit output limit; retrying tightly...`);
+        rawPolish = await executeCall({
+          apiKey,
+          prompt: polishPrompt,
+          modelQuality,
+          responseSchema: VIDEO_BATCH_SCHEMA,
+          temperature: 0.15,
+          thinkingLevel: 'low',
+          maxTokens: 16384,
+          maxStreamChars: chunkMaxStreamChars,
+          errorContext: 'Polishing Flagged Video Beats',
+          userSignal,
+          onStatusMessage,
+        });
+      }
+
+      const polishItems = Array.isArray(rawPolish?.scenes) ? rawPolish.scenes : [];
+      if (polishItems.length > 0) {
+        const flaggedBeatKeys = new Set(chunkIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`));
+        const polishSceneIdxSet = new Set(polishItems.map((p) => p.sceneIndex).filter(Boolean));
+        const plannedToPolish = plannedScenes.filter((s) => polishSceneIdxSet.has(s.index));
+        const repolished = validateAndPolishVideoScenes(
+          polishItems,
+          plannedToPolish,
+          bible,
+          styleProfile,
+          aspectFlag,
+          clipSec,
+          includeVoiceover,
+          subtitleSpec
+        );
+        const rawPolishBeatKeys = new Set<string>();
+        for (const pScene of polishItems) {
+          for (const pBeat of pScene.beats || []) {
+            if (pScene.sceneIndex && pBeat.beatIndex) {
+              const key = `${pScene.sceneIndex}:${pBeat.beatIndex}`;
+              if (flaggedBeatKeys.has(key)) rawPolishBeatKeys.add(key);
+            }
+          }
+        }
+        const repolishedByScene = new Map(repolished.map((s) => [s.index, s]));
+        finalScenes = finalScenes.map((existingScene) => {
+          const repScene = repolishedByScene.get(existingScene.index);
+          if (!repScene) return existingScene;
+          const mergedBeats = existingScene.beats.map((existingBeat) => {
+            const key = `${existingScene.index}:${existingBeat.beatIndex}`;
+            if (!rawPolishBeatKeys.has(key)) return existingBeat;
+            const replacement = repScene.beats.find((rb) => rb.beatIndex === existingBeat.beatIndex);
+            return replacement || existingBeat;
+          });
+          return {
+            ...existingScene,
+            beats: mergedBeats,
+          };
+        });
+      }
+      succeededChunks++;
+    } catch (err) {
+      if (userSignal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw err;
+      }
+      lastError = err;
+      console.warn(`Video polish chunk ${cIdx + 1}/${chunks.length} skipped after error:`, err);
+    }
+  }
+
+  if (succeededChunks === 0 && lastError && throwOnAllChunksFailed) {
+    throw lastError;
+  }
+
+  const remainingIssues = findVideoContinuityIssues(finalScenes, bible);
+  finalScenes = stampVideoIssues(finalScenes, remainingIssues);
+  const afterBeatCount = new Set(remainingIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
+  return {
+    scenes: finalScenes,
+    beforeBeatCount,
+    afterBeatCount,
+    remainingIssuesCount: remainingIssues.length,
+  };
+}
+
+export async function polishFlaggedVideoStoryboard(params: {
+  result: StoryGenerationResult;
+  format: 'short' | 'long';
+  platform: string;
+  apiKey: string;
+  modelQuality?: GenerateStoryRequest['modelQuality'];
+  userSignal?: AbortSignal;
+  onStatusMessage?: (msg: string) => void;
+}): Promise<{
+  scenes: Scene[];
+  beforeBeatCount: number;
+  afterBeatCount: number;
+  remainingIssuesCount: number;
+}> {
+  const { result, format, platform, apiKey, modelQuality, userSignal, onStatusMessage } = params;
+  if (!result.storyBible) {
+    throw new Error('This storyboard does not include a Story Bible to check against.');
+  }
+  const aspectFlag: '--ar 9:16' | '--ar 16:9' = format === 'long' ? '--ar 16:9' : '--ar 9:16';
+  const clipSec = result.targetVideoDuration || 5;
+  const includeVoiceover = Boolean(result.videoVoiceoverAudio);
+  const subtitleSpec = result.autoSubtitles ? buildSubtitleStyleSpec(platform, aspectFlag) : undefined;
+  const plannedScenes: PlannedClipScene[] = (result.scenes || []).map((sc) => ({
+    index: sc.index,
+    narratorLine: sc.narratorLine,
+    estimatedSeconds: sc.estimatedSeconds,
+    beats: (sc.beats || []).map((b) => ({
+      beatIndex: b.beatIndex,
+      textSpan: b.textSpan,
+      estimatedSeconds: b.estimatedSeconds,
+    })),
+  }));
+
+  return polishFlaggedVideoScenes({
+    scenes: result.scenes,
+    plannedScenes,
+    bible: result.storyBible,
+    styleProfile: result.styleProfile,
+    aspectFlag,
+    clipSec,
+    includeVoiceover,
+    subtitleSpec,
+    apiKey,
+    modelQuality,
+    userSignal,
+    onStatusMessage,
+    throwOnAllChunksFailed: true,
+    paceBeforeChunk: false,
   });
 }

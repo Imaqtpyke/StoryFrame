@@ -9,6 +9,7 @@ import {
   StoryBibleCharacterStateChange,
   StoryBibleLocation,
   StoryBibleProp,
+  StoryFormat,
   StoryGenerationResult,
   StyleProfile,
   VisualStyleFamily,
@@ -1626,97 +1627,21 @@ export async function executeImageStoryboardPipeline(
 
   if (detectedIssues.length > 0) {
     if (!normalizedReq.quotaSaverMode && !userSignal?.aborted) {
-      // Group issues by unique beat and chunk into <= 12 beats per call to prevent truncation / silent drop on long scripts
-      const issuesByBeat = new Map<string, ImageContinuityIssue[]>();
-      for (const iss of detectedIssues) {
-        const key = `${iss.sceneIndex}:${iss.beatIndex}`;
-        const list = issuesByBeat.get(key);
-        if (list) list.push(iss);
-        else issuesByBeat.set(key, [iss]);
-      }
-      const beatKeys = Array.from(issuesByBeat.keys());
-      const POLISH_CHUNK_SIZE = 12;
-      const chunks: ImageContinuityIssue[][] = [];
-      for (let c = 0; c < beatKeys.length; c += POLISH_CHUNK_SIZE) {
-        const chunkIssues: ImageContinuityIssue[] = [];
-        for (const k of beatKeys.slice(c, c + POLISH_CHUNK_SIZE)) {
-          chunkIssues.push(...(issuesByBeat.get(k) || []));
-        }
-        if (chunkIssues.length > 0) chunks.push(chunkIssues);
-      }
-      const isRecoverablePolishErr = (err: unknown): boolean => {
-        const msg = err instanceof Error ? err.message : String(err ?? '');
-        return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
-      };
-
-      for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-        if (userSignal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
-        const chunkIssues = chunks[cIdx];
-        const chunkBeatCount = new Set(chunkIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
-        const chunkMaxStreamChars = Math.max(24000, chunkBeatCount * 3500);
-        onStatusMessage?.(
-          chunks.length > 1
-            ? `Polishing ${chunkBeatCount} flagged beat(s) for continuity (${cIdx + 1}/${chunks.length})...`
-            : `Polishing ${chunkBeatCount} flagged ${chunkBeatCount === 1 ? 'beat' : 'beats'} for continuity...`
-        );
-        try {
-          const polishPrompt = buildTargetedPolishPrompt(
-            chunkIssues,
-            finalScenes,
-            bible,
-            styleProfile,
-            aspectFlag
-          );
-          let rawPolish: RawBatch;
-          try {
-            rawPolish = await executeGeminiSchemaCall<RawBatch>({
-              apiKey,
-              prompt: polishPrompt,
-              modelQuality: normalizedReq.modelQuality,
-              responseSchema: DIRECT_BATCH_SCHEMA,
-              temperature: 0.25,
-              thinkingLevel: 'low',
-              maxTokens: 16384,
-              maxStreamChars: chunkMaxStreamChars,
-              errorContext: 'Polishing flagged beats',
-              userSignal,
-              onStatusMessage,
-            });
-          } catch (innerErr) {
-            if (!isRecoverablePolishErr(innerErr) || userSignal?.aborted) throw innerErr;
-            rawPolish = await executeGeminiSchemaCall<RawBatch>({
-              apiKey,
-              prompt: polishPrompt,
-              modelQuality: normalizedReq.modelQuality,
-              responseSchema: DIRECT_BATCH_SCHEMA,
-              temperature: 0.15,
-              thinkingLevel: 'low',
-              maxTokens: 16384,
-              maxStreamChars: chunkMaxStreamChars,
-              errorContext: 'Polishing flagged beats',
-              userSignal,
-              onStatusMessage,
-            });
-          }
-          finalScenes = mergePolishedBeats(
-            finalScenes,
-            rawPolish,
-            plan.plannedScenes,
-            bible,
-            styleProfile,
-            aspectFlag,
-            chunkIssues,
-            subtitleSpec
-          );
-        } catch (err) {
-          if (userSignal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
-            throw err;
-          }
-          // Keep the original valid storyboard if an optional polish chunk fails (e.g. transient quota error)
-        }
-      }
-      const remainingIssues = findImageContinuityIssues(finalScenes, bible);
-      finalScenes = stampImageContinuityIssues(finalScenes, remainingIssues);
+      const polishRun = await polishFlaggedImageScenes({
+        scenes: finalScenes,
+        plannedScenes: plan.plannedScenes,
+        bible,
+        styleProfile,
+        aspectFlag,
+        subtitleSpec,
+        apiKey,
+        modelQuality: normalizedReq.modelQuality,
+        initialIssues: detectedIssues,
+        userSignal,
+        onStatusMessage,
+        throwOnAllChunksFailed: false,
+      });
+      finalScenes = polishRun.scenes;
     } else {
       finalScenes = stampImageContinuityIssues(finalScenes, detectedIssues);
     }
@@ -2959,4 +2884,208 @@ export function mergePolishedBeats(
   }));
 
   return validateAndPolishImageScenes(mergedRaw, plannedScenes, bible, styleProfile, aspectFlag, subtitleSpec);
+}
+
+export interface PolishFlaggedStoryboardResult {
+  scenes: Scene[];
+  beforeBeatCount: number;
+  afterBeatCount: number;
+  remainingIssuesCount: number;
+}
+
+export async function polishFlaggedImageScenes(params: {
+  scenes: Scene[];
+  plannedScenes: PlannedClipScene[];
+  bible: StoryBible;
+  styleProfile: StyleProfile;
+  aspectFlag: '--ar 9:16' | '--ar 16:9';
+  subtitleSpec?: SubtitleStyleSpec;
+  apiKey: string;
+  modelQuality?: GenerateStoryRequest['modelQuality'];
+  initialIssues?: ImageContinuityIssue[];
+  userSignal?: AbortSignal;
+  onStatusMessage?: (msg: string) => void;
+  throwOnAllChunksFailed?: boolean;
+  executeCall?: (opts: {
+    apiKey: string;
+    prompt: string;
+    modelQuality?: GenerateStoryRequest['modelQuality'];
+    responseSchema: Record<string, unknown>;
+    temperature: number;
+    thinkingLevel: 'low';
+    maxTokens: number;
+    maxStreamChars: number;
+    errorContext: string;
+    userSignal?: AbortSignal;
+    onStatusMessage?: (msg: string) => void;
+  }) => Promise<RawBatch>;
+}): Promise<PolishFlaggedStoryboardResult> {
+  const {
+    scenes,
+    plannedScenes,
+    bible,
+    styleProfile,
+    aspectFlag,
+    subtitleSpec,
+    apiKey,
+    modelQuality,
+    userSignal,
+    onStatusMessage,
+    throwOnAllChunksFailed = true,
+    executeCall = executeGeminiSchemaCall,
+  } = params;
+
+  const detectedIssues = params.initialIssues ?? findImageContinuityIssues(scenes, bible);
+  const beforeBeatCount = new Set(detectedIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
+  if (detectedIssues.length === 0) {
+    return {
+      scenes: stampImageContinuityIssues(scenes, []),
+      beforeBeatCount: 0,
+      afterBeatCount: 0,
+      remainingIssuesCount: 0,
+    };
+  }
+
+  let finalScenes = scenes;
+  const issuesByBeat = new Map<string, ImageContinuityIssue[]>();
+  for (const iss of detectedIssues) {
+    const key = `${iss.sceneIndex}:${iss.beatIndex}`;
+    const list = issuesByBeat.get(key);
+    if (list) list.push(iss);
+    else issuesByBeat.set(key, [iss]);
+  }
+  const beatKeys = Array.from(issuesByBeat.keys());
+  const POLISH_CHUNK_SIZE = 12;
+  const chunks: ImageContinuityIssue[][] = [];
+  for (let c = 0; c < beatKeys.length; c += POLISH_CHUNK_SIZE) {
+    const chunkIssues: ImageContinuityIssue[] = [];
+    for (const k of beatKeys.slice(c, c + POLISH_CHUNK_SIZE)) {
+      chunkIssues.push(...(issuesByBeat.get(k) || []));
+    }
+    if (chunkIssues.length > 0) chunks.push(chunkIssues);
+  }
+  const isRecoverablePolishErr = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
+  };
+
+  let succeededChunks = 0;
+  let lastError: unknown = null;
+
+  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+    if (userSignal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
+    const chunkIssues = chunks[cIdx];
+    const chunkBeatCount = new Set(chunkIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
+    const chunkMaxStreamChars = Math.max(24000, chunkBeatCount * 3500);
+    onStatusMessage?.(
+      chunks.length > 1
+        ? `Polishing ${chunkBeatCount} flagged beat(s) for continuity (${cIdx + 1}/${chunks.length})...`
+        : `Polishing ${chunkBeatCount} flagged ${chunkBeatCount === 1 ? 'beat' : 'beats'} for continuity...`
+    );
+    try {
+      const polishPrompt = buildTargetedPolishPrompt(chunkIssues, finalScenes, bible, styleProfile, aspectFlag);
+      let rawPolish: RawBatch;
+      try {
+        rawPolish = await executeCall({
+          apiKey,
+          prompt: polishPrompt,
+          modelQuality,
+          responseSchema: DIRECT_BATCH_SCHEMA,
+          temperature: 0.25,
+          thinkingLevel: 'low',
+          maxTokens: 16384,
+          maxStreamChars: chunkMaxStreamChars,
+          errorContext: 'Polishing flagged beats',
+          userSignal,
+          onStatusMessage,
+        });
+      } catch (innerErr) {
+        if (!isRecoverablePolishErr(innerErr) || userSignal?.aborted) throw innerErr;
+        rawPolish = await executeCall({
+          apiKey,
+          prompt: polishPrompt,
+          modelQuality,
+          responseSchema: DIRECT_BATCH_SCHEMA,
+          temperature: 0.15,
+          thinkingLevel: 'low',
+          maxTokens: 16384,
+          maxStreamChars: chunkMaxStreamChars,
+          errorContext: 'Polishing flagged beats',
+          userSignal,
+          onStatusMessage,
+        });
+      }
+      finalScenes = mergePolishedBeats(
+        finalScenes,
+        rawPolish,
+        plannedScenes,
+        bible,
+        styleProfile,
+        aspectFlag,
+        chunkIssues,
+        subtitleSpec
+      );
+      succeededChunks++;
+    } catch (err) {
+      if (userSignal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw err;
+      }
+      lastError = err;
+    }
+  }
+
+  if (succeededChunks === 0 && lastError && throwOnAllChunksFailed) {
+    throw lastError;
+  }
+
+  const remainingIssues = findImageContinuityIssues(finalScenes, bible);
+  finalScenes = stampImageContinuityIssues(finalScenes, remainingIssues);
+  const afterBeatCount = new Set(remainingIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
+  return {
+    scenes: finalScenes,
+    beforeBeatCount,
+    afterBeatCount,
+    remainingIssuesCount: remainingIssues.length,
+  };
+}
+
+export async function polishFlaggedImageStoryboard(params: {
+  result: StoryGenerationResult;
+  format: StoryFormat;
+  platform: string;
+  apiKey: string;
+  modelQuality?: GenerateStoryRequest['modelQuality'];
+  userSignal?: AbortSignal;
+  onStatusMessage?: (msg: string) => void;
+}): Promise<PolishFlaggedStoryboardResult> {
+  const { result, format, platform, apiKey, modelQuality, userSignal, onStatusMessage } = params;
+  if (!result.storyBible) {
+    throw new Error('This storyboard does not include a Story Bible to check against.');
+  }
+  const aspectFlag: '--ar 9:16' | '--ar 16:9' = format === 'long' ? '--ar 16:9' : '--ar 9:16';
+  const subtitleSpec = result.autoSubtitles ? buildSubtitleStyleSpec(platform, aspectFlag) : undefined;
+  const plannedScenes: PlannedClipScene[] = (result.scenes || []).map((sc) => ({
+    index: sc.index,
+    narratorLine: sc.narratorLine,
+    estimatedSeconds: sc.estimatedSeconds,
+    beats: (sc.beats || []).map((b) => ({
+      beatIndex: b.beatIndex,
+      textSpan: b.textSpan,
+      estimatedSeconds: b.estimatedSeconds,
+    })),
+  }));
+
+  return polishFlaggedImageScenes({
+    scenes: result.scenes,
+    plannedScenes,
+    bible: result.storyBible,
+    styleProfile: result.styleProfile,
+    aspectFlag,
+    subtitleSpec,
+    apiKey,
+    modelQuality,
+    userSignal,
+    onStatusMessage,
+    throwOnAllChunksFailed: true,
+  });
 }
