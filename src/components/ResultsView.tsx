@@ -9,6 +9,7 @@ import {
   getDisplayPromptForBeat,
   resolveBeatClipSeconds,
 } from '../services/markdownExport';
+import { formatAttachReferencesLine } from '../services/storyReferences';
 import {
   getPreviewText,
   normalizeDisplaySheet,
@@ -1489,6 +1490,7 @@ export default function ResultsView({
               const canUndoThis = Boolean(rewriteUndoMap[persistentKey]);
               const thisRewriteSuccess =
                 rewriteSuccess?.beatKey === persistentKey ? rewriteSuccess.message : null;
+              const attachRefsLine = formatAttachReferencesLine(inspBeat, result.storyBible);
 
               return (
                 <div
@@ -1560,6 +1562,16 @@ export default function ResultsView({
                       ~{inspClipSec}s
                     </span>
                   </div>
+                  {attachRefsLine && (
+                    <div className="px-5 py-2 bg-[#0C0C0B] border-b border-white/10 text-xs text-[#9C9C96] flex items-baseline gap-2">
+                      <span className="font-display text-[#C4C4BE] font-medium shrink-0">
+                        Attach References:
+                      </span>
+                      <span className="font-narrative text-[#B8B8B2] truncate">
+                        {attachRefsLine}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="p-5 space-y-5 max-h-[calc(100vh-12rem)] overflow-y-auto">
                     {clipboardError && (

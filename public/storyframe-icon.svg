@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="StoryFrame icon">
+  <rect width="512" height="512" rx="48" fill="#0C0C0B"/>
+  <rect x="32" y="32" width="448" height="448" rx="32" fill="none" stroke="#FFFFFF" stroke-width="24"/>
+  <text x="50%" y="53%" dominant-baseline="middle" text-anchor="middle" fill="#FFFFFF" font-family="Georgia, 'Times New Roman', Times, serif" font-size="300" font-weight="700">S</text>
+</svg>

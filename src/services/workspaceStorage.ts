@@ -37,6 +37,9 @@ export function hydrateAllIndexedDbStorage(): Promise<void> {
 
   hydrationPromise = (async () => {
     try {
+      if (typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function') {
+        void navigator.storage.persist().catch(() => {});
+      }
       await Promise.all([
         hydrateHistoryFromIndexedDB(),
         hydrateStylePresetsFromIndexedDB(),

@@ -203,6 +203,9 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
   const incomingDurationSeconds =
     incomingDurationMode !== 'automatic' ? request.durationSeconds : undefined;
   const incomingModelQuality = request.modelQuality || 'standard';
+  const incomingAutoSubtitles = Boolean(request.autoSubtitles);
+  const incomingLoopEnding = Boolean(request.loopEndingToHook);
+  const incomingQuotaSaver = Boolean(request.quotaSaverMode);
   const incomingCustomScenesStr = JSON.stringify(request.customScenes || []);
 
   const itemStory = (item.request?.story || '').trim();
@@ -218,6 +221,9 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
   const itemDurationSeconds =
     itemDurationMode !== 'automatic' ? item.request?.durationSeconds : undefined;
   const itemModelQuality = item.request?.modelQuality || 'standard';
+  const itemAutoSubtitles = Boolean(item.request?.autoSubtitles);
+  const itemLoopEnding = Boolean(item.request?.loopEndingToHook);
+  const itemQuotaSaver = Boolean(item.request?.quotaSaverMode);
   const itemCustomScenesStr = JSON.stringify(item.request?.customScenes || []);
 
   return (
@@ -234,6 +240,9 @@ function isSameHistoryVariant(item: HistoryItem, request: GenerateStoryRequest):
     itemDurationMode === incomingDurationMode &&
     itemDurationSeconds === incomingDurationSeconds &&
     itemModelQuality === incomingModelQuality &&
+    itemAutoSubtitles === incomingAutoSubtitles &&
+    itemLoopEnding === incomingLoopEnding &&
+    itemQuotaSaver === incomingQuotaSaver &&
     itemCustomScenesStr === incomingCustomScenesStr
   );
 }

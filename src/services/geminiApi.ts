@@ -119,11 +119,41 @@ export interface GeminiSseProgress {
   isThinking: boolean;
 }
 
+export function detectTailRepetitionLoop(text: string, minRepeats = 4): boolean {
+  const trimmed = (text || '').trimEnd();
+  if (trimmed.length < 80) return false;
+  const windowText = trimmed.slice(-1400);
+  const len = windowText.length;
+  const minUnit = 20;
+  const maxUnit = Math.min(260, Math.floor(len / minRepeats));
+  const maxOffset = Math.min(16, Math.max(0, len - minUnit * minRepeats));
+  for (let offset = 0; offset <= maxOffset; offset += 4) {
+    const end = len - offset;
+    for (let unitLen = minUnit; unitLen <= maxUnit; unitLen++) {
+      if (end < unitLen * minRepeats) break;
+      const unit = windowText.slice(end - unitLen, end);
+      if (!/[a-z0-9]/i.test(unit)) continue;
+      let matched = true;
+      for (let r = 2; r <= minRepeats; r++) {
+        const start = end - unitLen * r;
+        if (windowText.slice(start, start + unitLen) !== unit) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return true;
+    }
+  }
+  return false;
+}
+
 export async function readGeminiSseStream(
   response: Response,
   opts?: {
     idleTimeoutMs?: number;
     maxStreamChars?: number;
+    maxThoughtChars?: number;
+    disallowThoughtFallback?: boolean;
     userSignal?: AbortSignal;
     onProgress?: (progress: GeminiSseProgress) => void;
   }
@@ -139,7 +169,7 @@ export async function readGeminiSseStream(
       throw new Error(json.error.message);
     }
     return {
-      text: extractGeminiResponseText(json),
+      text: extractGeminiResponseText(json, opts?.disallowThoughtFallback),
       finishReason: json?.candidates?.[0]?.finishReason,
       usageMetadata: json?.usageMetadata,
     };
@@ -149,6 +179,8 @@ export async function readGeminiSseStream(
   const decoder = new TextDecoder('utf-8');
   const startedAt = Date.now();
   const idleTimeoutMs = opts?.idleTimeoutMs ?? 45000;
+  const maxThoughtChars =
+    opts?.maxThoughtChars ?? (opts?.maxStreamChars ? Math.max(24000, opts.maxStreamChars) : undefined);
   let buffer = '';
   let textChunks = '';
   let thoughtChunks = '';
@@ -156,6 +188,8 @@ export async function readGeminiSseStream(
   let usageMetadata: Record<string, unknown> | undefined;
   let lastProgressAt = 0;
   let lastProgressChars = 0;
+  let lastTextLoopCheckLen = 0;
+  let lastThoughtLoopCheckLen = 0;
 
   const emitProgress = (isThinking: boolean, force = false) => {
     if (!opts?.onProgress) return;
@@ -234,6 +268,30 @@ export async function readGeminiSseStream(
             `Stream exceeded ${opts.maxStreamChars} characters (possible runaway repetition loop).`
           );
         }
+        if (maxThoughtChars && thoughtChunks.length > maxThoughtChars) {
+          reader.cancel().catch(() => {});
+          throw new Error(
+            `Reasoning stream exceeded ${maxThoughtChars} characters (possible runaway repetition loop).`
+          );
+        }
+        if (textChunks.length - lastTextLoopCheckLen >= 256) {
+          lastTextLoopCheckLen = textChunks.length;
+          if (detectTailRepetitionLoop(textChunks)) {
+            reader.cancel().catch(() => {});
+            throw new Error(
+              'Detected runaway repetition loop in Gemini stream output.'
+            );
+          }
+        }
+        if (thoughtChunks.length - lastThoughtLoopCheckLen >= 512) {
+          lastThoughtLoopCheckLen = thoughtChunks.length;
+          if (detectTailRepetitionLoop(thoughtChunks)) {
+            reader.cancel().catch(() => {});
+            throw new Error(
+              'Detected runaway repetition loop in Gemini reasoning stream.'
+            );
+          }
+        }
       }
     }
     buffer += decoder.decode();
@@ -247,7 +305,9 @@ export async function readGeminiSseStream(
     reader.releaseLock();
   }
 
-  const finalText = (textChunks.trim() || thoughtChunks.trim());
+  const finalText = opts?.disallowThoughtFallback
+    ? textChunks.trim()
+    : (textChunks.trim() || thoughtChunks.trim());
   return { text: finalText, finishReason, usageMetadata };
 }
 
@@ -294,7 +354,8 @@ function buildGeminiGeneratePayload(opts: {
   if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
   if (responseSchema) generationConfig.responseSchema = responseSchema;
 
-  const isGemini4Family = modelId === 'gemini-helium' || modelId === 'gemini-4-hydrogen';
+  const isGemini4Family =
+    modelId === 'gemini-helium' || modelId === 'gemini-4-hydrogen' || modelId === 'gemini-4-neon';
   const usingThinking = isGeminiThinkingModel(modelId) && thinkingLevel !== 'none';
   if (usingThinking) {
     generationConfig.thinkingConfig = {
@@ -557,7 +618,10 @@ export function sanitizeGeminiErrorMessage(
   return cleaned;
 }
 
-export function extractGeminiResponseText(resJson: GeminiResponsePayload | null | undefined): string {
+export function extractGeminiResponseText(
+  resJson: GeminiResponsePayload | null | undefined,
+  disallowThoughtFallback = false
+): string {
   const parts = resJson?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return '';
   const nonThoughtText = parts
@@ -565,7 +629,7 @@ export function extractGeminiResponseText(resJson: GeminiResponsePayload | null 
     .map((p) => p.text)
     .join('')
     .trim();
-  if (nonThoughtText) return nonThoughtText;
+  if (nonThoughtText || disallowThoughtFallback) return nonThoughtText;
   return parts
     .filter((p): p is GeminiResponsePart & { text: string } => Boolean(p && typeof p.text === 'string'))
     .map((p) => p.text)
@@ -690,6 +754,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
     const streamResult = await readGeminiSseStream(response, {
       idleTimeoutMs: Math.max(45000, timeoutMs),
       maxStreamChars,
+      disallowThoughtFallback: responseMimeType === 'application/json',
       userSignal,
       onProgress: onStatusMessage
         ? ({ textLength, thoughtLength, isThinking }) => {
@@ -709,13 +774,13 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
     );
     const finishReason = streamResult.finishReason;
     const rawText = streamResult.text;
-    if (!rawText) {
-      throw new Error(`Empty response from ${errorContext}`);
-    }
     if (finishReason === 'MAX_TOKENS' && responseMimeType === 'application/json') {
       throw new Error(
         `Response from ${errorContext} was truncated at the output token limit. Try a shorter script batch or switch models in Settings.`
       );
+    }
+    if (!rawText) {
+      throw new Error(`Empty response from ${errorContext}`);
     }
 
     if (responseMimeType === 'application/json') {

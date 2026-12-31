@@ -15,7 +15,8 @@ import {
   resolveGeminiModelId,
   sanitizeGeminiErrorMessage,
 } from './geminiApi';
-import { stripPromptBuzzwords } from './imageStoryboardPipeline';
+import { findImageContinuityIssues, stripPromptBuzzwords } from './imageStoryboardPipeline';
+import { findVideoContinuityIssues } from './videoStoryboardPipeline';
 import {
   classifyVisualStyleFamily,
   getStyleNativeRenderCue,
@@ -409,6 +410,8 @@ export async function rewriteSingleBeatPrompt(
       responseSchema: REWRITE_RESPONSE_SCHEMA,
       temperature: 0.25,
       thinkingLevel: 'minimal',
+      maxTokens: 4096,
+      maxStreamChars: 12000,
       errorContext: `Scene ${scene.index} Beat ${beat.beatIndex} rewrite`,
       userSignal,
     });
@@ -445,10 +448,44 @@ export async function rewriteSingleBeatPrompt(
     format,
   });
 
-  const warnings: string[] = [];
+  const { flaggedIssue, warnings } = validateRewrittenBeatContinuity(finalBeat, scene, result);
+  const validatedBeat: Beat = {
+    ...finalBeat,
+    flaggedIssue,
+  };
 
   return {
-    beat: finalBeat,
+    beat: validatedBeat,
     warnings,
+  };
+}
+
+export function validateRewrittenBeatContinuity(
+  rewrittenBeat: Beat,
+  scene: Scene,
+  result: StoryGenerationResult
+): { flaggedIssue: string | undefined; warnings: string[] } {
+  const bible = result.storyBible;
+  if (!bible) {
+    return { flaggedIssue: undefined, warnings: [] };
+  }
+  const candidateScene: Scene = {
+    ...scene,
+    beats: (scene.beats || []).map((b) =>
+      b.beatIndex === rewrittenBeat.beatIndex ? rewrittenBeat : b
+    ),
+  };
+  const isVideo = result.generationMode === 'video';
+  const matchedMessages = isVideo
+    ? findVideoContinuityIssues([candidateScene], bible)
+        .filter((iss) => iss.sceneIndex === scene.index && iss.beatIndex === rewrittenBeat.beatIndex)
+        .map((iss) => iss.message)
+    : findImageContinuityIssues([candidateScene], bible)
+        .filter((iss) => iss.sceneIndex === scene.index && iss.beatIndex === rewrittenBeat.beatIndex)
+        .map((iss) => iss.message);
+
+  return {
+    flaggedIssue: matchedMessages.length > 0 ? matchedMessages.join('; ') : undefined,
+    warnings: matchedMessages,
   };
 }

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="StoryFrame logo">
+  <rect width="640" height="160" fill="#0C0C0B"/>
+  <g transform="translate(88, 42)">
+    <rect x="0" y="0" width="76" height="76" rx="5" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="3"/>
+    <text x="38" y="40" dominant-baseline="middle" text-anchor="middle" fill="#FFFFFF" font-family="Georgia, 'Times New Roman', Times, serif" font-size="40" font-weight="700">S</text>
+  </g>
+  <text x="192" y="84" dominant-baseline="middle" text-anchor="start" fill="#FFFFFF" font-family="'Newsreader', 'Times New Roman', Georgia, serif" font-size="68" font-weight="400" letter-spacing="-1.4">StoryFrame</text>
+</svg>

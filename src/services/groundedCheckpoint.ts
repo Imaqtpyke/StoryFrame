@@ -72,7 +72,7 @@ export function buildCheckpointKey(
   authorNotes: string | undefined,
   format: string,
   generationMode: string,
-  modelQuality: string,
+  _modelQuality: string,
   characterStyle?: string,
   targetVideoDuration?: number,
   _videoWorkflow?: string,
@@ -108,9 +108,8 @@ export function buildCheckpointKey(
   const imgTag = options?.styleImageKey ? `_img_${hashText(options.styleImageKey)}` : '';
   const workflowTag = generationMode === 'video' ? '_i2v' : '';
   const voiceoverTag = generationMode === 'video' && videoVoiceoverAudio ? '_vo' : '';
-  const lowCallTag = options?.quotaSaverMode ? '_lowcall' : '';
   const subtitleTag = options?.autoSubtitles ? '_sub' : '';
-  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}_${modelQuality}${clipTag}${customTag}${yearTag}${modeTag}${loopTag}${platformTag}${durTag}${imgTag}${workflowTag}${voiceoverTag}${lowCallTag}${subtitleTag}`;
+  return `${baseHash}_${PLANNER_VERSION}_${format}_${generationMode}${clipTag}${customTag}${yearTag}${modeTag}${loopTag}${platformTag}${durTag}${imgTag}${workflowTag}${voiceoverTag}${subtitleTag}`;
 }
 
 export async function hydrateCheckpointsFromIndexedDB(): Promise<void> {

@@ -46,6 +46,16 @@ export interface StoryBibleCastTraits {
   accessories?: string[];
 }
 
+export type CastAgeStageLabel = 'infant' | 'child' | 'young' | 'adult' | 'elder';
+
+export interface StoryBibleCastAgeStage {
+  stage: CastAgeStageLabel;
+  fromSceneIndex: number;
+  untilSceneIndex?: number;
+  visualLock: string;
+  shortLock?: string;
+}
+
 export interface StoryBibleCastMember {
   id: string;
   name: string;
@@ -61,6 +71,7 @@ export interface StoryBibleCastMember {
   bootsLock?: string;
   signature?: string[];
   firstSceneIndex?: number;
+  ageStages?: StoryBibleCastAgeStage[];
 }
 
 export interface StoryBiblePropStateVariant {
@@ -232,6 +243,25 @@ export interface StoryBibleSceneContract {
   sceneMode?: 'inhabited' | 'absence_mystery' | 'abstract_concept';
 }
 
+export interface StoryBibleWithheldSecret {
+  secret: string;
+  revealSceneIndex: number;
+}
+
+export interface StoryBiblePropStateChange {
+  propId: string;
+  fromSceneIndex: number;
+  untilSceneIndex?: number;
+  state: string;
+}
+
+export interface StoryBibleLocationStateChange {
+  locationId: string;
+  fromSceneIndex: number;
+  untilSceneIndex?: number;
+  state: string;
+}
+
 export interface StoryBible {
   storyGist?: string;
   beatNotes?: StoryBibleBeatNote[];
@@ -245,6 +275,8 @@ export interface StoryBible {
   whereabouts?: StoryBibleWhereaboutsEntry[];
   paletteAccents?: StoryBiblePaletteAccent[];
   stateTimeline?: StoryBibleCharacterStateChange[];
+  propStates?: StoryBiblePropStateChange[];
+  locationStates?: StoryBibleLocationStateChange[];
   beatLedger?: StoryBibleBeatLedgerEntry[];
   objectStatusLedger?: StoryBibleObjectStatusEntry[];
   threat?: string;
@@ -255,6 +287,7 @@ export interface StoryBible {
   colorScript?: StoryBibleColorScriptEntry[];
   events: string[];
   withheld: string[];
+  withheldSecrets?: StoryBibleWithheldSecret[];
   forbidden: string[];
   worldStyle: string;
   styleTag?: string;

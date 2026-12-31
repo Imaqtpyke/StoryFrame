@@ -2,6 +2,7 @@ import { Beat, GenerationMode, Scene, StoryFormat, StoryGenerationResult } from 
 import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineExport';
 import { isConfinedSingleSettingStory } from './storyAdapter';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
+import { formatAttachReferencesLine } from './storyReferences';
 
 const DANGLING_SLUG_WORDS = new Set([
   'a',
@@ -496,6 +497,10 @@ export function generateProductionMarkdown(
       }
       if (beat.yearStamp) {
         lines.push(`- **Year Stamp:** ${beat.yearStamp}`);
+      }
+      const attachRefs = formatAttachReferencesLine(beat, result.storyBible);
+      if (attachRefs) {
+        lines.push(`- **Attach References:** ${attachRefs}`);
       }
       for (const note of beatNotes) {
         lines.push(`- **Issue Note:** ${note}`);

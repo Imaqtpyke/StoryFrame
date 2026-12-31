@@ -38,13 +38,14 @@ function buildRequestCheckpointKey(req: GenerateStoryRequest): string | null {
     {
       beatMode: req.beatMode,
       customScenes: req.customScenes,
-      yearStamp: req.yearStamp,
-      storyMode: req.storyMode,
+      yearStamp: isVideo ? req.yearStamp : true,
+      storyMode: isVideo ? req.storyMode : 'auto',
       loopEndingToHook: req.loopEndingToHook,
       platform: req.platform,
       durationMode: req.durationMode,
       durationSeconds: req.durationSeconds,
       quotaSaverMode: req.quotaSaverMode,
+      autoSubtitles: req.autoSubtitles,
     }
   );
 }

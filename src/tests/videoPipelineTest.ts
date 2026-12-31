@@ -13,6 +13,7 @@ import { generateProductionMarkdown } from '../services/markdownExport';
 import { buildSingleBeatRewritePrompt } from '../services/beatRewriteService';
 import {
   buildVideoBatchPrompt,
+  buildVideoBatchSystemInstruction,
   buildVideoPolishPrompt,
   clampVideoBibleFirstScenes,
   detectConflictingCameraMoves,
@@ -1316,27 +1317,36 @@ runTest('Collapses doubled articles, recognizes static composition, and includes
   assert.ok(!/The camera holds steady for 3 seconds\./i.test(polished[0].beats[0].i2vMotionPrompt || ''), polished[0].beats[0].i2vMotionPrompt);
 
   // 3. Batch prompt includes previous narration handoff and speaker/idiom/prop-state/location rules
-  const batchPrompt = buildVideoBatchPrompt({
-    batchScenes: [
-      {
-        index: 15,
-        narratorLine: '"Why?"',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: '"Why?"', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    aspectFlag: '--ar 9:16',
-    clipSec: 3,
-    includeVoiceover: false,
-    priorEndingSummary:
-      'Scene 14 Beat 1 ended on Medium Shot (Eye-Level) at market_stall. Previous narration: "Wait, you owe me more than that."',
-  });
+  const batchPrompt =
+    buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: false,
+      bible,
+    }) +
+    '\n' +
+    buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 15,
+          narratorLine: '"Why?"',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: '"Why?"', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: false,
+      priorEndingSummary:
+        'Scene 14 Beat 1 ended on Medium Shot (Eye-Level) at market_stall. Previous narration: "Wait, you owe me more than that."',
+    });
   assert.ok(batchPrompt.includes('Previous narration: "Wait, you owe me more than that."'));
   assert.ok(batchPrompt.includes('SPEAKER & EMOTION TRACKING:'));
   assert.ok(batchPrompt.includes('IDIOMATIC ACTIONS & PROP STATES:'));
-  assert.ok(batchPrompt.includes('LOCATION CONTINUITY:'));
+  assert.ok(batchPrompt.includes('LOCATION CONTINUITY'));
 });
 
 // 14. Regression: 5-script video torture fixes (hyphenated shot sync, active states header, teleported_prop, unfilmable_abstraction, lighting_contradiction)
@@ -1435,21 +1445,30 @@ runTest('Syncs hyphenated/angle-leaked shot metadata, stamps active states, and 
     }
   );
 
-  const batchPrompt = buildVideoBatchPrompt({
-    batchScenes: [
-      {
-        index: 6,
-        narratorLine: 'Leo opened the rusted padlock.',
-        estimatedSeconds: 5,
-        beats: [{ beatIndex: 1, textSpan: 'Leo opened the rusted padlock.', estimatedSeconds: 5 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    aspectFlag: '--ar 9:16',
-    clipSec: 5,
-    includeVoiceover: false,
-  });
+  const batchPrompt =
+    buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+      bible,
+    }) +
+    '\n' +
+    buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 6,
+          narratorLine: 'Leo opened the rusted padlock.',
+          estimatedSeconds: 5,
+          beats: [{ beatIndex: 1, textSpan: 'Leo opened the rusted padlock.', estimatedSeconds: 5 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+    });
   assert.ok(batchPrompt.includes('[Active states: Leo Park: white gauze bandage wrapped around left forearm]'));
   assert.ok(batchPrompt.includes('NEVER teleport'));
 
@@ -1773,27 +1792,36 @@ runTest('Enforces single-dominant AI-safe camera moves, flags conflicting camera
   );
 
   // 1. Batch prompt includes viral single-dominant camera taxonomy, action-first I2V, and expression transition / anchored gaze directives
-  const batchPrompt = buildVideoBatchPrompt({
-    batchScenes: [
-      {
-        index: 1,
-        narratorLine: 'In this town, never answer a knock after midnight.',
-        estimatedSeconds: 5,
-        beats: [{ beatIndex: 1, textSpan: 'In this town, never answer a knock after midnight.', estimatedSeconds: 5 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    aspectFlag: '--ar 9:16',
-    clipSec: 5,
-    includeVoiceover: false,
-  });
-  assert.ok(batchPrompt.includes('SINGLE DOMINANT AI-SAFE CAMERA MOVE'), 'Batch prompt must include single-dominant camera rule');
-  assert.ok(batchPrompt.includes('Lateral Parallax Truck'), 'Batch prompt must list Lateral Parallax Truck');
-  assert.ok(batchPrompt.includes('Subtle 30-Degree Arc'), 'Batch prompt must list Subtle 30-Degree Arc');
-  assert.ok(batchPrompt.includes('Handheld POV'), 'Batch prompt must list Handheld POV');
-  assert.ok(batchPrompt.includes('ACTION-FIRST CONTINUOUS'), 'Batch prompt must enforce action-first I2V discipline');
-  assert.ok(batchPrompt.includes('EXPRESSION TRANSITIONS & ANCHORED EYE GAZE'), 'Batch prompt must include expression transition & anchored eye gaze rule');
+  const batchPrompt =
+    buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+      bible,
+    }) +
+    '\n' +
+    buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 1,
+          narratorLine: 'In this town, never answer a knock after midnight.',
+          estimatedSeconds: 5,
+          beats: [{ beatIndex: 1, textSpan: 'In this town, never answer a knock after midnight.', estimatedSeconds: 5 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+    });
+  assert.ok(batchPrompt.includes('SINGLE DOMINANT AI-SAFE CAMERA MOVE'), 'Batch system instruction must include single-dominant camera rule');
+  assert.ok(batchPrompt.includes('Lateral Parallax Truck'), 'Batch system instruction must list Lateral Parallax Truck');
+  assert.ok(batchPrompt.includes('Subtle 30-Degree Arc'), 'Batch system instruction must list Subtle 30-Degree Arc');
+  assert.ok(batchPrompt.includes('Handheld POV'), 'Batch system instruction must list Handheld POV');
+  assert.ok(batchPrompt.includes('ACTION-FIRST CONTINUOUS'), 'Batch system instruction must enforce action-first I2V discipline');
+  assert.ok(batchPrompt.includes('EXPRESSION TRANSITIONS & ANCHORED EYE GAZE'), 'Batch system instruction must include expression transition & anchored eye gaze rule');
 
   // 2. detectConflictingCameraMoves catches stacked axes and ignores valid single-axis moves or character head tilts
   assert.ok(
@@ -2109,21 +2137,30 @@ runTest('Round 1 Snyder torture fixes: POV typo, a/an article, push/pull & later
   assert.ok(issues.some((i) => i.beatIndex === 3 && i.code === 'unfilmable_abstraction'));
 
   // 4. Batch prompt rules guard repeated moves, POV spelling, and foreground year stamp
-  const batchPrompt = buildVideoBatchPrompt({
-    batchScenes: [
-      {
-        index: 1,
-        narratorLine: 'He stood in the rain.',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: 'He stood in the rain.', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    aspectFlag: '--ar 9:16',
-    clipSec: 3,
-    includeVoiceover: false,
-  });
+  const batchPrompt =
+    buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: false,
+      bible,
+    }) +
+    '\n' +
+    buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 1,
+          narratorLine: 'He stood in the rain.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'He stood in the rain.', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: false,
+    });
   assert.ok(batchPrompt.includes('NEVER repeat the same cameraMovement label on two consecutive clips'));
   assert.ok(batchPrompt.includes('pulls back in a slow push-in'));
   assert.ok(batchPrompt.includes('spell "POV", never "PPV"'));
@@ -2169,22 +2206,31 @@ runTest('Viral torture fixes: wires loopOpeningHook in Video Mode, lowercases le
   };
 
   // 1. loopOpeningHook + zero-freeze subject wording
-  const batchPrompt = buildVideoBatchPrompt({
-    batchScenes: [
-      {
-        index: 4,
-        narratorLine: 'The bubble collapses.',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: 'The bubble collapses.', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    aspectFlag: '--ar 9:16',
-    clipSec: 3,
-    includeVoiceover: true,
-    loopOpeningHook: 'Medium Shot - Medium eye-level shot of mantis shrimp suspended in open water',
-  });
+  const batchPrompt =
+    buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: true,
+      bible,
+    }) +
+    '\n' +
+    buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 4,
+          narratorLine: 'The bubble collapses.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'The bubble collapses.', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: true,
+      loopOpeningHook: 'Medium Shot - Medium eye-level shot of mantis shrimp suspended in open water',
+    });
   assert.ok(batchPrompt.includes('12. LOOP ENDING TO HOOK:'));
   assert.ok(batchPrompt.includes('Medium eye-level shot of mantis shrimp'));
   assert.ok(batchPrompt.includes('NEVER write "remains static" or "remains perfectly still"'));
@@ -2498,23 +2544,32 @@ runTest('3s 5-story torture regressions: dominant slash camera move, no doubled 
   );
 
   // Debt of Shadows shared dynamic lighting & streetlight-shutoff regression in Text-to-Video
-  const videoBatch = buildVideoBatchPrompt({
-    batchScenes: [
-      {
-        index: 1,
-        narratorLine: 'Then the bank turned off the streetlights.',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: 'Then the bank turned off the streetlights.', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    aspectFlag: '--ar 9:16',
-    clipSec: 3,
-    includeVoiceover: true,
-  });
-  assert.ok(/TIME-OF-DAY LIGHTING OVERRIDE/i.test(videoBatch), 'Video batch prompt must enforce time-of-day lighting override');
-  assert.ok(/Match surface materials to/i.test(videoBatch), 'Video batch prompt must enforce style-native surfaces');
+  const videoBatch =
+    buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: true,
+      bible,
+    }) +
+    '\n' +
+    buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 1,
+          narratorLine: 'Then the bank turned off the streetlights.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'Then the bank turned off the streetlights.', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: true,
+    });
+  assert.ok(/TIME-OF-DAY LIGHTING OVERRIDE/i.test(videoBatch), 'Video batch system instruction must enforce time-of-day lighting override');
+  assert.ok(/Match surface materials to/i.test(videoBatch), 'Video batch system instruction must enforce style-native surfaces');
 
   const streetShutoffIssues = findVideoContinuityIssues(
     [
@@ -3396,26 +3451,35 @@ runTest('Clive Wearing specificity, Video PROPS/cutaway wiring, continuity check
   );
 
   // 1. Video batch prompt includes full visualLock for cast & locations, PROPS block, and SCIENCE/ANATOMY CUTAWAY RULE
-  const batchPrompt = buildVideoBatchPrompt({
-    batchScenes: [
-      {
-        index: 1,
-        narratorLine: req.story,
-        estimatedSeconds: 6,
-        beats: [{ beatIndex: 1, textSpan: 'In 1995, a virus destroyed his hippocampus.', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    aspectFlag: '--ar 9:16',
-    clipSec: 3,
-    includeVoiceover: false,
-  });
+  const batchPrompt =
+    buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: false,
+      bible,
+    }) +
+    '\n' +
+    buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 1,
+          narratorLine: req.story,
+          estimatedSeconds: 6,
+          beats: [{ beatIndex: 1, textSpan: 'In 1995, a virus destroyed his hippocampus.', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: false,
+    });
   assert.ok(batchPrompt.includes('PROPS (lock exact color'), 'Video batch prompt must include PROPS block');
   assert.ok(batchPrompt.includes('worn brown leather-bound journal'), 'Video batch prompt must list prop shortLock');
   assert.ok(batchPrompt.includes('drab grey wool trousers'), 'Video batch prompt must pass full cast visualLock');
   assert.ok(batchPrompt.includes('metal hospital bed, and scarred oak desk'), 'Video batch prompt must pass full location visualLock');
-  assert.ok(batchPrompt.includes('SCIENCE/ANATOMY CUTAWAY RULE'), 'Video batch prompt must wire science anatomy cutaway rule');
+  assert.ok(batchPrompt.includes('SCIENCE/ANATOMY CUTAWAY RULE'), 'Video batch system instruction must wire science anatomy cutaway rule');
 
   // 2. Validator catches start-frame motion leaks, meta words, retro-3D blur, 2x identical shot+angle+move, missing appearance, and prop color drift
   const scenes = [
@@ -3628,23 +3692,32 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     },
   ];
 
-  const batchPrompt = buildVideoBatchPrompt({
-    batchScenes: scenes.map((sc) => ({
-      index: sc.index,
-      narratorLine: sc.narratorLine,
-      estimatedSeconds: sc.estimatedSeconds,
-      beats: sc.beats.map((b) => ({
-        beatIndex: b.beatIndex,
-        textSpan: b.textSpan,
-        estimatedSeconds: b.estimatedSeconds,
+  const batchPrompt =
+    buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: false,
+      bible,
+    }) +
+    '\n' +
+    buildVideoBatchPrompt({
+      batchScenes: scenes.map((sc) => ({
+        index: sc.index,
+        narratorLine: sc.narratorLine,
+        estimatedSeconds: sc.estimatedSeconds,
+        beats: sc.beats.map((b) => ({
+          beatIndex: b.beatIndex,
+          textSpan: b.textSpan,
+          estimatedSeconds: b.estimatedSeconds,
+        })),
       })),
-    })),
-    bible,
-    styleProfile,
-    aspectFlag: '--ar 9:16',
-    clipSec: 3,
-    includeVoiceover: false,
-  });
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 3,
+      includeVoiceover: false,
+    });
   assert.ok(batchPrompt.includes('2+ fixed wall, floor, or furniture details'));
   assert.ok(batchPrompt.includes('zero optical background or foreground blur'));
   assert.ok(batchPrompt.includes('never carved or displayed on radios, monitors, screens, dials'));
@@ -3673,8 +3746,14 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
   const stream = new ReadableStream<Uint8Array>({
     pull(controller) {
       chunkCount++;
+      const uniqueChunk = Array.from(
+        { length: 25 },
+        (_, i) => `c${chunkCount}s${i} `
+      )
+        .join('')
+        .padEnd(200, '.');
       const payload = JSON.stringify({
-        candidates: [{ content: { parts: [{ text: 'A'.repeat(200) }] } }],
+        candidates: [{ content: { parts: [{ text: uniqueChunk.slice(0, 200) }] } }],
       });
       controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
       if (chunkCount >= 20) controller.close();
@@ -3819,6 +3898,221 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     /Rate limited/
   );
   console.log('PASS: polishFlaggedVideoScenes repairs flagged beats and rejects on total chunk failure');
+
+  // Option A test: Video validator parity + SceneStateGraph checks
+  const parityBible: StoryBible = {
+    storyGist: 'Parity Check',
+    cast: [
+      { id: 'clara', name: 'Clara', role: 'Lead', visualLock: 'woman in a red coat', firstSceneIndex: 1 },
+    ],
+    locations: [
+      { id: 'yard', name: 'Courtyard', locationType: 'exterior', visualLock: 'stone courtyard', firstSceneIndex: 1 },
+      { id: 'hall', name: 'Hall', locationType: 'interior', visualLock: 'wooden hall', firstSceneIndex: 1 },
+    ],
+    props: [],
+    stateTimeline: [
+      {
+        castId: 'clara',
+        fromSceneIndex: 1,
+        untilSceneIndex: 2,
+        condition: 'soaked wool bandage on forearm',
+        visibleMarkers: ['soaked', 'bandage'],
+      },
+    ],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    worldStyle: 'PS1 retro low-poly 3D',
+    colorPalette: 'cool slate',
+    lighting: 'overcast light',
+    era: 'Present',
+    styleFamily: 'stylized_3d',
+    archetype: 'character_narrative',
+    assumptions: [],
+  };
+  const parityScenes = [
+    {
+      index: 1,
+      narratorLine: 'Years later, Clara walked outside.',
+      estimatedSeconds: 12,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Years later, Clara walked outside.',
+          estimatedSeconds: 3,
+          locationId: 'yard',
+          castIds: ['clara'],
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          cameraMovement: 'Slow Push-In',
+          startFramePrompt:
+            'Low-angle overhead shot of an elderly woman in a red coat sitting on a sofa in the stone courtyard, title-card reads "1942", PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt:
+            '(~3s clip) An infant with an athletic build crawls while the camera pushes forward. Audio: Quiet wind, no spoken dialogue.',
+          imagePrompt:
+            '(~3s clip) An infant with an athletic build crawls while the camera pushes forward. Audio: Quiet wind, no spoken dialogue.',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'She entered the hall.',
+          estimatedSeconds: 3,
+          locationId: 'hall',
+          castIds: ['clara'],
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          cameraMovement: 'Lateral Parallax Truck',
+          startFramePrompt:
+            'Medium eye-level shot of Clara in a blue coat inside the wooden hall, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt: '(~3s clip) Clara turns slightly toward the doorway. Audio: Soft footsteps, no spoken dialogue.',
+          imagePrompt: '(~3s clip) Clara turns slightly toward the doorway. Audio: Soft footsteps, no spoken dialogue.',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'She stepped back out.',
+          estimatedSeconds: 3,
+          locationId: 'yard',
+          castIds: ['clara'],
+          shotType: 'Wide Shot',
+          cameraAngle: 'Eye-Level',
+          cameraMovement: 'Subtle 30-Degree Arc',
+          startFramePrompt:
+            'Wide eye-level shot of Clara in a red coat walking across the stone courtyard, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt: '(~3s clip) Clara walks across the courtyard stones. Audio: Wind gusts, no spoken dialogue.',
+          imagePrompt: '(~3s clip) Clara walks across the courtyard stones. Audio: Wind gusts, no spoken dialogue.',
+        },
+      ],
+    },
+  ];
+  const parityIssues = findVideoContinuityIssues(parityScenes, parityBible);
+  const parityCodes = new Set(parityIssues.map((i) => i.code));
+  for (const expectedCode of [
+    'location_whiplash',
+    'omitted_state_lock',
+    'age_state_contradiction',
+    'unnamed_aged_character',
+    'stray_year_stamp',
+    'repeated_angle_run',
+    'zone_conflict',
+    'camera_contradiction',
+    'wardrobe_drift',
+  ] as const) {
+    assert.ok(parityCodes.has(expectedCode), `Expected video validator to flag ${expectedCode}, got: ${[...parityCodes].join(', ')}`);
+  }
+  console.log('PASS: findVideoContinuityIssues enforces all 6 ported parity checks and SceneStateGraph rules');
+
+  // Phase 1 + Phase 2 Video parity: 180-degree screen direction, no-rewind rule, dynamic Bible context, missing_beat_action, withheld_spoiler, missing_named_entity, prop/location state contradictions
+  const p2VidBible: StoryBible = {
+    ...parityBible,
+    storyGist: 'Clara guards a brass sundial until a forged treaty surfaces.',
+    archetype: 'mystery_thriller',
+    events: ['Clara inspects the sundial', 'The sundial shatters'],
+    forbidden: ['No modern phones'],
+    withheld: ['forged treaty beneath cellar grate'],
+    withheldSecrets: [{ secret: 'forged treaty beneath cellar grate', revealSceneIndex: 3 }],
+    props: [{ id: 'brass_sundial', name: 'Brass Sundial', shortLock: 'tarnished brass sundial' }],
+    propStates: [{ propId: 'brass_sundial', fromSceneIndex: 2, state: 'shattered brass halves' }],
+    locationStates: [{ locationId: 'yard', fromSceneIndex: 2, state: 'flooded stone courtyard' }],
+  };
+  const p2VidSys = buildVideoBatchSystemInstruction({
+    styleProfile: {
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'cool slate',
+      lighting: 'overcast daylight',
+      eraAndSetting: 'stone courtyard',
+      styleFamily: 'stylized_3d',
+    },
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: false,
+    bible: p2VidBible,
+  });
+  assert.ok(p2VidSys.includes('180-degree screen direction'));
+  assert.ok(p2VidSys.includes('Never rewind an already-completed action'));
+
+  const p2VidPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 1,
+        narratorLine: 'Clara was pregnant when she found it.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Clara was pregnant when she found it.', estimatedSeconds: 3 }],
+      },
+    ],
+    bible: p2VidBible,
+    styleProfile: {
+      artStyle: 'PS1 retro low-poly 3D',
+      colorPalette: 'cool slate',
+      lighting: 'overcast daylight',
+      eraAndSetting: 'stone courtyard',
+      styleFamily: 'stylized_3d',
+    },
+    aspectFlag: '--ar 9:16',
+    clipSec: 3,
+    includeVoiceover: false,
+  });
+  assert.ok(p2VidPrompt.includes('Archetype focus (Mystery/Thriller):'));
+  assert.ok(p2VidPrompt.includes('Story Summary: Clara guards a brass sundial'));
+  assert.ok(p2VidPrompt.includes('WITHHELD SECRETS'));
+
+  const p2VidIssues = findVideoContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'Clara was pregnant near the gate.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Clara was pregnant near the gate.',
+            estimatedSeconds: 3,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'yard',
+            castIds: ['clara'],
+            startFramePrompt:
+              'Medium eye-level shot of Clara in a red coat examining a forged treaty beneath cellar grate in the stone courtyard, PS1 retro low-poly 3D. --ar 9:16',
+            i2vMotionPrompt: '(~3s clip) Clara looks toward the gate while the camera performs a slow push-in. Audio: Wind gusts, no spoken dialogue.',
+            imagePrompt: '(~3s clip) Clara looks toward the gate while the camera performs a slow push-in. Audio: Wind gusts, no spoken dialogue.',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'Clara stared at the brass sundial.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Clara stared at the brass sundial.',
+            estimatedSeconds: 3,
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'Lateral Parallax Truck',
+            locationId: 'yard',
+            castIds: [],
+            startFramePrompt:
+              'Wide low-angle shot of an intact pristine brass sundial resting in a bone dry stone courtyard, PS1 retro low-poly 3D. --ar 9:16',
+            i2vMotionPrompt: '(~3s clip) Dust drifts as the camera performs a lateral parallax truck. Audio: Wind gusts, no spoken dialogue.',
+            imagePrompt: '(~3s clip) Dust drifts as the camera performs a lateral parallax truck. Audio: Wind gusts, no spoken dialogue.',
+          },
+        ],
+      },
+    ],
+    p2VidBible
+  );
+  const p2VidCodes = new Set(p2VidIssues.map((i) => i.code));
+  for (const code of [
+    'missing_beat_action',
+    'withheld_spoiler',
+    'missing_named_entity',
+    'prop_state_contradiction',
+    'location_state_contradiction',
+  ] as const) {
+    assert.ok(p2VidCodes.has(code), `Expected video validator to flag ${code}, got: ${[...p2VidCodes].join(', ')}`);
+  }
+  console.log('PASS: Phase 1 & 2 Video parity checks (systemInstruction, 180-degree rule, no-rewind, action parity, grounding & state checks)');
+
   console.log('\nAll Text-to-Video pipeline tests passed!');
 })().catch((err) => {
   console.error(err);

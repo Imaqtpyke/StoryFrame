@@ -80,17 +80,24 @@ export function openStoryFrameDb(): Promise<IDBDatabase | null> {
       };
 
       request.onerror = () => {
-        idbBlockedOrUnavailable = true;
+        const errName = request.error?.name || '';
+        if (errName === 'SecurityError' || errName === 'InvalidStateError') {
+          idbBlockedOrUnavailable = true;
+        }
         dbPromise = null;
         resolve(null);
       };
 
       request.onblocked = () => {
-        // Resolve gracefully without hanging startup if another tab blocks upgrade
+        // Resolve gracefully and clear dbPromise so future operations can retry once unblocked
+        dbPromise = null;
         resolve(null);
       };
-    } catch {
-      idbBlockedOrUnavailable = true;
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'SecurityError') {
+        idbBlockedOrUnavailable = true;
+      }
       dbPromise = null;
       resolve(null);
     }

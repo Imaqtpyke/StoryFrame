@@ -4,10 +4,23 @@ import {
   splitSentenceIntoPhraseBeats,
   verifySceneBeatsJoinToNarration,
 } from '../services/beatSplitting';
-import { buildCheckpointKey } from '../services/groundedCheckpoint';
+import {
+  buildCheckpointKey,
+  clearGroundedCheckpoint,
+  saveGroundedCheckpoint,
+} from '../services/groundedCheckpoint';
+import {
+  clearGroundedProgressForRequest,
+  getGroundedProgressForRequest,
+} from '../services/groundedProgress';
+import {
+  addHistoryItem,
+  clearAllHistory,
+} from '../services/historyStorage';
 import {
   buildBatchPromptsRequest,
   buildCompactBiblePrompt,
+  buildImageBatchSystemInstruction,
   buildStyleNativeSurfaceGuidance,
   buildSubtitleStyleSpec,
   buildTargetedPolishPrompt,
@@ -24,12 +37,22 @@ import {
   validateAndPolishImageScenes,
 } from '../services/imageStoryboardPipeline';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
-import { buildSingleBeatRewritePrompt, normalizeRewrittenBeat } from '../services/beatRewriteService';
+import {
+  formatAttachReferencesLine,
+  resolveBeatReferences,
+} from '../services/storyReferences';
+import {
+  buildSingleBeatRewritePrompt,
+  normalizeRewrittenBeat,
+  validateRewrittenBeatContinuity,
+} from '../services/beatRewriteService';
 import { buildBeatPatternDirective } from '../services/storyAdapter';
 import { generateProductionMarkdown } from '../services/markdownExport';
 import {
+  detectTailRepetitionLoop,
   getGeminiExecutionChain,
   getGeminiModelDisplayName,
+  readGeminiSseStream,
   resolveGeminiModelId,
 } from '../services/geminiApi';
 import {
@@ -196,16 +219,20 @@ runTest('validateAndPolishImageScenes cleans prompts without mangling special ch
   );
 });
 
-// 5. Checkpoint key differs when quotaSaverMode changes
-runTest('buildCheckpointKey isolates quotaSaverMode runs', () => {
+// 5. Checkpoint key stays unified across modelQuality and quotaSaverMode so 429 switches can resume
+runTest('buildCheckpointKey unifies modelQuality and quotaSaverMode for resume', () => {
   const kNormal = buildCheckpointKey('Hello world.', undefined, 'short', 'image', 'standard', '', undefined, undefined, undefined, {
     quotaSaverMode: false,
   });
-  const kLowCall = buildCheckpointKey('Hello world.', undefined, 'short', 'image', 'standard', '', undefined, undefined, undefined, {
+  const kLowCall = buildCheckpointKey('Hello world.', undefined, 'short', 'image', 'lite', '', undefined, undefined, undefined, {
     quotaSaverMode: true,
   });
-  assert.notEqual(kNormal, kLowCall, 'Checkpoint keys must differ when quotaSaverMode is toggled');
-  assert.ok(kLowCall.includes('_lowcall'));
+  assert.equal(kNormal, kLowCall, 'Checkpoint keys must match across modelQuality and quotaSaverMode switches');
+
+  const kSub = buildCheckpointKey('Hello world.', undefined, 'short', 'image', 'standard', '', undefined, undefined, undefined, {
+    autoSubtitles: true,
+  });
+  assert.notEqual(kNormal, kSub, 'Checkpoint keys must still differ when autoSubtitles is toggled');
 });
 
 // 6. Regression: exact split issues from Sole Survivor & 1925 Serum Run scripts
@@ -2179,19 +2206,22 @@ runTest('Catches missing beat actions, infant adult-trait contradictions, unfilm
   assert.ok(biblePrompt.includes('visibly pregnant with a rounded belly'));
   assert.ok(biblePrompt.includes('named sibling groups, creatures, or factions'));
 
-  const batchPrompt = buildBatchPromptsRequest(
-    [
-      {
-        index: 1,
-        narratorLine: 'So Cronus swallowed his children.',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: 'So Cronus swallowed his children.', estimatedSeconds: 3 }],
-      },
-    ],
-    titanBible,
-    titanStyle,
-    '--ar 9:16'
-  );
+  const batchPrompt =
+    buildImageBatchSystemInstruction(titanStyle, '--ar 9:16', titanBible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [
+        {
+          index: 1,
+          narratorLine: 'So Cronus swallowed his children.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'So Cronus swallowed his children.', estimatedSeconds: 3 }],
+        },
+      ],
+      titanBible,
+      titanStyle,
+      '--ar 9:16'
+    );
   assert.ok(batchPrompt.includes('PG-13 physical silhouettes'));
   assert.ok(batchPrompt.includes('NEVER copy adult locks'));
 
@@ -2483,19 +2513,22 @@ runTest('Fixes hallucinated 1919 letterpress stamp, Harbor Harbor dedupe, window
   assert.ok(biblePrompt.includes('added/removed outerwear or costumes'));
   assert.ok(biblePrompt.includes('do NOT write "windowless" if keyLightDirection uses light from a window'));
 
-  const batchPrompt = buildBatchPromptsRequest(
-    [
-      {
-        index: 1,
-        narratorLine: 'On November 4, Clara gave birth.',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: 'On November 4,', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [
+        {
+          index: 1,
+          narratorLine: 'On November 4, Clara gave birth.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'On November 4,', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
   assert.ok(!batchPrompt.includes('1919'), 'Rule 14 must not contain literal example year 1919');
   assert.ok(batchPrompt.includes('simply hears a sound from outside'));
   assert.ok(batchPrompt.includes('Never rewind an already-completed action'));
@@ -2662,19 +2695,22 @@ runTest('Strips cardboard text 1934, stamps inline active states, flags omitted_
   );
 
   // A. Inline active states stamped directly on Scene header + cross-cut + power-outage rules
-  const batchPrompt = buildBatchPromptsRequest(
-    [
-      {
-        index: 7,
-        narratorLine: 'For four hours inside the dark tomb, Nadia struck the lock.',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: 'For four hours', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [
+        {
+          index: 7,
+          narratorLine: 'For four hours inside the dark tomb, Nadia struck the lock.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'For four hours', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
   assert.ok(batchPrompt.includes('Scene 7 [Active states: Nadia: wearing a dusty ochre leather harness and brass headlamp]'));
   assert.ok(batchPrompt.includes('parallel cutaway scene'));
   assert.ok(batchPrompt.includes('turn off overhead fluorescent lights'));
@@ -2859,12 +2895,15 @@ runTest('Catches power-outage fluorescent lighting, motion blur/audio abstractio
   assert.ok(biblePrompt.includes('perched or held companion animals'));
   assert.ok(biblePrompt.includes('no anachronistic metallic plate armor'));
 
-  const batchPrompt = buildBatchPromptsRequest(
-    [{ index: 11, narratorLine: 'During a subway power outage,', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'subway power outage,', estimatedSeconds: 3 }] }],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [{ index: 11, narratorLine: 'During a subway power outage,', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'subway power outage,', estimatedSeconds: 3 }] }],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
   assert.ok(batchPrompt.includes('PRIOR lighting before the darkness hits'));
   assert.ok(batchPrompt.includes('NEVER teleport a historical hidden object'));
   assert.ok(batchPrompt.includes('exiting outward/upward'));
@@ -3387,19 +3426,22 @@ runTest('Image batch, polish, Story Adapter, and rewrite prompts enforce mid-act
     req
   );
 
-  const batchPrompt = buildBatchPromptsRequest(
-    [
-      {
-        index: 1,
-        narratorLine: req.story,
-        estimatedSeconds: 4,
-        beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 4 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [
+        {
+          index: 1,
+          narratorLine: req.story,
+          estimatedSeconds: 4,
+          beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 4 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
   assert.ok(batchPrompt.includes('MID-ACTION POSE, ANCHORED GAZE & FOREGROUND DEPTH'));
   assert.ok(batchPrompt.includes('silhouette posture'));
   assert.ok(batchPrompt.includes('eye-gaze anchor'));
@@ -3554,13 +3596,16 @@ runTest('Round 1 Snyder torture fixes: strips trailing year from cast names, pro
   assert.ok(p.includes('an armored shield'), `Got: ${p}`);
   assert.ok(!/Interior\s+interior/i.test(p), `Got: ${p}`);
 
-  // Angle variety + peak pose directive in batch prompt
-  const batchPrompt = buildBatchPromptsRequest(
-    [{ index: 1, narratorLine: 'Diana stepped forward.', estimatedSeconds: 4, beats: [{ beatIndex: 1, textSpan: 'Diana stepped forward.', estimatedSeconds: 4 }] }],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
+  // Angle variety + peak pose directive in batch system instruction
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [{ index: 1, narratorLine: 'Diana stepped forward.', estimatedSeconds: 4, beats: [{ beatIndex: 1, textSpan: 'Diana stepped forward.', estimatedSeconds: 4 }] }],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
   assert.ok(batchPrompt.includes('NEVER default to 3 or more Eye-Level shots in a row'));
   assert.ok(batchPrompt.includes('beginning the motion of'));
 
@@ -3748,22 +3793,25 @@ runTest('Debt of Shadows audit regressions: style dedupe, framing normalization,
     req
   );
 
-  const batchPrompt = buildBatchPromptsRequest(
-    [
-      {
-        index: 1,
-        narratorLine: 'By sunset, nobody leaves their house.',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: 'By sunset, nobody leaves their house.', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
-  assert.ok(/DYNAMIC TIME-OF-DAY & LIGHTING OVERRIDE/i.test(batchPrompt), 'Batch prompt must include dynamic lighting override rule');
-  assert.ok(/STYLE-NATIVE SURFACES/i.test(batchPrompt), 'Batch prompt must include style-native surface rule');
-  assert.ok(/PATTERN INTERRUPT ON SHORT PIVOT BEATS/i.test(batchPrompt), 'Batch prompt must include short pivot pattern interrupt rule');
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [
+        {
+          index: 1,
+          narratorLine: 'By sunset, nobody leaves their house.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'By sunset, nobody leaves their house.', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
+  assert.ok(/DYNAMIC TIME-OF-DAY & LIGHTING OVERRIDE/i.test(batchPrompt), 'Batch system instruction must include dynamic lighting override rule');
+  assert.ok(/STYLE-NATIVE SURFACES/i.test(batchPrompt), 'Batch system instruction must include style-native surface rule');
+  assert.ok(/PATTERN INTERRUPT ON SHORT PIVOT BEATS/i.test(batchPrompt), 'Batch system instruction must include short pivot pattern interrupt rule');
 
   // 3. Deterministic framing opener normalization in validateAndPolishImageScenes
   const polished = validateAndPolishImageScenes(
@@ -4159,23 +4207,26 @@ runTest('Harbor Keeper 500-word 2D cel-animation torture test fixes (style guida
   const ps1Guidance = buildStyleNativeSurfaceGuidance('retro low-poly PS1 pixelated style', 'stylized_3d');
   assert.ok(/faceted polygon edges/i.test(ps1Guidance), `Expected PS1 guidance: ${ps1Guidance}`);
 
-  const batchPrompt = buildBatchPromptsRequest(
-    [
-      {
-        index: 1,
-        narratorLine: 'In 1938, Tomas tended the lantern.',
-        estimatedSeconds: 3,
-        beats: [{ beatIndex: 1, textSpan: 'In 1938, Tomas tended the lantern.', estimatedSeconds: 3 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
-  assert.ok(batchPrompt.includes('STYLE-NATIVE SURFACES'), 'Batch prompt must retain STYLE-NATIVE SURFACES heading');
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [
+        {
+          index: 1,
+          narratorLine: 'In 1938, Tomas tended the lantern.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'In 1938, Tomas tended the lantern.', estimatedSeconds: 3 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
+  assert.ok(batchPrompt.includes('STYLE-NATIVE SURFACES'), 'Batch system instruction must retain STYLE-NATIVE SURFACES heading');
   assert.ok(
     batchPrompt.includes('clean hand-inked outlines'),
-    '2D cel animation batch prompt must inject 2D cel-shaded surface guidance'
+    '2D cel animation batch system instruction must inject 2D cel-shaded surface guidance'
   );
 
   // 2. Month/day title-card overlay on "On March 14," is stripped deterministically
@@ -5124,20 +5175,23 @@ runTest('Clive Wearing specificity & continuity regressions (Image Mode): Story 
     req
   );
 
-  // Batch prompt includes specificity + science anatomy cutaway guidance
-  const batchPrompt = buildBatchPromptsRequest(
-    [
-      {
-        index: 1,
-        narratorLine: req.story,
-        estimatedSeconds: 6,
-        beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 6 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
+  // Batch system instruction includes specificity + science anatomy cutaway guidance
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [
+        {
+          index: 1,
+          narratorLine: req.story,
+          estimatedSeconds: 6,
+          beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 6 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
   assert.ok(batchPrompt.includes('3D anatomical cross-section or macro cutaway'));
   assert.ok(batchPrompt.includes('weave their locked hair/face AND exact garment specifics'));
 
@@ -5339,20 +5393,23 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     'Concrete physical state change should be preserved'
   );
 
-  // 2. Batch prompt avoids "architectural/furniture anchors" and forbids year cards on radios/monitors/screens/dials
-  const batchPrompt = buildBatchPromptsRequest(
-    [
-      {
-        index: 1,
-        narratorLine: req.story,
-        estimatedSeconds: 6,
-        beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 6 }],
-      },
-    ],
-    bible,
-    styleProfile,
-    '--ar 9:16'
-  );
+  // 2. Batch system instruction avoids "architectural/furniture anchors" and forbids year cards on radios/monitors/screens/dials
+  const batchPrompt =
+    buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
+    '\n' +
+    buildBatchPromptsRequest(
+      [
+        {
+          index: 1,
+          narratorLine: req.story,
+          estimatedSeconds: 6,
+          beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 6 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
   assert.ok(batchPrompt.includes('2+ fixed wall, floor, or furniture details'));
   assert.ok(!batchPrompt.includes('architectural/furniture anchors'));
   assert.ok(batchPrompt.includes('never etched, carved, or displayed on radios, monitors, screens, dials'));
@@ -5624,6 +5681,445 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     /Quota exceeded/
   );
   console.log('PASS: polishFlaggedImageScenes clears stale notes, repairs flagged beats, and rejects on total chunk failure');
+
+  // Option A tests: loop detector, thought cap, no thought-as-JSON fallback
+  assert.equal(
+    detectTailRepetitionLoop('{"sceneIndex":1,"prompt":"looping segment here! "}'.repeat(5)),
+    true,
+    'Should detect 4+ consecutive repeated segments at stream tail'
+  );
+  assert.equal(
+    detectTailRepetitionLoop('A normal unique scene prompt with varied framing and crisp details across multiple distinct sentences.'),
+    false,
+    'Should not false-positive on normal prose'
+  );
+  const thoughtOnlySse = new Response(
+    new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        controller.enqueue(
+          enc.encode('data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"thinking only"}]}}]}\n\n')
+        );
+        controller.close();
+      },
+    }),
+    { headers: { 'content-type': 'text/event-stream' } }
+  );
+  const thoughtOnlyRes = await readGeminiSseStream(thoughtOnlySse, { disallowThoughtFallback: true });
+  assert.equal(thoughtOnlyRes.text, '', 'disallowThoughtFallback must never return raw thought text as JSON');
+
+  const loopingThoughtSse = new Response(
+    new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        const chunk = 'I should check the scene carefully and verify details. '.repeat(30);
+        controller.enqueue(
+          enc.encode(`data: {"candidates":[{"content":{"parts":[{"thought":true,"text":${JSON.stringify(chunk)}}]}}]}\n\n`)
+        );
+        controller.close();
+      },
+    }),
+    { headers: { 'content-type': 'text/event-stream' } }
+  );
+  await assert.rejects(
+    () => readGeminiSseStream(loopingThoughtSse, { maxThoughtChars: 300 }),
+    /Reasoning stream exceeded 300 characters/
+  );
+  console.log('PASS: detectTailRepetitionLoop, maxThoughtChars cap, and disallowThoughtFallback');
+
+  // Option A test: groundedProgress parity with Image pipeline (autoSubtitles + yearStamp/storyMode defaults)
+  const progReq: GenerateStoryRequest = {
+    story: 'A sailor spotted a lantern on the pier.',
+    format: 'short',
+    generationMode: 'image',
+    yearStamp: false,
+    storyMode: 'mystery_thriller',
+    autoSubtitles: true,
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    characterStyle: 'Watercolor illustration',
+    modelQuality: 'standard',
+  };
+  const imgCkptKey = buildCheckpointKey(
+    progReq.story,
+    undefined,
+    'short',
+    'image',
+    'lite',
+    progReq.characterStyle,
+    undefined,
+    undefined,
+    undefined,
+    {
+      beatMode: progReq.beatMode,
+      customScenes: progReq.customScenes,
+      yearStamp: true,
+      storyMode: 'auto',
+      loopEndingToHook: progReq.loopEndingToHook,
+      platform: progReq.platform,
+      durationMode: progReq.durationMode,
+      durationSeconds: progReq.durationSeconds,
+      quotaSaverMode: true,
+      autoSubtitles: true,
+    }
+  );
+  saveGroundedCheckpoint({
+    key: imgCkptKey,
+    totalWords: 8,
+    updatedAt: Date.now(),
+    bible,
+    plannedScenes,
+    completedScenes: cleanScenes,
+  });
+  const prog = getGroundedProgressForRequest(progReq);
+  assert.ok(prog && prog.completedScenes === 1, 'groundedProgress must match image pipeline checkpoint key');
+  clearGroundedProgressForRequest(progReq);
+  clearGroundedCheckpoint(imgCkptKey);
+  console.log('PASS: groundedProgress matches image pipeline checkpoint key across autoSubtitles/yearStamp/model switches');
+
+  // Option A test: historyStorage keeps variants distinct for autoSubtitles, loopEndingToHook, quotaSaverMode
+  clearAllHistory();
+  const baseHistResult = {
+    title: 'Test',
+    totalDurationSeconds: 5,
+    generationMode: 'image' as const,
+    styleProfile,
+    characterSheet: {},
+    locationSheet: {},
+    scenes: cleanScenes,
+    storyBible: bible,
+  };
+  addHistoryItem({ ...progReq, autoSubtitles: false, loopEndingToHook: false, quotaSaverMode: false }, baseHistResult);
+  addHistoryItem({ ...progReq, autoSubtitles: true, loopEndingToHook: false, quotaSaverMode: false }, baseHistResult);
+  addHistoryItem({ ...progReq, autoSubtitles: false, loopEndingToHook: true, quotaSaverMode: false }, baseHistResult);
+  const histAfter = addHistoryItem({ ...progReq, autoSubtitles: false, loopEndingToHook: false, quotaSaverMode: true }, baseHistResult);
+  assert.equal(histAfter.length, 4, 'Distinct autoSubtitles/loopEndingToHook/quotaSaverMode runs must be kept as separate history entries');
+  clearAllHistory();
+  console.log('PASS: historyStorage preserves distinct autoSubtitles/loopEndingToHook/quotaSaverMode variants');
+
+  // Option A test: SceneStateGraph checks wired into findImageContinuityIssues + rewrite re-validation
+  const graphBible = {
+    ...bible,
+    cast: [
+      {
+        id: 'clive',
+        name: 'Clive Wearing',
+        role: 'Patient',
+        visualLock: 'man in a red coat',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'yard',
+        name: 'Courtyard',
+        locationType: 'exterior' as const,
+        visualLock: 'stone courtyard',
+        firstSceneIndex: 1,
+      },
+    ],
+  };
+  const graphScenes = [
+    {
+      index: 1,
+      narratorLine: 'Clive stood outside.',
+      estimatedSeconds: 4,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Clive stood outside.',
+          estimatedSeconds: 2,
+          shotType: 'Medium Shot',
+          cameraAngle: 'Low-Angle',
+          locationId: 'yard',
+          castIds: ['clive'],
+          imagePrompt:
+            'Low-angle overhead shot of Clive Wearing in a red coat sitting on a sofa in the stone courtyard, PS1 retro low-poly 3D. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'He turned.',
+          estimatedSeconds: 2,
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          locationId: 'yard',
+          castIds: ['clive'],
+          imagePrompt:
+            'Medium eye-level shot of Clive Wearing in a blue coat standing in the stone courtyard, PS1 retro low-poly 3D. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const graphIssues = findImageContinuityIssues(graphScenes, graphBible);
+  assert.ok(graphIssues.some((i) => i.code === 'zone_conflict'), 'Should flag indoor sofa in exterior courtyard');
+  assert.ok(graphIssues.some((i) => i.code === 'camera_contradiction'), 'Should flag low-angle + overhead conflict');
+  assert.ok(graphIssues.some((i) => i.code === 'wardrobe_drift'), 'Should flag red coat -> blue coat drift');
+
+  const rewriteValidationFlagged = validateRewrittenBeatContinuity(
+    graphScenes[0].beats[0],
+    graphScenes[0],
+    { ...baseHistResult, storyBible: graphBible }
+  );
+  assert.ok(rewriteValidationFlagged.flaggedIssue && rewriteValidationFlagged.warnings.length > 0, 'Rewritten beat with errors should stay flagged');
+  const rewriteValidationClean = validateRewrittenBeatContinuity(
+    {
+      ...graphScenes[0].beats[0],
+      cameraAngle: 'Eye-Level',
+      imagePrompt: 'Medium eye-level shot of Clive Wearing in a red coat standing in the stone courtyard, PS1 retro low-poly 3D. --ar 9:16',
+    },
+    graphScenes[0],
+    { ...baseHistResult, storyBible: graphBible }
+  );
+  assert.equal(rewriteValidationClean.flaggedIssue, undefined, 'Clean rewritten beat should clear flaggedIssue');
+  console.log('PASS: SceneStateGraph checks wired into findImageContinuityIssues and validateRewrittenBeatContinuity');
+
+  // Phase 1 + Phase 2 tests: richer Story Bible normalization, userPrompt context, read-only next beat,
+  // cross-scene duplicate check, withheld_spoiler, missing_named_entity, prop/location state contradictions, and Attach References.
+  const p2Req: GenerateStoryRequest = {
+    story: 'Clara guarded the brass sundial inside the stone courtyard until the secret forged treaty was exposed.',
+    format: 'short',
+    generationMode: 'image',
+    storyMode: 'auto',
+    characterStyle: 'Atmospheric 2D cel animation',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+  };
+  const { bible: p2Bible, styleProfile: p2Style } = normalizeCompactBible(
+    {
+      title: 'The Sundial Pact',
+      storySummary: 'Clara hides a brass sundial in a stone courtyard until a forged treaty breaks open the truth.',
+      archetype: 'mystery_thriller',
+      artStyle: 'Atmospheric 2D cel animation',
+      colorPalette: 'cool slate and amber',
+      lighting: 'overcast courtyard daylight',
+      era: '1920s',
+      setting: 'stone courtyard',
+      worldStyle: '2D cel animation',
+      cast: [
+        {
+          id: 'clara',
+          name: 'Clara',
+          role: 'Archivist',
+          visualLock: '30-year-old woman with braided dark hair and navy wool coat',
+          shortLock: 'navy wool coat and braided dark hair',
+          firstSceneIndex: 1,
+          ageStages: [
+            {
+              stage: 'elder',
+              fromSceneIndex: 4,
+              visualLock: '70-year-old woman with silver bun and charcoal wool shawl',
+            },
+          ],
+        },
+      ],
+      locations: [
+        {
+          id: 'courtyard',
+          name: 'Stone Courtyard',
+          locationType: 'exterior',
+          visualLock: 'cobblestone courtyard with iron gate and moss-covered well',
+          shortLock: 'cobblestone courtyard with iron gate',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        {
+          id: 'brass_sundial',
+          name: 'Brass Sundial',
+          shortLock: 'palm-sized tarnished brass sundial with etched Roman numerals',
+          firstSceneIndex: 1,
+        },
+      ],
+      propStates: [
+        {
+          propId: 'brass_sundial',
+          fromSceneIndex: 2,
+          state: 'shattered into bent brass halves',
+        },
+      ],
+      locationStates: [
+        {
+          locationId: 'courtyard',
+          fromSceneIndex: 3,
+          state: 'flooded courtyard under standing rain',
+        },
+      ],
+      withheldSecrets: [
+        {
+          secret: 'forged treaty hidden beneath cellar grate',
+          revealSceneIndex: 3,
+        },
+      ],
+      events: ['Clara inspects the sundial', 'The sundial shatters', 'The forged treaty emerges'],
+      forbidden: ['Do not show modern cellphones'],
+    },
+    p2Req
+  );
+  assert.equal(p2Bible.storyGist, 'Clara hides a brass sundial in a stone courtyard until a forged treaty breaks open the truth.');
+  assert.deepEqual(p2Bible.withheld, ['forged treaty hidden beneath cellar grate']);
+  assert.equal(p2Bible.withheldSecrets?.[0].revealSceneIndex, 3);
+  assert.equal(p2Bible.cast[0].ageStages?.[0].stage, 'elder');
+  assert.equal(p2Bible.propStates?.[0].propId, 'brass_sundial');
+  assert.equal(p2Bible.locationStates?.[0].locationId, 'courtyard');
+
+  const p2UserPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 2,
+        narratorLine: 'Clara dropped the brass sundial on the stones.',
+        estimatedSeconds: 4,
+        beats: [
+          { beatIndex: 1, textSpan: 'Clara raised her hand', estimatedSeconds: 2 },
+          { beatIndex: 2, textSpan: 'and dropped the brass sundial.', estimatedSeconds: 2 },
+        ],
+      },
+      {
+        index: 4,
+        narratorLine: 'Years later, Clara returned.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Years later, Clara returned.', estimatedSeconds: 3 }],
+      },
+    ],
+    p2Bible,
+    p2Style,
+    '--ar 9:16'
+  );
+  assert.ok(p2UserPrompt.includes('Archetype focus (Mystery/Thriller):'));
+  assert.ok(p2UserPrompt.includes('Story Summary: Clara hides a brass sundial'));
+  assert.ok(p2UserPrompt.includes('Key Plot Events: 1. Clara inspects the sundial'));
+  assert.ok(p2UserPrompt.includes('Forbidden Mistakes for This Story: Do not show modern cellphones'));
+  assert.ok(p2UserPrompt.includes('Withheld Secrets (Do NOT show or hint before revealScene):'));
+  assert.ok(p2UserPrompt.includes('Read-only next beat in Scene 2'));
+  assert.ok(p2UserPrompt.includes('Clara [elder]: 70-year-old woman with silver bun'));
+  assert.ok(p2UserPrompt.includes('Prop Brass Sundial: shattered into bent brass halves'));
+  assert.ok(p2UserPrompt.includes('Location Stone Courtyard: flooded courtyard under standing rain'));
+
+  const p2Scenes = [
+    {
+      index: 1,
+      narratorLine: 'Clara inspected the iron gate.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Clara inspected the iron gate.',
+          estimatedSeconds: 3,
+          locationId: 'courtyard',
+          castIds: ['clara'],
+          shotType: 'Wide Shot',
+          cameraAngle: 'Eye-Level',
+          imagePrompt:
+            'Wide eye-level shot of Clara in a navy wool coat clutching a forged treaty hidden beneath cellar grate beside the cobblestone courtyard iron gate, Atmospheric 2D cel animation. --ar 9:16',
+        },
+      ],
+    },
+    {
+      index: 2,
+      narratorLine: 'The intact sundial rested beside the gate.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Clara watched the brass sundial beside the gate.',
+          estimatedSeconds: 3,
+          locationId: 'courtyard',
+          castIds: [],
+          shotType: 'Wide Shot',
+          cameraAngle: 'Eye-Level',
+          imagePrompt:
+            'Wide eye-level shot of an intact pristine brass sundial resting beside the cobblestone courtyard iron gate in overcast daylight, Atmospheric 2D cel animation. --ar 9:16',
+        },
+      ],
+    },
+    {
+      index: 3,
+      narratorLine: 'A dry courtyard sat silent.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'The stones looked silent.',
+          estimatedSeconds: 3,
+          locationId: 'courtyard',
+          castIds: ['clara'],
+          shotType: 'Medium Shot',
+          cameraAngle: 'Low-Angle',
+          imagePrompt:
+            'Medium low-angle shot of Clara in a navy wool coat standing across the bone dry cobblestone courtyard by the iron gate, Atmospheric 2D cel animation. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const p2Issues = findImageContinuityIssues(p2Scenes, p2Bible);
+  const p2Codes = new Set(p2Issues.map((i) => i.code));
+  assert.ok(p2Codes.has('withheld_spoiler'), `Expected withheld_spoiler, got: ${[...p2Codes].join(', ')}`);
+  assert.ok(p2Codes.has('prop_state_contradiction'), `Expected prop_state_contradiction, got: ${[...p2Codes].join(', ')}`);
+  assert.ok(p2Codes.has('location_state_contradiction'), `Expected location_state_contradiction, got: ${[...p2Codes].join(', ')}`);
+  assert.ok(p2Codes.has('missing_named_entity'), `Expected missing_named_entity, got: ${[...p2Codes].join(', ')}`);
+
+  // Cross-scene duplicate check
+  const crossDupIssues = findImageContinuityIssues(
+    [
+      {
+        index: 1,
+        narratorLine: 'Clara waits by the iron gate.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Clara waits by the gate.',
+            estimatedSeconds: 3,
+            locationId: 'courtyard',
+            castIds: ['clara'],
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium eye-level shot of Clara in a navy wool coat waiting quietly beside the tall iron gate holding a lantern, Atmospheric 2D cel animation. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'Still waiting quietly.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'She waited by the gate.',
+            estimatedSeconds: 3,
+            locationId: 'courtyard',
+            castIds: ['clara'],
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium eye-level shot of Clara in a navy wool coat waiting quietly beside the tall iron gate holding a lantern, Atmospheric 2D cel animation. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    p2Bible
+  );
+  assert.ok(
+    crossDupIssues.some((i) => i.sceneIndex === 2 && i.code === 'duplicate_consecutive_beat'),
+    'Should detect cross-scene duplicate_consecutive_beat at Scene 2 Beat 1'
+  );
+
+  // Reference-attachment helper + Markdown export line
+  const refs = resolveBeatReferences(p2Scenes[1].beats[0], p2Bible);
+  assert.deepEqual(refs.all, ['Stone Courtyard', 'Brass Sundial']);
+  assert.equal(formatAttachReferencesLine(p2Scenes[1].beats[0], p2Bible), 'Stone Courtyard, Brass Sundial');
+  const md = generateProductionMarkdown(
+    {
+      ...baseHistResult,
+      storyBible: p2Bible,
+      scenes: p2Scenes,
+    },
+    'short',
+    'TikTok'
+  );
+  assert.ok(md.includes('- **Attach References:** Stone Courtyard, Brass Sundial'));
+  console.log('PASS: Phase 1 & 2 Story Bible extensions, systemInstruction split, grounding/state validators, cross-scene duplicate check, and Attach References export');
+
   console.log('\nAll Text-to-Image behavior tests passed!');
 })().catch((err) => {
   console.error(err);
