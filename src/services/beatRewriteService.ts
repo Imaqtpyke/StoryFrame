@@ -300,7 +300,7 @@ ${bible.forbidden.length > 0 ? `- Forbidden Elements: ${bible.forbidden.join('; 
 STRICT REVISION RULES:
 1. Apply the user's rewrite instruction faithfully while keeping the beat aligned to "${beat.textSpan || 'this moment'}".
 2. Write clear, complete natural sentences starting directly with framing and angle, followed by subject, pose/expression, setting, lighting, and world style. Keep empty AI quality buzzwords OUT (no 8K, 4K, masterpiece, ultra-detailed, hyperrealistic, trending on artstation).
-3. ZERO captions/text overlays (except the requested Year Stamp title card if active), ZERO Kelvin/percentage math, ZERO square-bracketed templates like [SFX], ZERO em dashes, and ZERO snake_case IDs.
+3. ZERO captions/text overlays (except the requested Year Stamp title card if active), ZERO Kelvin/percentage math, ZERO square-bracketed templates like [SFX], ZERO em dashes, and ZERO snake_case IDs. Always use the EXACT Continuity Sheet name verbatim for every active Cast member, Location (on Wide/Medium shots), and recurring Prop so reference plates auto-attach reliably.
 4. Honor ${styleFamily} craft natively: never inject photoreal lens jargon (no 85mm, bokeh, film grain) onto stickman/2D/minimalist/low-poly styles unless photoreal. Never add gloves, watches, or accessories not in the cast locks.
 5. Make framing/pose clearly distinct from both neighboring beats while maintaining consistent 180-degree screen direction (travel direction and left/right character facing) and the locked Key-Light direction.
 6. If the rewrite shifts framing or angle, update shotType and cameraAngle so metadata matches the prompt.${yearStampRule}${cartoonVocabRule}${adapterRule}

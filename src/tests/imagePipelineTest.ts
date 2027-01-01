@@ -63,7 +63,7 @@ import {
   validateFeedbackMessage,
   validateStoryboardMarkdownFile,
 } from '../utils/feedbackValidation';
-import { GenerateStoryRequest } from '../types';
+import { GenerateStoryRequest, Scene, StoryBible } from '../types';
 
 function runTest(name: string, fn: () => void) {
   fn();
@@ -1581,7 +1581,7 @@ runTest('Rebuilds stub after stripping non-year title-card, snaps location_whipl
       narratorLine: 'Engineers designed a makeshift adapter.',
       estimatedSeconds: 4.3,
       beats: [
-        { beatIndex: 3, textSpan: 'fit round sockets,', locationId: 'lunar_module_interior', shotType: 'Medium Shot', imagePrompt: 'Medium shot inside lunar module. --ar 9:16', estimatedSeconds: 1.5 },
+        { beatIndex: 3, textSpan: 'fit round sockets,', locationId: 'lunar_module_interior', shotType: 'Medium Shot', imagePrompt: 'Medium shot inside Lunar Module Interior. --ar 9:16', estimatedSeconds: 1.5 },
         { beatIndex: 4, textSpan: 'engineers in Houston', locationId: 'command_module_interior', shotType: 'Wide Shot', imagePrompt: 'Wide shot inside command module. --ar 9:16', estimatedSeconds: 1.3 },
         { beatIndex: 5, textSpan: 'designed a makeshift adapter.', locationId: 'lunar_module_interior', shotType: 'Close-Up', imagePrompt: 'Close-up inside lunar module. --ar 9:16', estimatedSeconds: 1.5 },
       ],
@@ -1604,7 +1604,7 @@ runTest('Rebuilds stub after stripping non-year title-card, snaps location_whipl
               shotType: 'Wide Shot',
               locationId: 'command_module_interior', // model forgot to switch locationId back
               visualFocus: 'Astronaut assembling cardboard adapter',
-              imagePrompt: 'Wide high-angle shot inside a cramped lunar module cabin with gold foil walls, rendered in PS1 retro low-poly 3D. --ar 9:16',
+              imagePrompt: 'Wide high-angle shot inside Lunar Module Interior, a cramped lunar module cabin with gold foil walls, rendered in PS1 retro low-poly 3D. --ar 9:16',
             },
           ],
         },
@@ -2348,7 +2348,7 @@ runTest('Catches missing beat actions, infant adult-trait contradictions, unfilm
             locationId: 'throne_room',
             shotType: 'Wide Shot',
             imagePrompt:
-              'Wide low-angle shot of Cronus with his head tilted back and jaws wide open, lowering a glowing swaddled silhouette toward his mouth, rendered in stylized 3D epic animation. --ar 9:16',
+              'Wide low-angle shot in Palace Throne Room of Cronus with his head tilted back and jaws wide open, lowering a glowing swaddled silhouette toward his mouth, rendered in stylized 3D epic animation. --ar 9:16',
             estimatedSeconds: 3,
           },
         ],
@@ -2364,7 +2364,7 @@ runTest('Catches missing beat actions, infant adult-trait contradictions, unfilm
             locationId: 'throne_room',
             shotType: 'Medium Shot',
             imagePrompt:
-              'Medium side-profile shot of Rhea visibly pregnant with a rounded belly beneath her draped white gown, cradling her stomach with both hands, rendered in stylized 3D epic animation. --ar 9:16',
+              'Medium side-profile shot in Palace Throne Room of Rhea visibly pregnant with a rounded belly beneath her draped white gown, cradling her stomach with both hands, rendered in stylized 3D epic animation. --ar 9:16',
             estimatedSeconds: 3,
           },
         ],
@@ -2380,7 +2380,7 @@ runTest('Catches missing beat actions, infant adult-trait contradictions, unfilm
             locationId: 'throne_room',
             shotType: 'Medium Shot',
             imagePrompt:
-              'Medium shot of a bearded king holding a tiny swaddled newborn baby, rendered in stylized 3D epic animation. --ar 9:16',
+              'Medium shot in Palace Throne Room of a bearded king holding a tiny swaddled newborn baby, rendered in stylized 3D epic animation. --ar 9:16',
             estimatedSeconds: 3,
           },
         ],
@@ -2396,7 +2396,7 @@ runTest('Catches missing beat actions, infant adult-trait contradictions, unfilm
             locationId: 'throne_room',
             shotType: 'Wide Shot',
             imagePrompt:
-              'Wide shot of Zeus shattering iron chains in sparks as the towering one-eyed Cyclopes rise free, rendered in stylized 3D epic animation. --ar 9:16',
+              'Wide shot in Palace Throne Room of Zeus shattering iron chains in sparks as the towering one-eyed Cyclopes rise free, rendered in stylized 3D epic animation. --ar 9:16',
             estimatedSeconds: 3,
           },
         ],
@@ -6418,21 +6418,116 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
   );
   assert.equal(abMerged[0].beats[0].rawInvalidLocationId, undefined, 'mergePolishedBeats must clear rawInvalidLocationId once valid locationId is returned');
 
-  // Markdown export includes Master Reference Sheet Prompts
+  // Markdown export omits redundant Master Reference Sheet Prompts and strips non-visual role prefixes for Storyboard Runner
   const abMd = generateProductionMarkdown(
     {
       ...baseHistResult,
       storyBible: abBible,
       styleProfile: abStyle,
+      characterSheet: {
+        Mara: 'Watchmaker: 45-year-old woman with dark hair and round brass glasses.',
+      },
       scenes: abMerged,
     },
     'short',
     'TikTok'
   );
-  assert.ok(abMd.includes('## Master Reference Sheet Prompts'));
-  assert.ok(abMd.includes('### Character Turnaround Sheets'));
-  assert.ok(abMd.includes('### Location Master Plates'));
-  console.log('PASS: Phase A & B Image pipeline checks (no maxItems, fixedElements/scenePlan, Master Reference Sheets, rawInvalidLocationId, new validators, rewrite parity)');
+  assert.ok(!abMd.includes('## Master Reference Sheet Prompts'), 'Master Reference Sheet Prompts must be omitted for Storyboard Runner');
+  assert.ok(abMd.includes('- **Mara:** 45-year-old woman with dark hair'), 'Role prefix must be stripped from Cast Continuity Sheet in Markdown export');
+  assert.ok(!abMd.includes('Watchmaker: 45-year-old'), 'Role label must not leak into Storyboard Runner Cast Continuity Sheet');
+
+  // Storyboard Runner checks: creature reference wording, shortened-alias Attach References match,
+  // findExactReferenceNameIssues, and findEmptyEstablishingRunIssues
+  const emuBible: StoryBible = {
+    ...abBible,
+    cast: [
+      {
+        id: 'emu_flock',
+        name: 'Emu Flock',
+        role: 'Antagonist Wildlife',
+        visualLock: 'Large brown flightless birds with shaggy feathers and long pale legs',
+        firstSceneIndex: 1,
+      },
+    ],
+    locations: [
+      {
+        id: 'campion_field',
+        name: 'Campion Wheat Field',
+        locationType: 'exterior',
+        visualLock: 'Sun-bleached Australian wheat field with wooden fence line',
+        fixedElements: ['wheat rows on left', 'central dirt track', 'wooden fence line in distance'],
+        firstSceneIndex: 1,
+      },
+    ],
+    scenePlan: [],
+  };
+  const creatureSheets = buildMasterReferenceSheets(emuBible, 'short', abStyle);
+  assert.ok(
+    creatureSheets.characters[0].prompt.includes('Creature reference sheet') &&
+      !creatureSheets.characters[0].prompt.includes('neutral relaxed posture'),
+    'Non-human wildlife should use creature reference sheet wording'
+  );
+  const emuScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'The Great Emu War of 1932 was an unusual military operation against twenty thousand migrating emus.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'The Great Emu War of 1932',
+          shotType: 'Wide Establishing',
+          cameraAngle: 'High-Angle',
+          locationId: 'campion_field',
+          castIds: [],
+          estimatedSeconds: 2,
+          imagePrompt: 'Wide high-angle shot of an empty landscape across wheat rows on left and wooden fence line in distance, Atmospheric 2D cel animation. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'was an unusual military operation',
+          shotType: 'Wide Shot',
+          cameraAngle: 'Eye-Level',
+          locationId: 'campion_field',
+          castIds: [],
+          estimatedSeconds: 2,
+          imagePrompt: 'Wide eye-level shot of an empty field under harsh sun with wheat rows on left and central dirt track, Atmospheric 2D cel animation. --ar 9:16',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'against twenty thousand migrating birds.',
+          shotType: 'Wide Shot',
+          cameraAngle: 'Low-Angle',
+          locationId: 'campion_field',
+          castIds: [],
+          estimatedSeconds: 2,
+          imagePrompt: 'Wide low-angle shot of an empty landscape with central dirt track and wooden fence line, Atmospheric 2D cel animation. --ar 9:16',
+        },
+        {
+          beatIndex: 4,
+          textSpan: 'The emus scattered through the grain.',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          locationId: 'campion_field',
+          castIds: [],
+          estimatedSeconds: 2,
+          imagePrompt: 'Medium eye-level shot of brown emus scattering along the central dirt track near wheat rows on left, Atmospheric 2D cel animation. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const emuAttach = formatAttachReferencesLine(emuScenes[0].beats[3], emuBible);
+  assert.ok(emuAttach.includes('Emu Flock'), `Attach References should match shortened alias "emus" -> "Emu Flock", got: ${emuAttach}`);
+  const emuIssues = findImageContinuityIssues(emuScenes, emuBible);
+  assert.ok(
+    emuIssues.some((i) => i.beatIndex === 3 && i.code === 'empty_establishing_run'),
+    `Expected empty_establishing_run on 3rd empty wide shot: ${JSON.stringify(emuIssues)}`
+  );
+  assert.ok(
+    emuIssues.some((i) => i.beatIndex === 4 && i.code === 'missing_exact_reference_name'),
+    `Expected missing_exact_reference_name when prompt writes "emus" instead of "Emu Flock": ${JSON.stringify(emuIssues)}`
+  );
+  console.log('PASS: Phase A & B + Storyboard Runner Image pipeline checks (no maxItems, fixedElements/scenePlan, exact names, empty establishing run, role strip, creature sheet)');
 
   console.log('\nAll Text-to-Image behavior tests passed!');
 })().catch((err) => {

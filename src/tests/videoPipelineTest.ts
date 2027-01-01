@@ -923,7 +923,7 @@ runTest('Groups video clips into multi-beat scenes, embeds locked subtitles, bal
           cameraAngle: idx % 2 === 0 ? 'High-Angle' : 'Eye-Level',
           cameraMovement: idx === 4 ? 'Slow Push-In' : 'Static',
           locationId: 'shop',
-          startFramePrompt: `${idx % 2 === 0 ? 'Close-up high-angle' : 'Medium eye-level'} shot of brass gears inside a wooden harbor workshop, painterly oil illustration. --ar 9:16`,
+          startFramePrompt: `${idx % 2 === 0 ? 'Close-up high-angle' : 'Medium eye-level'} shot of brass gears inside Clockmaker Workshop, a wooden harbor workshop, painterly oil illustration. --ar 9:16`,
           i2vMotionPrompt: motion,
           ambientSfx: 'soft brass gear ticking',
         })),
@@ -4276,6 +4276,8 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
   assert.ok(abVidPolish.includes('Fix missing_location_anchor'));
   assert.ok(abVidPolish.includes('Fix scene_setting_mismatch'));
   assert.ok(abVidPolish.includes('Fix flat_emotion_label'));
+  assert.ok(abVidPolish.includes('Fix missing_exact_reference_name'));
+  assert.ok(abVidPolish.includes('Fix empty_establishing_run'));
   assert.ok(abVidPolish.includes('Fixed landmarks: tall arched window on left wall'));
 
   const abVidMd = generateProductionMarkdown(
@@ -4294,10 +4296,10 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     'short',
     'TikTok'
   );
-  assert.ok(abVidMd.includes('## Master Reference Sheet Prompts'));
+  assert.ok(!abVidMd.includes('## Master Reference Sheet Prompts'), 'Master Reference Sheet Prompts must be omitted for Storyboard Runner');
   assert.ok(abVidMd.includes('- **Transition:** Continuous (Chain Last Frame from Previous Clip)'));
   assert.ok(abVidMd.includes('- **Transition:** Cut'));
-  console.log('PASS: Phase A & B Video pipeline checks (closed-mouth VO rule, fixedElements/scenePlan, transitionType, new validators & Markdown export)');
+  console.log('PASS: Phase A & B + Storyboard Runner Video pipeline checks (closed-mouth VO rule, exact names, empty establishing run, transitionType, Markdown export)');
 
   console.log('\nAll Text-to-Video pipeline tests passed!');
 })().catch((err) => {

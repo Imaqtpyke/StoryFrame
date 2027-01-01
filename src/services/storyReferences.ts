@@ -36,7 +36,9 @@ export interface SharedStoryCheckIssue {
     | 'location_state_contradiction'
     | 'missing_location_anchor'
     | 'scene_setting_mismatch'
-    | 'flat_emotion_label';
+    | 'flat_emotion_label'
+    | 'missing_exact_reference_name'
+    | 'empty_establishing_run';
   message: string;
 }
 
@@ -118,6 +120,9 @@ export function findActiveAgeStageForCast(
  * Builds copy-ready Character Turnaround and Empty Location Master Plate prompts
  * for Google Flow / Imagen Reference-to-Video with zero extra AI calls.
  */
+const NON_HUMAN_CREATURE_RE =
+  /\b(?:emu|emus|bird|birds|flock|herd|pack|swarm|dog|dogs|wolf|wolves|horse|horses|cattle|cow|cows|lion|tiger|bear|deer|elk|whale|shark|dolphin|eagle|hawk|owl|crow|raven|rat|rats|mouse|mice|snake|lizard|insect|bee|bees|ant|ants|spider|creature|beast|monster|dragon|dinosaur|animal|wildlife|fauna|fish|school\s+of|livestock)\b/i;
+
 export function buildCharacterReferenceSheetPrompt(params: {
   name: string;
   visualLock: string;
@@ -128,6 +133,10 @@ export function buildCharacterReferenceSheetPrompt(params: {
   const cleanLock = (params.visualLock || '').trim().replace(/[.,;:\s]+$/, '');
   const cleanStyle = (params.artStyle || 'cinematic storybook illustration').trim().replace(/[.,;:\s]+$/, '');
   const stagePrefix = params.stageLabel ? `${params.stageLabel} ` : '';
+  const isCreature = NON_HUMAN_CREATURE_RE.test(`${params.name} ${cleanLock}`);
+  if (isCreature) {
+    return `Creature reference sheet of a single representative ${stagePrefix}${params.name}, showing front view, three-quarter view, and side profile on a clean plain neutral studio backdrop with even soft studio lighting, consistent silhouette proportions and exact locked appearance: ${cleanLock}, rendered in ${cleanStyle}. ${params.aspectFlag}`;
+  }
   return `Character reference turnaround sheet of ${stagePrefix}${params.name}, showing front view, three-quarter view, and side profile standing in a neutral relaxed posture on a clean plain neutral studio backdrop with even soft studio lighting, consistent head-to-body proportions and exact locked appearance: ${cleanLock}, rendered in ${cleanStyle}. ${params.aspectFlag}`;
 }
 
@@ -254,7 +263,20 @@ export function resolveBeatReferences(
     if (seenCastIds.has(member.id)) continue;
     const name = (member.name || '').trim();
     if (name.length < 2) continue;
-    if (new RegExp(`\\b${escapeRegExp(name)}\\b`, 'i').test(promptText)) {
+    const exactMatch = new RegExp(`\\b${escapeRegExp(name)}\\b`, 'i').test(promptText);
+    let aliasMatch = false;
+    if (!exactMatch) {
+      // Catch group/animal names shortened in prose (e.g. "Emu Flock" -> "emu"/"emus", "Major Meredith" -> "Meredith")
+      const nameWords = name
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w) && !/^(?:flock|herd|pack|group|team|crew|squad|band|swarm|troop|soldiers|unit|major|captain|doctor|prof|professor|colonel|general|sergeant)$/.test(w));
+      aliasMatch = nameWords.some((w) => {
+        const stem = escapeRegExp(w);
+        return new RegExp(`\\b${stem}(?:s|es)?\\b`, 'i').test(promptText);
+      });
+    }
+    if (exactMatch || aliasMatch) {
       seenCastIds.add(member.id);
       cast.push(name);
     }
@@ -728,3 +750,138 @@ export function findFlatEmotionLabelIssues(
   return issues;
 }
 
+/**
+ * Checks that active Cast members and Locations appear by their EXACT Continuity Sheet
+ * name inside each Image Prompt / Video Start Frame so Storyboard Runner's exact-name
+ * auto-attachment connects Ready reference plates reliably.
+ */
+export function findExactReferenceNameIssues(
+  scenes: Scene[],
+  bible: StoryBible,
+  getPromptText: (beat: Beat) => string
+): SharedStoryCheckIssue[] {
+  const issues: SharedStoryCheckIssue[] = [];
+  const locsById = new Map((bible.locations || []).map((l) => [l.id, l]));
+
+  for (const sc of scenes) {
+    for (const bt of sc.beats || []) {
+      const promptVisual = stripEmbeddedSubtitleText(getPromptText(bt));
+      if (!promptVisual) continue;
+      const shotLow = (bt.shotType || '').toLowerCase();
+      const isExtremeCloseUp = shotLow.includes('extreme close-up') || shotLow.includes('macro');
+      const isTightCloseUp = shotLow.includes('close-up') || shotLow.includes('macro');
+
+      // Cast exact-name check: only when beat explicitly claims the cast member in castIds (non-ECU)
+      // or mentions their shortened alias without using the exact Continuity Sheet name.
+      if (!isExtremeCloseUp) {
+        const missingCastNames: string[] = [];
+        const checkedCast = new Set<string>();
+        const activeCastIds = new Set(bt.castIds || []);
+        for (const member of bible.cast || []) {
+          if (member.firstSceneIndex && sc.index < member.firstSceneIndex) continue;
+          const exactName = (member.name || '').trim();
+          if (exactName.length < 2 || checkedCast.has(member.id)) continue;
+          const hasExact = new RegExp(`\\b${escapeRegExp(exactName)}\\b`, 'i').test(promptVisual);
+          if (hasExact) continue;
+
+          const claimedById = activeCastIds.has(member.id);
+          const distinctiveWords = exactName
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter(
+              (w) =>
+                w.length >= 3 &&
+                !GENERIC_WORDS.has(w) &&
+                !/^(?:flock|herd|pack|group|team|crew|squad|band|swarm|troop|unit|major|captain|doctor|prof|professor|colonel|general|sergeant|sir|lord|lady)$/.test(w)
+            );
+          const mentionsAlias =
+            distinctiveWords.length > 0 &&
+            distinctiveWords.some((w) => new RegExp(`\\b${escapeRegExp(w)}(?:s|es)?\\b`, 'i').test(promptVisual));
+
+          // Flag if the prompt uses a shortened variant (like "emu" for "Emu Flock" or "Meredith" for "Major Meredith")
+          // OR if it explicitly claims a castId on a non-close-up beat without naming them.
+          if (mentionsAlias || (claimedById && !isTightCloseUp)) {
+            checkedCast.add(member.id);
+            missingCastNames.push(exactName);
+          }
+        }
+        if (missingCastNames.length > 0) {
+          issues.push({
+            sceneIndex: sc.index,
+            beatIndex: bt.beatIndex,
+            code: 'missing_exact_reference_name',
+            message: `Include exact Continuity Sheet name${missingCastNames.length > 1 ? 's' : ''} (${missingCastNames.map((n) => `"${n}"`).join(', ')}) so reference auto-attachment matches.`,
+          });
+          continue;
+        }
+      }
+
+      // Location exact-name check on Wide and Medium beats
+      if (!isTightCloseUp && bt.locationId) {
+        const loc = locsById.get(bt.locationId);
+        const locName = (loc?.name || '').trim();
+        if (loc && locName.length >= 3) {
+          const hasExactLoc = new RegExp(`\\b${escapeRegExp(locName)}\\b`, 'i').test(promptVisual);
+          if (!hasExactLoc) {
+            issues.push({
+              sceneIndex: sc.index,
+              beatIndex: bt.beatIndex,
+              code: 'missing_exact_reference_name',
+              message: `Include exact location name "${locName}" on this ${bt.shotType || 'Wide/Medium'} beat so the location reference auto-attaches.`,
+            });
+          }
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+const ACTIVE_SUBJECT_NAR_RE =
+  /\b(?:war|operation|military|army|soldier|soldiers|troops|battle|invasion|migration|migrating|flock|herd|swarms?|attacks?|march(?:ed|es|ing)?|deploy(?:ed|s|ing)?|gun|guns|fire|fired|charge|charged|chase|chased|running|fleeing)\b/i;
+
+/**
+ * Flags runs of 3+ consecutive empty establishing/landscape beats (zero cast in frame)
+ * when the narration has already introduced an active conflict, operation, migration, or group.
+ */
+export function findEmptyEstablishingRunIssues(
+  scenes: Scene[],
+  bible: StoryBible,
+  getPromptText: (beat: Beat) => string
+): SharedStoryCheckIssue[] {
+  const issues: SharedStoryCheckIssue[] = [];
+  if ((bible.cast || []).length === 0) return issues;
+  let emptyRun = 0;
+
+  for (const sc of scenes) {
+    for (const bt of sc.beats || []) {
+      const promptVisual = stripEmbeddedSubtitleText(getPromptText(bt));
+      const shotLow = (bt.shotType || '').toLowerCase();
+      const isWide = shotLow.includes('wide') || shotLow.includes('establishing');
+      const hasCastId = (bt.castIds || []).length > 0;
+      const hasAnyCastWord = (bible.cast || []).some((c) => {
+        const words = (c.name || '')
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w) && !/^(?:flock|herd|pack|group|team|crew|squad)$/.test(w));
+        return words.some((w) => new RegExp(`\\b${escapeRegExp(w)}(?:s|es)?\\b`, 'i').test(promptVisual));
+      });
+      const hasEmptyPhrase = /\bno\s+(?:people|characters|figures|soldiers|birds|animals)\b|\bempty\s+(?:field|landscape|plain|road|street|room)\b/i.test(promptVisual);
+
+      if (isWide && (!hasCastId && !hasAnyCastWord || hasEmptyPhrase)) {
+        emptyRun += 1;
+        if (emptyRun >= 3 && ACTIVE_SUBJECT_NAR_RE.test(`${bt.textSpan || ''} ${sc.narratorLine || ''}`)) {
+          issues.push({
+            sceneIndex: sc.index,
+            beatIndex: bt.beatIndex,
+            code: 'empty_establishing_run',
+            message: `${emptyRun} consecutive empty wide establishing shots; introduce visible subjects, military/action cues, or a tighter focal detail fitting the narration.`,
+          });
+        }
+      } else {
+        emptyRun = 0;
+      }
+    }
+  }
+  return issues;
+}

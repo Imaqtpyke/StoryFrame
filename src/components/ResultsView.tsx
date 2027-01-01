@@ -50,7 +50,6 @@ import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
 import { ResultsExportStrip } from './results/ResultsExportStrip';
 import { ResultsScriptPanel } from './results/ResultsScriptPanel';
 import { ResultsSceneJumpStrip } from './results/ResultsSceneJumpStrip';
-import { MasterReferenceSheetsPanel } from './results/MasterReferenceSheetsPanel';
 
 interface ResultsViewProps {
   result: StoryGenerationResult;
@@ -1056,16 +1055,6 @@ export default function ResultsView({
                 <div className="h-24 bg-[#161614] border border-white/10 rounded-[3px] animate-pulse" />
               </div>
             </div>
-          )}
-
-          {result.storyBible && (
-            <MasterReferenceSheetsPanel
-              bible={result.storyBible}
-              format={format}
-              styleProfile={result.styleProfile}
-              copiedIndex={copiedIndex}
-              onCopy={copyToClipboard}
-            />
           )}
 
           {flatBeatRefs.length > 0 && (

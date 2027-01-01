@@ -2,7 +2,7 @@ import { Beat, GenerationMode, Scene, StoryFormat, StoryGenerationResult } from 
 import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineExport';
 import { isConfinedSingleSettingStory } from './storyAdapter';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
-import { buildMasterReferenceSheets, formatAttachReferencesLine } from './storyReferences';
+import { formatAttachReferencesLine } from './storyReferences';
 
 const DANGLING_SLUG_WORDS = new Set([
   'a',
@@ -319,13 +319,21 @@ export function generateProductionMarkdown(
   if (charEntries.length > 0) {
     lines.push('## Cast Continuity Sheet');
     for (const [name, desc] of charEntries) {
-      lines.push(`- **${name}:** ${desc}`);
       const lookupKey = normalizeLookupKey(name);
       const member = bibleCast.find(
         (c) => normalizeLookupKey(c.name) === lookupKey || normalizeLookupKey(c.id) === lookupKey
       );
+      let cleanedDesc = (desc || '').trim();
+      if (member?.role) {
+        const rolePrefixRe = new RegExp(
+          `^${member.role.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*`,
+          'i'
+        );
+        cleanedDesc = cleanedDesc.replace(rolePrefixRe, '').trim();
+      }
+      lines.push(`- **${name}:** ${cleanedDesc}`);
       if (member) {
-        const descLower = (desc || '').toLowerCase();
+        const descLower = cleanedDesc.toLowerCase();
         const addIfDistinct = (label: string, value?: string) => {
           const clean = (value || '').trim();
           if (!clean) return;
@@ -467,34 +475,6 @@ export function generateProductionMarkdown(
       for (const cs of bibleColorScript) {
         const light = cs.lightHue ? ` · light: ${cs.lightHue}` : '';
         lines.push(`- **Scene ${cs.sceneIndex}:** ${cs.palette}${light}`);
-      }
-      lines.push('');
-    }
-  }
-
-  const { characters: charSheets, locations: locSheets } = buildMasterReferenceSheets(
-    result.storyBible,
-    format,
-    result.styleProfile
-  );
-  if (charSheets.length > 0 || locSheets.length > 0) {
-    lines.push('## Master Reference Sheet Prompts');
-    lines.push('');
-    lines.push(
-      '_Generate these reference plates once before creating storyboard shots, then attach the matching character and location plates to each beat._'
-    );
-    lines.push('');
-    if (charSheets.length > 0) {
-      lines.push('### Character Turnaround Sheets');
-      for (const item of charSheets) {
-        lines.push(`- **${item.title} (${item.subtitle}):** \`${item.prompt}\``);
-      }
-      lines.push('');
-    }
-    if (locSheets.length > 0) {
-      lines.push('### Location Master Plates');
-      for (const item of locSheets) {
-        lines.push(`- **${item.title} (${item.subtitle}):** \`${item.prompt}\``);
       }
       lines.push('');
     }
