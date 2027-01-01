@@ -50,6 +50,7 @@ import { IDB_HYDRATED_EVENT } from '../services/indexedDbStore';
 import { ResultsExportStrip } from './results/ResultsExportStrip';
 import { ResultsScriptPanel } from './results/ResultsScriptPanel';
 import { ResultsSceneJumpStrip } from './results/ResultsSceneJumpStrip';
+import { MasterReferenceSheetsPanel } from './results/MasterReferenceSheetsPanel';
 
 interface ResultsViewProps {
   result: StoryGenerationResult;
@@ -1057,6 +1058,16 @@ export default function ResultsView({
             </div>
           )}
 
+          {result.storyBible && (
+            <MasterReferenceSheetsPanel
+              bible={result.storyBible}
+              format={format}
+              styleProfile={result.styleProfile}
+              copiedIndex={copiedIndex}
+              onCopy={copyToClipboard}
+            />
+          )}
+
           {flatBeatRefs.length > 0 && (
             <div
               id="beat-progress-filter-bar"
@@ -1409,6 +1420,22 @@ export default function ResultsView({
 
                                 <div className="text-xs font-display text-[#E6E6E1] truncate">
                                   {beat.shotType || 'Medium Shot'}
+                                  {isVideoMode && beat.transitionType ? (
+                                    <span
+                                      className={`ml-1.5 font-mono text-[10px] ${
+                                        beat.transitionType === 'Continuous'
+                                          ? 'text-emerald-400'
+                                          : 'text-[#8C8C86]'
+                                      }`}
+                                      title={
+                                        beat.transitionType === 'Continuous'
+                                          ? 'Continuous action: chain the last frame from the previous clip in Google Flow'
+                                          : 'Hard cut: start fresh from this beat Start Frame'
+                                      }
+                                    >
+                                      · {beat.transitionType}
+                                    </span>
+                                  ) : null}
                                   {beat.yearStamp ? (
                                     <span className="ml-1.5 font-mono text-[10px] text-amber-300">
                                       · Year {beat.yearStamp}
@@ -1558,9 +1585,28 @@ export default function ResultsView({
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
-                    <span className="font-mono text-emerald-400/90 tabular-nums shrink-0">
-                      ~{inspClipSec}s
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isVideoMode && inspBeat.transitionType && (
+                        <span
+                          id="desktop-inspector-transition-badge"
+                          className={`font-mono text-[11px] px-1.5 py-0.5 rounded-[2px] border ${
+                            inspBeat.transitionType === 'Continuous'
+                              ? 'text-emerald-300 bg-emerald-950/35 border-emerald-500/35'
+                              : 'text-[#B8B8B2] bg-[#181816] border-white/10'
+                          }`}
+                          title={
+                            inspBeat.transitionType === 'Continuous'
+                              ? 'Continuous action: chain the last frame from the previous clip in Google Flow'
+                              : 'Hard cut: start fresh from this beat Start Frame'
+                          }
+                        >
+                          {inspBeat.transitionType === 'Continuous' ? 'Continuous · Chain Frame' : 'Cut'}
+                        </span>
+                      )}
+                      <span className="font-mono text-emerald-400/90 tabular-nums">
+                        ~{inspClipSec}s
+                      </span>
+                    </div>
                   </div>
                   {attachRefsLine && (
                     <div className="px-5 py-2 bg-[#0C0C0B] border-b border-white/10 text-xs text-[#9C9C96] flex items-baseline gap-2">

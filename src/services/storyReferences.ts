@@ -5,6 +5,9 @@ import {
   StoryBible,
   StoryBibleCastAgeStage,
   StoryBibleCastMember,
+  StoryBibleLocation,
+  StoryFormat,
+  StyleProfile,
 } from '../types';
 import { escapeRegExp } from './pipeline/lockSanitizers';
 
@@ -15,6 +18,14 @@ export interface BeatReferenceSummary {
   all: string[];
 }
 
+export interface MasterReferenceSheetItem {
+  id: string;
+  kind: 'character' | 'location';
+  title: string;
+  subtitle?: string;
+  prompt: string;
+}
+
 export interface SharedStoryCheckIssue {
   sceneIndex: number;
   beatIndex: number;
@@ -22,7 +33,10 @@ export interface SharedStoryCheckIssue {
     | 'withheld_spoiler'
     | 'missing_named_entity'
     | 'prop_state_contradiction'
-    | 'location_state_contradiction';
+    | 'location_state_contradiction'
+    | 'missing_location_anchor'
+    | 'scene_setting_mismatch'
+    | 'flat_emotion_label';
   message: string;
 }
 
@@ -98,6 +112,116 @@ export function findActiveAgeStageForCast(
       sceneIndex >= st.fromSceneIndex &&
       (st.untilSceneIndex === undefined || sceneIndex <= st.untilSceneIndex)
   );
+}
+
+/**
+ * Builds copy-ready Character Turnaround and Empty Location Master Plate prompts
+ * for Google Flow / Imagen Reference-to-Video with zero extra AI calls.
+ */
+export function buildCharacterReferenceSheetPrompt(params: {
+  name: string;
+  visualLock: string;
+  artStyle: string;
+  aspectFlag: '--ar 16:9' | '--ar 9:16';
+  stageLabel?: string;
+}): string {
+  const cleanLock = (params.visualLock || '').trim().replace(/[.,;:\s]+$/, '');
+  const cleanStyle = (params.artStyle || 'cinematic storybook illustration').trim().replace(/[.,;:\s]+$/, '');
+  const stagePrefix = params.stageLabel ? `${params.stageLabel} ` : '';
+  return `Character reference turnaround sheet of ${stagePrefix}${params.name}, showing front view, three-quarter view, and side profile standing in a neutral relaxed posture on a clean plain neutral studio backdrop with even soft studio lighting, consistent head-to-body proportions and exact locked appearance: ${cleanLock}, rendered in ${cleanStyle}. ${params.aspectFlag}`;
+}
+
+export function buildLocationReferenceSheetPrompt(params: {
+  location: StoryBibleLocation;
+  artStyle: string;
+  defaultLighting: string;
+  aspectFlag: '--ar 16:9' | '--ar 9:16';
+}): string {
+  const { location, artStyle, defaultLighting, aspectFlag } = params;
+  const cleanLock = (location.visualLock || location.name || '').trim().replace(/[.,;:\s]+$/, '');
+  const cleanStyle = (artStyle || 'cinematic storybook illustration').trim().replace(/[.,;:\s]+$/, '');
+  const lighting = (location.moodTag || defaultLighting || 'natural directional lighting')
+    .trim()
+    .replace(/[.,;:\s]+$/, '');
+  const locType = location.locationType === 'interior' ? 'interior' : 'exterior';
+  const fixedList = (location.fixedElements || [])
+    .map((el) => el.trim().replace(/[.,;:\s]+$/, ''))
+    .filter(Boolean);
+  const fixedClause =
+    fixedList.length > 0 ? `, fixed spatial landmarks: ${fixedList.join('; ')}` : '';
+  return `Empty wide eye-level establishing reference plate of ${location.name} (${locType}) with no people in frame, locked spatial layout and architecture: ${cleanLock}${fixedClause}, under ${lighting}, rendered in ${cleanStyle}. ${aspectFlag}`;
+}
+
+export function buildMasterReferenceSheets(
+  bible?: StoryBible,
+  format: StoryFormat = 'short',
+  styleProfile?: StyleProfile
+): { characters: MasterReferenceSheetItem[]; locations: MasterReferenceSheetItem[] } {
+  if (!bible) return { characters: [], locations: [] };
+  // Turnaround character sheets read clearest in 16:9 (3 side-by-side views); location plates match the project aspect ratio
+  const locationAr: '--ar 16:9' | '--ar 9:16' = format === 'long' ? '--ar 16:9' : '--ar 9:16';
+  const artStyle = styleProfile?.artStyle || bible.worldStyle || 'cinematic illustration';
+  const defaultLighting = styleProfile?.lighting || bible.lighting || 'natural directional lighting';
+
+  const characters: MasterReferenceSheetItem[] = [];
+  for (const member of bible.cast || []) {
+    const cleanName = (member.name || '').trim();
+    const cleanLock = (member.visualLock || member.shortLock || '').trim();
+    if (!cleanName || !cleanLock) continue;
+    characters.push({
+      id: `ref-char-${member.id}`,
+      kind: 'character',
+      title: cleanName,
+      subtitle: member.role ? `${member.role} · Turnaround Sheet` : 'Turnaround Sheet',
+      prompt: buildCharacterReferenceSheetPrompt({
+        name: cleanName,
+        visualLock: cleanLock,
+        artStyle,
+        aspectFlag: '--ar 16:9',
+      }),
+    });
+    for (const st of member.ageStages || []) {
+      const stageLock = (st.visualLock || st.shortLock || '').trim();
+      if (!stageLock) continue;
+      const stageTitle = st.stage.charAt(0).toUpperCase() + st.stage.slice(1);
+      const range = st.untilSceneIndex
+        ? `Scenes ${st.fromSceneIndex}-${st.untilSceneIndex}`
+        : `From Scene ${st.fromSceneIndex}`;
+      characters.push({
+        id: `ref-char-${member.id}-${st.stage}-${st.fromSceneIndex}`,
+        kind: 'character',
+        title: `${cleanName} (${stageTitle})`,
+        subtitle: `${range} · Turnaround Sheet`,
+        prompt: buildCharacterReferenceSheetPrompt({
+          name: cleanName,
+          visualLock: stageLock,
+          artStyle,
+          aspectFlag: '--ar 16:9',
+          stageLabel: st.stage,
+        }),
+      });
+    }
+  }
+
+  const locations: MasterReferenceSheetItem[] = [];
+  for (const loc of bible.locations || []) {
+    const cleanName = (loc.name || '').trim();
+    if (!cleanName) continue;
+    locations.push({
+      id: `ref-loc-${loc.id}`,
+      kind: 'location',
+      title: cleanName,
+      subtitle: `${loc.locationType === 'interior' ? 'Interior' : 'Exterior'} · Empty Master Plate`,
+      prompt: buildLocationReferenceSheetPrompt({
+        location: loc,
+        artStyle,
+        defaultLighting,
+        aspectFlag: locationAr,
+      }),
+    });
+  }
+
+  return { characters, locations };
 }
 
 /**
@@ -418,3 +542,189 @@ export function findMissingNamedEntityIssues(
   }
   return issues;
 }
+
+/**
+ * Flags Wide and Medium beats that completely omit all locked fixedElements from their active location.
+ */
+export function findMissingLocationAnchorIssues(
+  scenes: Scene[],
+  bible: StoryBible,
+  getPromptText: (beat: Beat) => string
+): SharedStoryCheckIssue[] {
+  const locsById = new Map((bible.locations || []).map((l) => [l.id, l]));
+  const issues: SharedStoryCheckIssue[] = [];
+
+  for (const sc of scenes) {
+    for (const bt of sc.beats || []) {
+      const shotLow = (bt.shotType || '').toLowerCase();
+      if (
+        shotLow.includes('close-up') ||
+        shotLow.includes('macro') ||
+        shotLow.includes('over-the-shoulder')
+      ) {
+        continue;
+      }
+      if (!bt.locationId) continue;
+      const loc = locsById.get(bt.locationId);
+      const fixed = (loc?.fixedElements || []).map((e) => e.trim()).filter(Boolean);
+      if (!loc || fixed.length < 2) continue;
+
+      const promptVisual = stripEmbeddedSubtitleText(getPromptText(bt)).toLowerCase();
+      if (!promptVisual) continue;
+
+      const elementKeywordsList = fixed
+        .map((el) => extractDistinctiveWords(el))
+        .filter((kws) => kws.length > 0);
+      if (elementKeywordsList.length < 2) continue;
+
+      const matchedElements = elementKeywordsList.filter((kws) =>
+        kws.some((kw) => new RegExp(`\\b${escapeRegExp(kw)}\\b`, 'i').test(promptVisual))
+      ).length;
+
+      if (matchedElements === 0) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: bt.beatIndex,
+          code: 'missing_location_anchor',
+          message: `${loc.name} is missing its fixed spatial landmarks on a ${bt.shotType || 'Medium/Wide'} beat; include 1-2 locked anchors (${fixed.slice(0, 3).join('; ')}).`,
+        });
+      }
+    }
+  }
+  return issues;
+}
+
+const EXPLICIT_SETTING_PHRASE_RE =
+  /\b(?:inside|in|into|on|at)\s+(?:the\s+|a\s+|an\s+|his\s+|her\s+|their\s+)?(kitchen|bedroom|bathroom|courtroom|classroom|hospital\s+room|hospital\s+ward|train\s+platform|train\s+station|subway\s+station|subway\s+platform|library|church|cathedral|basement|cellar|attic|elevator|harbor|dock|rooftop|forest|jungle|desert|beach|shoreline|alley|alleyway|office|laboratory|lab|prison\s+cell|dungeon|throne\s+room|throne\s+hall|cockpit|cabin|bridge|tavern|barn|garage|workshop|warehouse|greenhouse|cemetery|graveyard|observatory|lighthouse)\b/gi;
+
+const SCENE_MOVEMENT_CUE_RE =
+  /\b(?:walk(?:s|ed|ing)?\s+(?:into|out|to|toward)|step(?:s|ped|ping)?\s+(?:into|outside|out|onto)|enter(?:s|ed|ing)?|rush(?:es|ed|ing)?\s+(?:into|out|to)|ran\s+(?:into|out|to)|arriv(?:e|es|ed|ing)\s+(?:at|in)|meanwhile|cut\s+to|across\s+town|outside\s+the|inside\s+the|back\s+(?:at|in|inside))\b/i;
+
+/**
+ * Flags invalid/unrecognized locationIds, scenePlan mismatches without movement cues,
+ * and explicit narration setting phrases that point to a different Story Bible location.
+ */
+export function findSceneSettingMismatchIssues(
+  scenes: Scene[],
+  bible: StoryBible,
+  getPromptText: (beat: Beat) => string
+): SharedStoryCheckIssue[] {
+  const issues: SharedStoryCheckIssue[] = [];
+  const locs = bible.locations || [];
+  if (locs.length === 0) return issues;
+
+  const locsById = new Map(locs.map((l) => [l.id, l]));
+  const planByScene = new Map((bible.scenePlan || []).map((p) => [p.sceneIndex, p]));
+
+  for (const sc of scenes) {
+    const planned = planByScene.get(sc.index);
+    const plannedLoc = planned ? locsById.get(planned.locationId) : undefined;
+    const sceneHasMovement = SCENE_MOVEMENT_CUE_RE.test(sc.narratorLine || '');
+
+    for (const bt of sc.beats || []) {
+      const promptVisual = stripEmbeddedSubtitleText(getPromptText(bt));
+      const span = (bt.textSpan || '').trim();
+
+      // 1. Unknown/unrecognized locationId emitted by model
+      if (bt.rawInvalidLocationId) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: bt.beatIndex,
+          code: 'scene_setting_mismatch',
+          message: `Unrecognized locationId "${bt.rawInvalidLocationId}" is not in the Story Bible; assign a valid location (${locs.map((l) => l.id).join(', ')}).`,
+        });
+        continue;
+      }
+
+      // 2. Explicit setting phrase in beat narration conflicts with chosen locationId while another Bible location matches
+      if (locs.length >= 2 && span && bt.locationId) {
+        const currentLoc = locsById.get(bt.locationId);
+        const currentText = `${currentLoc?.name || ''} ${currentLoc?.visualLock || ''}`.toLowerCase();
+        EXPLICIT_SETTING_PHRASE_RE.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        let flaggedExplicit = false;
+        while ((match = EXPLICIT_SETTING_PHRASE_RE.exec(span)) !== null) {
+          const phrase = match[1].toLowerCase().trim();
+          const phraseRe = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, 'i');
+          if (phraseRe.test(currentText) || phraseRe.test(promptVisual)) continue;
+          const matchingOtherLoc = locs.find(
+            (l) =>
+              l.id !== bt.locationId &&
+              (!l.firstSceneIndex || sc.index >= l.firstSceneIndex) &&
+              phraseRe.test(`${l.name} ${l.visualLock}`.toLowerCase())
+          );
+          if (matchingOtherLoc) {
+            issues.push({
+              sceneIndex: sc.index,
+              beatIndex: bt.beatIndex,
+              code: 'scene_setting_mismatch',
+              message: `Narration places this beat at "${phrase}", which matches ${matchingOtherLoc.name} (${matchingOtherLoc.id}), not ${currentLoc?.name || bt.locationId}.`,
+            });
+            flaggedExplicit = true;
+            break;
+          }
+        }
+        if (flaggedExplicit) continue;
+      }
+
+      // 3. Scene Plan mismatch when scene narration has no transition cue and beat narration doesn't name the alternate location
+      if (
+        plannedLoc &&
+        !sceneHasMovement &&
+        bt.locationId &&
+        bt.locationId !== plannedLoc.id &&
+        (!plannedLoc.firstSceneIndex || sc.index >= plannedLoc.firstSceneIndex)
+      ) {
+        const chosenLoc = locsById.get(bt.locationId);
+        const chosenWords = extractDistinctiveWords(chosenLoc?.name || '');
+        const spanMentionsChosen =
+          chosenLoc &&
+          (new RegExp(`\\b${escapeRegExp(chosenLoc.name)}\\b`, 'i').test(span) ||
+            chosenWords.some((w) => new RegExp(`\\b${escapeRegExp(w)}\\b`, 'i').test(span)));
+        if (!spanMentionsChosen) {
+          issues.push({
+            sceneIndex: sc.index,
+            beatIndex: bt.beatIndex,
+            code: 'scene_setting_mismatch',
+            message: `Scene ${sc.index} is planned at ${plannedLoc.name} (${plannedLoc.id}), but Beat ${bt.beatIndex} drifted to ${chosenLoc?.name || bt.locationId}.`,
+          });
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+const FLAT_EMOTION_LABEL_RE =
+  /\b(?:(?:looks?|looking)\s+(?:very\s+|deeply\s+|visibly\s+)?(?:scared|terrified|frightened|sad|angry|furious|happy|worried|anxious|shocked|stunned|confused|nervous|devastated|upset|miserable|relieved|proud|guilty|jealous)|(?:a|an|with\s+(?:a|an))\s+(?:scared|terrified|frightened|sad|angry|furious|happy|worried|anxious|shocked|stunned|confused|nervous|devastated|upset)\s+(?:look|expression|face))\b/i;
+
+const CONCRETE_FACIAL_CUE_RE =
+  /\b(?:furrowed\s+brows?|knitted\s+brows?|raised\s+eyebrows?|raised\s+brows?|arched\s+brows?|drawn\s+brows?|brows?\s+(?:knitted|drawn|furrowed|pinched|pulled)|narrowed\s+eyes?|wide(?:ned)?\s+eyes\b|wide-eyed\b|squint(?:s|ing)?|eyelids?|clenched\s+jaw|tight(?:ened)?\s+jaw|set\s+jaw|slack\s+jaw|parted\s+lips?|pressed\s+lips?|tight(?:ened)?\s+lips?|pursed\s+lips?|quivering\s+lips?|trembling\s+lips?|flared\s+nostrils?|creased\s+forehead|taut\s+cheeks?|drawn\s+cheeks?|tear[-\s]rimmed|wet\s+lashes|gaze\s+(?:fixed|locked|darting|lowered|dropping|averted|trained)|staring\s+(?:down|up|straight|fixedly|blankly)|eyes?\s+(?:fixed|locked|darting|widening|narrowing|glistening|brimming)|head\s+tilted|chin\s+(?:tucked|lifted|trembling)|corners?\s+of\s+(?:his|her|their)\s+mouth)\b/i;
+
+/**
+ * Flags flat emotion labels ("looks scared", "sad expression", "angry face")
+ * when the prompt omits concrete physical facial-muscle cues.
+ */
+export function findFlatEmotionLabelIssues(
+  scenes: Scene[],
+  getPromptText: (beat: Beat) => string
+): SharedStoryCheckIssue[] {
+  const issues: SharedStoryCheckIssue[] = [];
+  for (const sc of scenes) {
+    for (const bt of sc.beats || []) {
+      const promptVisual = stripEmbeddedSubtitleText(getPromptText(bt));
+      if (!promptVisual) continue;
+      const flatMatch = promptVisual.match(FLAT_EMOTION_LABEL_RE);
+      if (flatMatch && !CONCRETE_FACIAL_CUE_RE.test(promptVisual)) {
+        issues.push({
+          sceneIndex: sc.index,
+          beatIndex: bt.beatIndex,
+          code: 'flat_emotion_label',
+          message: `Flat emotion label ("${flatMatch[0]}") without physical facial cues; replace with concrete brows, eyelids, jaw, lip, or gaze details.`,
+        });
+      }
+    }
+  }
+  return issues;
+}
+

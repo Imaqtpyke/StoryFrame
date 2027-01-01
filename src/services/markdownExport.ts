@@ -2,7 +2,7 @@ import { Beat, GenerationMode, Scene, StoryFormat, StoryGenerationResult } from 
 import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineExport';
 import { isConfinedSingleSettingStory } from './storyAdapter';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
-import { formatAttachReferencesLine } from './storyReferences';
+import { buildMasterReferenceSheets, formatAttachReferencesLine } from './storyReferences';
 
 const DANGLING_SLUG_WORDS = new Set([
   'a',
@@ -472,6 +472,34 @@ export function generateProductionMarkdown(
     }
   }
 
+  const { characters: charSheets, locations: locSheets } = buildMasterReferenceSheets(
+    result.storyBible,
+    format,
+    result.styleProfile
+  );
+  if (charSheets.length > 0 || locSheets.length > 0) {
+    lines.push('## Master Reference Sheet Prompts');
+    lines.push('');
+    lines.push(
+      '_Generate these reference plates once before creating storyboard shots, then attach the matching character and location plates to each beat._'
+    );
+    lines.push('');
+    if (charSheets.length > 0) {
+      lines.push('### Character Turnaround Sheets');
+      for (const item of charSheets) {
+        lines.push(`- **${item.title} (${item.subtitle}):** \`${item.prompt}\``);
+      }
+      lines.push('');
+    }
+    if (locSheets.length > 0) {
+      lines.push('### Location Master Plates');
+      for (const item of locSheets) {
+        lines.push(`- **${item.title} (${item.subtitle}):** \`${item.prompt}\``);
+      }
+      lines.push('');
+    }
+  }
+
   lines.push('## Director Shot List Breakdown');
   lines.push('');
 
@@ -501,6 +529,13 @@ export function generateProductionMarkdown(
       const attachRefs = formatAttachReferencesLine(beat, result.storyBible);
       if (attachRefs) {
         lines.push(`- **Attach References:** ${attachRefs}`);
+      }
+      if (isVideo && beat.transitionType) {
+        const transitionDesc =
+          beat.transitionType === 'Continuous'
+            ? 'Continuous (Chain Last Frame from Previous Clip)'
+            : 'Cut';
+        lines.push(`- **Transition:** ${transitionDesc}`);
       }
       for (const note of beatNotes) {
         lines.push(`- **Issue Note:** ${note}`);

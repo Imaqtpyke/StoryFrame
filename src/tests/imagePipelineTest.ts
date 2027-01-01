@@ -25,6 +25,7 @@ import {
   buildSubtitleStyleSpec,
   buildTargetedPolishPrompt,
   cleanStyleDescription,
+  COMPACT_BIBLE_SCHEMA,
   extractExplicitYearStamp,
   findImageContinuityIssues,
   mergePolishedBeats,
@@ -38,6 +39,7 @@ import {
 } from '../services/imageStoryboardPipeline';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import {
+  buildMasterReferenceSheets,
   formatAttachReferencesLine,
   resolveBeatReferences,
 } from '../services/storyReferences';
@@ -2129,8 +2131,8 @@ runTest('Collapses doubled articles cleanly and instructs Story Bible to add vig
       beats: [{ beatIndex: 1, textSpan: 'A boss gives you one day off.', estimatedSeconds: 3 }],
     },
   ]);
-  assert.ok(biblePrompt.includes('standalone vignette locations'));
-  assert.ok(biblePrompt.includes('modern analogy examples'));
+  assert.ok(biblePrompt.includes('dedicated vignette locations'));
+  assert.ok(biblePrompt.includes('modern analogies'));
 });
 
 // 29. Regression: Titan's Fall action staging, pregnancy/life-stage states, unfilmable abstractions, clone detection, and angle sync
@@ -2202,9 +2204,9 @@ runTest('Catches missing beat actions, infant adult-trait contradictions, unfilm
       beats: [{ beatIndex: 1, textSpan: 'Rhea became pregnant and hid the infant.', estimatedSeconds: 3 }],
     },
   ]);
-  assert.ok(biblePrompt.includes('public throne hall vs. private birth/bedchamber'));
-  assert.ok(biblePrompt.includes('visibly pregnant with a rounded belly'));
-  assert.ok(biblePrompt.includes('named sibling groups, creatures, or factions'));
+  assert.ok(biblePrompt.includes('public vs. private rooms'));
+  assert.ok(biblePrompt.includes('rounded belly beneath draped clothing'));
+  assert.ok(biblePrompt.includes('named factions/groups'));
 
   const batchPrompt =
     buildImageBatchSystemInstruction(titanStyle, '--ar 9:16', titanBible) +
@@ -2222,8 +2224,8 @@ runTest('Catches missing beat actions, infant adult-trait contradictions, unfilm
       titanStyle,
       '--ar 9:16'
     );
-  assert.ok(batchPrompt.includes('PG-13 physical silhouettes'));
-  assert.ok(batchPrompt.includes('NEVER copy adult locks'));
+  assert.ok(batchPrompt.includes('PG-13 camera-visible physical actions'));
+  assert.ok(batchPrompt.includes('never leak adult traits onto infants/children'));
 
   // B. Verify continuity checker catches idle swallow, missing pregnancy, infant adult trait, abstraction, and shot-agnostic clone
   const flaggedScenes = [
@@ -2510,8 +2512,8 @@ runTest('Fixes hallucinated 1919 letterpress stamp, Harbor Harbor dedupe, window
       beats: [{ beatIndex: 1, textSpan: 'Clara threw on her heavy navy wool coat.', estimatedSeconds: 3 }],
     },
   ]);
-  assert.ok(biblePrompt.includes('added/removed outerwear or costumes'));
-  assert.ok(biblePrompt.includes('do NOT write "windowless" if keyLightDirection uses light from a window'));
+  assert.ok(biblePrompt.includes('added/removed outerwear/costumes'));
+  assert.ok(biblePrompt.includes('do not mark "windowless" if keyLightDirection uses window light'));
 
   const batchPrompt =
     buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
@@ -2529,8 +2531,8 @@ runTest('Fixes hallucinated 1919 letterpress stamp, Harbor Harbor dedupe, window
       styleProfile,
       '--ar 9:16'
     );
-  assert.ok(!batchPrompt.includes('1919'), 'Rule 14 must not contain literal example year 1919');
-  assert.ok(batchPrompt.includes('simply hears a sound from outside'));
+  assert.ok(!batchPrompt.includes('1919'), 'Rule 8 must not contain literal example year 1919');
+  assert.ok(batchPrompt.includes('hold one location per scene'));
   assert.ok(batchPrompt.includes('Never rewind an already-completed action'));
 
   // C. Hallucinated paper rectangle letterpress "1919" stripped & lowercase angle normalized to Title Case
@@ -2712,8 +2714,8 @@ runTest('Strips cardboard text 1934, stamps inline active states, flags omitted_
       '--ar 9:16'
     );
   assert.ok(batchPrompt.includes('Scene 7 [Active states: Nadia: wearing a dusty ochre leather harness and brass headlamp]'));
-  assert.ok(batchPrompt.includes('parallel cutaway scene'));
-  assert.ok(batchPrompt.includes('turn off overhead fluorescent lights'));
+  assert.ok(batchPrompt.includes('without A -> B -> A ping-pong'));
+  assert.ok(batchPrompt.includes('overhead fluorescents and streetlights unlit'));
   assert.ok(!batchPrompt.includes('1934'));
 
   // B. Recycled cardboard "1934" stripped & missing artStyle auto-appended
@@ -2891,9 +2893,9 @@ runTest('Catches power-outage fluorescent lighting, motion blur/audio abstractio
   const biblePrompt = buildCompactBiblePrompt(req, [
     { index: 1, narratorLine: req.story, estimatedSeconds: 5, beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 5 }] },
   ]);
-  assert.ok(biblePrompt.includes('NEVER soften a power outage or blackout into a "power flicker"'));
-  assert.ok(biblePrompt.includes('perched or held companion animals'));
-  assert.ok(biblePrompt.includes('no anachronistic metallic plate armor'));
+  assert.ok(biblePrompt.includes('blackout/outage locations unlit'));
+  assert.ok(biblePrompt.includes('perched/held companion animals'));
+  assert.ok(biblePrompt.includes('3-6 specific visual mistakes to avoid'));
 
   const batchPrompt =
     buildImageBatchSystemInstruction(styleProfile, '--ar 9:16', bible) +
@@ -2904,10 +2906,10 @@ runTest('Catches power-outage fluorescent lighting, motion blur/audio abstractio
       styleProfile,
       '--ar 9:16'
     );
-  assert.ok(batchPrompt.includes('PRIOR lighting before the darkness hits'));
-  assert.ok(batchPrompt.includes('NEVER teleport a historical hidden object'));
-  assert.ok(batchPrompt.includes('exiting outward/upward'));
-  assert.ok(batchPrompt.includes('blur of motion'));
+  assert.ok(batchPrompt.includes('keep subsequent scenes dark/unlit'));
+  assert.ok(batchPrompt.includes('without teleporting historical props'));
+  assert.ok(batchPrompt.includes('180-degree screen direction'));
+  assert.ok(batchPrompt.includes('zero motion blur'));
 
   // B. Angle normalization: over-shoulder -> Over-the-Shoulder, and canonical Overhead synced to Wide eye-level shot
   const polished = validateAndPolishImageScenes(
@@ -3288,7 +3290,7 @@ runTest('Strips block-letters 2058 stray year, normalizes close-up/macro cameraA
   const biblePrompt = buildCompactBiblePrompt(req, [
     { index: 1, narratorLine: req.story, estimatedSeconds: 4, beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 4 }] },
   ]);
-  assert.ok(biblePrompt.includes('ALWAYS set untilSceneIndex to end historical clothing'));
+  assert.ok(biblePrompt.includes('set untilSceneIndex before time jumps or modern vignettes'));
 
   // A. Strips hallucinated "imperial block letters reading 2058" and replaces non-angle cameraAngle "close-up"/"macro"
   const polished = validateAndPolishImageScenes(
@@ -3442,11 +3444,11 @@ runTest('Image batch, polish, Story Adapter, and rewrite prompts enforce mid-act
       styleProfile,
       '--ar 9:16'
     );
-  assert.ok(batchPrompt.includes('MID-ACTION POSE, ANCHORED GAZE & FOREGROUND DEPTH'));
-  assert.ok(batchPrompt.includes('silhouette posture'));
-  assert.ok(batchPrompt.includes('eye-gaze anchor'));
-  assert.ok(batchPrompt.includes('parallax depth'));
-  assert.ok(batchPrompt.includes('ZERO camera motion verbs'));
+  assert.ok(batchPrompt.includes('EXPRESSIVE FACIAL MICRO-CUES & GROUNDED GESTURES'));
+  assert.ok(batchPrompt.includes('shoulder/torso lean'));
+  assert.ok(batchPrompt.includes('explicit eye-gaze target'));
+  assert.ok(batchPrompt.includes('subtle foreground depth'));
+  assert.ok(batchPrompt.includes('zero camera motion verbs'));
 
   const coldOpenDir = buildBeatPatternDirective({
     sceneIndex: 1,
@@ -3606,8 +3608,8 @@ runTest('Round 1 Snyder torture fixes: strips trailing year from cast names, pro
       styleProfile,
       '--ar 9:16'
     );
-  assert.ok(batchPrompt.includes('NEVER default to 3 or more Eye-Level shots in a row'));
-  assert.ok(batchPrompt.includes('beginning the motion of'));
+  assert.ok(batchPrompt.includes('never run 3+ Eye-Level shots in a row'));
+  assert.ok(batchPrompt.includes('passive warm-up wording'));
 
   // Figurative "swallowed the horizon" must not trigger open-jaw missing_beat_action warning
   const figurativeIssues = findImageContinuityIssues(
@@ -3643,7 +3645,7 @@ runTest('Round 1 Snyder torture fixes: strips trailing year from cast names, pro
   assert.equal(hasInvalidSplitEnding('Parked cars, loose', 'glass, and vast walls of seawater').invalid, true);
   assert.equal(hasInvalidSplitEnding('while roaring winds shredded', 'steel bridges overhead.').invalid, true);
   assert.equal(hasInvalidSplitEnding('Keep walking straight until you hear', 'your own front door latch click open.').invalid, true);
-  assert.ok(batchPrompt.includes('never etched, carved, or displayed on radios, monitors, screens, dials, props, slate, or walls'));
+  assert.ok(batchPrompt.includes('never carved or displayed on physical screens/walls/props'));
 });
 
 runTest('500-word torture regressions: subtitle directives never double on re-validation and unanchored/high-above stay joined', () => {
@@ -3744,10 +3746,10 @@ runTest('Debt of Shadows audit regressions: style dedupe, framing normalization,
     { index: 1, narratorLine: 'In this town, every shadow belongs to the bank.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'In this town, every shadow belongs to the bank.', estimatedSeconds: 3 }] },
     { index: 2, narratorLine: 'By sunset, nobody leaves their house.', estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: 'By sunset, nobody leaves their house.', estimatedSeconds: 3 }] },
   ]);
-  assert.ok(/CONCRETE GARMENTS/i.test(biblePrompt), 'Bible prompt must require concrete garment pieces/colors');
+  assert.ok(/specific top\/bottom garments with exact colors/i.test(biblePrompt), 'Bible prompt must require concrete garment pieces/colors');
   assert.ok(/NO BAKED-IN POSES/i.test(biblePrompt), 'Bible prompt must ban baking temporary poses into cast visualLock');
-  assert.ok(/RECURRING FACTION CAST/i.test(biblePrompt), 'Bible prompt must require recurring faction cast entries');
-  assert.ok(/CONCRETE PROPS/i.test(biblePrompt), 'Bible prompt must require concrete prop hardware/material/display');
+  assert.ok(/recurring named factions or groups/i.test(biblePrompt), 'Bible prompt must require recurring faction cast entries');
+  assert.ok(/Lock concrete physical hardware in each prop shortLock/i.test(biblePrompt), 'Bible prompt must require concrete prop hardware/material/display');
 
   const { bible, styleProfile } = normalizeCompactBible(
     {
@@ -3809,9 +3811,9 @@ runTest('Debt of Shadows audit regressions: style dedupe, framing normalization,
       styleProfile,
       '--ar 9:16'
     );
-  assert.ok(/DYNAMIC TIME-OF-DAY & LIGHTING OVERRIDE/i.test(batchPrompt), 'Batch system instruction must include dynamic lighting override rule');
-  assert.ok(/STYLE-NATIVE SURFACES/i.test(batchPrompt), 'Batch system instruction must include style-native surface rule');
-  assert.ok(/PATTERN INTERRUPT ON SHORT PIVOT BEATS/i.test(batchPrompt), 'Batch system instruction must include short pivot pattern interrupt rule');
+  assert.ok(/let explicit narration shifts .* override it cleanly/i.test(batchPrompt), 'Batch system instruction must include dynamic lighting override rule');
+  assert.ok(/tactile surface cues native to/i.test(batchPrompt), 'Batch system instruction must include style-native surface rule');
+  assert.ok(/sharp pattern-interrupt Close-Ups or Low-Angles on short pivot beats/i.test(batchPrompt), 'Batch system instruction must include short pivot pattern interrupt rule');
 
   // 3. Deterministic framing opener normalization in validateAndPolishImageScenes
   const polished = validateAndPolishImageScenes(
@@ -4223,7 +4225,7 @@ runTest('Harbor Keeper 500-word 2D cel-animation torture test fixes (style guida
       styleProfile,
       '--ar 9:16'
     );
-  assert.ok(batchPrompt.includes('STYLE-NATIVE SURFACES'), 'Batch system instruction must retain STYLE-NATIVE SURFACES heading');
+  assert.ok(batchPrompt.includes('tactile surface cues native to'), 'Batch system instruction must inject style-native surface cues');
   assert.ok(
     batchPrompt.includes('clean hand-inked outlines'),
     '2D cel animation batch system instruction must inject 2D cel-shaded surface guidance'
@@ -5124,8 +5126,8 @@ runTest('Clive Wearing specificity & continuity regressions (Image Mode): Story 
       beats: [{ beatIndex: 1, textSpan: req.story, estimatedSeconds: 6 }],
     },
   ]);
-  assert.ok(biblePrompt.includes('build/face shape/skin tone'));
-  assert.ok(biblePrompt.includes('2-3 fixed furniture or room details'));
+  assert.ok(biblePrompt.includes('build, face shape, skin tone'));
+  assert.ok(biblePrompt.includes('fixedElements with 3 concise spatial landmarks'));
   assert.ok(biblePrompt.includes('anatomical/microscopic cutaway location'));
 
   const { bible, styleProfile } = normalizeCompactBible(
@@ -5193,7 +5195,7 @@ runTest('Clive Wearing specificity & continuity regressions (Image Mode): Story 
       '--ar 9:16'
     );
   assert.ok(batchPrompt.includes('3D anatomical cross-section or macro cutaway'));
-  assert.ok(batchPrompt.includes('weave their locked hair/face AND exact garment specifics'));
+  assert.ok(batchPrompt.includes('weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces'));
 
   // Prose typo fix: "lighting dimmers" -> "lighting dims"
   assert.equal(
@@ -5257,8 +5259,8 @@ runTest('Clive Wearing specificity & continuity regressions (Image Mode): Story 
     `Expected "highlighting the" unfilmable_abstraction on beat 1: ${JSON.stringify(issues)}`
   );
   assert.ok(
-    !issues.some((i) => i.beatIndex === 2 && i.code === 'missing_character_appearance'),
-    `Close-Up beat 2 should not trigger missing_character_appearance: ${JSON.stringify(issues)}`
+    issues.some((i) => i.beatIndex === 2 && i.code === 'missing_character_appearance'),
+    `Close-Up beat 2 naming Clive Wearing without locked hair/face traits should trigger missing_character_appearance: ${JSON.stringify(issues)}`
   );
   assert.ok(
     issues.some((i) => i.beatIndex === 2 && i.code === 'style_contamination'),
@@ -5410,9 +5412,9 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
       styleProfile,
       '--ar 9:16'
     );
-  assert.ok(batchPrompt.includes('2+ fixed wall, floor, or furniture details'));
+  assert.ok(batchPrompt.includes('at least 2 fixed spatial landmarks'));
   assert.ok(!batchPrompt.includes('architectural/furniture anchors'));
-  assert.ok(batchPrompt.includes('never etched, carved, or displayed on radios, monitors, screens, dials'));
+  assert.ok(batchPrompt.includes('never carved or displayed on physical screens/walls/props'));
 
   // 3. Continuity validator checks
   const scenes = [
@@ -6119,6 +6121,318 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
   );
   assert.ok(md.includes('- **Attach References:** Stone Courtyard, Brass Sundial'));
   console.log('PASS: Phase 1 & 2 Story Bible extensions, systemInstruction split, grounding/state validators, cross-scene duplicate check, and Attach References export');
+
+  // Phase A & Phase B tests: zero maxItems in COMPACT_BIBLE_SCHEMA, fixedElements + scenePlan normalization/injection,
+  // Master Reference Sheet Prompts + Markdown export, rawInvalidLocationId preservation, missing_location_anchor,
+  // scene_setting_mismatch, flat_emotion_label, upgraded Close-Up / ageStage / color-trait character appearance checks,
+  // and beatRewriteService parity.
+  const hasMaxItemsKey = (node: unknown): boolean => {
+    if (!node || typeof node !== 'object') return false;
+    if (Array.isArray(node)) return node.some((item) => hasMaxItemsKey(item));
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (k === 'maxItems' || hasMaxItemsKey(v)) return true;
+    }
+    return false;
+  };
+  assert.equal(hasMaxItemsKey(COMPACT_BIBLE_SCHEMA), false, 'COMPACT_BIBLE_SCHEMA must never contain maxItems');
+
+  const abReq: GenerateStoryRequest = {
+    story: 'In the workshop, Mara checked the sundial. Outside on the rainy street, she ran toward the harbor.',
+    format: 'short',
+    generationMode: 'image',
+    storyMode: 'auto',
+    characterStyle: 'Atmospheric 2D cel animation',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+  };
+  const { bible: abBible, styleProfile: abStyle } = normalizeCompactBible(
+    {
+      title: 'The Harbor Sundial',
+      storySummary: 'Mara discovers a cracked sundial in her workshop and races through rain to the harbor.',
+      archetype: 'mystery_thriller',
+      artStyle: 'Atmospheric 2D cel animation',
+      colorPalette: 'slate blue, ochre, brass',
+      lighting: 'warm tungsten lamp light',
+      era: '1930s',
+      setting: 'Clock Workshop',
+      worldStyle: 'Atmospheric 2D cel animation',
+      cast: [
+        {
+          id: 'mara',
+          name: 'Mara',
+          role: 'Watchmaker',
+          visualLock: '30-year-old woman with dark hair parted on the left, round brass glasses, navy wool coat, and leather boots',
+          shortLock: '30-year-old woman with dark hair, brass glasses, and navy wool coat',
+          firstSceneIndex: 1,
+          ageStages: [
+            {
+              stage: 'elder',
+              fromSceneIndex: 3,
+              visualLock: '68-year-old woman with silver bun, wire spectacles, and charcoal wool shawl',
+              shortLock: '68-year-old woman with silver bun and charcoal shawl',
+            },
+          ],
+        },
+      ],
+      locations: [
+        {
+          id: 'workshop',
+          name: 'Clock Workshop',
+          locationType: 'interior',
+          visualLock: 'cramped brick clockmaker room with arched window and timber workbench',
+          shortLock: 'cramped brick clockmaker room',
+          fixedElements: [
+            'tall arched window on left wall',
+            'scarred oak workbench centered under brass lamp',
+            'hanging wall clock rack along right wall',
+          ],
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'harbor_street',
+          name: 'Rainy Harbor Street',
+          locationType: 'exterior',
+          visualLock: 'wet cobblestone street flanked by iron streetlamps and brick warehouses',
+          shortLock: 'wet cobblestone street with iron streetlamps',
+          fixedElements: [
+            'brick warehouse wall on left',
+            'wet cobblestone lane down center',
+            'black iron streetlamp row on right',
+          ],
+          firstSceneIndex: 2,
+        },
+      ],
+      props: [
+        {
+          id: 'sundial',
+          name: 'Brass Sundial',
+          shortLock: 'tarnished brass pocket sundial with cracked glass face',
+          firstSceneIndex: 1,
+        },
+      ],
+      propStates: [{ propId: 'sundial', fromSceneIndex: 2, state: 'split brass casing' }],
+      locationStates: [{ locationId: 'workshop', fromSceneIndex: 2, state: 'darkened blackout room' }],
+      withheldSecrets: [{ secret: 'smuggled gold bars under floorboards', revealSceneIndex: 3 }],
+      scenePlan: [
+        { sceneIndex: 1, locationId: 'workshop', timeOfDay: 'evening', lightingMood: 'warm tungsten lamp glow' },
+        { sceneIndex: 2, locationId: 'harbor_street', timeOfDay: 'night', lightingMood: 'cold rain-slick streetlamp glow' },
+      ],
+      events: ['Mara inspects the sundial', 'Mara sprints down the rainy harbor street'],
+    },
+    abReq
+  );
+
+  assert.equal(abBible.locations[0].fixedElements?.length, 3);
+  assert.equal(abBible.scenePlan?.length, 2);
+  assert.equal(abBible.scenePlan?.[1].locationId, 'harbor_street');
+
+  // Master Reference Sheet Prompts (character + age stage + empty location plates) + Markdown export
+  const refSheets = buildMasterReferenceSheets(abBible, 'short', abStyle);
+  assert.equal(refSheets.characters.length, 2, 'Expected base character + elder ageStage turnaround sheets');
+  assert.ok(
+    refSheets.characters[0].prompt.includes('Character reference turnaround sheet') &&
+      refSheets.characters[0].prompt.includes('round brass glasses')
+  );
+  assert.ok(refSheets.characters[1].title.includes('Elder') && refSheets.characters[1].prompt.includes('silver bun'));
+  assert.equal(refSheets.locations.length, 2, 'Expected 2 empty location master plates');
+  assert.ok(refSheets.locations[0].prompt.includes('no people') && refSheets.locations[0].prompt.includes('tall arched window on left wall'));
+
+  // Batch request + Single-beat rewrite prompt parity (fixedElements, scenePlan, active ageStage, propStates, locationStates, withheldSecrets)
+  const abBatchPrompt = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: 'Mara gripped the sundial at the workbench.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Mara gripped the sundial at the workbench.', estimatedSeconds: 3 }],
+      },
+    ],
+    abBible,
+    abStyle,
+    '--ar 9:16'
+  );
+  assert.ok(abBatchPrompt.includes('Fixed landmarks: tall arched window on left wall'));
+  assert.ok(abBatchPrompt.includes('[Planned Setting: Clock Workshop (id=workshop) | time=evening | lighting=warm tungsten lamp glow]'));
+
+  const abRewritePrompt = buildSingleBeatRewritePrompt({
+    result: {
+      ...baseHistResult,
+      storyBible: abBible,
+      styleProfile: abStyle,
+    },
+    scene: {
+      index: 2,
+      narratorLine: 'Mara ran down the wet street.',
+      estimatedSeconds: 3,
+      beats: [],
+    },
+    beat: {
+      beatIndex: 1,
+      textSpan: 'Mara ran down the wet street.',
+      estimatedSeconds: 3,
+      locationId: 'harbor_street',
+      castIds: ['mara'],
+      shotType: 'Medium Shot',
+      cameraAngle: 'Low-Angle',
+      imagePrompt: 'Medium low-angle shot of Mara running, Atmospheric 2D cel animation. --ar 9:16',
+    },
+    prevBeat: null,
+    nextBeat: null,
+    format: 'short',
+    instruction: 'Sharpen expression and rain lighting',
+  });
+  assert.ok(abRewritePrompt.includes('Planned Setting for Scene 2: Rainy Harbor Street'));
+  assert.ok(abRewritePrompt.includes('Fixed landmarks: brick warehouse wall on left'));
+  assert.ok(abRewritePrompt.includes('Prop Locks:'));
+  assert.ok(abRewritePrompt.includes('Active Prop States (Scene 2):'));
+  assert.ok(abRewritePrompt.includes('Active Location States (Scene 2):'));
+  assert.ok(abRewritePrompt.includes('Withheld Secrets'));
+  assert.ok(abRewritePrompt.includes('observable facial-muscle micro-cues'));
+
+  // rawInvalidLocationId preservation (stops silent masking with locations[0]) + scenePlan timeOfDay/lightingMood propagation + clearing on mergePolishedBeats
+  const abValidated = validateAndPolishImageScenes(
+    [
+      {
+        index: 2,
+        narratorLine: 'Outside on the rainy street, Mara sprinted past the lamps.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Outside on the rainy street, Mara sprinted past the lamps.',
+            estimatedSeconds: 3,
+            locationId: 'hallucinated_rooftop',
+            castIds: ['mara'],
+            shotType: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            imagePrompt:
+              'Wide low-angle shot of Mara with dark hair, round brass glasses, and navy wool coat looking scared on a blank ground, Atmospheric 2D cel animation. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 2,
+        narratorLine: 'Outside on the rainy street, Mara sprinted past the lamps.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Outside on the rainy street, Mara sprinted past the lamps.', estimatedSeconds: 3 }],
+      },
+    ],
+    abBible,
+    abStyle,
+    '--ar 9:16'
+  );
+  assert.equal(abValidated[0].beats[0].rawInvalidLocationId, 'hallucinated_rooftop', 'Invalid locationId must be preserved on rawInvalidLocationId');
+  assert.equal(abValidated[0].beats[0].locationId, 'harbor_street', 'Fallback locationId should prefer Planned Setting');
+  assert.equal(abValidated[0].timeOfDay, 'night');
+  assert.equal(abValidated[0].lightingState, 'cold rain-slick streetlamp glow');
+
+  // New validators: missing_location_anchor, scene_setting_mismatch, flat_emotion_label, Close-Up face/hair check (skipping hand Close-Up), generic single-noun without color/material
+  const abIssues = findImageContinuityIssues(
+    [
+      ...abValidated,
+      {
+        index: 3,
+        narratorLine: 'Years later, Mara stood in the workshop.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Years later, Mara opened her hands.',
+            estimatedSeconds: 3,
+            locationId: 'workshop',
+            castIds: ['mara'],
+            shotType: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            imagePrompt:
+              'Close-up high-angle shot of Mara hands gripping the split brass pocket sundial over the oak workbench, Atmospheric 2D cel animation. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'Mara gazed forward.',
+            estimatedSeconds: 3,
+            locationId: 'workshop',
+            castIds: ['mara'],
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            imagePrompt:
+              'Medium eye-level shot of Mara in a shawl with knitted brows and narrowed eyelids gripping the scarred oak workbench beside the tall arched window on left wall, Atmospheric 2D cel animation. --ar 9:16',
+          },
+        ],
+      },
+    ],
+    abBible
+  );
+  const abCodes = new Set(abIssues.map((i) => i.code));
+  assert.ok(abCodes.has('scene_setting_mismatch'), `Expected scene_setting_mismatch for rawInvalidLocationId: ${JSON.stringify(abIssues)}`);
+  assert.ok(abCodes.has('missing_location_anchor'), `Expected missing_location_anchor on blank ground Wide beat: ${JSON.stringify(abIssues)}`);
+  assert.ok(abCodes.has('flat_emotion_label'), `Expected flat_emotion_label for "looking scared": ${JSON.stringify(abIssues)}`);
+  assert.equal(
+    abIssues.some((i) => i.sceneIndex === 3 && i.beatIndex === 1 && i.code === 'missing_character_appearance'),
+    false,
+    `Hand Close-Up must NOT falsely trigger missing_character_appearance: ${JSON.stringify(abIssues)}`
+  );
+  assert.ok(
+    abIssues.some((i) => i.sceneIndex === 3 && i.beatIndex === 2 && i.code === 'missing_character_appearance'),
+    `Bare single noun "shawl" without elder color/material traits ("charcoal"/"silver") must flag missing_character_appearance: ${JSON.stringify(abIssues)}`
+  );
+  assert.equal(
+    abIssues.some((i) => i.sceneIndex === 3 && i.beatIndex === 2 && i.code === 'flat_emotion_label'),
+    false,
+    `Concrete facial muscles ("knitted brows and narrowed eyelids") must NOT trigger flat_emotion_label`
+  );
+
+  // mergePolishedBeats clears rawInvalidLocationId
+  const abMerged = mergePolishedBeats(
+    abValidated,
+    {
+      scenes: [
+        {
+          sceneIndex: 2,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Wide Shot',
+              cameraAngle: 'Low-Angle',
+              locationId: 'harbor_street',
+              castIds: ['mara'],
+              imagePrompt:
+                'Wide low-angle shot of Mara with dark hair, round brass glasses, and navy wool coat sprinting with knitted brows along the wet cobblestone lane beside the brick warehouse wall and black iron streetlamp row, Atmospheric 2D cel animation. --ar 9:16',
+            },
+          ],
+        },
+      ],
+    },
+    [
+      {
+        index: 2,
+        narratorLine: 'Outside on the rainy street, Mara sprinted past the lamps.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'Outside on the rainy street, Mara sprinted past the lamps.', estimatedSeconds: 3 }],
+      },
+    ],
+    abBible,
+    abStyle,
+    '--ar 9:16'
+  );
+  assert.equal(abMerged[0].beats[0].rawInvalidLocationId, undefined, 'mergePolishedBeats must clear rawInvalidLocationId once valid locationId is returned');
+
+  // Markdown export includes Master Reference Sheet Prompts
+  const abMd = generateProductionMarkdown(
+    {
+      ...baseHistResult,
+      storyBible: abBible,
+      styleProfile: abStyle,
+      scenes: abMerged,
+    },
+    'short',
+    'TikTok'
+  );
+  assert.ok(abMd.includes('## Master Reference Sheet Prompts'));
+  assert.ok(abMd.includes('### Character Turnaround Sheets'));
+  assert.ok(abMd.includes('### Location Master Plates'));
+  console.log('PASS: Phase A & B Image pipeline checks (no maxItems, fixedElements/scenePlan, Master Reference Sheets, rawInvalidLocationId, new validators, rewrite parity)');
 
   console.log('\nAll Text-to-Image behavior tests passed!');
 })().catch((err) => {

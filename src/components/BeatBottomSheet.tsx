@@ -257,6 +257,11 @@ export default function BeatBottomSheet({
                   beat.shotType,
                   beat.cameraAngle,
                   beat.cameraMovement,
+                  isVideoMode && beat.transitionType
+                    ? beat.transitionType === 'Continuous'
+                      ? 'Continuous (Chain Frame)'
+                      : 'Cut'
+                    : '',
                   beat.yearStamp ? `Year Stamp ${beat.yearStamp}` : '',
                 ]
                   .filter(Boolean)

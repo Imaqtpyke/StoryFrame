@@ -262,6 +262,13 @@ export interface StoryBibleLocationStateChange {
   state: string;
 }
 
+export interface StoryBibleScenePlanEntry {
+  sceneIndex: number;
+  locationId: string;
+  timeOfDay?: string;
+  lightingMood?: string;
+}
+
 export interface StoryBible {
   storyGist?: string;
   beatNotes?: StoryBibleBeatNote[];
@@ -277,6 +284,7 @@ export interface StoryBible {
   stateTimeline?: StoryBibleCharacterStateChange[];
   propStates?: StoryBiblePropStateChange[];
   locationStates?: StoryBibleLocationStateChange[];
+  scenePlan?: StoryBibleScenePlanEntry[];
   beatLedger?: StoryBibleBeatLedgerEntry[];
   objectStatusLedger?: StoryBibleObjectStatusEntry[];
   threat?: string;
@@ -343,6 +351,8 @@ export interface Beat {
   soundCue?: string;
   startFramePrompt?: string;
   i2vMotionPrompt?: string;
+  transitionType?: 'Continuous' | 'Cut';
+  rawInvalidLocationId?: string;
   flaggedIssue?: string;
   userRewritten?: boolean;
 }

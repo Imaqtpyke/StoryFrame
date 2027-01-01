@@ -1344,9 +1344,9 @@ runTest('Collapses doubled articles, recognizes static composition, and includes
         'Scene 14 Beat 1 ended on Medium Shot (Eye-Level) at market_stall. Previous narration: "Wait, you owe me more than that."',
     });
   assert.ok(batchPrompt.includes('Previous narration: "Wait, you owe me more than that."'));
-  assert.ok(batchPrompt.includes('SPEAKER & EMOTION TRACKING:'));
-  assert.ok(batchPrompt.includes('IDIOMATIC ACTIONS & PROP STATES:'));
-  assert.ok(batchPrompt.includes('LOCATION CONTINUITY'));
+  assert.ok(batchPrompt.includes('EXPRESSIVE FACIAL MICRO-CUES & SPEAKER TRACKING:'));
+  assert.ok(batchPrompt.includes('SETTING PLAN, TRANSITION TYPE & 180-DEGREE SCREEN DIRECTION:'));
+  assert.ok(batchPrompt.includes('keep consecutive beats in the same active location'));
 });
 
 // 14. Regression: 5-script video torture fixes (hyphenated shot sync, active states header, teleported_prop, unfilmable_abstraction, lighting_contradiction)
@@ -1470,7 +1470,7 @@ runTest('Syncs hyphenated/angle-leaked shot metadata, stamps active states, and 
       includeVoiceover: false,
     });
   assert.ok(batchPrompt.includes('[Active states: Leo Park: white gauze bandage wrapped around left forearm]'));
-  assert.ok(batchPrompt.includes('NEVER teleport'));
+  assert.ok(batchPrompt.includes('without teleporting historical props'));
 
   // 3. findVideoContinuityIssues detects unfilmable_abstraction, lighting_contradiction (active fluor + ongoing blackout sunlight), and teleported_prop
   const testScenes = [
@@ -1821,7 +1821,7 @@ runTest('Enforces single-dominant AI-safe camera moves, flags conflicting camera
   assert.ok(batchPrompt.includes('Subtle 30-Degree Arc'), 'Batch system instruction must list Subtle 30-Degree Arc');
   assert.ok(batchPrompt.includes('Handheld POV'), 'Batch system instruction must list Handheld POV');
   assert.ok(batchPrompt.includes('ACTION-FIRST CONTINUOUS'), 'Batch system instruction must enforce action-first I2V discipline');
-  assert.ok(batchPrompt.includes('EXPRESSION TRANSITIONS & ANCHORED EYE GAZE'), 'Batch system instruction must include expression transition & anchored eye gaze rule');
+  assert.ok(batchPrompt.includes('EXPRESSIVE FACIAL MICRO-CUES & SPEAKER TRACKING'), 'Batch system instruction must include facial micro-cues & anchored eye gaze rule');
 
   // 2. detectConflictingCameraMoves catches stacked axes and ignores valid single-axis moves or character head tilts
   assert.ok(
@@ -2161,8 +2161,8 @@ runTest('Round 1 Snyder torture fixes: POV typo, a/an article, push/pull & later
       clipSec: 3,
       includeVoiceover: false,
     });
-  assert.ok(batchPrompt.includes('NEVER repeat the same cameraMovement label on two consecutive clips'));
-  assert.ok(batchPrompt.includes('pulls back in a slow push-in'));
+  assert.ok(batchPrompt.includes('Never repeat the same cameraMovement label on two consecutive clips'));
+  assert.ok(batchPrompt.includes('NEVER combine competing camera axes or opposite directions'));
   assert.ok(batchPrompt.includes('spell "POV", never "PPV"'));
 });
 
@@ -2233,7 +2233,7 @@ runTest('Viral torture fixes: wires loopOpeningHook in Video Mode, lowercases le
     });
   assert.ok(batchPrompt.includes('12. LOOP ENDING TO HOOK:'));
   assert.ok(batchPrompt.includes('Medium eye-level shot of mantis shrimp'));
-  assert.ok(batchPrompt.includes('NEVER write "remains static" or "remains perfectly still"'));
+  assert.ok(batchPrompt.includes('never write "remains static" or "remains still"'));
 
   // 2. Lowercase leaked Title-Case camera label inside motion prose & normalize "Medium shot, eye-level of"
   const polished = validateAndPolishVideoScenes(
@@ -2568,8 +2568,8 @@ runTest('3s 5-story torture regressions: dominant slash camera move, no doubled 
       clipSec: 3,
       includeVoiceover: true,
     });
-  assert.ok(/TIME-OF-DAY LIGHTING OVERRIDE/i.test(videoBatch), 'Video batch system instruction must enforce time-of-day lighting override');
-  assert.ok(/Match surface materials to/i.test(videoBatch), 'Video batch system instruction must enforce style-native surfaces');
+  assert.ok(/explicit narration time-of-day or lighting cues override baseline lighting/i.test(videoBatch), 'Video batch system instruction must enforce time-of-day lighting override');
+  assert.ok(/Match surfaces to/i.test(videoBatch), 'Video batch system instruction must enforce style-native surfaces');
 
   const streetShutoffIssues = findVideoContinuityIssues(
     [
@@ -3479,7 +3479,7 @@ runTest('Clive Wearing specificity, Video PROPS/cutaway wiring, continuity check
   assert.ok(batchPrompt.includes('worn brown leather-bound journal'), 'Video batch prompt must list prop shortLock');
   assert.ok(batchPrompt.includes('drab grey wool trousers'), 'Video batch prompt must pass full cast visualLock');
   assert.ok(batchPrompt.includes('metal hospital bed, and scarred oak desk'), 'Video batch prompt must pass full location visualLock');
-  assert.ok(batchPrompt.includes('SCIENCE/ANATOMY CUTAWAY RULE'), 'Video batch system instruction must wire science anatomy cutaway rule');
+  assert.ok(batchPrompt.includes('3D anatomical cross-section or macro cutaway'), 'Video batch system instruction must wire science anatomy cutaway rule');
 
   // 2. Validator catches start-frame motion leaks, meta words, retro-3D blur, 2x identical shot+angle+move, missing appearance, and prop color drift
   const scenes = [
@@ -3718,9 +3718,9 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
       clipSec: 3,
       includeVoiceover: false,
     });
-  assert.ok(batchPrompt.includes('2+ fixed wall, floor, or furniture details'));
-  assert.ok(batchPrompt.includes('zero optical background or foreground blur'));
-  assert.ok(batchPrompt.includes('never carved or displayed on radios, monitors, screens, dials'));
+  assert.ok(batchPrompt.includes('at least 2 fixed spatial landmarks'));
+  assert.ok(batchPrompt.includes('zero optical blur on retro low-poly 3D'));
+  assert.ok(batchPrompt.includes('never carved or displayed on physical screens, walls, or props'));
 
   const issues = findVideoContinuityIssues(scenes, bible);
   assert.ok(
@@ -4112,6 +4112,192 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     assert.ok(p2VidCodes.has(code), `Expected video validator to flag ${code}, got: ${[...p2VidCodes].join(', ')}`);
   }
   console.log('PASS: Phase 1 & 2 Video parity checks (systemInstruction, 180-degree rule, no-rewind, action parity, grounding & state checks)');
+
+  // Phase A & B Video checks: closed-mouth off-screen narration rule, fixedElements/scenePlan injection,
+  // transitionType normalization/inference, rawInvalidLocationId preservation, new Video validators & polish guidance,
+  // and Markdown export (Master Reference Sheets + Transition line).
+  const abVidStyle: StyleProfile = {
+    artStyle: 'Atmospheric 2D cel animation',
+    colorPalette: 'slate blue and warm amber',
+    lighting: 'warm tungsten lamp light',
+    eraAndSetting: 'Clock Workshop',
+    styleFamily: 'illustration_2d',
+  };
+  const abVidBible: StoryBible = {
+    ...p2VidBible,
+    locations: [
+      {
+        id: 'workshop',
+        name: 'Clock Workshop',
+        locationType: 'interior',
+        visualLock: 'cramped brick clockmaker room with arched window and timber workbench',
+        fixedElements: [
+          'tall arched window on left wall',
+          'scarred oak workbench centered under brass lamp',
+          'hanging wall clock rack along right wall',
+        ],
+        firstSceneIndex: 1,
+      },
+      {
+        id: 'harbor',
+        name: 'Rainy Harbor Pier',
+        locationType: 'exterior',
+        visualLock: 'wet timber pier with iron bollards and fog',
+        fixedElements: [
+          'weathered iron bollard on left',
+          'wet timber planks down center',
+          'yellow fog beacon on right',
+        ],
+        firstSceneIndex: 2,
+      },
+    ],
+    scenePlan: [
+      { sceneIndex: 1, locationId: 'workshop', timeOfDay: 'evening', lightingMood: 'warm tungsten lamp glow' },
+      { sceneIndex: 2, locationId: 'harbor', timeOfDay: 'night', lightingMood: 'cold misty beacon glow' },
+    ],
+  };
+
+  const abVidSys = buildVideoBatchSystemInstruction({
+    styleProfile: abVidStyle,
+    aspectFlag: '--ar 9:16',
+    clipSec: 5,
+    includeVoiceover: true,
+    bible: abVidBible,
+  });
+  assert.ok(abVidSys.includes('Keep subjects\' mouths CLOSED during off-screen narration'));
+  assert.ok(abVidSys.includes('grounded through weight and contact'));
+  assert.ok(abVidSys.includes('transitionType'));
+  assert.ok(abVidSys.includes('Never use flat emotion labels'));
+
+  const abVidPrompt = buildVideoBatchPrompt({
+    batchScenes: [
+      {
+        index: 1,
+        narratorLine: 'Clara checked the sundial.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'Clara checked the sundial.', estimatedSeconds: 5 }],
+      },
+    ],
+    bible: abVidBible,
+    styleProfile: abVidStyle,
+    aspectFlag: '--ar 9:16',
+    clipSec: 5,
+    includeVoiceover: true,
+  });
+  assert.ok(abVidPrompt.includes('Fixed landmarks: tall arched window on left wall'));
+  assert.ok(abVidPrompt.includes('[Planned Setting: Clock Workshop (id=workshop) | time=evening | lighting=warm tungsten lamp glow]'));
+
+  const abVidScenes = validateAndPolishVideoScenes(
+    [
+      {
+        sceneIndex: 1,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Wide Shot',
+            cameraAngle: 'Eye-Level',
+            cameraMovement: 'Slow Push-In',
+            locationId: 'workshop',
+            castIds: ['clara'],
+            startFramePrompt:
+              'Wide eye-level shot of Clara in a red coat looking terrified in an empty room, Atmospheric 2D cel animation. --ar 9:16',
+            i2vMotionPrompt: '(~5s clip) Clara grips the table edge while the camera slowly pushes in.',
+            ambientSfx: 'steady ticking clocks',
+          },
+          {
+            beatIndex: 2,
+            shotType: 'Medium Shot',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'Lateral Parallax Truck',
+            locationId: 'workshop',
+            castIds: ['clara'],
+            startFramePrompt:
+              'Medium low-angle shot of Clara in a red coat braced against the scarred oak workbench beside the tall arched window on left wall, Atmospheric 2D cel animation. --ar 9:16',
+            i2vMotionPrompt: '(~5s clip) Clara leans closer to inspect the sundial while the camera trucks laterally.',
+            ambientSfx: 'soft cloth rustle and ticking',
+          },
+        ],
+      },
+      {
+        sceneIndex: 2,
+        beats: [
+          {
+            beatIndex: 1,
+            shotType: 'Wide Shot',
+            cameraAngle: 'High-Angle',
+            cameraMovement: 'Crane Boom Up',
+            locationId: 'made_up_alley',
+            castIds: ['clara'],
+            startFramePrompt:
+              'Wide high-angle shot of Clara in a red coat stepping onto wet timber planks beside the weathered iron bollard and yellow fog beacon, Atmospheric 2D cel animation. --ar 9:16',
+            i2vMotionPrompt: '(~5s clip) Fog curls across the wet planks while the camera cranes upward.',
+            ambientSfx: 'lapping harbor waves and foghorn',
+          },
+        ],
+      },
+    ],
+    [
+      {
+        index: 1,
+        narratorLine: 'Clara checked the sundial and leaned in.',
+        estimatedSeconds: 10,
+        beats: [
+          { beatIndex: 1, textSpan: 'Clara checked the sundial', estimatedSeconds: 5 },
+          { beatIndex: 2, textSpan: 'and leaned in.', estimatedSeconds: 5 },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'Outside at the harbor pier, fog rolled in.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'Outside at the harbor pier, fog rolled in.', estimatedSeconds: 5 }],
+      },
+    ],
+    abVidBible,
+    abVidStyle,
+    '--ar 9:16',
+    5,
+    false
+  );
+
+  assert.equal(abVidScenes[0].beats[0].transitionType, 'Cut', 'Scene 1 Beat 1 should default to Cut');
+  assert.equal(abVidScenes[0].beats[1].transitionType, 'Continuous', 'Same-location Beat 2 should infer Continuous');
+  assert.equal(abVidScenes[1].beats[0].transitionType, 'Cut', 'Location change on Scene 2 Beat 1 should infer Cut');
+  assert.equal(abVidScenes[1].beats[0].rawInvalidLocationId, 'made_up_alley', 'Invalid Video locationId must be preserved on rawInvalidLocationId');
+  assert.equal(abVidScenes[1].beats[0].locationId, 'harbor', 'Fallback locationId should prefer Planned Setting');
+
+  const abVidIssues = findVideoContinuityIssues(abVidScenes, abVidBible);
+  const abVidCodes = new Set(abVidIssues.map((i) => i.code));
+  assert.ok(abVidCodes.has('missing_location_anchor'), `Expected Video missing_location_anchor: ${JSON.stringify(abVidIssues)}`);
+  assert.ok(abVidCodes.has('flat_emotion_label'), `Expected Video flat_emotion_label for "looking terrified": ${JSON.stringify(abVidIssues)}`);
+  assert.ok(abVidCodes.has('scene_setting_mismatch'), `Expected Video scene_setting_mismatch for rawInvalidLocationId: ${JSON.stringify(abVidIssues)}`);
+
+  const abVidPolish = buildVideoPolishPrompt(abVidIssues, abVidScenes, abVidBible, abVidStyle, '--ar 9:16', 5);
+  assert.ok(abVidPolish.includes('Fix missing_location_anchor'));
+  assert.ok(abVidPolish.includes('Fix scene_setting_mismatch'));
+  assert.ok(abVidPolish.includes('Fix flat_emotion_label'));
+  assert.ok(abVidPolish.includes('Fixed landmarks: tall arched window on left wall'));
+
+  const abVidMd = generateProductionMarkdown(
+    {
+      title: 'The Harbor Sundial',
+      totalDurationSeconds: 15,
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+      styleProfile: abVidStyle,
+      characterSheet: {},
+      locationSheet: {},
+      storyBible: abVidBible,
+      scenes: abVidScenes,
+    },
+    'short',
+    'TikTok'
+  );
+  assert.ok(abVidMd.includes('## Master Reference Sheet Prompts'));
+  assert.ok(abVidMd.includes('- **Transition:** Continuous (Chain Last Frame from Previous Clip)'));
+  assert.ok(abVidMd.includes('- **Transition:** Cut'));
+  console.log('PASS: Phase A & B Video pipeline checks (closed-mouth VO rule, fixedElements/scenePlan, transitionType, new validators & Markdown export)');
 
   console.log('\nAll Text-to-Video pipeline tests passed!');
 })().catch((err) => {

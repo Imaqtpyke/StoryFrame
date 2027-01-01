@@ -16,6 +16,7 @@ import {
   sanitizeGeminiErrorMessage,
 } from './geminiApi';
 import { findImageContinuityIssues, stripPromptBuzzwords } from './imageStoryboardPipeline';
+import { findActiveAgeStageForCast } from './storyReferences';
 import { findVideoContinuityIssues } from './videoStoryboardPipeline';
 import {
   classifyVisualStyleFamily,
@@ -135,9 +136,13 @@ export function buildSingleBeatRewritePrompt(params: {
     bible.cast.length > 0
       ? bible.cast
           .map((c) => {
-            const preferredLock = isWideShot && c.shortLock ? `Wide: ${c.shortLock}` : `Close: ${c.visualLock}`;
+            const activeStage = findActiveAgeStageForCast(c, scene.index);
+            const activeShort = activeStage ? activeStage.shortLock || activeStage.visualLock : c.shortLock;
+            const activeFull = activeStage ? activeStage.visualLock : c.visualLock;
+            const stageTag = activeStage ? ` [ACTIVE LIFE STAGE: ${activeStage.stage}]` : '';
+            const preferredLock = isWideShot && activeShort ? `Wide: ${activeShort}` : `Close: ${activeFull}`;
             const firstSceneTag = c.firstSceneIndex ? ` [firstScene: ${c.firstSceneIndex}]` : '';
-            return `- ${c.name} (${c.role})${firstSceneTag}: ${preferredLock}`;
+            return `- ${c.name} (${c.role})${firstSceneTag}${stageTag}: ${preferredLock}`;
           })
           .join('\n')
       : Object.entries(result.characterSheet || {})
@@ -145,6 +150,9 @@ export function buildSingleBeatRewritePrompt(params: {
           .join('\n') || 'None locked.';
 
   const castNameById = new Map(bible.cast.map((c) => [c.id, c.name]));
+  const propNameById = new Map((bible.props || []).map((p) => [p.id, p.name]));
+  const locNameById = new Map(bible.locations.map((l) => [l.id, l.name]));
+
   const activeStateLines = (bible.stateTimeline || [])
     .filter(
       (st) =>
@@ -154,26 +162,70 @@ export function buildSingleBeatRewritePrompt(params: {
     .map((st) => `- ${castNameById.get(st.castId) || st.castId}: ${st.condition}`)
     .join('\n');
 
+  const activePropStateLines = (bible.propStates || [])
+    .filter(
+      (ps) =>
+        ps.fromSceneIndex <= scene.index &&
+        (!ps.untilSceneIndex || scene.index <= ps.untilSceneIndex)
+    )
+    .map((ps) => `- ${propNameById.get(ps.propId) || ps.propId}: ${ps.state}`)
+    .join('\n');
+
+  const activeLocStateLines = (bible.locationStates || [])
+    .filter(
+      (ls) =>
+        ls.fromSceneIndex <= scene.index &&
+        (!ls.untilSceneIndex || scene.index <= ls.untilSceneIndex)
+    )
+    .map((ls) => `- ${locNameById.get(ls.locationId) || ls.locationId}: ${ls.state}`)
+    .join('\n');
+
+  const activeWithheldLines = [
+    ...(bible.withheld || []),
+    ...(bible.withheldSecrets || [])
+      .filter((ws) => scene.index < ws.revealSceneIndex)
+      .map((ws) => `${ws.secret} (do not show before Scene ${ws.revealSceneIndex})`),
+  ].filter(Boolean);
+
   const locationLines =
     bible.locations.length > 0
       ? bible.locations
           .map((l) => {
             const locType = l.locationType ? ` [${l.locationType.toUpperCase()}]` : '';
             const keyLight = l.moodTag ? ` | Key-Light: ${l.moodTag}` : '';
+            const fixedNote =
+              Array.isArray(l.fixedElements) && l.fixedElements.length > 0
+                ? ` | Fixed landmarks: ${l.fixedElements.join('; ')}`
+                : '';
             const lock = isWideShot ? l.exteriorLock || l.interiorLock || l.visualLock : l.visualLock;
-            return `- ${l.name}${locType}${keyLight}: ${lock}`;
+            return `- ${l.name}${locType}${keyLight}: ${lock}${fixedNote}`;
           })
           .join('\n')
       : Object.entries(result.locationSheet || {})
           .map(([name, desc]) => `- ${name}: ${desc}`)
           .join('\n') || 'None locked.';
 
+  const propLines = (bible.props || [])
+    .map((p) => `- ${p.name}${p.firstSceneIndex ? ` [firstScene: ${p.firstSceneIndex}]` : ''}: ${p.shortLock}`)
+    .join('\n');
+
+  const scenePlanEntry = (bible.scenePlan || []).find((sp) => sp.sceneIndex === scene.index);
+  const plannedSettingSummary = scenePlanEntry
+    ? [
+        locNameById.get(scenePlanEntry.locationId) || scenePlanEntry.locationId,
+        scenePlanEntry.timeOfDay ? `time=${scenePlanEntry.timeOfDay}` : '',
+        scenePlanEntry.lightingMood ? `lighting=${scenePlanEntry.lightingMood}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ')
+    : '';
+
   const currentLoc = beat.locationId
     ? bible.locations.find((l) => l.id === beat.locationId)
     : undefined;
   const lightingContext = [
-    scene.timeOfDay ? `Time of Day: ${scene.timeOfDay}` : '',
-    scene.lightingState ? `Scene Lighting: ${scene.lightingState}` : '',
+    scene.timeOfDay || scenePlanEntry?.timeOfDay ? `Time of Day: ${scene.timeOfDay || scenePlanEntry?.timeOfDay}` : '',
+    scene.lightingState || scenePlanEntry?.lightingMood ? `Scene Lighting: ${scene.lightingState || scenePlanEntry?.lightingMood}` : '',
     currentLoc?.moodTag ? `Locked Key-Light: ${currentLoc.moodTag}` : '',
     result.styleProfile?.lighting ? `Base Lighting: ${result.styleProfile.lighting}` : '',
   ]
@@ -189,8 +241,8 @@ export function buildSingleBeatRewritePrompt(params: {
     : 'NEXT BEAT: None (Final beat of scene).';
 
   const modeRules = isI2V
-    ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (100% frozen still opening keyframe caught mid-action with silhouette-clear pose, anchored eye gaze, and natural foreground depth ending with ${arFlag}, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", action-first continuous motion without re-describing static outfits/backgrounds from startFramePrompt, restrained micro-life/foreground parallax, brief expression transition + anchored eye gaze, single clean hand-object contact, and ONE single dominant AI-safe camera move matching the beat's emotion - never stack conflicting camera axes, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}, zero --ar flags). Also set imagePrompt equal to i2vMotionPrompt.`
-    : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment caught mid-action with silhouette-readable posture, concrete micro-expression + anchored eye gaze, and subtle foreground depth ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
+    ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (100% frozen still opening keyframe caught mid-action with silhouette-clear pose, facial micro-cues + anchored eye gaze, 2+ fixed location landmarks on Wide/Medium shots, and natural foreground depth ending with ${arFlag}, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", action-first continuous motion without re-describing static outfits/backgrounds from startFramePrompt, ONE grounded physical gesture + restrained micro-life, keep subjects' mouths CLOSED during off-screen narration unless on-screen speech is explicitly depicted, restrained expression transition + anchored eye gaze, and ONE single dominant AI-safe camera move matching the beat's emotion - never stack conflicting camera axes, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}, zero --ar flags). Also set imagePrompt equal to i2vMotionPrompt.`
+    : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment caught mid-action with grounded physical weight/contact (what hands grip, brace, or rest on), observable facial-muscle micro-cues + anchored eye gaze (never flat emotion labels like "looks scared" or "sad expression"), 2+ fixed location landmarks on Wide/Medium shots, and subtle foreground depth ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
 
   const isCartoonStyle = isCartoonOrAnimatedStyle(result.styleProfile?.artStyle || bible.worldStyle);
   const yearStampRule =
@@ -228,7 +280,7 @@ IMMEDIATE NEIGHBORS (MUST STAY VISUALLY DISTINCT):
 - ${nextNeighbor}
 
 LOCKED STORY BIBLE & VISUAL CONTINUITY:
-${bible.storyGist ? `- Story Gist: ${bible.storyGist}` : ''}${archetype ? `\n- Story Adapter Profile: ${archetype}` : ''}
+${bible.storyGist ? `- Story Gist: ${bible.storyGist}` : ''}${archetype ? `\n- Story Adapter Profile: ${archetype}` : ''}${bible.events && bible.events.length > 0 ? `\n- Key Plot Events: ${bible.events.map((e, i) => `${i + 1}. ${e}`).join(' ')}` : ''}${plannedSettingSummary ? `\n- Planned Setting for Scene ${scene.index}: ${plannedSettingSummary}` : ''}
 - Aspect Ratio & Orientation: ${format === 'short' ? 'Vertical 9:16 portrait composition' : 'Cinematic 16:9 widescreen composition'}
 - Visual Style (${styleFamily}): ${result.styleProfile?.artStyle || bible.worldStyle}
 - Color Palette: ${result.styleProfile?.colorPalette || bible.colorPalette || 'Consistent with style profile'}
@@ -237,9 +289,12 @@ ${bible.storyGist ? `- Story Gist: ${bible.storyGist}` : ''}${archetype ? `\n- S
 - Cast Visual Locks (${isWideShot ? 'use concise Wide lock' : 'use fuller Close lock'}):
 ${castLines}
 ${activeStateLines ? `- Active Post-Event State Changes (keep visible at Scene ${scene.index}):\n${activeStateLines}` : ''}
+${activePropStateLines ? `- Active Prop States (Scene ${scene.index}):\n${activePropStateLines}` : ''}
+${activeLocStateLines ? `- Active Location States (Scene ${scene.index}):\n${activeLocStateLines}` : ''}
 - Location Locks:
 ${locationLines}
-${bible.withheld.length > 0 ? `- Withheld Secrets (NEVER reveal prematurely): ${bible.withheld.join('; ')}` : ''}
+${propLines ? `- Prop Locks:\n${propLines}` : ''}
+${activeWithheldLines.length > 0 ? `- Withheld Secrets (NEVER reveal prematurely): ${activeWithheldLines.join('; ')}` : ''}
 ${bible.forbidden.length > 0 ? `- Forbidden Elements: ${bible.forbidden.join('; ')}` : ''}
 
 STRICT REVISION RULES:
