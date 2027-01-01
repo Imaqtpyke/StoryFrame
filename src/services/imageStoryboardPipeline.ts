@@ -177,7 +177,6 @@ export const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
           firstSceneIndex: { type: 'INTEGER' },
           ageStages: {
             type: 'ARRAY',
-            maxItems: 4,
             items: {
               type: 'OBJECT',
               properties: {
@@ -239,7 +238,6 @@ export const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
     },
     propStates: {
       type: 'ARRAY',
-      maxItems: 8,
       items: {
         type: 'OBJECT',
         properties: {
@@ -253,7 +251,6 @@ export const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
     },
     locationStates: {
       type: 'ARRAY',
-      maxItems: 8,
       items: {
         type: 'OBJECT',
         properties: {
@@ -267,7 +264,6 @@ export const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
     },
     withheldSecrets: {
       type: 'ARRAY',
-      maxItems: 5,
       items: {
         type: 'OBJECT',
         properties: {
@@ -305,14 +301,12 @@ const DIRECT_BATCH_SCHEMA: Record<string, unknown> = {
   properties: {
     scenes: {
       type: 'ARRAY',
-      maxItems: 24,
       items: {
         type: 'OBJECT',
         properties: {
           sceneIndex: { type: 'INTEGER' },
           beats: {
             type: 'ARRAY',
-            maxItems: 20,
             items: {
               type: 'OBJECT',
               properties: {
@@ -337,7 +331,6 @@ const DIRECT_BATCH_SCHEMA: Record<string, unknown> = {
                 locationId: { type: 'STRING' },
                 castIds: {
                   type: 'ARRAY',
-                  maxItems: 12,
                   items: { type: 'STRING' },
                 },
                 yearStamp: { type: 'STRING' },

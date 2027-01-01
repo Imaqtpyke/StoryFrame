@@ -65,14 +65,12 @@ const VIDEO_BATCH_SCHEMA: Record<string, unknown> = {
   properties: {
     scenes: {
       type: 'ARRAY',
-      maxItems: 16,
       items: {
         type: 'OBJECT',
         properties: {
           sceneIndex: { type: 'INTEGER' },
           beats: {
             type: 'ARRAY',
-            maxItems: 20,
             items: {
               type: 'OBJECT',
               properties: {
@@ -96,7 +94,7 @@ const VIDEO_BATCH_SCHEMA: Record<string, unknown> = {
                 },
                 cameraMovement: { type: 'STRING' },
                 locationId: { type: 'STRING' },
-                castIds: { type: 'ARRAY', maxItems: 12, items: { type: 'STRING' } },
+                castIds: { type: 'ARRAY', items: { type: 'STRING' } },
                 yearStamp: { type: 'STRING' },
                 visualJob: { type: 'STRING' },
                 startFramePrompt: { type: 'STRING' },
