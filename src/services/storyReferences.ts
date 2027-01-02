@@ -1070,7 +1070,9 @@ function splitTrailingStyleSuffix(
     let lastEndMatch: RegExpExecArray | null = null;
     while ((match = styleRe.exec(body)) !== null) {
       const after = body.slice(match.index + match[0].length);
-      if (/^[.!?,\s]*$/.test(after)) {
+      // Match when artStyle ends the prompt OR is followed only by inline modifier clauses
+      // (e.g. "with matte shading and clean edges.") inside the same final sentence.
+      if (/^(?:[\s,;]+(?:with|featuring|in|and|using)\b[^.!?]*)?[.!?,\s]*$/i.test(after)) {
         lastEndMatch = match;
       }
     }

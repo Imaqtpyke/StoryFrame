@@ -69,6 +69,7 @@ import {
   findSceneSettingMismatchIssues,
   findWithheldSpoilerIssues,
   getConciseArchetypeDirective,
+  resolveBeatReferences,
 } from './storyReferences';
 import { hydrateAllIndexedDbStorage } from './workspaceStorage';
 
@@ -3116,24 +3117,44 @@ export function findImageContinuityIssues(
         const sameAngle = Boolean(curAngle && prevAngle && curAngle === prevAngle);
         const differentAngle = Boolean(curAngle && prevAngle && curAngle !== prevAngle);
         if (sameLoc && !differentAngle) {
-          const sharedLocWords = collectLocationLockWords(loc);
-          const sharedCastPropWords = collectCastAndPropLockWords(bible, b, prev);
-          const sim = jaccardSimilarity(
-            promptContentWords(promptText, sharedStyleWords, sharedLocWords, sharedCastPropWords),
-            promptContentWords(prev.imagePrompt || '', sharedStyleWords, sharedLocWords, sharedCastPropWords)
-          );
-          if ((sameShot && sim >= 0.55) || (sameShot && sameAngle && sim >= 0.38) || sim >= 0.72) {
-            const refLabel = isCrossScene
-              ? `Scene ${prevPair.sceneIndex} Beat ${prev.beatIndex}`
-              : `Beat ${prev.beatIndex}`;
-            issues.push({
-              sceneIndex: sc.index,
-              beatIndex: b.beatIndex,
-              code: 'duplicate_consecutive_beat',
-              message: sameShot
-                ? `Very similar ${b.shotType || 'framing'} and wording to ${refLabel}; vary angle, shot size, or focal detail.`
-                : `Very similar scene content to ${refLabel} despite changing framing; stage a distinct pose, prop, or visible action.`,
-            });
+          const resolveCastKeySet = (beat: Beat): Set<string> => {
+            const set = new Set<string>();
+            for (const cid of beat.castIds || []) {
+              if (cid) set.add(cid.trim().toLowerCase());
+            }
+            for (const cname of resolveBeatReferences(beat, bible).cast) {
+              if (cname) {
+                const matched = bible.cast.find((c) => c.name.trim().toLowerCase() === cname.trim().toLowerCase());
+                set.add((matched?.id || cname).trim().toLowerCase());
+              }
+            }
+            return set;
+          };
+          const curCastSet = resolveCastKeySet(b);
+          const prevCastSet = resolveCastKeySet(prev);
+          const sameCastSet =
+            curCastSet.size === prevCastSet.size && [...curCastSet].every((k) => prevCastSet.has(k));
+          const differentSubjects = (curCastSet.size > 0 || prevCastSet.size > 0) && !sameCastSet;
+          if (!differentSubjects) {
+            const sharedLocWords = collectLocationLockWords(loc);
+            const sharedCastPropWords = collectCastAndPropLockWords(bible, b, prev);
+            const sim = jaccardSimilarity(
+              promptContentWords(promptText, sharedStyleWords, sharedLocWords, sharedCastPropWords),
+              promptContentWords(prev.imagePrompt || '', sharedStyleWords, sharedLocWords, sharedCastPropWords)
+            );
+            if ((sameShot && sim >= 0.55) || (sameShot && sameAngle && sim >= 0.38) || sim >= 0.72) {
+              const refLabel = isCrossScene
+                ? `Scene ${prevPair.sceneIndex} Beat ${prev.beatIndex}`
+                : `Beat ${prev.beatIndex}`;
+              issues.push({
+                sceneIndex: sc.index,
+                beatIndex: b.beatIndex,
+                code: 'duplicate_consecutive_beat',
+                message: sameShot
+                  ? `Very similar ${b.shotType || 'framing'} and wording to ${refLabel}; vary angle, shot size, or focal detail.`
+                  : `Very similar scene content to ${refLabel} despite changing framing; stage a distinct pose, prop, or visible action.`,
+              });
+            }
           }
         }
       }

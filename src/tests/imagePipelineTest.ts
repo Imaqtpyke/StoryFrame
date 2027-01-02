@@ -6144,6 +6144,9 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
   const md = generateProductionMarkdown(
     {
       ...baseHistResult,
+      locationSheet: {
+        'Stone Courtyard': 'Cobblestone courtyard framed by iron gate.',
+      },
       storyBible: p2Bible,
       scenes: p2Scenes,
     },
@@ -7917,6 +7920,248 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     assert.ok(/chronological/i.test(spPrompt), `Shot plan prompt should enforce chronological alignment: ${spPrompt}`);
     assert.ok(/distinct/i.test(spPrompt), `Shot plan prompt should enforce distinct visual moments across consecutive beats: ${spPrompt}`);
     console.log('PASS: buildShotPlanPrompt enforces strict beat-by-beat chronological alignment and distinct visual moments');
+  }
+
+  // Test: Attach References & Continuity Sheets stay 100% in sync (every attached ref exists in exported sheets)
+  {
+    const syncBible: StoryBible = {
+      era: '1930s',
+      colorPalette: 'warm ochre and dust brown',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'Clean flat-shaded 3D',
+      styleTag: 'Clean flat-shaded 3D',
+      lighting: 'bright daylight',
+      cast: [
+        {
+          id: 'c_patrol',
+          name: 'Field Patrol',
+          role: 'soldiers',
+          visualLock: 'soldiers in khaki coats',
+          shortLock: 'khaki coat soldiers',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'c_birds',
+          name: 'Wild Flock',
+          role: 'birds',
+          visualLock: 'tall dark birds',
+          shortLock: 'dark birds',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'l_plain',
+          name: 'Dry Plain',
+          locationType: 'exterior',
+          visualLock: 'flat dusty plain under blue sky',
+          moodTag: 'midday sun',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        {
+          id: 'p_crate',
+          name: 'Ammunition Crate',
+          shortLock: 'olive wooden crate with metal latches',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'p_unused',
+          name: 'Unused Lantern',
+          shortLock: 'brass oil lantern',
+          firstSceneIndex: 1,
+        },
+      ],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+    };
+    const syncResult = {
+      title: 'Sync Export Test',
+      totalDurationSeconds: 5,
+      generationMode: 'image' as const,
+      storyBible: syncBible,
+      styleProfile: {
+        artStyle: 'Clean flat-shaded 3D',
+        lighting: 'midday sun',
+        colorPalette: 'warm ochre',
+        setting: 'Dry Plain',
+        eraAndSetting: '1930s - Dry Plain',
+      },
+      characterSheet: {
+        'Field Patrol': 'soldiers in khaki coats',
+        'Wild Flock': 'tall dark birds',
+      },
+      locationSheet: {
+        'Dry Plain': 'flat dusty plain under blue sky',
+      },
+      scenes: [
+        {
+          index: 1,
+          narratorLine: 'The crate of ammunition sat nearby.',
+          estimatedSeconds: 5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'The crate of ammunition sat nearby.',
+              estimatedSeconds: 5,
+              shotType: 'Wide',
+              cameraAngle: 'eye-level',
+              cameraMovement: 'Static',
+              locationId: 'l_plain',
+              castIds: ['c_patrol'],
+              imagePrompt:
+                'Wide eye-level shot of Field Patrol beside a heavy wooden ammunition crate at Dry Plain. Clean flat-shaded 3D. --ar 9:16',
+            },
+          ],
+        },
+      ],
+    };
+    const md = generateProductionMarkdown(syncResult, 'short', 'TikTok');
+    const sheetNames = new Set<string>();
+    let inSheet = false;
+    for (const line of md.split('\n')) {
+      if (/^## (?:Cast|Location|Prop) Continuity Sheet\b/.test(line)) {
+        inSheet = true;
+        continue;
+      }
+      if (/^## /.test(line)) {
+        inSheet = false;
+        continue;
+      }
+      if (inSheet) {
+        const m = line.match(/^- \*\*([^:*]+):\*\*/);
+        if (m) sheetNames.add(m[1].trim().toLowerCase());
+      }
+    }
+    const attachMatches = [...md.matchAll(/^- \*\*Attach References:\*\* (.+)$/gm)];
+    assert.ok(attachMatches.length > 0, 'Expected at least one Attach References line');
+    for (const m of attachMatches) {
+      const refs = m[1].split(',').map((r) => r.trim()).filter(Boolean);
+      for (const ref of refs) {
+        assert.ok(
+          sheetNames.has(ref.toLowerCase()),
+          `Attached reference "${ref}" missing from exported Continuity Sheets: [${[...sheetNames].join(', ')}]`
+        );
+      }
+    }
+    assert.ok(!md.includes('Unused Lantern'), 'Unused Lantern should stay pruned from Continuity Sheets');
+    console.log('PASS: Attach References and exported Continuity Sheets stay 100% in sync');
+  }
+
+  // Test: duplicate_consecutive_beat skips when visible cast/subject sets differ at same location/angle
+  {
+    const dupCastBible: StoryBible = {
+      era: '1930s',
+      colorPalette: 'warm ochre',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'Clean flat-shaded 3D',
+      styleTag: 'Clean flat-shaded 3D',
+      lighting: 'bright daylight',
+      cast: [
+        {
+          id: 'c_soldiers',
+          name: 'Patrol Crew',
+          role: 'soldiers',
+          visualLock: 'soldiers in tan coats',
+          shortLock: 'tan coat soldiers',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'c_flock',
+          name: 'Plains Flock',
+          role: 'birds',
+          visualLock: 'dark running birds',
+          shortLock: 'dark birds',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'l_field',
+          name: 'Open Field',
+          locationType: 'exterior',
+          visualLock: 'dry grassy field under clear sky',
+          moodTag: 'midday sun',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+    };
+    const dupCastScenes: Scene[] = [
+      {
+        index: 1,
+        narratorLine: 'Patrol Crew checked notes while Plains Flock ran across the field.',
+        estimatedSeconds: 6,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Patrol Crew checked notes',
+            estimatedSeconds: 3,
+            shotType: 'Medium',
+            cameraAngle: 'eye-level',
+            cameraMovement: 'Static',
+            locationId: 'l_field',
+            castIds: ['c_soldiers'],
+            imagePrompt:
+              'Medium eye-level shot of Patrol Crew looking down at a notepad in Open Field under bright daylight. Clean flat-shaded 3D. --ar 9:16',
+          },
+          {
+            beatIndex: 2,
+            textSpan: 'while Plains Flock ran across the field.',
+            estimatedSeconds: 3,
+            shotType: 'Medium',
+            cameraAngle: 'eye-level',
+            cameraMovement: 'Static',
+            locationId: 'l_field',
+            castIds: ['c_flock'],
+            imagePrompt:
+              'Medium eye-level shot of Plains Flock sprinting rapidly across Open Field under bright daylight. Clean flat-shaded 3D. --ar 9:16',
+          },
+        ],
+      },
+    ];
+    const dupIssues = findImageContinuityIssues(dupCastScenes, dupCastBible).filter(
+      (i) => i.code === 'duplicate_consecutive_beat'
+    );
+    assert.strictEqual(
+      dupIssues.length,
+      0,
+      `Different cast sets should never trigger duplicate_consecutive_beat, got: ${JSON.stringify(dupIssues)}`
+    );
+    console.log('PASS: duplicate_consecutive_beat skips consecutive beats with different visible characters');
+  }
+
+  // Test: ensureExactReferenceNames inserts location anchor BEFORE artStyle even when modifier clauses follow artStyle
+  {
+    const anchored = ensureExactReferenceNames({
+      prompt:
+        'Wide eye-level shot of riders crossing dusty terrain. Clean flat-shaded 3D animation style with minimalist geometry and smooth surfaces. --ar 9:16',
+      location: {
+        id: 'l_road',
+        name: 'Dusty Highway',
+        locationType: 'exterior',
+        visualLock: 'long dirt road with sparse brush',
+      },
+      shotType: 'Wide',
+      artStyle: 'Clean flat-shaded 3D animation style',
+    });
+    const locIdx = anchored.indexOf('at Dusty Highway');
+    const styleIdx = anchored.indexOf('Clean flat-shaded 3D animation style');
+    assert.ok(locIdx !== -1, `Expected "at Dusty Highway" in: ${anchored}`);
+    assert.ok(styleIdx !== -1, `Expected artStyle in: ${anchored}`);
+    assert.ok(
+      locIdx < styleIdx,
+      `Expected "at Dusty Highway" (${locIdx}) BEFORE artStyle (${styleIdx}): ${anchored}`
+    );
+    assert.ok(anchored.endsWith('--ar 9:16'), `Expected trailing --ar 9:16: ${anchored}`);
+    console.log('PASS: ensureExactReferenceNames inserts location anchor before artStyle with trailing modifiers');
   }
 
   console.log('\nAll Text-to-Image behavior tests passed!');

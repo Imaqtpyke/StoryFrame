@@ -2,7 +2,7 @@ import { Beat, GenerationMode, Scene, StoryFormat, StoryGenerationResult } from 
 import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineExport';
 import { escapeRegExp, isConfinedSingleSettingStory } from './pipeline/activeHelpers';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
-import { formatAttachReferencesLine } from './storyReferences';
+import { resolveBeatReferences } from './storyReferences';
 import { sanitizeStoryTitle, stripLightingFromArtStyle } from './textSanitizers';
 
 const DANGLING_SLUG_WORDS = new Set([
@@ -326,14 +326,32 @@ export function generateProductionMarkdown(
   const bibleLocations = result.storyBible?.locations || [];
 
   const referencedCastIds = new Set<string>();
+  const referencedCastKeys = new Set<string>();
   const referencedLocationIds = new Set<string>();
+  const referencedLocationKeys = new Set<string>();
   const referencedPropIds = new Set<string>();
+  const referencedPropKeys = new Set<string>();
+  const resolvedRefsByBeatKey = new Map<string, string[]>();
   const sheetSearchCorpusParts: string[] = [];
   for (const scene of scenes) {
     if (scene.narratorLine) {
       sheetSearchCorpusParts.push(scene.narratorLine);
     }
     for (const beat of scene.beats || []) {
+      const resolved = resolveBeatReferences(beat, result.storyBible);
+      resolvedRefsByBeatKey.set(`${scene.index}:${beat.beatIndex}`, resolved.all);
+      for (const cName of resolved.cast) {
+        const key = normalizeLookupKey(cName);
+        if (key) referencedCastKeys.add(key);
+      }
+      if (resolved.location) {
+        const key = normalizeLookupKey(resolved.location);
+        if (key) referencedLocationKeys.add(key);
+      }
+      for (const pName of resolved.props) {
+        const key = normalizeLookupKey(pName);
+        if (key) referencedPropKeys.add(key);
+      }
       for (const cid of beat.castIds || []) {
         if (cid) referencedCastIds.add(cid);
       }
@@ -373,6 +391,8 @@ export function generateProductionMarkdown(
       (c) => normalizeLookupKey(c.name) === lookupKey || normalizeLookupKey(c.id) === lookupKey
     );
     if (member?.id && referencedCastIds.has(member.id)) return true;
+    if (lookupKey && referencedCastKeys.has(lookupKey)) return true;
+    if (member?.name && referencedCastKeys.has(normalizeLookupKey(member.name))) return true;
     return matchesSheetCorpus(name) || matchesSheetCorpus(member?.name);
   });
   if (charEntries.length > 0) {
@@ -420,6 +440,8 @@ export function generateProductionMarkdown(
       (l) => normalizeLookupKey(l.name) === lookupKey || normalizeLookupKey(l.id) === lookupKey
     );
     if (loc?.id && referencedLocationIds.has(loc.id)) return true;
+    if (lookupKey && referencedLocationKeys.has(lookupKey)) return true;
+    if (loc?.name && referencedLocationKeys.has(normalizeLookupKey(loc.name))) return true;
     return matchesSheetCorpus(name) || matchesSheetCorpus(loc?.name);
   });
   if (locEntries.length > 0) {
@@ -463,8 +485,30 @@ export function generateProductionMarkdown(
     const key = normalizeLookupKey(prop.name || '');
     if (key && locationKeySet.has(key)) return false;
     if (prop.id && referencedPropIds.has(prop.id)) return true;
+    if (key && referencedPropKeys.has(key)) return true;
     return matchesSheetCorpus(prop.name);
   });
+  const exportedSheetNameKeys = new Set<string>();
+  for (const [name] of charEntries) {
+    const k = normalizeLookupKey(name);
+    if (k) exportedSheetNameKeys.add(k);
+    const member = bibleCast.find(
+      (c) => normalizeLookupKey(c.name) === k || normalizeLookupKey(c.id) === k
+    );
+    if (member?.name) exportedSheetNameKeys.add(normalizeLookupKey(member.name));
+  }
+  for (const [name] of locEntries) {
+    const k = normalizeLookupKey(name);
+    if (k) exportedSheetNameKeys.add(k);
+    const loc = bibleLocations.find(
+      (l) => normalizeLookupKey(l.name) === k || normalizeLookupKey(l.id) === k
+    );
+    if (loc?.name) exportedSheetNameKeys.add(normalizeLookupKey(loc.name));
+  }
+  for (const prop of bibleProps) {
+    const k = normalizeLookupKey(prop.name || '');
+    if (k) exportedSheetNameKeys.add(k);
+  }
   if (bibleProps.length > 0) {
     lines.push('## Prop Continuity Sheet');
     for (const prop of bibleProps) {
@@ -575,7 +619,10 @@ export function generateProductionMarkdown(
       if (beat.yearStamp) {
         lines.push(`- **Year Stamp:** ${beat.yearStamp}`);
       }
-      const attachRefs = formatAttachReferencesLine(beat, result.storyBible);
+      const rawAttachRefs = resolvedRefsByBeatKey.get(`${scene.index}:${beat.beatIndex}`) || [];
+      const attachRefs = rawAttachRefs
+        .filter((refName) => exportedSheetNameKeys.has(normalizeLookupKey(refName)))
+        .join(', ');
       if (attachRefs) {
         lines.push(`- **Attach References:** ${attachRefs}`);
       }
