@@ -3596,7 +3596,7 @@ runTest('Clive Wearing specificity, Video PROPS/cutaway wiring, continuity check
   ];
 
   const issues = findVideoContinuityIssues(scenes, bible);
-  assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'missing_character_appearance'));
+  assert.ok(!issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'missing_character_appearance'));
   assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'prop_color_drift'));
   assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'motion_in_start_frame'));
   assert.ok(issues.some((i) => i.sceneIndex === 1 && i.beatIndex === 1 && i.code === 'unfilmable_abstraction'));

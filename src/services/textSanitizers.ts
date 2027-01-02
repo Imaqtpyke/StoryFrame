@@ -337,6 +337,19 @@ export function stripLeakedSheetTagsAndParentheticalEchoes(
       }
       return match;
     });
+
+    // 1b. Unwrap awkward "<description> (<Exact Entity Name>)" parenthetical echoes into clean prose.
+    //     If the exact name already appears outside the parens, drop the redundant parenthetical;
+    //     otherwise replace "(Exact Name)" with ", Exact Name" or natural inline phrasing.
+    const reverseEntityParenRe = new RegExp(`\\s*\\(\\s*(${escapedNames})\\s*\\)`, 'gi');
+    cleaned = cleaned.replace(reverseEntityParenRe, (match, entityName: string, offset: number, full: string) => {
+      const outside = `${full.slice(0, offset)} ${full.slice(offset + match.length)}`;
+      const alreadyNamed = new RegExp(`\\b${escapeRegExpLocal(entityName.trim())}\\b`, 'i').test(outside);
+      if (alreadyNamed) return '';
+      const before = full.slice(0, offset).trimEnd();
+      if (!before || /[,;:—–]$/.test(before)) return ` ${entityName.trim()}`;
+      return `, ${entityName.trim()}`;
+    });
   }
 
   // 2. Strip any remaining standalone parenthetical starting with Exterior/Interior metadata

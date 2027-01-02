@@ -637,11 +637,18 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
       }
 
       const cameraCombined = `${beat.cameraAngle || ''} ${prompt}`;
-      const cameraWithoutLightingOverhead = cameraCombined.replace(
-        /\b(?:sunlight|daylight|moonlight|starlight|fluorescent(?:\s+tubes?)?|lanterns?|lights?|lighting|lamps?|beams?|glare|glow|fixture|sky)\b[^.;,]{0,40}\b(?:directly\s+overhead|from\s+directly\s+above)\b/gi,
-        ''
-      );
-      if (LOW_ANGLE_RE.test(cameraCombined) && HIGH_OVERHEAD_RE.test(cameraWithoutLightingOverhead)) {
+      const stripDirectionalLightingPhrases = (text: string): string =>
+        text
+          .replace(
+            /\b(?:top[\s-]*down|overhead|high[\s-]*angle|low[\s-]*angle|from\s+(?:directly\s+)?(?:above|below))\b(?:\s+[a-z0-9-]+){0,4}\s+\b(?:light|lighting|daylight|sunlight|moonlight|starlight|sun|glow|glare|beams?|lamps?|lanterns?|fluorescents?|fixtures?|illumination)\b/gi,
+            ''
+          )
+          .replace(
+            /\b(?:sunlight|daylight|moonlight|starlight|fluorescent(?:\s+tubes?)?|lanterns?|lights?|lighting|lamps?|beams?|glare|glow|fixture|sky)\b[^.;,]{0,40}\b(?:directly\s+overhead|from\s+directly\s+above|top[\s-]*down)\b/gi,
+            ''
+          );
+      const cameraWithoutLighting = stripDirectionalLightingPhrases(cameraCombined);
+      if (LOW_ANGLE_RE.test(cameraWithoutLighting) && HIGH_OVERHEAD_RE.test(cameraWithoutLighting)) {
         pushAnomaly(node, {
           code: 'camera_contradiction',
           severity: 'error',

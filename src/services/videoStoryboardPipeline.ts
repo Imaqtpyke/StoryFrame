@@ -71,6 +71,7 @@ import { escapeRegExp, planNarrationClips, resolveTargetVideoDuration } from './
 import {
   buildFallbackShotPlan,
   buildShotPlanPrompt,
+  computeEarliestShotPlanScenes,
   enforceShotPlanDiversity,
   parseAndValidateShotPlan,
   PlannedBeatShot,
@@ -1211,7 +1212,7 @@ export function findVideoContinuityIssues(
     // 1. Spoilers before firstSceneIndex
     for (const cid of b.castIds || []) {
       const m = castById.get(cid);
-      if (m && m.firstSceneIndex && sceneIndex < m.firstSceneIndex) {
+      if (sceneIndex > 1 && m && m.firstSceneIndex && sceneIndex < m.firstSceneIndex) {
         issues.push({
           sceneIndex,
           beatIndex: b.beatIndex,
@@ -1221,7 +1222,7 @@ export function findVideoContinuityIssues(
       }
     }
     const loc = b.locationId ? locById.get(b.locationId) : undefined;
-    if (loc && loc.firstSceneIndex && sceneIndex < loc.firstSceneIndex) {
+    if (sceneIndex > 1 && loc && loc.firstSceneIndex && sceneIndex < loc.firstSceneIndex) {
       issues.push({
         sceneIndex,
         beatIndex: b.beatIndex,
@@ -1472,14 +1473,16 @@ export function findVideoContinuityIssues(
     }
 
     // 10. Historical prop teleported into a modern analogy room (e.g. subway bench or library shelf)
-    if (
-      /\b(?:today|nowadays|whenever\s+(?:a|an|someone))\b/i.test(parentNarr) &&
-      loc &&
-      !/\b(?:museum|gallery|exhibit|archive|vault|cellar|crypt|tomb|atrium)\b/i.test(loc.name || '') &&
-      !/\b(?:museum|gallery|exhibit|display\s+case|floorboard|tile|cavity|drain|cabinet|panel|granite\s+stone|niche|plinth)\b/i.test(
-        startFrame
-      )
-    ) {
+    //     Do NOT flag historical artifacts that remain preserved, exhibited, or standing today.
+    const isGenuineModernAnalogy =
+      /\b(?:imagine|like\s+(?:when|a|an)|just\s+like|similarly|same\s+way|modern\s+(?:day\s+)?(?:example|equivalent|analogy)|whenever\s+(?:a|an|someone)|nowadays|today\s+(?:we|you|people|someone|commuters?|students?|drivers?|workers?))\b/i.test(
+        parentNarr
+      );
+    const isPreservedDisplayContext =
+      /\b(?:museum|gallery|exhibit(?:ed|ion)?|display(?:ed)?|on\s+display|display\s+case|glass\s+case|pedestal|plinth|monument|memorial|preserved|remains|still\s+stands?|still\s+kept|kept\s+in|still\s+there|archive|vault|cellar|crypt|tomb|atrium|tower|cathedral|fortress|castle|palace|abbey|church|shrine|temple)\b/i.test(
+        `${parentNarr} ${b.textSpan || ''} ${loc?.name || ''} ${startFrame}`
+      );
+    if (isGenuineModernAnalogy && loc && !isPreservedDisplayContext) {
       for (const prop of bible.props || []) {
         if (!prop.firstSceneIndex || prop.firstSceneIndex >= sceneIndex) continue;
         const propStop = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'one', 'two', 'old', 'new', 'big', 'red', 'dim']);
@@ -2237,6 +2240,27 @@ export async function executeVideoStoryboardPipeline(
         plannedScenes: plan.plannedScenes,
         completedScenes,
       });
+    }
+  }
+  if (shotPlan) {
+    const earliestPlanned = computeEarliestShotPlanScenes(shotPlan);
+    for (const member of bible.cast) {
+      const earliest = earliestPlanned.cast.get(member.id);
+      if (earliest !== undefined && (!member.firstSceneIndex || earliest < member.firstSceneIndex)) {
+        member.firstSceneIndex = earliest;
+      }
+    }
+    for (const loc of bible.locations) {
+      const earliest = earliestPlanned.locations.get(loc.id);
+      if (earliest !== undefined && (!loc.firstSceneIndex || earliest < loc.firstSceneIndex)) {
+        loc.firstSceneIndex = earliest;
+      }
+    }
+    for (const prop of bible.props || []) {
+      const earliest = earliestPlanned.props.get(prop.id);
+      if (earliest !== undefined && (!prop.firstSceneIndex || earliest < prop.firstSceneIndex)) {
+        prop.firstSceneIndex = earliest;
+      }
     }
   }
 

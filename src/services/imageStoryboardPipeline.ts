@@ -49,6 +49,7 @@ import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
 import {
   buildFallbackShotPlan,
   buildShotPlanPrompt,
+  computeEarliestShotPlanScenes,
   enforceShotPlanDiversity,
   parseAndValidateShotPlan,
   STORY_SHOT_PLAN_RESPONSE_SCHEMA,
@@ -2048,6 +2049,25 @@ export async function executeImageStoryboardPipeline(
   for (const sp of shotPlan.beats) {
     shotPlanByKey.set(`${sp.sceneIndex}:${sp.beatInScene}`, sp);
   }
+  const earliestPlanned = computeEarliestShotPlanScenes(shotPlan);
+  for (const member of bible.cast) {
+    const earliest = earliestPlanned.cast.get(member.id);
+    if (earliest !== undefined && (!member.firstSceneIndex || earliest < member.firstSceneIndex)) {
+      member.firstSceneIndex = earliest;
+    }
+  }
+  for (const loc of bible.locations) {
+    const earliest = earliestPlanned.locations.get(loc.id);
+    if (earliest !== undefined && (!loc.firstSceneIndex || earliest < loc.firstSceneIndex)) {
+      loc.firstSceneIndex = earliest;
+    }
+  }
+  for (const prop of bible.props || []) {
+    const earliest = earliestPlanned.props.get(prop.id);
+    if (earliest !== undefined && (!prop.firstSceneIndex || earliest < prop.firstSceneIndex)) {
+      prop.firstSceneIndex = earliest;
+    }
+  }
 
   const completedIdxSet = new Set(completedScenes.map((s) => s.index));
   const remainingScenes = plan.plannedScenes.filter((sc) => !completedIdxSet.has(sc.index));
@@ -2718,6 +2738,14 @@ export function findMissingCharacterAppearanceMessages(
 
     if (!hasEligibleMember) continue;
 
+    // When the prompt already includes the exact Continuity Sheet name on a Wide/Medium/crowd shot,
+    // Storyboard Runner auto-attaches the character's reference plate — do not flag concise
+    // reference-backed prompts for omitting verbose hair + clothing paragraphs.
+    const hasExactMemberName = group.some((m) =>
+      new RegExp(`\\b${escapeRegExp((m.name || '').trim())}(?=$|[\\s.,;:!?)'"])`, 'i').test(promptText)
+    );
+    if (hasExactMemberName) continue;
+
     const matchedMarkers = Array.from(allMarkers).filter((marker) =>
       new RegExp(`\\b${escapeRegExp(marker)}\\b`, 'i').test(promptLow)
     );
@@ -3029,11 +3057,11 @@ export function findImageContinuityIssues(
       const b = beats[i];
       const promptText = b.imagePrompt || '';
 
-      // 1. Premature cast member spoiler
+      // 1. Premature cast member spoiler (never flag Scene 1 cold-open / intro hook teases)
       const seenCastIds = new Set<string>();
       for (const cid of b.castIds || []) {
         const member = castById.get(cid);
-        if (member && member.firstSceneIndex && sc.index < member.firstSceneIndex) {
+        if (sc.index > 1 && member && member.firstSceneIndex && sc.index < member.firstSceneIndex) {
           seenCastIds.add(member.id);
           issues.push({
             sceneIndex: sc.index,
@@ -3045,7 +3073,7 @@ export function findImageContinuityIssues(
       }
       for (const member of bible.cast) {
         if (seenCastIds.has(member.id)) continue;
-        if (!member.firstSceneIndex || sc.index >= member.firstSceneIndex) continue;
+        if (sc.index <= 1 || !member.firstSceneIndex || sc.index >= member.firstSceneIndex) continue;
         const nameRx = new RegExp(`\\b${escapeRegExp(member.name)}(?=$|[\\s.,;:!?)'"])`, 'i');
         if (nameRx.test(promptText)) {
           issues.push({
@@ -3057,9 +3085,9 @@ export function findImageContinuityIssues(
         }
       }
 
-      // 2. Premature location spoiler
+      // 2. Premature location spoiler (never flag Scene 1 cold-open / intro hook teases)
       const loc = b.locationId ? locById.get(b.locationId) : undefined;
-      if (loc && loc.firstSceneIndex && sc.index < loc.firstSceneIndex) {
+      if (sc.index > 1 && loc && loc.firstSceneIndex && sc.index < loc.firstSceneIndex) {
         issues.push({
           sceneIndex: sc.index,
           beatIndex: b.beatIndex,
@@ -3356,12 +3384,16 @@ export function findImageContinuityIssues(
         });
       }
       // 11b. Historical prop teleported into a modern analogy vignette (e.g. 1957 vial on a campus library shelf)
-      if (
-        /\b(?:today|nowadays|whenever\s+(?:a|an|someone))\b/i.test(sc.narratorLine || '') &&
-        loc &&
-        !/\b(?:museum|gallery|exhibit|archive|vault)\b/i.test(loc.name || '') &&
-        !/\b(?:museum|gallery|exhibit|display\s+case|(?:iron|steel|wall|locked|rusted|floor)\s+safe|drain|floorboard|sump|original\s+hiding)\b/i.test(promptText)
-      ) {
+      //      Do NOT flag historical artifacts that remain preserved, exhibited, or standing today.
+      const isGenuineModernAnalogy =
+        /\b(?:imagine|like\s+(?:when|a|an)|just\s+like|similarly|same\s+way|modern\s+(?:day\s+)?(?:example|equivalent|analogy)|whenever\s+(?:a|an|someone)|nowadays|today\s+(?:we|you|people|someone|commuters?|students?|drivers?|workers?))\b/i.test(
+          sc.narratorLine || ''
+        );
+      const isPreservedDisplayContext =
+        /\b(?:museum|gallery|exhibit(?:ed|ion)?|display(?:ed)?|on\s+display|display\s+case|glass\s+case|pedestal|plinth|monument|memorial|preserved|remains|still\s+stands?|still\s+kept|kept\s+in|still\s+there|archive|vault|cellar|crypt|tomb|atrium|tower|cathedral|fortress|castle|palace|abbey|church|shrine|temple)\b/i.test(
+          `${sc.narratorLine || ''} ${b.textSpan || ''} ${loc?.name || ''} ${promptText}`
+        );
+      if (isGenuineModernAnalogy && loc && !isPreservedDisplayContext) {
         for (const prop of bible.props || []) {
           if (!prop.firstSceneIndex || prop.firstSceneIndex >= sc.index) continue;
           const propWords = prop.name

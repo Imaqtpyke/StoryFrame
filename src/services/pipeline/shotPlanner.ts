@@ -440,3 +440,32 @@ export function buildFallbackShotPlan(
     diversityAdjustments: [],
   });
 }
+
+/**
+ * Computes the earliest sceneIndex where each cast member, location, and prop
+ * is intentionally scheduled by the Stage 2 Shot Plan. Used to keep Stage 1
+ * Story Bible `firstSceneIndex` estimates from fighting planned intro hooks
+ * or cross-cutting beats.
+ */
+export function computeEarliestShotPlanScenes(plan: StoryShotPlan): {
+  cast: Map<string, number>;
+  locations: Map<string, number>;
+  props: Map<string, number>;
+} {
+  const cast = new Map<string, number>();
+  const locations = new Map<string, number>();
+  const props = new Map<string, number>();
+  const record = (map: Map<string, number>, id: string | null | undefined, sceneIndex: number) => {
+    if (!id || !Number.isFinite(sceneIndex) || sceneIndex < 1) return;
+    const prev = map.get(id);
+    if (prev === undefined || sceneIndex < prev) {
+      map.set(id, sceneIndex);
+    }
+  };
+  for (const beat of plan.beats || []) {
+    record(locations, beat.locationId, beat.sceneIndex);
+    for (const cid of beat.castIds || []) record(cast, cid, beat.sceneIndex);
+    for (const pid of beat.propIds || []) record(props, pid, beat.sceneIndex);
+  }
+  return { cast, locations, props };
+}

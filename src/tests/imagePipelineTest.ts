@@ -5278,8 +5278,8 @@ runTest('Clive Wearing specificity & continuity regressions (Image Mode): Story 
     bible
   );
   assert.ok(
-    issues.some((i) => i.beatIndex === 1 && i.code === 'missing_character_appearance'),
-    `Expected missing_character_appearance on beat 1: ${JSON.stringify(issues)}`
+    !issues.some((i) => i.beatIndex === 1 && i.code === 'missing_character_appearance'),
+    `Medium Shot beat 1 with exact Continuity Sheet name attached should not trigger missing_character_appearance: ${JSON.stringify(issues)}`
   );
   assert.ok(
     issues.some((i) => i.beatIndex === 1 && i.code === 'prop_color_drift'),
@@ -6407,9 +6407,10 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     false,
     `Hand Close-Up must NOT falsely trigger missing_character_appearance: ${JSON.stringify(abIssues)}`
   );
-  assert.ok(
+  assert.equal(
     abIssues.some((i) => i.sceneIndex === 3 && i.beatIndex === 2 && i.code === 'missing_character_appearance'),
-    `Bare single noun "shawl" without elder color/material traits ("charcoal"/"silver") must flag missing_character_appearance: ${JSON.stringify(abIssues)}`
+    false,
+    `Medium Shot with exact Continuity Sheet name attached must NOT falsely trigger missing_character_appearance: ${JSON.stringify(abIssues)}`
   );
   assert.equal(
     abIssues.some((i) => i.sceneIndex === 3 && i.beatIndex === 2 && i.code === 'flat_emotion_label'),
@@ -8162,6 +8163,237 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     );
     assert.ok(anchored.endsWith('--ar 9:16'), `Expected trailing --ar 9:16: ${anchored}`);
     console.log('PASS: ensureExactReferenceNames inserts location anchor before artStyle with trailing modifiers');
+  }
+
+  // Test 1: Directional lighting phrases do NOT trigger camera_contradiction
+  {
+    const lightBible: StoryBible = {
+      era: 'Historical',
+      colorPalette: 'stone grey and muted ochre',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'Clean flat-shaded 3D',
+      styleTag: 'Clean flat-shaded 3D',
+      lighting: 'top-down daylight',
+      cast: [],
+      locations: [
+        {
+          id: 'l_plaza',
+          name: 'Stone Plaza',
+          locationType: 'exterior',
+          visualLock: 'open cobblestone plaza with arched walls',
+          moodTag: 'top-down bright neutral daylight',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+    };
+    const makeLightScene = (prompt: string): Scene[] => [
+      {
+        index: 1,
+        narratorLine: 'The relic sat on the pedestal.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The relic sat on the pedestal.',
+            estimatedSeconds: 3,
+            shotType: 'Close-Up',
+            cameraAngle: 'Low-Angle',
+            cameraMovement: 'Static',
+            locationId: 'l_plaza',
+            imagePrompt: prompt,
+          },
+        ],
+      },
+    ];
+    const topDownGraph = buildSceneStateGraph({
+      title: 'Lighting Test',
+      totalDurationSeconds: 3,
+      generationMode: 'image',
+      storyBible: lightBible,
+      styleProfile: {
+        artStyle: 'Clean flat-shaded 3D',
+        lighting: 'top-down daylight',
+        colorPalette: 'stone grey',
+        setting: 'Stone Plaza',
+        eraAndSetting: 'Historical - Stone Plaza',
+      },
+      characterSheet: {},
+      locationSheet: { 'Stone Plaza': 'open cobblestone plaza' },
+      scenes: makeLightScene(
+        'Close-up low-angle shot of an iron lantern on a pedestal at Stone Plaza under top-down bright neutral daylight. Clean flat-shaded 3D. --ar 9:16'
+      ),
+    });
+    const overheadSunGraph = buildSceneStateGraph({
+      title: 'Lighting Test 2',
+      totalDurationSeconds: 3,
+      generationMode: 'image',
+      storyBible: lightBible,
+      styleProfile: {
+        artStyle: 'Clean flat-shaded 3D',
+        lighting: 'overhead sunlight',
+        colorPalette: 'stone grey',
+        setting: 'Stone Plaza',
+        eraAndSetting: 'Historical - Stone Plaza',
+      },
+      characterSheet: {},
+      locationSheet: { 'Stone Plaza': 'open cobblestone plaza' },
+      scenes: makeLightScene(
+        'Close-up low-angle shot of a weathered pillar at Stone Plaza under overhead sunlight. Clean flat-shaded 3D. --ar 9:16'
+      ),
+    });
+    assert.strictEqual(
+      topDownGraph.anomalies.filter((a) => a.code === 'camera_contradiction').length,
+      0,
+      'top-down bright neutral daylight must not trigger camera_contradiction'
+    );
+    assert.strictEqual(
+      overheadSunGraph.anomalies.filter((a) => a.code === 'camera_contradiction').length,
+      0,
+      'overhead sunlight must not trigger camera_contradiction'
+    );
+    console.log('PASS: directional lighting phrases do not trigger camera_contradiction');
+  }
+
+  // Test 2: Preserved historical artifact displayed "today" does NOT trigger teleported_prop
+  {
+    const preservedBible: StoryBible = {
+      era: 'Medieval',
+      colorPalette: 'warm stone and aged oak',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'Clean flat-shaded 3D',
+      styleTag: 'Clean flat-shaded 3D',
+      lighting: 'soft daylight',
+      cast: [],
+      locations: [
+        {
+          id: 'l_tower',
+          name: 'Bell Tower',
+          locationType: 'interior',
+          visualLock: 'tall stone tower chamber with arched window',
+          moodTag: 'soft daylight',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        {
+          id: 'p_vessel',
+          name: 'Oak Relic Vessel',
+          shortLock: 'banded oak vessel with iron hoop',
+          firstSceneIndex: 1,
+        },
+      ],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+    };
+    const preservedScenes: Scene[] = [
+      {
+        index: 2,
+        narratorLine: 'The Oak Relic Vessel remains on display inside the Bell Tower today.',
+        estimatedSeconds: 4,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'The Oak Relic Vessel remains on display inside the Bell Tower today.',
+            estimatedSeconds: 4,
+            shotType: 'Medium',
+            cameraAngle: 'eye-level',
+            cameraMovement: 'Static',
+            locationId: 'l_tower',
+            imagePrompt:
+              'Medium eye-level shot of the Oak Relic Vessel resting preserved inside the Bell Tower under soft daylight. Clean flat-shaded 3D. --ar 9:16',
+          },
+        ],
+      },
+    ];
+    assert.strictEqual(
+      findImageContinuityIssues(preservedScenes, preservedBible).filter((i) => i.code === 'teleported_prop').length,
+      0,
+      'Preserved historical artifact on display today must not trigger teleported_prop'
+    );
+    console.log('PASS: preserved historical artifact displayed today does not trigger teleported_prop');
+  }
+
+  // Test 3: Scene 1 cold-open hook & Shot Plan firstScene sync + reference-backed appearance lock + reverse (<Exact Name>) unwrap
+  {
+    const hookBible: StoryBible = {
+      era: 'Historical',
+      colorPalette: 'warm earth',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'Clean flat-shaded 3D',
+      styleTag: 'Clean flat-shaded 3D',
+      lighting: 'soft daylight',
+      cast: [
+        {
+          id: 'c_guard',
+          name: 'Captain Thorne',
+          role: 'officer',
+          visualLock: 'short dark hair, steel cuirass, crimson cloak, leather boots',
+          shortLock: 'dark hair, steel cuirass, crimson cloak',
+          firstSceneIndex: 3,
+        },
+      ],
+      locations: [
+        {
+          id: 'l_gate',
+          name: 'City Gate',
+          locationType: 'exterior',
+          visualLock: 'tall stone city gate under clear sky',
+          moodTag: 'midday sun',
+          firstSceneIndex: 2,
+        },
+      ],
+      props: [],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+    };
+    const hookScenes: Scene[] = [
+      {
+        index: 1,
+        narratorLine: 'It began with a stolen relic.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'It began with a stolen relic.',
+            estimatedSeconds: 3,
+            shotType: 'Wide',
+            cameraAngle: 'low-angle',
+            cameraMovement: 'Static',
+            locationId: 'l_gate',
+            castIds: ['c_guard'],
+            imagePrompt:
+              'Wide low-angle shot of Captain Thorne striding forward at City Gate under midday sun. Clean flat-shaded 3D. --ar 9:16',
+          },
+        ],
+      },
+    ];
+    const hookIssues = findImageContinuityIssues(hookScenes, hookBible);
+    assert.strictEqual(
+      hookIssues.filter((i) => i.code === 'early_cast_spoiler' || i.code === 'early_location_spoiler').length,
+      0,
+      'Scene 1 cold-open hook must not trigger early_cast_spoiler or early_location_spoiler'
+    );
+    assert.strictEqual(
+      hookIssues.filter((i) => i.code === 'missing_character_appearance').length,
+      0,
+      'Wide shot with exact Continuity Sheet name attached must not trigger missing_character_appearance'
+    );
+    const unwrapped = stripLeakedSheetTagsAndParentheticalEchoes(
+      'Wide shot of a tall officer in steel armor (Captain Thorne) standing at the gate.',
+      ['Captain Thorne']
+    );
+    assert.ok(!unwrapped.includes('(Captain Thorne)'), `Expected parens removed: ${unwrapped}`);
+    assert.ok(unwrapped.includes('Captain Thorne'), `Expected exact name preserved: ${unwrapped}`);
+    console.log('PASS: Scene 1 hooks, reference-backed appearance lock, and (<Exact Name>) unwrap work cleanly');
   }
 
   console.log('\nAll Text-to-Image behavior tests passed!');
