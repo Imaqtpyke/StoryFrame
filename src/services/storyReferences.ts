@@ -1007,3 +1007,200 @@ export function findEmptyEstablishingRunIssues(
   }
   return issues;
 }
+
+function joinNaturalNames(names: string[]): string {
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
+
+function replaceStandaloneAliasOutsideExact(
+  text: string,
+  exactName: string,
+  alias: string
+): { text: string; replaced: boolean } {
+  const exactRe = new RegExp(`\\b${escapeRegExp(exactName)}\\b`, 'gi');
+  const aliasRe = new RegExp(`\\b${escapeRegExp(alias)}\\b`, 'gi');
+  const segments: Array<{ value: string; isExact: boolean }> = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = exactRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ value: text.slice(lastIndex, match.index), isExact: false });
+    }
+    segments.push({ value: match[0], isExact: true });
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ value: text.slice(lastIndex), isExact: false });
+  }
+
+  let replaced = false;
+  const rebuilt = segments
+    .map((seg) => {
+      if (seg.isExact) return seg.value;
+      return seg.value.replace(aliasRe, () => {
+        replaced = true;
+        return exactName;
+      });
+    })
+    .join('');
+
+  return { text: rebuilt, replaced };
+}
+
+/**
+ * Pure deterministic 0-API-call post-pass that anchors exact Continuity Sheet
+ * location and active cast names into a beat prompt while preserving trailing
+ * `--ar X:Y` flags and embedded subtitle directives.
+ */
+export function ensureExactReferenceNames(params: {
+  prompt: string;
+  location?: StoryBibleLocation;
+  activeCast?: StoryBibleCastMember[];
+  shotType?: string;
+  allCast?: StoryBibleCastMember[];
+}): string {
+  const original = params.prompt || '';
+  if (!original.trim()) return original;
+
+  // Preserve trailing --ar flag and optional embedded subtitle tail
+  let body = original;
+  let arSuffix = '';
+  const arMatch = body.match(/(\s*--ar\s+\d+\s*:\s*\d+)\s*$/i);
+  if (arMatch) {
+    arSuffix = arMatch[1];
+    body = body.slice(0, body.length - arMatch[0].length);
+  }
+
+  let subtitleSuffix = '';
+  const subtitleMatch = body.match(/(\s*Embedded\s+subtitle\s+overlay\s+reading\s*"[^"]*"[\s\S]*)$/i);
+  if (subtitleMatch) {
+    subtitleSuffix = subtitleMatch[1];
+    body = body.slice(0, body.length - subtitleMatch[0].length);
+  }
+
+  body = body.trim();
+  if (!body) return original;
+
+  const shotLow = (params.shotType || '').toLowerCase();
+  const isExtremeCloseUp =
+    /extreme\s+close[\s-]+up/.test(shotLow) || /\b(?:macro|insert|detail)\b/.test(shotLow);
+  const isTightCloseUp = /close[\s-]+up/.test(shotLow) || isExtremeCloseUp;
+
+  const additions: string[] = [];
+
+  // a) Location anchor (skip on close-up, extreme close-up, macro, insert, detail)
+  const locName = (params.location?.name || '').trim();
+  if (!isTightCloseUp && locName) {
+    const hasExactLoc = new RegExp(`\\b${escapeRegExp(locName)}\\b`, 'i').test(body);
+    if (!hasExactLoc) {
+      const prep = params.location?.locationType === 'interior' ? 'inside' : 'at';
+      additions.push(`${prep} ${locName}`);
+    }
+  }
+
+  // b) Active cast anchor (skip on extreme close-up, macro, insert, detail)
+  const activeCast = params.activeCast || [];
+  if (!isExtremeCloseUp && activeCast.length > 0) {
+    const referenceCastList = params.allCast && params.allCast.length > 0 ? params.allCast : activeCast;
+    const castTrailingWordCounts = new Map<string, number>();
+    for (const member of referenceCastList) {
+      const tokens = (member.name || '')
+        .trim()
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+      if (tokens.length >= 1) {
+        const lastWord = tokens[tokens.length - 1];
+        castTrailingWordCounts.set(lastWord, (castTrailingWordCounts.get(lastWord) || 0) + 1);
+      }
+    }
+
+    const locationSettingWords = new Set<string>(
+      params.location
+        ? [params.location.name, params.location.visualLock, params.location.exteriorLock, params.location.interiorLock]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter((w) => w.length >= 3)
+        : []
+    );
+
+    const sortedAllCast = [...referenceCastList].sort(
+      (a, b) => (b.name || '').trim().length - (a.name || '').trim().length
+    );
+
+    // Mask already-present exact names longest-first before checking unique surname aliases
+    let maskedText = body;
+    const exactMatchedIds = new Set<string>();
+    for (const member of sortedAllCast) {
+      const exactName = (member.name || '').trim();
+      if (exactName.length < 2) continue;
+      const exactRes = maskExactMatches(maskedText, exactName);
+      if (exactRes.matched) {
+        maskedText = exactRes.masked;
+        exactMatchedIds.add(member.id);
+      }
+    }
+
+    const missingCastNames: string[] = [];
+    const seenMissingIds = new Set<string>();
+
+    for (const member of activeCast) {
+      const exactName = (member.name || '').trim();
+      if (!exactName || exactName.length < 2) continue;
+      if (exactMatchedIds.has(member.id) || seenMissingIds.has(member.id)) continue;
+
+      // Double-check directly in current body in case another member didn't match by id
+      if (new RegExp(`\\b${escapeRegExp(exactName)}\\b`, 'i').test(body)) {
+        continue;
+      }
+
+      if (
+        hasUniqueSurnameAlias(
+          exactName,
+          maskedText,
+          castTrailingWordCounts,
+          locationSettingWords
+        )
+      ) {
+        const nameTokens = exactName
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter(Boolean);
+        const surname = nameTokens[nameTokens.length - 1];
+        const aliasReplace = replaceStandaloneAliasOutsideExact(body, exactName, surname);
+        if (aliasReplace.replaced) {
+          body = aliasReplace.text;
+          maskedText = maskExactMatches(maskedText, surname).masked;
+          continue;
+        }
+      }
+
+      seenMissingIds.add(member.id);
+      missingCastNames.push(exactName);
+    }
+
+    if (missingCastNames.length > 0) {
+      additions.push(`featuring ${joinNaturalNames(missingCastNames)}`);
+    }
+  }
+
+  if (additions.length > 0) {
+    let trailingPunct = '';
+    const punctMatch = body.match(/([.!?]+)$/);
+    if (punctMatch) {
+      trailingPunct = punctMatch[1];
+      body = body.slice(0, -trailingPunct.length).trimEnd();
+    }
+    body = body.replace(/[,;:\s]+$/, '');
+    body = `${body}, ${additions.join(', ')}${trailingPunct}`;
+  }
+
+  body = body.replace(/\s{2,}/g, ' ').replace(/\s+([.,;!?])/g, '$1').trim();
+  return `${body}${subtitleSuffix}${arSuffix}`;
+}
+

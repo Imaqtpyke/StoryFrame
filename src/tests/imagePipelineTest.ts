@@ -6,6 +6,7 @@ import {
 } from '../services/beatSplitting';
 import {
   collapseConsecutiveDuplicateWords,
+  sanitizeStoryTitle,
   stripLeakedYearStampOverlay,
   stripSolidBackdropPhrases,
   userExplicitlyRequestsSolidBackdrop,
@@ -55,6 +56,7 @@ import {
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import {
   buildMasterReferenceSheets,
+  ensureExactReferenceNames,
   findExactReferenceNameIssues,
   formatAttachReferencesLine,
   resolveBeatReferences,
@@ -1412,7 +1414,7 @@ runTest('Strips inline Title-card clause without truncating art style and protec
   const p1 = polished[0].beats[0].imagePrompt;
   assert.equal(
     p1,
-    'Wide eye-level shot of a cramped canvas tent interior illuminated by dim ambient light from entrance, rendered in PS1 retro low-poly 3D. --ar 9:16'
+    'Wide eye-level shot of a cramped canvas tent interior illuminated by dim ambient light from entrance, rendered in PS1 retro low-poly 3D, inside Expedition Tent Interior. --ar 9:16'
   );
 
   const p2 = polished[0].beats[1].imagePrompt;
@@ -7474,6 +7476,237 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     assert.ok(!propSheet.includes('Silver Sextant'), '0-beat prop must be pruned from Prop Continuity Sheet');
 
     console.log('PASS: Post-a4947b8 bugfix tests (shared-surname/substring isolation, year-stamp & duplicate-word sanitizers, generalized wardrobe_drift, neighbor-aware beat rewrite, 0-beat Cast/Location/Prop pruning)');
+  }
+
+  // Generalized continuity hardening tests (planned location resolution, exact reference names, baseline cast rule, concise title)
+  {
+    const req: GenerateStoryRequest = {
+      story: 'Clara stood in the yard. Later she performed on stage. That night she rested inside the quiet room.',
+      characterStyle: 'Painterly 2D cel animation',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      yearStamp: true,
+      storyMode: 'auto',
+    };
+    const { bible, styleProfile, title: normalizedTitle } = normalizeCompactBible(
+      {
+        title: 'The Lantern Keeper Journey Across Three Cities And One Stormy Winter Night With Unexpected Guests And Broken Clocks Forever Changed Everything In The Harbor Before Dawn Finally Arrived Over Quiet Rooftops And Distant Hills While Everyone Slept Soundly Waiting For Morning To Bring Calm Weather Back Home',
+        archetype: 'character_narrative',
+        artStyle: 'Painterly 2D cel animation',
+        colorPalette: 'warm ochre and cool slate',
+        lighting: 'soft overcast daylight',
+        era: '1920s',
+        setting: 'Yard',
+        worldStyle: 'Painterly 2D cel animation',
+        cast: [
+          {
+            id: 'clara_bennett',
+            name: 'Clara Bennett',
+            role: 'Lead',
+            visualLock: 'Woman in olive wool coat and brown boots.',
+            shortLock: 'Woman in olive coat',
+            firstSceneIndex: 1,
+          },
+          {
+            id: 'jonas_reed',
+            name: 'Jonas Reed',
+            role: 'Stagehand',
+            visualLock: 'Man in charcoal vest and cap.',
+            shortLock: 'Man in charcoal vest',
+            firstSceneIndex: 2,
+          },
+        ],
+        locations: [
+          { id: 'loc_yard', name: 'Yard', locationType: 'exterior', visualLock: 'Open cobblestone yard under grey clouds.', firstSceneIndex: 1 },
+          { id: 'loc_stage', name: 'Stage', locationType: 'interior', visualLock: 'Timber stage framed by velvet curtains.', firstSceneIndex: 2 },
+          { id: 'loc_room', name: 'Room', locationType: 'interior', visualLock: 'Quiet plastered room with narrow window.', firstSceneIndex: 3 },
+        ],
+        scenePlan: [
+          { sceneIndex: 1, locationId: 'loc_yard', timeOfDay: 'morning', lightingMood: 'soft daylight' },
+          { sceneIndex: 2, locationId: 'loc_stage', timeOfDay: 'evening', lightingMood: 'amber footlights' },
+          { sceneIndex: 3, locationId: 'loc_room', timeOfDay: 'night', lightingMood: 'dim lamp glow' },
+        ],
+      },
+      req
+    );
+
+    // 1. Multi-scene planned location resolution never leaks locations[0] (Yard) when model omits/emits invalid locationId
+    const plannedScenes = [
+      {
+        index: 1,
+        narratorLine: 'Clara stood in the yard.',
+        estimatedSeconds: 2.5,
+        beats: [{ beatIndex: 1, textSpan: 'Clara stood in the yard.', estimatedSeconds: 2.5 }],
+      },
+      {
+        index: 2,
+        narratorLine: 'Later she performed on stage.',
+        estimatedSeconds: 2.5,
+        beats: [{ beatIndex: 1, textSpan: 'Later she performed on stage.', estimatedSeconds: 2.5 }],
+      },
+      {
+        index: 3,
+        narratorLine: 'That night she rested inside the quiet room.',
+        estimatedSeconds: 2.5,
+        beats: [{ beatIndex: 1, textSpan: 'That night she rested inside the quiet room.', estimatedSeconds: 2.5 }],
+      },
+    ];
+    const shotPlanByKey = new Map([
+      [
+        '2:1',
+        {
+          beatIndex: 2,
+          sceneIndex: 2,
+          beatInScene: 1,
+          narrationSpan: 'Later she performed on stage.',
+          shotSize: 'Medium Shot' as const,
+          cameraAngle: 'Low-Angle' as const,
+          cameraMotion: 'Static' as const,
+          locationId: 'loc_stage',
+          castIds: ['clara_bennett', 'jonas_reed'],
+          propIds: [],
+          visualProof: 'Performer gesturing under footlights',
+          stateNotes: '',
+        },
+      ],
+    ]);
+    const polished = validateAndPolishImageScenes(
+      [
+        {
+          index: 1,
+          narratorLine: 'Clara stood in the yard.',
+          estimatedSeconds: 2.5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: '',
+              estimatedSeconds: 0,
+              shotType: 'Wide Shot',
+              cameraAngle: 'Eye-Level',
+              locationId: 'loc_yard',
+              castIds: ['clara_bennett'],
+              imagePrompt: 'Wide eye-level shot of Clara Bennett in olive coat at Yard, rendered in Painterly 2D cel animation. --ar 9:16',
+            },
+          ],
+        },
+        {
+          index: 2,
+          narratorLine: 'Later she performed on stage.',
+          estimatedSeconds: 2.5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: '',
+              estimatedSeconds: 0,
+              shotType: 'Medium Shot',
+              cameraAngle: 'Low-Angle',
+              locationId: 'invalid_hall_id',
+              castIds: [],
+              imagePrompt: 'Medium low-angle shot of Bennett gesturing beside Reed under amber footlights, rendered in Painterly 2D cel animation. --ar 9:16',
+            },
+          ],
+        },
+        {
+          index: 3,
+          narratorLine: 'That night she rested inside the quiet room.',
+          estimatedSeconds: 2.5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: '',
+              estimatedSeconds: 0,
+              shotType: 'Wide Shot',
+              cameraAngle: 'High-Angle',
+              locationId: '',
+              castIds: ['clara_bennett'],
+              imagePrompt: 'Wide high-angle shot of a quiet figure resting near a narrow window, rendered in Painterly 2D cel animation. --ar 9:16',
+            },
+          ],
+        },
+      ],
+      plannedScenes,
+      bible,
+      styleProfile,
+      '--ar 9:16',
+      undefined,
+      shotPlanByKey
+    );
+    assert.equal(polished[0].beats[0].locationId, 'loc_yard');
+    assert.equal(polished[1].beats[0].locationId, 'loc_stage', 'Invalid locationId must fall back to shotPlanByKey (Stage), not locations[0] (Yard)');
+    assert.equal(polished[2].beats[0].locationId, 'loc_room', 'Missing locationId must fall back to scenePlan (Room), not locations[0] (Yard)');
+    assert.ok(polished[1].beats[0].imagePrompt.includes('Stage'), 'Exact planned location Stage must be anchored');
+    assert.ok(polished[1].beats[0].imagePrompt.includes('Clara Bennett'), 'Unique surname Bennett must expand to exact name Clara Bennett');
+    assert.ok(polished[1].beats[0].imagePrompt.includes('Jonas Reed'), 'Unique surname Reed must expand to exact name Jonas Reed');
+    assert.ok(polished[2].beats[0].imagePrompt.includes('Room'), 'Exact planned location Room must be anchored');
+    assert.ok(polished[2].beats[0].imagePrompt.includes('Clara Bennett'), 'Missing active cast name must be anchored');
+    assert.ok(polished[1].beats[0].imagePrompt.endsWith('--ar 9:16'));
+    assert.ok(polished[2].beats[0].imagePrompt.endsWith('--ar 9:16'));
+    console.log('PASS: Multi-scene planned location resolution order avoids locations[0] leakage');
+
+    // 2. ensureExactReferenceNames anchors missing names, expands unique surname, preserves --ar without duplicating descriptions
+    const anchored = ensureExactReferenceNames({
+      prompt: 'Medium shot of Bennett turning toward the doorway, rendered in Painterly 2D cel animation. --ar 9:16',
+      location: bible.locations[1],
+      activeCast: [bible.cast[0], bible.cast[1]],
+      shotType: 'Medium Shot',
+      allCast: bible.cast,
+    });
+    assert.ok(anchored.includes('Clara Bennett'), `Expected Clara Bennett in "${anchored}"`);
+    assert.ok(anchored.includes('Jonas Reed'), `Expected Jonas Reed in "${anchored}"`);
+    assert.ok(anchored.includes('inside Stage'), `Expected interior anchor "inside Stage" in "${anchored}"`);
+    assert.ok(anchored.endsWith('--ar 9:16'), `Expected --ar 9:16 preserved in "${anchored}"`);
+    const anchoredAgain = ensureExactReferenceNames({
+      prompt: anchored,
+      location: bible.locations[1],
+      activeCast: [bible.cast[0], bible.cast[1]],
+      shotType: 'Medium Shot',
+      allCast: bible.cast,
+    });
+    assert.equal(anchoredAgain, anchored, 'ensureExactReferenceNames must be idempotent');
+    console.log('PASS: ensureExactReferenceNames anchors missing location/cast names and expands unique surnames cleanly');
+
+    // 3. buildCompactBiblePrompt includes baseline/pre-transformation Cast rule AND 2-6 word title rule
+    const biblePrompt = buildCompactBiblePrompt(req, plannedScenes);
+    assert.ok(/2-6 word headline/i.test(biblePrompt), 'Bible prompt must require concise 2-6 word headline title');
+    assert.ok(/FIRST appearance/i.test(biblePrompt) && /stateChanges/i.test(biblePrompt), 'Bible prompt must keep base Cast locks baseline/pre-transformation and put mid-story changes in stateChanges');
+    console.log('PASS: buildCompactBiblePrompt includes baseline Cast rule and 2-6 word title rule');
+
+    // 4. sanitizeStoryTitle trims 50-word synopsis to 2-6 word headline while leaving short titles untouched
+    const longSynopsis =
+      'In a quiet coastal town during the winter of 1924, a young lighthouse apprentice discovered an ancient brass compass washed ashore after a violent midnight storm, setting off a perilous voyage across uncharted northern waters where forgotten secrets from the old harbor guild suddenly resurfaced before sunrise.';
+    const condensed = sanitizeStoryTitle(longSynopsis, req.story);
+    const condensedWords = condensed.split(/\s+/).filter(Boolean);
+    assert.ok(condensedWords.length >= 2 && condensedWords.length <= 6, `Expected 2-6 words, got ${condensedWords.length}: "${condensed}"`);
+    assert.equal(sanitizeStoryTitle('The Brass Compass', req.story), 'The Brass Compass');
+    assert.ok(normalizedTitle && normalizedTitle.split(/\s+/).filter(Boolean).length <= 6, `normalizeCompactBible title should be condensed, got: "${normalizedTitle}"`);
+    console.log('PASS: sanitizeStoryTitle condenses long synopsis titles while leaving short titles untouched');
+
+    // 5. buildTargetedPolishPrompt emits explicit target locationId & exact Continuity Sheet names for repair
+    const polishPrompt = buildTargetedPolishPrompt(
+      [
+        {
+          sceneIndex: 2,
+          beatIndex: 1,
+          code: 'scene_setting_mismatch',
+          message: 'Scene 2 beat drifted from planned location.',
+        },
+        {
+          sceneIndex: 2,
+          beatIndex: 1,
+          code: 'missing_exact_reference_name',
+          message: 'Beat omitted exact reference name.',
+        },
+      ],
+      polished,
+      bible,
+      styleProfile,
+      '--ar 9:16'
+    );
+    assert.ok(polishPrompt.includes('Required target locationId & exact name: loc_stage (Stage)'), polishPrompt);
+    assert.ok(polishPrompt.includes('Exact Continuity Sheet names to use verbatim: location="Stage"'), polishPrompt);
+    console.log('PASS: buildTargetedPolishPrompt passes explicit target locationId and exact Continuity Sheet names');
   }
 
   console.log('\nAll Text-to-Image behavior tests passed!');

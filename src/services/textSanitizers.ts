@@ -300,3 +300,94 @@ export function stripLeakedYearStampOverlay(text: string, allowYearStamp: boolea
     .trim();
 }
 
+const DANGLING_TITLE_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'of',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'with',
+  'and',
+  'but',
+  'or',
+  'as',
+  'by',
+  'from',
+]);
+
+function stripWrappingQuotes(text: string): string {
+  let out = text.trim();
+  while (out.length >= 2) {
+    const first = out[0];
+    const last = out[out.length - 1];
+    const isQuotePair =
+      (first === '"' && last === '"') ||
+      (first === "'" && last === "'") ||
+      (first === '\u201C' && last === '\u201D') ||
+      (first === '\u2018' && last === '\u2019');
+    if (isQuotePair) {
+      out = out.slice(1, -1).trim();
+    } else {
+      break;
+    }
+  }
+  return out;
+}
+
+function stripDanglingTitleWords(words: string[]): string[] {
+  const result = [...words];
+  while (result.length > 1) {
+    const lastClean = result[result.length - 1].toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (DANGLING_TITLE_WORDS.has(lastClean)) {
+      result.pop();
+    } else {
+      break;
+    }
+  }
+  return result;
+}
+
+/**
+ * Condenses raw or synopsis-length story titles into a concise 2-6 word headline
+ * while leaving valid short titles untouched.
+ */
+export function sanitizeStoryTitle(rawTitle: string | undefined, fallbackText?: string): string {
+  const cleaned = stripWrappingQuotes((rawTitle || '').replace(/\s+/g, ' ').trim());
+
+  if (!cleaned) {
+    const fallbackClean = stripWrappingQuotes((fallbackText || '').replace(/\s+/g, ' ').trim());
+    if (!fallbackClean) return 'Untitled Story';
+    const fallbackFirstSentence = fallbackClean
+      .split(/[.!?]\s+/)[0]
+      .replace(/[.!?:;,]+$/g, '')
+      .trim();
+    const fallbackWords = fallbackFirstSentence.split(/\s+/).filter(Boolean).slice(0, 6);
+    if (fallbackWords.length === 0) return 'Untitled Story';
+    return stripDanglingTitleWords(fallbackWords).join(' ').replace(/[.!?:;,]+$/g, '').trim() || 'Untitled Story';
+  }
+
+  let title = cleaned.split(/[.!?]\s+/)[0].replace(/[.!?:;,]+$/g, '').trim();
+  const words = title.split(/\s+/).filter(Boolean);
+
+  if (title.length > 70 || words.length > 8) {
+    const clauseParts = title.split(/\s*[:;\u2014\u2013]\s*/);
+    if (clauseParts.length > 1) {
+      const firstClause = clauseParts[0].trim();
+      const firstClauseWords = firstClause.split(/\s+/).filter(Boolean);
+      if (firstClauseWords.length >= 2 && firstClauseWords.length <= 6) {
+        return stripDanglingTitleWords(firstClauseWords)
+          .join(' ')
+          .replace(/[.!?:;,]+$/g, '')
+          .trim();
+      }
+    }
+    const trimmedWords = stripDanglingTitleWords(words.slice(0, 6));
+    title = trimmedWords.join(' ').replace(/[.!?:;,]+$/g, '').trim();
+  }
+
+  return title || 'Untitled Story';
+}

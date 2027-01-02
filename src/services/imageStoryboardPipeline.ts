@@ -37,6 +37,7 @@ import {
   collapseConsecutiveDuplicateWords,
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
+  sanitizeStoryTitle,
   stripLeakedYearStampOverlay,
   stripLightingFromArtStyle,
   stripSolidBackdropPhrases,
@@ -56,6 +57,7 @@ import {
   type StoryShotPlan,
 } from './pipeline/shotPlanner';
 import {
+  ensureExactReferenceNames,
   findActiveAgeStageForCast,
   findEmptyEstablishingRunIssues,
   findExactReferenceNameIssues,
@@ -838,7 +840,7 @@ export function normalizeCompactBible(
     plate: cleanText(raw.yearStampTypography?.plate, 'subtle translucent dark band in upper third'),
   };
 
-  const title = cleanText(raw.title, req.story.trim().split(/\s+/).slice(0, 6).join(' ') || 'Untitled Story');
+  const title = sanitizeStoryTitle(typeof raw.title === 'string' ? raw.title : undefined, req.story);
   const styleProfile: StyleProfile = {
     artStyle,
     styleTag,
@@ -1003,9 +1005,10 @@ export function buildCompactBiblePrompt(
   return [
     'Build a compact Story Bible JSON for a Text-to-Image storyboard.',
     'Rules:',
+    '- CONCISE STORY TITLE: title MUST be a concise 2-6 word headline (never a full sentence or plot synopsis).',
     '- Auto-detect the best archetype for this story (storyMode is auto).',
     '- If the user specified a visual style below, preserve it faithfully in artStyle and worldStyle without overriding it into photorealism.',
-    '- POV SIDE-ANCHORED CHARACTER LOCKS & NO BAKED-IN POSES: For every cast member (including recurring named factions or groups), write ONLY concrete, camera-visible baseline physical traits: approx age in full words (e.g. "45-year-old man" or "13-year-old girl", never shorthand like "13yo"), build, face shape, skin tone, hair color/style/hairline with viewer-POV left/right side anchoring for asymmetric traits (e.g. "parted on the left side", "faint scar above right eyebrow", "round brass glasses"), facial hair or clean-shaven, specific top/bottom garments with exact colors, materials, collar/sleeve cut, and footwear, plus always-worn accessories. Never bake temporary postures, emotions, or post-event injuries into the baseline visualLock or shortLock.',
+    '- BASELINE / PRE-TRANSFORMATION CAST LOCKS & NO BAKED-IN POSES: For every cast member (including recurring named factions or groups), EVERY base Cast Continuity Sheet entry (visualLock and shortLock) MUST describe the character\'s initial/baseline appearance at their FIRST appearance in the story. ANY mid-story injury, physical transformation, costume change, or damage goes ONLY into stateChanges / Character State Timeline (From Scene N / Scenes N-M), NEVER into the base Cast Continuity Sheet. Write ONLY concrete, camera-visible baseline physical traits: approx age in full words (e.g. "45-year-old man" or "13-year-old girl", never shorthand like "13yo"), build, face shape, skin tone, hair color/style/hairline with viewer-POV left/right side anchoring for asymmetric traits (e.g. "parted on the left side", "faint scar above right eyebrow", "round brass glasses"), facial hair or clean-shaven, specific top/bottom garments with exact colors, materials, collar/sleeve cut, and footwear, plus always-worn accessories. Never bake temporary postures, emotions, or post-event injuries into the baseline visualLock or shortLock.',
     '- Provide shortLock (10-16 concrete words naming age, hair/face, and exact garment colors/silhouettes) for distant shots and visualLock (1-2 concrete sentences covering face/build, side-anchored hair/facial traits, top/bottom garments, and footwear) for medium/close shots.',
     '- Set accurate firstSceneIndex (1-based integer) on EVERY cast member, location, and prop: if an element is explicitly named or central in Scene 1, set firstSceneIndex to 1; use > 1 only for elements introduced later.',
     '- SHORT, REUSABLE CONTINUITY SHEET NAMES & PLURAL GROUPS: Give every cast member, location, and prop a short, natural name that fits smoothly inside shot prompts (for example "Emu" instead of "Emu Flock", "Lewis Gun" for "Lewis guns"). When narration refers to plural supporting groups alongside a named leader (e.g. "soldiers", "troops", "crew"), include a dedicated supporting group cast entry so scenes do not depict one lone person doing a team task.',
@@ -1051,7 +1054,7 @@ export function buildImageBatchSystemInstruction(
   return [
     'You are a storyboard prompt writer crafting concise, self-contained Text-to-Image prompts.',
     'Core Rules:',
-    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Use each active Cast, Location (on Wide/Medium beats), and Prop EXACT Continuity Sheet name verbatim so reference plates auto-attach. For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces concisely; when a Cast or Group reference is attached, keep repeated wardrobe reminders concise using a short visual anchor phrase (4-8 words) rather than re-pasting the full sheet paragraph on every consecutive beat. For crowd cast entries (e.g. Townspeople), use a concise 4-8 word crowd cue instead of re-pasting a full multi-outfit crowd paragraph on every beat. On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
+    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Use the exact Continuity Sheet name verbatim as "<Exact Name> (<brief visual cue>)" for EVERY visible character, planned location (on Wide/Medium beats), and recurring prop so reference plates auto-attach (never replace full names with shortened aliases or surnames alone). For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces concisely; when a Cast or Group reference is attached, keep repeated wardrobe reminders concise using a short visual anchor phrase (4-8 words) rather than re-pasting the full sheet paragraph on every consecutive beat. For crowd cast entries (e.g. Townspeople), use a concise 4-8 word crowd cue instead of re-pasting a full multi-outfit crowd paragraph on every beat. On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
     '2. CLEAN PROSE: Write 1-2 smooth sentences with no meta labels ("Wide:", "Palette:"), no buzzwords (8K, 4K, masterpiece, ultra-detailed, hyperrealistic), and no snake_case JSON IDs inside imagePrompt or visualFocus.',
     '3. EXPRESSIVE FACIAL MICRO-CUES & GROUNDED GESTURES: Never use flat emotion labels ("looks scared", "sad expression"). Show observable cues (brows, eyelids, lips, explicit eye-gaze target) and physical weight/contact (gripping, bracing, shoulder/torso lean) rather than passive warm-up wording ("about to", "preparing to").',
     '4. SHOT PLAN & SPATIAL CONTINUITY: Follow each beat\'s Planned Shot/Angle/Setting. Treat a scene\'s location as its primary default, not a rigid lock: allow 1-2 beat documentary cutaways to another established Story Bible location when narration explicitly shifts subject or action, without rapid alternating ping-pong (A -> B -> A -> B). Only attach character-owned props when that owner or scene context actually brings the prop. Respect [INTERIOR] vs [EXTERIOR] prepositions, maintain 180-degree screen direction, and never run 3+ Eye-Level shots in a row. On exterior beats, show a natural sky and distant horizon depth (clouds, distant rooftops/spires/hills) matching the locked art style—never flat solid-color skies unless the user explicitly requested a flat/solid-backdrop style.',
@@ -1438,11 +1441,16 @@ export function validateAndPolishImageScenes(
   bible: StoryBible,
   styleProfile: StyleProfile,
   aspectFlag: '--ar 9:16' | '--ar 16:9',
-  subtitleSpec?: SubtitleStyleSpec
+  subtitleSpec?: SubtitleStyleSpec,
+  shotPlanByKey?: Map<string, PlannedBeatShot>
 ): Scene[] {
   const locById = new Map<string, StoryBibleLocation>();
   for (const loc of bible.locations) {
     locById.set(loc.id, loc);
+  }
+  const castById = new Map<string, StoryBibleCastMember>();
+  for (const member of bible.cast || []) {
+    castById.set(member.id, member);
   }
 
   const fallbackLoc = bible.locations[0];
@@ -1462,11 +1470,16 @@ export function validateAndPolishImageScenes(
       const generatedBeat =
         generatedScene?.beats?.find((b) => b.beatIndex === pb.beatIndex) ||
         generatedScene?.beats?.[bIdx];
+      const plannedShot = shotPlanByKey?.get(`${planned.index}:${pb.beatIndex}`);
+      const plannedBeatLoc =
+        plannedShot?.locationId && locById.has(plannedShot.locationId)
+          ? locById.get(plannedShot.locationId)
+          : undefined;
 
       const rawLocId = typeof generatedBeat?.locationId === 'string' ? generatedBeat.locationId.trim() : '';
       const matchedLoc = rawLocId ? locById.get(rawLocId) : undefined;
       const rawInvalidLocationId = rawLocId && !matchedLoc ? rawLocId : undefined;
-      const loc = matchedLoc || plannedSceneLoc || fallbackLoc;
+      const loc = matchedLoc || plannedBeatLoc || plannedSceneLoc || fallbackLoc;
       const locType = loc?.locationType || 'exterior';
 
       let prompt = sanitizeMotionForStillFrame(generatedBeat?.imagePrompt || '');
@@ -1615,6 +1628,55 @@ export function validateAndPolishImageScenes(
         .trim();
       prompt = polishStoryboardProse(prompt);
 
+      const visualJob = cleanText(generatedBeat?.visualJob);
+      const rawAngle = cleanText(generatedBeat?.cameraAngle, 'Eye-Level');
+      const strippedAngle =
+        rawAngle
+          .replace(/\btracking\b\s*/gi, '')
+          .replace(/\s{2,}/g, ' ')
+          .replace(/^[,\-/\s]+|[,\-/\s]+$/g, '')
+          .trim() || 'Eye-Level';
+      const isNonAngleShotWord =
+        /^(?:extreme\s+)?(?:close[-\s]?up|macro|medium(?:\s+(?:shot|wide))?|wide(?:\s+(?:shot|establishing))?|establishing|detail(?:\s+shot)?)$/i.test(
+          strippedAngle
+        );
+      const cleanedRawAngle = isNonAngleShotWord ? 'Eye-Level' : strippedAngle;
+      const syncedFraming = inferFramingAndAngleFromPrompt(prompt);
+      const isStrongPromptAngle = Boolean(
+        syncedFraming.cameraAngle && syncedFraming.cameraAngle !== 'Eye-Level'
+      );
+      const isRawCanonicalAngle = isCanonicalAngleLabel(cleanedRawAngle);
+      const rawCandidateAngle =
+        isStrongPromptAngle ||
+        (syncedFraming.cameraAngle && isRawCanonicalAngle) ||
+        !cleanedRawAngle ||
+        /^eye[-\s]level$/i.test(cleanedRawAngle)
+          ? syncedFraming.cameraAngle || cleanedRawAngle
+          : cleanedRawAngle;
+      const cameraAngle = normalizeKnownAngleLabel(rawCandidateAngle);
+      const shotType =
+        syncedFraming.shotType ||
+        generatedBeat?.shotType ||
+        (bIdx === 0 ? 'Wide Establishing' : 'Medium Shot');
+
+      const rawCastIds =
+        Array.isArray(generatedBeat?.castIds) && generatedBeat.castIds.length > 0
+          ? generatedBeat.castIds
+          : Array.isArray(plannedShot?.castIds)
+            ? plannedShot.castIds
+            : [];
+      const activeCast = rawCastIds
+        .map((id) => castById.get(id))
+        .filter((c): c is StoryBibleCastMember => Boolean(c))
+        .filter((c) => !c.firstSceneIndex || c.firstSceneIndex <= planned.index);
+      prompt = ensureExactReferenceNames({
+        prompt,
+        location: loc,
+        activeCast,
+        shotType,
+        allCast: bible.cast,
+      });
+
       // Ensure locked art style tail is never dropped — and replace any partial trailing style clause (with or without "rendered in") instead of doubling it
       if (styleProfile.artStyle && !hasCoreArtStyle(prompt, styleProfile.artStyle)) {
         const styleLeadWords = styleProfile.artStyle
@@ -1640,36 +1702,6 @@ export function validateAndPolishImageScenes(
       prompt = subtitleSpec
         ? `${cleanedPrompt}. ${subtitleSpec.imageDirective(pb.textSpan)} ${aspectFlag}`
         : `${cleanedPrompt}. ${aspectFlag}`;
-      const visualJob = cleanText(generatedBeat?.visualJob);
-      const rawAngle = cleanText(generatedBeat?.cameraAngle, 'Eye-Level');
-      const strippedAngle =
-        rawAngle
-          .replace(/\btracking\b\s*/gi, '')
-          .replace(/\s{2,}/g, ' ')
-          .replace(/^[,\-/\s]+|[,\-/\s]+$/g, '')
-          .trim() || 'Eye-Level';
-      const isNonAngleShotWord =
-        /^(?:extreme\s+)?(?:close[-\s]?up|macro|medium(?:\s+(?:shot|wide))?|wide(?:\s+(?:shot|establishing))?|establishing|detail(?:\s+shot)?)$/i.test(
-          strippedAngle
-        );
-      const cleanedRawAngle = isNonAngleShotWord ? 'Eye-Level' : strippedAngle;
-      const syncedFraming = inferFramingAndAngleFromPrompt(cleanedPrompt);
-      const isStrongPromptAngle = Boolean(
-        syncedFraming.cameraAngle && syncedFraming.cameraAngle !== 'Eye-Level'
-      );
-      const isRawCanonicalAngle = isCanonicalAngleLabel(cleanedRawAngle);
-      const rawCandidateAngle =
-        isStrongPromptAngle ||
-        (syncedFraming.cameraAngle && isRawCanonicalAngle) ||
-        !cleanedRawAngle ||
-        /^eye[-\s]level$/i.test(cleanedRawAngle)
-          ? syncedFraming.cameraAngle || cleanedRawAngle
-          : cleanedRawAngle;
-      const cameraAngle = normalizeKnownAngleLabel(rawCandidateAngle);
-      const shotType =
-        syncedFraming.shotType ||
-        generatedBeat?.shotType ||
-        (bIdx === 0 ? 'Wide Establishing' : 'Medium Shot');
 
       return {
         beatIndex: pb.beatIndex,
@@ -1680,7 +1712,9 @@ export function validateAndPolishImageScenes(
         cameraAngle,
         locationId: loc?.id,
         ...(rawInvalidLocationId ? { rawInvalidLocationId } : {}),
-        castIds: Array.isArray(generatedBeat?.castIds) ? generatedBeat.castIds : [],
+        castIds: Array.isArray(generatedBeat?.castIds) && generatedBeat.castIds.length > 0
+          ? generatedBeat.castIds
+          : activeCast.map((c) => c.id),
         view: locType === 'interior' ? 'interior' : 'exterior',
         ...(visualJob ? { visualJob } : {}),
         ...(finalYearStamp ? { yearStamp: finalYearStamp } : {}),
@@ -1843,7 +1877,7 @@ export async function executeImageStoryboardPipeline(
       ),
     };
     archetype = bible.archetype || 'character_narrative';
-    title = bible.storyGist || 'Untitled Story';
+    title = sanitizeStoryTitle(bible.storyGist, normalizedReq.story);
     const rawResumedArtStyle =
       cleanStyleDescription(normalizedReq.characterStyle || '') ||
       cleanStyleDescription(bible.worldStyle || '') ||
@@ -2196,7 +2230,8 @@ export async function executeImageStoryboardPipeline(
       bible,
       styleProfile,
       aspectFlag,
-      subtitleSpec
+      subtitleSpec,
+      shotPlanByKey
     );
 
     completedScenes.push(...polishedBatch);
@@ -2243,6 +2278,7 @@ export async function executeImageStoryboardPipeline(
         styleProfile,
         aspectFlag,
         subtitleSpec,
+        shotPlanByKey,
         apiKey,
         modelQuality: normalizedReq.modelQuality,
         initialIssues: detectedIssues,
@@ -3730,7 +3766,17 @@ export function buildTargetedPolishPrompt(
   styleProfile: StyleProfile,
   aspectFlag: string
 ): string {
-  const byBeat = new Map<string, { scene: Scene; beat: Beat; messages: string[]; hasWhiplash: boolean }>();
+  const byBeat = new Map<
+    string,
+    {
+      scene: Scene;
+      beat: Beat;
+      messages: string[];
+      hasWhiplash: boolean;
+      hasSettingMismatch: boolean;
+      hasMissingExactName: boolean;
+    }
+  >();
   for (const iss of issues) {
     const sc = scenes.find((s) => s.index === iss.sceneIndex);
     const bt = sc?.beats?.find((b) => b.beatIndex === iss.beatIndex);
@@ -3740,23 +3786,51 @@ export function buildTargetedPolishPrompt(
     if (existing) {
       existing.messages.push(iss.message);
       if (iss.code === 'location_whiplash') existing.hasWhiplash = true;
+      if (iss.code === 'scene_setting_mismatch') existing.hasSettingMismatch = true;
+      if (iss.code === 'missing_exact_reference_name') existing.hasMissingExactName = true;
     } else {
       byBeat.set(key, {
         scene: sc,
         beat: bt,
         messages: [iss.message],
         hasWhiplash: iss.code === 'location_whiplash',
+        hasSettingMismatch: iss.code === 'scene_setting_mismatch',
+        hasMissingExactName: iss.code === 'missing_exact_reference_name',
       });
     }
   }
 
   const locNameById = new Map(bible.locations.map((l) => [l.id, l.name]));
+  const castNameById = new Map((bible.cast || []).map((c) => [c.id, c.name]));
+  const scenePlanByIndex = new Map((bible.scenePlan || []).map((sp) => [sp.sceneIndex, sp]));
   const flaggedLines = Array.from(byBeat.values())
-    .map(({ scene, beat, messages, hasWhiplash }) => {
+    .map(({ scene, beat, messages, hasWhiplash, hasSettingMismatch, hasMissingExactName }) => {
       const targetLocId = hasWhiplash ? getSurroundingLocationId(scene, beat.beatIndex) : undefined;
+      const scenePlanLocId = scenePlanByIndex.get(scene.index)?.locationId;
+      const settingTargetLocId =
+        hasSettingMismatch && scenePlanLocId && locNameById.has(scenePlanLocId)
+          ? scenePlanLocId
+          : undefined;
       const targetLocLine = targetLocId
         ? `  Required locationId to fix whiplash: ${targetLocId} (${locNameById.get(targetLocId) || targetLocId})\n`
         : '';
+      const settingTargetLine = settingTargetLocId
+        ? `  Required target locationId & exact name: ${settingTargetLocId} (${locNameById.get(settingTargetLocId) || settingTargetLocId})\n`
+        : '';
+      const resolvedExactLocId = targetLocId || settingTargetLocId || beat.locationId || scenePlanLocId;
+      const exactLocName = resolvedExactLocId ? locNameById.get(resolvedExactLocId) : undefined;
+      const exactCastNames = (beat.castIds || [])
+        .map((id) => castNameById.get(id))
+        .filter((n): n is string => Boolean(n));
+      const exactNamesLine =
+        hasMissingExactName && (exactLocName || exactCastNames.length > 0)
+          ? `  Exact Continuity Sheet names to use verbatim: ${[
+              exactLocName ? `location="${exactLocName}"` : '',
+              exactCastNames.length > 0 ? `cast=[${exactCastNames.join(', ')}]` : '',
+            ]
+              .filter(Boolean)
+              .join('; ')}\n`
+          : '';
       const beatList = scene.beats || [];
       const bPos = beatList.findIndex((b) => b.beatIndex === beat.beatIndex);
       const prevBeat = bPos > 0 ? beatList[bPos - 1] : undefined;
@@ -3767,6 +3841,8 @@ export function buildTargetedPolishPrompt(
         `Scene ${scene.index} Beat ${beat.beatIndex} ("${beat.textSpan}") [Scene narration: "${scene.narratorLine}"]\n` +
         `  Current locationId: ${beat.locationId || 'none'} | Current shotType: ${beat.shotType || 'Medium Shot'}\n` +
         targetLocLine +
+        settingTargetLine +
+        exactNamesLine +
         prevBeatLine +
         `  Issues to fix: ${messages.join(' ')}\n` +
         `  Current prompt: ${beat.imagePrompt}`
@@ -3845,7 +3921,8 @@ export function mergePolishedBeats(
   styleProfile: StyleProfile,
   aspectFlag: '--ar 9:16' | '--ar 16:9',
   issues: ImageContinuityIssue[] = [],
-  subtitleSpec?: SubtitleStyleSpec
+  subtitleSpec?: SubtitleStyleSpec,
+  shotPlanByKey?: Map<string, PlannedBeatShot>
 ): Scene[] {
   const whiplashTargets = new Map<string, string>();
   for (const iss of issues) {
@@ -3912,7 +3989,15 @@ export function mergePolishedBeats(
     }),
   }));
 
-  return validateAndPolishImageScenes(mergedRaw, plannedScenes, bible, styleProfile, aspectFlag, subtitleSpec);
+  return validateAndPolishImageScenes(
+    mergedRaw,
+    plannedScenes,
+    bible,
+    styleProfile,
+    aspectFlag,
+    subtitleSpec,
+    shotPlanByKey
+  );
 }
 
 export interface PolishFlaggedStoryboardResult {
@@ -3929,6 +4014,7 @@ export async function polishFlaggedImageScenes(params: {
   styleProfile: StyleProfile;
   aspectFlag: '--ar 9:16' | '--ar 16:9';
   subtitleSpec?: SubtitleStyleSpec;
+  shotPlanByKey?: Map<string, PlannedBeatShot>;
   apiKey: string;
   modelQuality?: GenerateStoryRequest['modelQuality'];
   initialIssues?: ImageContinuityIssue[];
@@ -3957,6 +4043,7 @@ export async function polishFlaggedImageScenes(params: {
     styleProfile,
     aspectFlag,
     subtitleSpec,
+    shotPlanByKey,
     apiKey,
     modelQuality,
     userSignal,
@@ -4055,7 +4142,8 @@ export async function polishFlaggedImageScenes(params: {
         styleProfile,
         aspectFlag,
         chunkIssues,
-        subtitleSpec
+        subtitleSpec,
+        shotPlanByKey
       );
       succeededChunks++;
     } catch (err) {

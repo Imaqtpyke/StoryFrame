@@ -4169,7 +4169,7 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
         fixedElements: [
           'tall arched window on left wall',
           'scarred oak workbench centered under brass lamp',
-          'hanging wall clock rack along right wall',
+          'hanging brass gear rack along right wall',
         ],
         firstSceneIndex: 1,
       },
@@ -5188,6 +5188,254 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     );
 
     console.log('PASS: Video-mode year-stamp overlay stripping, duplicate-word cleanup, and zero --ar on motion prompt');
+  }
+
+  // Test: Multi-scene Video storyboard planned-location fallback never leaks locations[0]
+  {
+    const req: GenerateStoryRequest = {
+      story: 'The reporter began at Harbor Dock. Next she entered Broadcast Studio. Finally she locked the tape inside Archive Vault.',
+      characterStyle: '3D stylized low-poly',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+    };
+    const { bible, styleProfile } = normalizeCompactBible(
+      {
+        title: 'Broadcast Mystery',
+        archetype: 'character_narrative',
+        artStyle: '3D stylized low-poly',
+        colorPalette: 'slate blue and warm amber',
+        lighting: 'crisp dusk light',
+        era: '1984',
+        setting: 'Harbor Dock',
+        worldStyle: '3D stylized low-poly',
+        cast: [
+          {
+            id: 'maya_chen',
+            name: 'Maya Chen',
+            role: 'Reporter',
+            visualLock: 'Woman in navy rain parka carrying a leather satchel.',
+            firstSceneIndex: 1,
+          },
+        ],
+        locations: [
+          {
+            id: 'harbor_dock',
+            name: 'Harbor Dock',
+            locationType: 'exterior',
+            visualLock: 'Foggy timber pier beside dark water.',
+            firstSceneIndex: 1,
+          },
+          {
+            id: 'broadcast_studio',
+            name: 'Broadcast Studio',
+            locationType: 'interior',
+            visualLock: 'Dim radio control booth with glass window.',
+            firstSceneIndex: 2,
+          },
+          {
+            id: 'archive_vault',
+            name: 'Archive Vault',
+            locationType: 'interior',
+            visualLock: 'Steel shelving room lined with tape canisters.',
+            firstSceneIndex: 3,
+          },
+        ],
+        props: [
+          {
+            id: 'reel_tape',
+            name: 'Reel Tape',
+            shortLock: 'scuffed silver magnetic reel tape',
+            firstSceneIndex: 1,
+          },
+        ],
+        scenePlan: [
+          { sceneIndex: 1, locationId: 'harbor_dock', timeOfDay: 'dusk', lightingMood: 'cool mist' },
+          { sceneIndex: 2, locationId: 'broadcast_studio', timeOfDay: 'night', lightingMood: 'amber desk glow' },
+          { sceneIndex: 3, locationId: 'archive_vault', timeOfDay: 'night', lightingMood: 'cool overhead beam' },
+        ],
+      },
+      req
+    );
+
+    const shotPlanByKey = new Map([
+      [
+        '2:1',
+        {
+          beatIndex: 2,
+          sceneIndex: 2,
+          beatInScene: 1,
+          narrationSpan: 'Next she entered Broadcast Studio.',
+          shotSize: 'Medium Shot' as const,
+          cameraAngle: 'Eye-Level' as const,
+          cameraMove: 'Slow Push-In',
+          locationId: 'broadcast_studio',
+          castIds: ['maya_chen'],
+          propIds: ['reel_tape'],
+          visualProof: '',
+          stateNotes: '',
+        },
+      ],
+      [
+        '3:1',
+        {
+          beatIndex: 3,
+          sceneIndex: 3,
+          beatInScene: 1,
+          narrationSpan: 'Finally she locked the tape inside Archive Vault.',
+          shotSize: 'Wide Shot' as const,
+          cameraAngle: 'Low-Angle' as const,
+          cameraMove: 'Lateral Parallax Truck',
+          locationId: 'archive_vault',
+          castIds: ['maya_chen'],
+          propIds: ['reel_tape'],
+          visualProof: '',
+          stateNotes: '',
+        },
+      ],
+    ]);
+
+    const plannedScenes = [
+      {
+        index: 1,
+        narratorLine: 'The reporter began at Harbor Dock.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'The reporter began at Harbor Dock.', estimatedSeconds: 5 }],
+      },
+      {
+        index: 2,
+        narratorLine: 'Next she entered Broadcast Studio.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'Next she entered Broadcast Studio.', estimatedSeconds: 5 }],
+      },
+      {
+        index: 3,
+        narratorLine: 'Finally she locked the tape inside Archive Vault.',
+        estimatedSeconds: 5,
+        beats: [{ beatIndex: 1, textSpan: 'Finally she locked the tape inside Archive Vault.', estimatedSeconds: 5 }],
+      },
+    ];
+
+    const validated = validateAndPolishVideoScenes(
+      [
+        {
+          sceneIndex: 1,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Wide Shot',
+              cameraAngle: 'Eye-Level',
+              cameraMovement: 'Slow Push-In',
+              locationId: 'harbor_dock',
+              castIds: ['maya_chen'],
+              startFramePrompt: 'Wide eye-level shot of Maya Chen standing on Harbor Dock at dusk. 3D stylized low-poly.',
+              i2vMotionPrompt: 'Maya Chen adjusts her satchel while camera performs a slow push-in.',
+              ambientSfx: 'gentle lapping water',
+            },
+          ],
+        },
+        {
+          sceneIndex: 2,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Medium Shot',
+              cameraAngle: 'Eye-Level',
+              cameraMovement: 'Slow Push-In',
+              locationId: 'nonexistent_hallway', // invalid ID -> MUST resolve to plannedBeatLoc broadcast_studio
+              castIds: [],
+              startFramePrompt: 'Medium eye-level shot of the reporter leaning over a glowing console. 3D stylized low-poly.',
+              i2vMotionPrompt: 'The reporter reaches for a brass dial as camera performs a slow push-in. --ar 9:16',
+              ambientSfx: 'quiet studio hum',
+            },
+          ],
+        },
+        {
+          sceneIndex: 3,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Wide Shot',
+              cameraAngle: 'Low-Angle',
+              cameraMovement: 'Lateral Parallax Truck',
+              // missing locationId -> MUST resolve to archive_vault, NEVER harbor_dock
+              castIds: ['maya_chen'],
+              startFramePrompt: 'Wide low-angle shot of a figure sliding a canister onto steel shelving. 3D stylized low-poly.',
+              i2vMotionPrompt: 'The canister slides shut as the camera trucks sideways. --ar 9:16',
+              ambientSfx: 'metallic latch click',
+            },
+          ],
+        },
+      ],
+      plannedScenes,
+      bible,
+      styleProfile,
+      '--ar 9:16',
+      5,
+      false,
+      undefined,
+      shotPlanByKey
+    );
+
+    assert.equal(validated[0].beats[0].locationId, 'harbor_dock');
+    assert.equal(validated[1].beats[0].locationId, 'broadcast_studio', 'Scene 2 invalid locationId must resolve to Broadcast Studio, never locations[0]');
+    assert.equal(validated[2].beats[0].locationId, 'archive_vault', 'Scene 3 missing locationId must resolve to Archive Vault, never locations[0]');
+    assert.ok(validated[1].beats[0].startFramePrompt?.includes('Broadcast Studio'), `Expected Broadcast Studio anchored: ${validated[1].beats[0].startFramePrompt}`);
+    assert.ok(validated[1].beats[0].startFramePrompt?.includes('Maya Chen'), `Expected Maya Chen anchored via shotPlanByKey castIds: ${validated[1].beats[0].startFramePrompt}`);
+    assert.ok(validated[2].beats[0].startFramePrompt?.includes('Archive Vault'), `Expected Archive Vault anchored: ${validated[2].beats[0].startFramePrompt}`);
+    assert.ok(validated[2].beats[0].startFramePrompt?.includes('Maya Chen'), `Expected Maya Chen anchored: ${validated[2].beats[0].startFramePrompt}`);
+    assert.ok(!/--ar\s+\d+:\d+/i.test(validated[1].beats[0].i2vMotionPrompt || ''), 'i2vMotionPrompt must stay free of --ar');
+    assert.ok(!/--ar\s+\d+:\d+/i.test(validated[2].beats[0].i2vMotionPrompt || ''), 'i2vMotionPrompt must stay free of --ar');
+    console.log('PASS: Multi-scene Video storyboard planned-location resolution and exact name anchoring');
+
+    // Test: buildVideoBatchPrompt prints exact Continuity Sheet names alongside IDs in Shot Plan hints
+    const batchPrompt = buildVideoBatchPrompt({
+      batchScenes: [plannedScenes[1]],
+      bible,
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+      shotPlan: {
+        beats: Array.from(shotPlanByKey.values()),
+        diversityAdjustments: [],
+      },
+    });
+    assert.ok(batchPrompt.includes('loc=Broadcast Studio (broadcast_studio)'), `Expected exact location name in Shot Plan hint:\n${batchPrompt}`);
+    assert.ok(batchPrompt.includes('cast=[Maya Chen (maya_chen)]'), `Expected exact cast name in Shot Plan hint:\n${batchPrompt}`);
+    assert.ok(batchPrompt.includes('props=[Reel Tape (reel_tape)]'), `Expected exact prop name in Shot Plan hint:\n${batchPrompt}`);
+    console.log('PASS: buildVideoBatchPrompt prints exact Continuity Sheet names in Shot Plan hints');
+
+    // Test: buildVideoPolishPrompt includes explicit target location & exact cast names for repair
+    const polishPrompt = buildVideoPolishPrompt(
+      [
+        {
+          sceneIndex: 2,
+          beatIndex: 1,
+          code: 'missing_exact_reference_name',
+          message: 'Missing exact Continuity Sheet name "Broadcast Studio".',
+        },
+        {
+          sceneIndex: 2,
+          beatIndex: 1,
+          code: 'scene_setting_mismatch',
+          message: 'Beat drifts from Broadcast Studio.',
+        },
+      ],
+      validated,
+      bible,
+      styleProfile,
+      '--ar 9:16',
+      5,
+      undefined,
+      shotPlanByKey
+    );
+    assert.ok(polishPrompt.includes('Target Location: "Broadcast Studio" (id=broadcast_studio)'), `Expected target location in polish prompt:\n${polishPrompt}`);
+    assert.ok(polishPrompt.includes('Required Exact Cast Names: "Maya Chen"'), `Expected required exact cast names in polish prompt:\n${polishPrompt}`);
+    console.log('PASS: buildVideoPolishPrompt passes explicit target location and exact cast names for repair');
   }
 
   console.log('\nAll Text-to-Video pipeline tests passed!');

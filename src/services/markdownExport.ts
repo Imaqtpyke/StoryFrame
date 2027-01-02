@@ -3,7 +3,7 @@ import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineEx
 import { escapeRegExp, isConfinedSingleSettingStory } from './pipeline/activeHelpers';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
 import { formatAttachReferencesLine } from './storyReferences';
-import { stripLightingFromArtStyle } from './textSanitizers';
+import { sanitizeStoryTitle, stripLightingFromArtStyle } from './textSanitizers';
 
 const DANGLING_SLUG_WORDS = new Set([
   'a',
@@ -117,7 +117,7 @@ export function buildMarkdownExportFilename(options: {
   if (options.customName && options.customName.trim()) {
     return sanitizeMarkdownFilename(options.customName);
   }
-  const rawTitle = (options.title || options.fallbackText || 'storyboard').trim();
+  const rawTitle = sanitizeStoryTitle(options.title, options.fallbackText || 'storyboard');
   const titleSlug = slugifyWordsSafe(rawTitle, 48) || 'storyboard';
   const platformSlug = normalizePlatformSlug(options.platform, options.format);
   const modeSlug = options.generationMode === 'video' ? 'video' : 'image';
@@ -235,7 +235,7 @@ export function generateProductionMarkdown(
   lines.push('# Production Storyboard & Shot List');
   lines.push('');
   if (result.title?.trim()) {
-    lines.push(`- **Title:** ${result.title.trim()}`);
+    lines.push(`- **Title:** ${sanitizeStoryTitle(result.title)}`);
   }
   lines.push(`- **Platform:** ${platform} (${format === 'long' ? '16:9 Widescreen' : '9:16 Vertical'})`);
   lines.push(

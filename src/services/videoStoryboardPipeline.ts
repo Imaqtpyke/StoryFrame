@@ -22,6 +22,7 @@ import {
   saveGroundedCheckpoint,
 } from './groundedCheckpoint';
 import {
+  ensureExactReferenceNames,
   findActiveAgeStageForCast,
   findEmptyEstablishingRunIssues,
   findExactReferenceNameIssues,
@@ -81,6 +82,7 @@ import {
 import {
   collapseConsecutiveDuplicateWords,
   sanitizeMotionForStillFrame,
+  sanitizeStoryTitle,
   stripLeakedYearStampOverlay,
   stripLightingFromArtStyle,
   stripSolidBackdropPhrases,
@@ -509,7 +511,7 @@ export function buildVideoBatchSystemInstruction(params: {
         ]
       : []),
     'CRITICAL RULES:',
-    `1. startFramePrompt (CONCISE 100% FROZEN STILL OPENING KEYFRAME, 28-55 words): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."). Always use the EXACT Continuity Sheet name verbatim for every active Cast member, Location (on Wide and Medium shots), and recurring Prop so Storyboard Runner reference plates auto-attach reliably. Only attach character-owned props when that owner or the scene context actually brings the prop into frame. When a Cast/Group reference is attached, keep repeated wardrobe reminders concise — use a short visual anchor phrase rather than re-pasting the full sheet paragraph on every consecutive beat, and do NOT copy-paste giant full cast or room-landmark paragraphs into every beat (add only an optional brief 4-8 word visual cue when it helps distinguish state, expression, or prop condition, including plural crowd cast entries, e.g. "dense crowd in period tunics" rather than multi-outfit lists). Follow the beat's Planned Shot if provided. For quantity or expenditure claims (e.g. "thousands of rounds"), stage visible physical proof matching visualProof. Never run 3+ empty wide establishing shots in a row when narration introduces an operation, migration, or conflict. Add brief Setting & Lighting (let explicit narration time-of-day or lighting cues override baseline lighting). On exterior locations/beats, render natural skies and distant horizon depth (clouds, distant rooftops, hills, or atmospheric depth) matching the locked art style — NEVER write "solid-color background", "plain backdrop", or "solid background sky" unless the user explicitly requested a flat/solid-backdrop style (clean studio backdrops are ONLY for Character reference plates). Place the clean lighting-free art style ONCE at the very end (${cleanArtStyle}), followed by ${aspectFlag}. Match surfaces to ${cleanArtStyle} (${buildStyleNativeSurfaceGuidance(cleanArtStyle, styleProfile.styleFamily)}). Zero motion words, zero optical blur on retro low-poly 3D, zero camera movement verbs, zero audio cues, and zero meta labels ("Details:", "Palette:").${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs, pathogens, or biological/mechanical mechanisms, stage a clean 3D anatomical cross-section or macro cutaway rendered in the locked art style paired with "Macro Penetration Push-In".' : ''}`,
+    `1. startFramePrompt (CONCISE 100% FROZEN STILL OPENING KEYFRAME, 28-55 words): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."). Always write the EXACT Continuity Sheet name verbatim for every visible Cast member, the planned Location (on Wide and Medium shots), and any recurring Prop — formatted naturally as <Exact Name> (<brief visual cue>) when helpful (e.g. "Elena Vance (weathered canvas coat) crossing Harbor Dock (rain-slicked planks)") — so Storyboard Runner reference plates auto-attach reliably. Only attach character-owned props when that owner or the scene context actually brings the prop into frame. When a Cast/Group reference is attached, keep repeated wardrobe reminders concise — use a short visual anchor phrase rather than re-pasting the full sheet paragraph on every consecutive beat, and do NOT copy-paste giant full cast or room-landmark paragraphs into every beat (add only an optional brief 4-8 word visual cue when it helps distinguish state, expression, or prop condition, including plural crowd cast entries, e.g. "dense crowd in period tunics" rather than multi-outfit lists). Follow the beat's Planned Shot if provided. For quantity or expenditure claims (e.g. "thousands of rounds"), stage visible physical proof matching visualProof. Never run 3+ empty wide establishing shots in a row when narration introduces an operation, migration, or conflict. Add brief Setting & Lighting (let explicit narration time-of-day or lighting cues override baseline lighting). On exterior locations/beats, render natural skies and distant horizon depth (clouds, distant rooftops, hills, or atmospheric depth) matching the locked art style — NEVER write "solid-color background", "plain backdrop", or "solid background sky" unless the user explicitly requested a flat/solid-backdrop style (clean studio backdrops are ONLY for Character reference plates). Place the clean lighting-free art style ONCE at the very end (${cleanArtStyle}), followed by ${aspectFlag}. Match surfaces to ${cleanArtStyle} (${buildStyleNativeSurfaceGuidance(cleanArtStyle, styleProfile.styleFamily)}). Zero motion words, zero optical blur on retro low-poly 3D, zero camera movement verbs, zero audio cues, and zero meta labels ("Details:", "Palette:").${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs, pathogens, or biological/mechanical mechanisms, stage a clean 3D anatomical cross-section or macro cutaway rendered in the locked art style paired with "Macro Penetration Push-In".' : ''}`,
     `2. i2vMotionPrompt (PURE ACTION-FIRST ${clipSec}s MOTION, 25-42 words): Always start with "(~${clipSec}s clip) " and write STRICTLY camera movement, subject action, pacing, and what MOVES next. ZERO --ar flags, ZERO re-described static outfits or rooms already locked in startFramePrompt. Stage ONE clear primary physical gesture grounded through weight and contact (hands gripping, bracing, lifting, or resting on surfaces) plus subtle secondary micro-life and foreground parallax (breathing, fabric shift, dust motes, flickering light, or drifting smoke - never write "remains static" or "remains still" for the main subject). Keep subjects' mouths CLOSED during off-screen narration unless the beat explicitly depicts on-screen spoken dialogue. Pair with ONE single dominant AI-safe camera move written inside a natural sentence paced for ${clipSec} seconds. Put foley strictly in ambientSfx (do NOT write "Audio:" or "Ambient:" inside i2vMotionPrompt). Always use real human character names (never snake_case IDs or fake age surnames).`,
     '3. SINGLE DOMINANT AI-SAFE CAMERA MOVE (NEVER STACK OR CONTRADICT): Choose ONE primary camera move matched to the beat\'s emotional role and NEVER combine competing camera axes or opposite directions on the same axis. Never repeat the same cameraMovement label on two consecutive clips. Format cameraMovement in Title Case (e.g. "Slow Push-In", "Lateral Parallax Truck", "Subtle 30-Degree Arc", "Handheld POV", "Crane Boom Up", "Pedestal Down", "Macro Penetration Push-In", "Whip Pan", "Impact Micro-Shake", or "Locked-Off Static" strictly on tight Close-Ups, never Wide shots). Keep camera wording natural lowercase inside i2vMotionPrompt prose (spell "POV", never "PPV").',
     `4. ambientSfx: 4-10 concrete words describing realistic foley/room tone ONLY (no spoken words, no square brackets). ${includeVoiceover ? 'The pipeline automatically appends the exact spoken Voiceover line.' : 'No spoken dialogue.'}`,
@@ -662,9 +664,26 @@ export function buildVideoBatchPrompt(params: {
         if (plannedShot) {
           shotHints.push(`shot=${plannedShot.shotSize}, angle=${plannedShot.cameraAngle}`);
           if (plannedShot.cameraMove) shotHints.push(`move=${plannedShot.cameraMove}`);
-          if (plannedShot.locationId) shotHints.push(`loc=${plannedShot.locationId}`);
-          if (plannedShot.castIds.length > 0) shotHints.push(`cast=[${plannedShot.castIds.join(',')}]`);
-          if (plannedShot.propIds.length > 0) shotHints.push(`props=[${plannedShot.propIds.join(',')}]`);
+          if (plannedShot.locationId) {
+            const locName = locNameById.get(plannedShot.locationId);
+            shotHints.push(
+              locName ? `loc=${locName} (${plannedShot.locationId})` : `loc=${plannedShot.locationId}`
+            );
+          }
+          if (plannedShot.castIds.length > 0) {
+            const castLabels = plannedShot.castIds.map((id) => {
+              const name = castNameById.get(id);
+              return name ? `${name} (${id})` : id;
+            });
+            shotHints.push(`cast=[${castLabels.join(', ')}]`);
+          }
+          if (plannedShot.propIds.length > 0) {
+            const propLabels = plannedShot.propIds.map((id) => {
+              const name = propNameById.get(id);
+              return name ? `${name} (${id})` : id;
+            });
+            shotHints.push(`props=[${propLabels.join(', ')}]`);
+          }
           if (plannedShot.visualProof) shotHints.push(`visualProof="${plannedShot.visualProof}"`);
           if (plannedShot.stateNotes) shotHints.push(`stateNotes="${plannedShot.stateNotes}"`);
         }
@@ -741,9 +760,11 @@ export function validateAndPolishVideoScenes(
   aspectFlag: '--ar 9:16' | '--ar 16:9',
   clipSec: number,
   includeVoiceover: boolean,
-  subtitleSpec?: SubtitleStyleSpec
+  subtitleSpec?: SubtitleStyleSpec,
+  shotPlanByKey?: Map<string, PlannedBeatShot>
 ): Scene[] {
   const locById = new Map(bible.locations.map((l) => [l.id, l]));
+  const castById = new Map(bible.cast.map((c) => [c.id, c]));
   const fallbackLoc = bible.locations[0];
   const typoDesc = bible.yearStampTypography
     ? `${bible.yearStampTypography.fontStyle} in ${bible.yearStampTypography.color} (${bible.yearStampTypography.plate})`
@@ -769,10 +790,15 @@ export function validateAndPolishVideoScenes(
       const raw =
         rawBeats.find((g) => g.beatIndex === pb.beatIndex) ||
         rawBeats[bIdx];
+      const plannedBeatShot = shotPlanByKey?.get(`${planned.index}:${pb.beatIndex}`);
+      const plannedBeatLoc =
+        plannedBeatShot?.locationId && locById.has(plannedBeatShot.locationId)
+          ? locById.get(plannedBeatShot.locationId)
+          : undefined;
       const rawLocId = typeof raw?.locationId === 'string' ? raw.locationId.trim() : '';
       const matchedLoc = rawLocId ? locById.get(rawLocId) : undefined;
       const rawInvalidLocationId = rawLocId && !matchedLoc ? rawLocId : undefined;
-      const loc = matchedLoc || plannedSceneLoc || fallbackLoc;
+      const loc = matchedLoc || plannedBeatLoc || plannedSceneLoc || fallbackLoc;
       const locType = loc?.locationType || 'exterior';
       if (bIdx === 0 && !scenePlanEntry?.lightingMood && loc?.moodTag) {
         sceneLighting = loc.moodTag;
@@ -987,10 +1013,7 @@ export function validateAndPolishVideoScenes(
           }
         }
       }
-      const subtitleStartDirective = subtitleSpec ? ` ${subtitleSpec.imageDirective(pb.textSpan)}` : '';
-      startFrame = `${startFrame}.${subtitleStartDirective} ${aspectFlag}`;
-
-      // 2. Sync shotType and cameraAngle directly from the Start Frame opening text
+      // Sync shotType and cameraAngle directly from the Start Frame opening text
       const syncedMeta = syncShotMetadataWithStartFrame(
         startFrame,
         raw?.shotType,
@@ -998,6 +1021,27 @@ export function validateAndPolishVideoScenes(
       );
       const shotType = formatCameraMovementTitleCase(syncedMeta.shotType).replace(/\bOver-The-Shoulder\b/g, 'Over-the-Shoulder');
       const cameraAngle = syncedMeta.cameraAngle;
+
+      // Deterministically anchor exact Continuity Sheet names into startFrame (never touching i2vMotionPrompt)
+      const resolvedCastIds =
+        Array.isArray(raw?.castIds) && raw.castIds.length > 0
+          ? raw.castIds
+          : plannedBeatShot?.castIds || [];
+      const activeCast = resolvedCastIds
+        .map((cid) => castById.get(cid))
+        .filter((member): member is NonNullable<typeof member> =>
+          Boolean(member && (!member.firstSceneIndex || member.firstSceneIndex <= planned.index))
+        );
+      startFrame = ensureExactReferenceNames({
+        prompt: startFrame,
+        location: loc,
+        activeCast,
+        shotType,
+        allCast: bible.cast,
+      });
+
+      const subtitleStartDirective = subtitleSpec ? ` ${subtitleSpec.imageDirective(pb.textSpan)}` : '';
+      startFrame = `${startFrame.replace(/[.,;:\s]+$/, '')}.${subtitleStartDirective} ${aspectFlag}`;
 
       // 3. Clean & structure Flow Motion prompt
       let motionRaw = (raw?.i2vMotionPrompt || '').replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
@@ -1083,7 +1127,7 @@ export function validateAndPolishVideoScenes(
         transitionType,
         locationId: loc?.id,
         ...(rawInvalidLocationId ? { rawInvalidLocationId } : {}),
-        castIds: Array.isArray(raw?.castIds) ? raw.castIds : [],
+        castIds: resolvedCastIds,
         view: locType === 'interior' ? 'interior' : 'exterior',
         ...(raw?.visualJob ? { visualJob: cleanText(raw.visualJob) } : {}),
         ...(finalYearStamp ? { yearStamp: finalYearStamp } : {}),
@@ -1643,27 +1687,59 @@ export function buildVideoPolishPrompt(
   styleProfile: StyleProfile,
   aspectFlag: string,
   clipSec: number,
-  subtitleSpec?: SubtitleStyleSpec
+  subtitleSpec?: SubtitleStyleSpec,
+  shotPlanByKey?: Map<string, PlannedBeatShot>
 ): string {
-  const byBeat = new Map<string, { sceneIndex: number; beat: Beat; messages: string[] }>();
+  const locById = new Map(bible.locations.map((l) => [l.id, l]));
+  const castById = new Map(bible.cast.map((c) => [c.id, c]));
+  const byBeat = new Map<string, { sceneIndex: number; beat: Beat; messages: string[]; codes: Set<VideoContinuityIssue['code']> }>();
   for (const iss of issues) {
     const sc = scenes.find((s) => s.index === iss.sceneIndex);
     const bt = sc?.beats?.find((b) => b.beatIndex === iss.beatIndex);
     if (!sc || !bt) continue;
     const key = `${sc.index}:${bt.beatIndex}`;
     const existing = byBeat.get(key);
-    if (existing) existing.messages.push(iss.message);
-    else byBeat.set(key, { sceneIndex: sc.index, beat: bt, messages: [iss.message] });
+    if (existing) {
+      existing.messages.push(iss.message);
+      existing.codes.add(iss.code);
+    } else {
+      byBeat.set(key, { sceneIndex: sc.index, beat: bt, messages: [iss.message], codes: new Set([iss.code]) });
+    }
   }
 
   const flaggedBlocks = Array.from(byBeat.values())
-    .map(
-      ({ sceneIndex, beat, messages }) =>
+    .map(({ sceneIndex, beat, messages, codes }) => {
+      const repairTargets: string[] = [];
+      const plannedShot = shotPlanByKey?.get(`${sceneIndex}:${beat.beatIndex}`);
+      const scenePlanEntry = (bible.scenePlan || []).find((sp) => sp.sceneIndex === sceneIndex);
+      const targetLocId = plannedShot?.locationId || scenePlanEntry?.locationId || beat.locationId;
+      const targetLoc = targetLocId ? locById.get(targetLocId) : undefined;
+      if (
+        (codes.has('scene_setting_mismatch') || codes.has('location_whiplash') || codes.has('missing_exact_reference_name')) &&
+        targetLoc
+      ) {
+        repairTargets.push(`Target Location: "${targetLoc.name}" (id=${targetLoc.id})`);
+      }
+      if (codes.has('missing_exact_reference_name')) {
+        const castIds =
+          Array.isArray(beat.castIds) && beat.castIds.length > 0
+            ? beat.castIds
+            : plannedShot?.castIds || [];
+        const exactCastNames = castIds
+          .map((cid) => castById.get(cid)?.name)
+          .filter((name): name is string => Boolean(name));
+        if (exactCastNames.length > 0) {
+          repairTargets.push(`Required Exact Cast Names: ${exactCastNames.map((n) => `"${n}"`).join(', ')}`);
+        }
+      }
+      return (
         `Scene ${sceneIndex} Beat ${beat.beatIndex} (~${beat.estimatedSeconds || clipSec}s): "${beat.textSpan}"\n` +
         `  Issues: ${messages.join(' ')}\n` +
+        (repairTargets.length > 0 ? `  Required Exact Continuity Sheet Targets: ${repairTargets.join(' | ')}\n` : '') +
         `  Current startFramePrompt: ${beat.startFramePrompt || ''}\n` +
         `  Current i2vMotionPrompt: ${beat.i2vMotionPrompt || ''}`
-    )
+      );
+    })
     .join('\n\n');
 
   const castLines = (bible.cast || [])
@@ -1775,7 +1851,7 @@ function buildVideoResult(params: {
   }
 
   return {
-    title,
+    title: sanitizeStoryTitle(title, bible.storyGist),
     totalDurationSeconds,
     styleProfile,
     characterSheet,
@@ -1998,7 +2074,7 @@ export async function executeVideoStoryboardPipeline(
   if (existingCkpt?.bible && existingCkpt.totalWords === plan.totalWords) {
     bible = stripExteriorLocBackdrops(existingCkpt.bible);
     archetype = bible.archetype || 'character_narrative';
-    title = bible.storyGist || 'Untitled Video Story';
+    title = sanitizeStoryTitle(bible.storyGist, plan.cleanNarration);
     const rawResumedStyle =
       cleanStyleDescription(req.characterStyle || '') ||
       cleanStyleDescription(bible.worldStyle || '') ||
@@ -2080,7 +2156,7 @@ export async function executeVideoStoryboardPipeline(
         ? stripSolidBackdropPhrases(normalized.styleProfile.styleTag, allowSolidBackdrop)
         : normalized.styleProfile.styleTag,
     };
-    title = normalized.title;
+    title = sanitizeStoryTitle(normalized.title, req.story);
     archetype = normalized.archetype;
 
     saveGroundedCheckpoint({
@@ -2374,6 +2450,7 @@ export async function executeVideoStoryboardPipeline(
       false
     );
 
+    const shotPlanByKey = buildShotPlanLookup(shotPlan);
     const polishedBatch = validateAndPolishVideoScenes(
       Array.isArray(rawBatch?.scenes) ? rawBatch.scenes : [],
       batch,
@@ -2382,7 +2459,8 @@ export async function executeVideoStoryboardPipeline(
       aspectFlag,
       clipSec,
       includeVoiceover,
-      subtitleSpec
+      subtitleSpec,
+      shotPlanByKey
     );
     completedScenes.push(...polishedBatch);
     completedScenes.sort((a, b) => a.index - b.index);
@@ -2418,6 +2496,7 @@ export async function executeVideoStoryboardPipeline(
   // Offline continuity check + optional single targeted polish pass when Low-Call Mode is OFF
   let finalScenes = [...completedScenes].sort((a, b) => a.index - b.index);
   let detectedIssues = findVideoContinuityIssues(finalScenes, bible);
+  const shotPlanByKey = buildShotPlanLookup(shotPlan);
 
   if (detectedIssues.length > 0 && !req.quotaSaverMode) {
     const polishRun = await polishFlaggedVideoScenes({
@@ -2429,6 +2508,7 @@ export async function executeVideoStoryboardPipeline(
       clipSec,
       includeVoiceover,
       subtitleSpec,
+      shotPlanByKey,
       apiKey,
       modelQuality: req.modelQuality,
       initialIssues: detectedIssues,
@@ -2467,6 +2547,7 @@ export async function polishFlaggedVideoScenes(params: {
   clipSec: number;
   includeVoiceover: boolean;
   subtitleSpec?: SubtitleStyleSpec;
+  shotPlanByKey?: Map<string, PlannedBeatShot>;
   apiKey: string;
   modelQuality?: GenerateStoryRequest['modelQuality'];
   initialIssues?: VideoContinuityIssue[];
@@ -2503,6 +2584,7 @@ export async function polishFlaggedVideoScenes(params: {
     clipSec,
     includeVoiceover,
     subtitleSpec,
+    shotPlanByKey,
     apiKey,
     modelQuality,
     userSignal,
@@ -2572,7 +2654,8 @@ export async function polishFlaggedVideoScenes(params: {
         styleProfile,
         aspectFlag,
         clipSec,
-        subtitleSpec
+        subtitleSpec,
+        shotPlanByKey
       );
       const polishSystemInstruction = buildVideoBatchSystemInstruction({
         styleProfile,
@@ -2628,7 +2711,8 @@ export async function polishFlaggedVideoScenes(params: {
           aspectFlag,
           clipSec,
           includeVoiceover,
-          subtitleSpec
+          subtitleSpec,
+          shotPlanByKey
         );
         const rawPolishBeatKeys = new Set<string>();
         for (const pScene of polishItems) {
