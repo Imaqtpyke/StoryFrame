@@ -37,6 +37,8 @@ import {
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
   stripLightingFromArtStyle,
+  stripSolidBackdropPhrases,
+  userExplicitlyRequestsSolidBackdrop,
 } from './textSanitizers';
 import { escapeRegExp, planNarrationClips } from './pipeline/activeHelpers';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
@@ -602,7 +604,8 @@ export function normalizeCompactBible(
   raw: RawBible,
   req: GenerateStoryRequest,
   openingSceneText?: string,
-  allSceneTexts?: string[]
+  allSceneTexts?: string[],
+  allowSolidBackdrop = false
 ): { bible: StoryBible; styleProfile: StyleProfile; title: string; archetype: StoryArchetype } {
   const openingLow = (openingSceneText || '').toLowerCase();
   const sceneTextsLow = Array.isArray(allSceneTexts)
@@ -610,10 +613,12 @@ export function normalizeCompactBible(
     : [];
   const requestedStyle = cleanStyleDescription(req.characterStyle || '');
   const rawArtStyle = requestedStyle || cleanStyleDescription(raw.artStyle || '') || 'Cinematic editorial illustration';
-  const artStyle = stripLightingFromArtStyle(rawArtStyle) || rawArtStyle;
+  const lightingFreeArtStyle = stripLightingFromArtStyle(rawArtStyle) || rawArtStyle;
+  const artStyle = stripSolidBackdropPhrases(lightingFreeArtStyle, allowSolidBackdrop) || lightingFreeArtStyle;
   const styleFamily: VisualStyleFamily = classifyVisualStyleFamily(artStyle);
   const rawStyleTag = cleanText(raw.styleTag, artStyle).slice(0, 80);
-  const styleTag = stripLightingFromArtStyle(rawStyleTag).slice(0, 80) || artStyle.slice(0, 80);
+  const lightingFreeStyleTag = stripLightingFromArtStyle(rawStyleTag) || artStyle;
+  const styleTag = (stripSolidBackdropPhrases(lightingFreeStyleTag, allowSolidBackdrop) || lightingFreeStyleTag).slice(0, 80);
   const colorPalette = cleanText(raw.colorPalette, 'Balanced natural tones with subtle warm highlights');
   const lighting = cleanText(raw.lighting, 'Directional natural light with soft atmospheric shadows');
   const era = cleanText(raw.era, 'Contemporary');
@@ -713,12 +718,20 @@ export function normalizeCompactBible(
       const baseMood = cleanText(l.moodTag).split(';')[0].trim();
       // Store pure directional light without gluing "; mysterious" / "; claustrophobic" mood suffixes
       const moodTag = keyLight || baseMood || lighting;
-      const visualLock = stripWindowlessConflict(cleanText(l.visualLock, name), moodTag);
-      const shortLock = stripWindowlessConflict(
-        cleanText(l.shortLock) || deriveShortLock(visualLock, name),
+      const rawVisualLock = stripWindowlessConflict(cleanText(l.visualLock, name), moodTag);
+      const rawShortLock = stripWindowlessConflict(
+        cleanText(l.shortLock) || deriveShortLock(rawVisualLock, name),
         moodTag
       );
-      const locationType = inferLocationTypeSimple(name, visualLock, l.locationType);
+      const locationType = inferLocationTypeSimple(name, rawVisualLock, l.locationType);
+      const visualLock =
+        locationType === 'exterior'
+          ? stripSolidBackdropPhrases(rawVisualLock, allowSolidBackdrop) || rawVisualLock
+          : rawVisualLock;
+      const shortLock =
+        locationType === 'exterior'
+          ? stripSolidBackdropPhrases(rawShortLock, allowSolidBackdrop) || rawShortLock
+          : rawShortLock;
       const rawFirstScene = sanitizeFirstScene(l.firstSceneIndex);
       const earliestMention = findEarliestMentionScene(name, sceneTextsLow, openingLow);
       const firstSceneIndex =
@@ -726,7 +739,12 @@ export function normalizeCompactBible(
           ? earliestMention
           : rawFirstScene;
       const fixedElements = (Array.isArray(l.fixedElements) ? l.fixedElements : [])
-        .map((el) => cleanText(el))
+        .map((el) => {
+          const cleaned = cleanText(el);
+          return locationType === 'exterior'
+            ? stripSolidBackdropPhrases(cleaned, allowSolidBackdrop)
+            : cleaned;
+        })
         .filter(Boolean)
         .slice(0, 3);
       return {
@@ -753,6 +771,51 @@ export function normalizeCompactBible(
     });
   }
 
+  const normalizeEntityWords = (s: string): string =>
+    s.toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const PORTABLE_PROP_NOUNS = new Set([
+    'bell', 'scroll', 'key', 'lantern', 'poster', 'book', 'cup', 'mug', 'bottle',
+    'flask', 'letter', 'map', 'note', 'paper', 'pen', 'quill', 'sword', 'knife',
+    'dagger', 'gun', 'rifle', 'pistol', 'axe', 'hammer', 'wrench', 'tool', 'bag',
+    'satchel', 'box', 'crate', 'barrel', 'basket', 'jar', 'pot', 'pan', 'bowl',
+    'plate', 'spoon', 'fork', 'ring', 'coin', 'watch', 'clock', 'compass', 'rope',
+    'chain', 'flag', 'banner', 'sign', 'flute', 'drum', 'violin', 'harp', 'horn',
+    'trumpet', 'torch', 'candle', 'lamp', 'radio', 'phone', 'camera', 'lens',
+    'glasses', 'hat', 'cap', 'helmet', 'mask', 'coat', 'cloak', 'glove', 'boot',
+    'shoe', 'bread', 'apple', 'meat', 'food', 'potion', 'vial', 'syringe', 'ticket',
+    'badge', 'passport', 'id', 'card', 'folder', 'file', 'photo', 'picture',
+    'painting', 'mirror', 'comb', 'brush', 'wheel', 'oar', 'paddle', 'net',
+  ]);
+  const STRUCTURAL_LOCATION_NOUNS = new Set([
+    'stage', 'platform', 'scaffold', 'balcony', 'tower', 'bridge', 'gate', 'arch',
+    'courtyard', 'square', 'plaza', 'hall', 'chapel', 'church', 'cathedral', 'temple',
+    'barn', 'shed', 'cabin', 'cottage', 'house', 'hut', 'shack', 'wall', 'fence',
+    'pier', 'dock', 'wharf', 'alley', 'street', 'road', 'path', 'corridor', 'room',
+    'chamber', 'cell', 'vault', 'crypt', 'tomb', 'basement', 'cellar', 'attic',
+    'roof', 'rooftop', 'staircase', 'stairs', 'porch', 'veranda', 'deck', 'stand',
+    'booth', 'stall', 'fountain', 'well', 'monument', 'shrine', 'gazebo', 'pavilion',
+    'gallery', 'lobby', 'foyer', 'nave', 'altar', 'pulpit', 'arena', 'stadium',
+    'theater', 'theatre', 'office', 'kitchen', 'bedroom', 'library',
+  ]);
+  const locNormNames = new Set(locations.map((l) => normalizeEntityWords(l.name)).filter(Boolean));
+  const locTrailingNouns = new Set(
+    locations
+      .map((l) => {
+        const toks = normalizeEntityWords(l.name).split(' ').filter(Boolean);
+        return toks.length > 0 ? toks[toks.length - 1] : '';
+      })
+      .filter((tok) => tok && STRUCTURAL_LOCATION_NOUNS.has(tok))
+  );
+  const isRedundantStructureProp = (propName: string): boolean => {
+    const norm = normalizeEntityWords(propName);
+    if (!norm) return false;
+    if (locNormNames.has(norm)) return true;
+    const toks = norm.split(' ').filter(Boolean);
+    const head = toks[toks.length - 1] || '';
+    if (!head || PORTABLE_PROP_NOUNS.has(head)) return false;
+    return locTrailingNouns.has(head);
+  };
+
   const props: StoryBibleProp[] = (Array.isArray(raw.props) ? raw.props : [])
     .filter((p) => p && (p.name || p.shortLock))
     .map((p, idx) => {
@@ -764,7 +827,8 @@ export function normalizeCompactBible(
         shortLock: cleanText(p.shortLock, name),
         ...(firstSceneIndex ? { firstSceneIndex } : {}),
       };
-    });
+    })
+    .filter((p) => !isRedundantStructureProp(p.name));
 
   const yearStampTypography = {
     fontStyle: cleanText(raw.yearStampTypography?.fontStyle, 'clean bold geometric serif'),
@@ -945,14 +1009,15 @@ export function buildCompactBiblePrompt(
     '- SHORT, REUSABLE CONTINUITY SHEET NAMES & PLURAL GROUPS: Give every cast member, location, and prop a short, natural name that fits smoothly inside shot prompts (for example "Emu" instead of "Emu Flock", "Lewis Gun" for "Lewis guns"). When narration refers to plural supporting groups alongside a named leader (e.g. "soldiers", "troops", "crew"), include a dedicated supporting group cast entry so scenes do not depict one lone person doing a team task.',
     '- Include EVERY distinct physical setting visited in the narration as its own location across ALL genres (public vs. private rooms, exterior vs. interior spaces, and dedicated vignette locations for modern analogies at the end of fables/parables), and omit unused settings. For multi-scene historical/documentary scripts whose narration explicitly shifts events off-site (e.g. migration, government deployment orders, travel, or retreats), create 2-3 distinct grounded locations instead of collapsing every scene into one field. Never bake post-disaster damage ("flooded", "wreckage", "capsized") into a location used BEFORE the disaster. For science/medical/mechanism stories (archetype "science_anatomy_explainer"), include a dedicated anatomical/microscopic cutaway location rendered in the locked art style.',
     '- For EVERY location, set locationType ("interior" or "exterior"), write shortLock and visualLock as a singular concrete architectural noun phrase naming wall/floor material, ceiling/light fixture, window placement or windowless status, and fixed layout details matching the art style. Populate fixedElements with 3 concise spatial landmarks anchored left/center/right (e.g. "tall arched window on left wall", "scarred oak desk centered under brass lamp", "iron-bound shelf along right wall") so rooms never rotate between cuts. Keep lighting consistent with architecture (do not mark "windowless" if keyLightDirection uses window light; keep blackout/outage locations unlit by overhead fluorescents/streetlights). Set keyLightDirection as a pure neutral directional lighting phrase only, and set firstSceneIndex.',
+    '- NATURAL SKIES & NO SOLID-COLOR EXTERIOR BACKDROPS: Unless the user explicitly requested a flat/solid-backdrop style (e.g. stickman whiteboard, diagram, or solid background), NEVER put "solid-color background", "plain backdrop", or "solid background sky" in artStyle or exterior locations. Every exterior location must include a natural sky and distant horizon backdrop (clouds, distant spires/castles/rooftops/hills or mountains, atmospheric depth) matching the locked art style. Reserve clean studio backdrops ONLY for Character reference plates.',
     '- Populate scenePlan with ONE compact entry per scene (sceneIndex, primary locationId from locations, short timeOfDay like "morning", "midday", "dusk", "night", and short lightingMood) so every generation batch locks onto the exact same setting and lighting map.',
     '- Keep global lighting concise and neutral; never mix contradictory time-of-day cues (like midday sun and moonlight together) in one phrase.',
     '- Include stateChanges for ALL real physical, wardrobe, companion, or life-stage changes starting at the EXACT scene where they visibly happen: injuries/bandages/weathering (only once they occur), pregnancy (rounded belly beneath draped clothing), age/growth transitions, captivity (chained -> freed), added/removed outerwear/costumes/wardrobe shifts across settings, and perched/held companion animals. Write each visibleChange as a short third-person visual phrase without repeating the character name, and set untilSceneIndex before time jumps or modern vignettes.',
-    '- Include key recurring props and concise cast entries for named factions/groups, each with accurate firstSceneIndex. Lock concrete physical hardware in each prop shortLock: exact color, material, scale, base/strap, and mechanism so props never shift color or shape between shots.',
+    '- Include key recurring props and concise cast entries for named factions/groups, each with accurate firstSceneIndex. Lock concrete physical hardware in each prop shortLock: exact color, material, scale, base/strap, and mechanism so props never shift color or shape between shots. Do NOT generate a Prop when a Location already IS that exact structure (e.g., do NOT create a "Wooden Stage" prop when "Town Square Stage" is already a Location).',
     '- Provide cohesive yearStampTypography (fontStyle, color, plate) matching the story era and art style.',
     '- Provide storySummary (2-3 plain sentences summarizing the full arc from opening hook through climax and ending).',
     '- Populate events (concise chronological plot milestones), forbidden (3-6 specific visual mistakes to avoid for this story), and withheldSecrets (up to 5 plot twists or hidden facts with revealSceneIndex >= 2 that MUST NOT appear visually before that scene).',
-    '- Populate propStates (irreversible physical changes to key props like broken, opened, burned, drained, unsealed) and locationStates (lasting changes to locations like flooded, charred, collapsed, dark blackout, wrecked).',
+    '- Populate propStates (irreversible physical changes to key props like broken, opened, burned, drained, unsealed) and locationStates (lasting changes to locations like flooded, charred, collapsed, dark blackout, wrecked, AND ongoing crowd/world scale escalations such as "hundreds of dancers crowding the street" when narration escalates crowd size).',
     '- When a recurring character visibly ages across eras (infant, child, young, adult, elder), add ageStages entries inside that cast member (stage, fromSceneIndex, optional untilSceneIndex, visualLock, shortLock) so the right life-stage look overrides baseline automatically.',
     '- Keep every description crisp, tactile, and camera-visible.',
     '',
@@ -984,11 +1049,11 @@ export function buildImageBatchSystemInstruction(
   return [
     'You are a storyboard prompt writer crafting concise, self-contained Text-to-Image prompts.',
     'Core Rules:',
-    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Use each active Cast, Location (on Wide/Medium beats), and Prop EXACT Continuity Sheet name verbatim so reference plates auto-attach. For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces concisely (brief 4-8 word cue—do NOT paste giant character paragraphs onto every beat). On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
+    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Use each active Cast, Location (on Wide/Medium beats), and Prop EXACT Continuity Sheet name verbatim so reference plates auto-attach. For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces concisely (brief 4-8 word cue—do NOT paste giant character paragraphs onto every beat). For crowd cast entries (e.g. Townspeople), use a concise 4-8 word crowd cue instead of re-pasting a full multi-outfit crowd paragraph on every beat. On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
     '2. CLEAN PROSE: Write 1-2 smooth sentences with no meta labels ("Wide:", "Palette:"), no buzzwords (8K, 4K, masterpiece, ultra-detailed, hyperrealistic), and no snake_case JSON IDs inside imagePrompt or visualFocus.',
     '3. EXPRESSIVE FACIAL MICRO-CUES & GROUNDED GESTURES: Never use flat emotion labels ("looks scared", "sad expression"). Show observable cues (brows, eyelids, lips, explicit eye-gaze target) and physical weight/contact (gripping, bracing, shoulder/torso lean) rather than passive warm-up wording ("about to", "preparing to").',
-    '4. SHOT PLAN & SPATIAL CONTINUITY: Follow each beat\'s Planned Shot/Angle/Setting; hold one location per scene without A -> B -> A ping-pong. Respect [INTERIOR] vs [EXTERIOR] prepositions, maintain 180-degree screen direction, and never run 3+ Eye-Level shots in a row.',
-    '5. LIGHTING & WORLD STATES: Honor each location\'s lighting, and let explicit narration shifts (time-of-day, weather, blackout) override it cleanly. Once night/blackout starts, keep subsequent scenes dark/unlit (overhead fluorescents and streetlights unlit) until morning/dawn/time jump; never mix sunlight and moonlight. Respect firstSceneIndex, withheldSecrets, active ageStages (never leak adult traits onto infants/children), stateChanges, propStates, and locationStates. Never rewind an already-completed action. Stage intense beats as clear PG-13 camera-visible physical actions; keep modern analogies grounded without teleporting historical props.',
+    '4. SHOT PLAN & SPATIAL CONTINUITY: Follow each beat\'s Planned Shot/Angle/Setting; hold one location per scene without A -> B -> A ping-pong. Respect [INTERIOR] vs [EXTERIOR] prepositions, maintain 180-degree screen direction, and never run 3+ Eye-Level shots in a row. On exterior beats, show a natural sky and distant horizon depth (clouds, distant rooftops/spires/hills) matching the locked art style—never flat solid-color skies unless the user explicitly requested a flat/solid-backdrop style.',
+    '5. LIGHTING & WORLD STATES: Honor each location\'s lighting, and let explicit narration shifts (time-of-day, weather, blackout) override it cleanly. Once night/blackout starts, keep subsequent scenes dark/unlit (overhead fluorescents and streetlights unlit) until morning/dawn/time jump; never mix sunlight and moonlight. Respect firstSceneIndex, withheldSecrets, active ageStages (never leak adult traits onto infants/children), stateChanges, propStates, and locationStates. PERSISTENT CROWD SCALE: once a street or square fills with dozens or hundreds of people, keep that dense background crowd present in every following scene in that area until narration explicitly says the crowd disperses—even when the foreground focuses on 1-2 subjects or officials on a stage. Never rewind an already-completed action. Stage intense beats as clear PG-13 camera-visible physical actions; keep modern analogies grounded without teleporting historical props.',
     '6. FROZEN VISUAL PROOF: Write visualFocus BEFORE imagePrompt (1 concrete visible line). Show visible physical proof for quantity/claim narration. Use sharp pattern-interrupt Close-Ups or Low-Angles on short pivot beats. Capture ONE frozen instant with subtle foreground depth: zero camera motion verbs, zero motion blur, zero audio/SFX cues, zero unfilmable inner thoughts.',
     `7. YEAR STAMP: ONLY when a beat narration explicitly contains a 4-digit calendar year, set yearStamp to that year and include crisp foreground overlay lettering placed flat in the upper frame (never carved or displayed on physical screens/walls/props) reading that exact year in ${typoText}. Zero year plaques/dates on beats without a 4-digit year.`,
     `8. End EVERY imagePrompt with: ${aspectFlag}`,
@@ -1749,18 +1814,44 @@ export async function executeImageStoryboardPipeline(
   const shotPlanThinkingLevel = resolveThinkingLevelForStage(activeModelId, 'shotPlan');
   const promptWriteThinkingLevel = resolveThinkingLevelForStage(activeModelId, 'promptWrite');
 
+  const allowSolidBackdrop = userExplicitlyRequestsSolidBackdrop(normalizedReq.characterStyle);
   if (existingCkpt?.bible && existingCkpt.totalWords === plan.totalWords) {
-    bible = existingCkpt.bible;
+    bible = {
+      ...existingCkpt.bible,
+      locations: existingCkpt.bible.locations.map((loc) =>
+        loc.locationType === 'exterior'
+          ? {
+              ...loc,
+              visualLock: stripSolidBackdropPhrases(loc.visualLock, allowSolidBackdrop) || loc.visualLock,
+              ...(loc.exteriorLock
+                ? { exteriorLock: stripSolidBackdropPhrases(loc.exteriorLock, allowSolidBackdrop) || loc.exteriorLock }
+                : {}),
+              ...(loc.fixedElements
+                ? {
+                    fixedElements: loc.fixedElements
+                      .map((el) => stripSolidBackdropPhrases(el, allowSolidBackdrop))
+                      .filter(Boolean),
+                  }
+                : {}),
+            }
+          : loc
+      ),
+    };
     archetype = bible.archetype || 'character_narrative';
     title = bible.storyGist || 'Untitled Story';
     const rawResumedArtStyle =
       cleanStyleDescription(normalizedReq.characterStyle || '') ||
       cleanStyleDescription(bible.worldStyle || '') ||
       bible.worldStyle;
-    const resumedArtStyle = stripLightingFromArtStyle(rawResumedArtStyle) || rawResumedArtStyle;
+    const lightingFreeResumedArtStyle = stripLightingFromArtStyle(rawResumedArtStyle) || rawResumedArtStyle;
+    const resumedArtStyle =
+      stripSolidBackdropPhrases(lightingFreeResumedArtStyle, allowSolidBackdrop) || lightingFreeResumedArtStyle;
+    const lightingFreeResumedStyleTag = stripLightingFromArtStyle(bible.styleTag || '') || resumedArtStyle;
+    const resumedStyleTag =
+      stripSolidBackdropPhrases(lightingFreeResumedStyleTag, allowSolidBackdrop) || resumedArtStyle;
     styleProfile = {
       artStyle: resumedArtStyle,
-      styleTag: stripLightingFromArtStyle(bible.styleTag || '') || resumedArtStyle,
+      styleTag: resumedStyleTag,
       colorPalette: bible.colorPalette,
       lighting: bible.lighting,
       era: bible.era,
@@ -1816,7 +1907,8 @@ export async function executeImageStoryboardPipeline(
       rawBible,
       normalizedReq,
       plan.plannedScenes[0]?.narratorLine,
-      plan.plannedScenes.map((s) => s.narratorLine)
+      plan.plannedScenes.map((s) => s.narratorLine),
+      allowSolidBackdrop
     );
     bible = normalized.bible;
     styleProfile = normalized.styleProfile;

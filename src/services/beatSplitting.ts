@@ -1342,7 +1342,7 @@ const NON_PARTICIPLE_ING_WORDS = new Set([
   'webbing', 'striping', 'trimming', 'lettering', 'shading', 'rendering', 'lighting',
   'clearing', 'morning', 'evening', 'wedding', 'building', 'painting', 'carving',
   'landing', 'homing', 'sterling', 'silvering', 'edging', 'nothing', 'anything',
-  'everything', 'something', 'being', 'housing', 'rigging',
+  'everything', 'something', 'being', 'housing', 'rigging', 'poisoning',
 ]);
 
 const NON_ADJECTIVE_SUFFIX_NOUNS = new Set([
@@ -1696,12 +1696,16 @@ function mergeTrailingThemeClauses(beats: string[]): string[] {
  * Never ends a beat on a determiner, adjective, adverb, participle, preposition, or orphaned transitive verb.
  * Guarantees exact word-for-word preservation when joined with spaces.
  */
-export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
+export function splitSentenceIntoPhraseBeats(
+  sentence: string,
+  options?: { shortForm?: boolean }
+): string[] {
+  const shortForm = options?.shortForm === true;
   const normalized = (sentence || '').trim().replace(/\s+/g, ' ');
   if (!normalized) return [];
 
   const tokens = normalized.split(' ').filter(Boolean);
-  if (tokens.length <= 8) {
+  if (tokens.length <= (shortForm ? 5 : 8)) {
     return [tokens.join(' ')];
   }
 
@@ -1709,12 +1713,14 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
   const dp: number[] = new Array(n + 1).fill(Number.POSITIVE_INFINITY);
   const nextIndex: number[] = new Array(n + 1).fill(-1);
   dp[n] = 0;
+  const minTailWords = shortForm ? 3 : 4;
+  const minChunkFloorSec = shortForm ? 1.2 : 2.5;
 
   for (let i = n - 2; i >= 0; i--) {
     const maxJ = Math.min(n, i + 12);
     for (let j = i + 2; j <= maxJ; j++) {
-      // Never produce a tiny 1-3 word orphaned tail
-      if (j < n && n - j < 4) continue;
+      // Never produce a tiny orphaned tail
+      if (j < n && n - j < minTailWords) continue;
 
       const isSingleWholeBeat = i === 0 && j === n;
       // Keep sentences up to 11 words intact as a single visual beat when possible
@@ -1729,10 +1735,24 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       const endsWithClausePunct = hasClausePunctuation(lastToken);
       const nextClean = j < n ? cleanWordToken(tokens[j]) : '';
 
-      // Base beat cost + length preference (target 6-9 words / ~2.5s-3.9s clause-level visual ideas)
+      // Base beat cost + length preference
+      // Default: 6-9 words / ~2.5s-3.9s clause-level visual ideas
+      // Short-form: 3-7 words / ~1.5s-2.6s punchy hook & multi-claim visual beats
       let chunkCost = 30;
       if (isSingleWholeBeat) {
-        chunkCost = 120;
+        chunkCost = shortForm && n >= 7 ? 180 : 120;
+      } else if (shortForm) {
+        if (len <= 2) chunkCost += 420;
+        else if (len === 3) chunkCost += 10;
+        else if (len === 4) chunkCost -= 20;
+        else if (len === 5) chunkCost -= 25;
+        else if (len === 6) chunkCost -= 15;
+        else if (len === 7) chunkCost += 0;
+        else if (len === 8) chunkCost += 45;
+        else if (len === 9) chunkCost += 90;
+        else if (len === 10) chunkCost += 140;
+        else if (len === 11) chunkCost += 190;
+        else if (len === 12) chunkCost += 240;
       } else if (len <= 2) chunkCost += 420;
       else if (len === 3) chunkCost += 260;
       else if (len === 4) chunkCost += 130;
@@ -1742,14 +1762,14 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       else if (len === 11) chunkCost += 35;
       else if (len === 12) chunkCost += 90;
 
-      // Strongly avoid chopping sub-2.5s (< 6 word) non-date beats unless it is a standalone date phrase ("In 1919,")
+      // Strongly avoid chopping sub-floor non-date beats unless it is a standalone date phrase ("In 1919,")
       const sliceTokens = tokens.slice(i, j);
       const sliceText = sliceTokens.join(' ');
       const isDateBeat = isStandaloneDatePhrase(sliceText);
       const estimatedSec = Math.round((len / 2.33) * 10) / 10;
       if (!isSingleWholeBeat && estimatedSec < 1.0 && !isDateBeat) {
         chunkCost += 1500;
-      } else if (!isSingleWholeBeat && estimatedSec < 2.5 && !isDateBeat) {
+      } else if (!isSingleWholeBeat && estimatedSec < minChunkFloorSec && !isDateBeat) {
         chunkCost += endsWithClausePunct ? 60 : 280;
       }
       if (isDateBeat && j < n) {
@@ -1803,6 +1823,16 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
               isAdverbLike(lastClean));
           if (forbiddenPreOfEnd) {
             chunkCost += 2700;
+          } else if (
+            shortForm &&
+            i === 0 &&
+            len >= 3 &&
+            n - j >= 4 &&
+            n - j <= 8 &&
+            !isCompoundNounSplit(lastClean, 'of') &&
+            !isAdverbLike(lastClean)
+          ) {
+            chunkCost -= 85;
           } else if (
             n - i > 8 &&
             len >= 4 &&
@@ -1860,6 +1890,11 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
             chunkCost += 2400;
           } else if (isPossessiveEnding(nextClean) && !STRANDED_FUNCTION_WORDS.has(lastClean)) {
             chunkCost += 2200;
+          } else if (
+            /^(?:dance|dances|danced)$/.test(lastClean) &&
+            /^(?:it|them|this|him|her)$/.test(nextClean)
+          ) {
+            chunkCost += 2600;
           }
         }
 
@@ -1908,7 +1943,10 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
 
         // 3. Before coordinating/subordinating conjunctions
         if (CONJUNCTIONS.has(nextClean) && safeBeforeBoundary) {
-          chunkCost -= 90;
+          chunkCost -= shortForm && nextClean === 'or' ? 120 : 90;
+        }
+        if (shortForm && nextClean === 'citing' && safeBeforeBoundary) {
+          chunkCost -= 95;
         }
 
         // 4. Keep relative "that"/"which" clause attached to its noun unless needed for <=8w cap
@@ -1946,6 +1984,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
     cursor = end;
   }
 
+  const minClauseWords = shortForm ? 3 : 6;
   if (beats.length === 0 || cursor < n) {
     const fallback: string[] = [];
     let pos = 0;
@@ -1960,20 +1999,22 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       pos += step;
     }
     return mergeShortClauseBeats(
-      repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(fallback)))
+      repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(fallback))),
+      minClauseWords
     );
   }
 
   return mergeShortClauseBeats(
-    repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(beats)))
+    repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(beats))),
+    minClauseWords
   );
 }
 
 /**
- * Merges very short (< 6 words / < ~2.5s) non-date beats into their shorter neighbor
+ * Merges very short (< minWords) non-date beats into their shorter neighbor
  * when the merged chunk stays <= 12 words, preventing mid-phrase chops like "to dance it".
  */
-function mergeShortClauseBeats(beats: string[]): string[] {
+function mergeShortClauseBeats(beats: string[], minWords = 6): string[] {
   if (!Array.isArray(beats) || beats.length <= 1) return beats;
   const out = [...beats];
   let safety = 0;
@@ -1982,7 +2023,7 @@ function mergeShortClauseBeats(beats: string[]): string[] {
     let mergedAny = false;
     for (let idx = 0; idx < out.length; idx++) {
       const words = out[idx].trim().split(/\s+/).filter(Boolean).length;
-      if (words === 0 || words >= 6 || isStandaloneDatePhrase(out[idx])) continue;
+      if (words === 0 || words >= minWords || isStandaloneDatePhrase(out[idx])) continue;
 
       const curWords = words;
       const prevWords = idx > 0 ? out[idx - 1].trim().split(/\s+/).filter(Boolean).length : Number.POSITIVE_INFINITY;

@@ -643,7 +643,9 @@ export function planNarrationClips(req: GenerateStoryRequest): {
     );
 
     sceneSentences.forEach((sentence, idx) => {
-      const phraseChunks = splitSentenceIntoPhraseBeats(sentence);
+      const phraseChunks = splitSentenceIntoPhraseBeats(sentence, {
+        shortForm: req.format !== 'long',
+      });
       const verified = verifySceneBeatsJoinToNarration(sentence, phraseChunks);
       const safeChunks = verified.valid ? phraseChunks : [sentence];
       const meta = extractSceneKeyActionAndActors(sentence);

@@ -5,6 +5,10 @@ import {
   verifySceneBeatsJoinToNarration,
 } from '../services/beatSplitting';
 import {
+  stripSolidBackdropPhrases,
+  userExplicitlyRequestsSolidBackdrop,
+} from '../services/textSanitizers';
+import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
   saveGroundedCheckpoint,
@@ -6696,6 +6700,110 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
   clearGroundedCheckpoint(p2CkptKey);
 
   console.log('PASS: Phase 2 Image pipeline checks (lighting-free artStyle, clause-level splitting, Shot Plan + diversity, batch size 12, no maxItems/minItems, thinkingLevel >= low, shotPlan checkpoint persistence)');
+
+  // Live-test surgical fixes verification (Issues 1-4)
+  // 1. Short-form punchy beat splitting & zero "to dance it" regression
+  const dancingHook = 'The Dancing Plague of 1518 began in Strasbourg';
+  const dancingHookBeats = splitSentenceIntoPhraseBeats(dancingHook, { shortForm: true });
+  assert.equal(dancingHookBeats.length, 2, `Expected 2 punchy beats for short-form hook, got: ${JSON.stringify(dancingHookBeats)}`);
+  assert.equal(dancingHookBeats[0], 'The Dancing Plague');
+  assert.equal(dancingHookBeats[1], 'of 1518 began in Strasbourg');
+  assert.ok(verifySceneBeatsJoinToNarration(dancingHook, dancingHookBeats).valid, 'Hook beats must join word-for-word');
+
+  const expertSentence = 'Experts still debate the cause, citing ergot poisoning or mass stress-induced hysteria.';
+  const expertBeats = splitSentenceIntoPhraseBeats(expertSentence, { shortForm: true });
+  assert.ok(expertBeats.length >= 2, `Expected >=2 beats for long short-form sentence, got: ${JSON.stringify(expertBeats)}`);
+  assert.ok(verifySceneBeatsJoinToNarration(expertSentence, expertBeats).valid, 'Expert beats must join word-for-word');
+
+  const toDanceCheck = splitSentenceIntoPhraseBeats('She stepped out to dance it off in the square.', { shortForm: true });
+  assert.ok(verifySceneBeatsJoinToNarration('She stepped out to dance it off in the square.', toDanceCheck).valid);
+  assert.ok(!toDanceCheck.some((b) => /^to dance it$/i.test(b.trim())), `Should not orphan "to dance it": ${JSON.stringify(toDanceCheck)}`);
+
+  // 2. Solid-backdrop stripping (default vs explicit flat style) + normalizeCompactBible exterior cleaning
+  assert.equal(userExplicitlyRequestsSolidBackdrop('storybook medieval watercolor'), false);
+  assert.equal(userExplicitlyRequestsSolidBackdrop('stickman whiteboard'), true);
+  const strippedBackdrop = stripSolidBackdropPhrases('Cobblestone town square, solid-color background sky, timber houses.');
+  assert.ok(!/solid[- ]color background/i.test(strippedBackdrop), `Should strip solid-color background sky: ${strippedBackdrop}`);
+  assert.ok(/cobblestone/i.test(strippedBackdrop) && /timber houses/i.test(strippedBackdrop));
+
+  const preservedBackdrop = stripSolidBackdropPhrases(
+    'Minimalist stickman whiteboard, plain backdrop',
+    userExplicitlyRequestsSolidBackdrop('stickman whiteboard')
+  );
+  assert.ok(/plain backdrop/i.test(preservedBackdrop), 'Should preserve solid backdrop when user explicitly requests stickman whiteboard');
+
+  const liveFixReq: GenerateStoryRequest = {
+    story: 'In 1518, crowds filled the town square stage in Strasbourg.',
+    characterStyle: 'Storybook ink illustration',
+    format: 'short',
+    platform: 'TikTok',
+    durationMode: 'automatic',
+    generationMode: 'image',
+    yearStamp: true,
+    storyMode: 'auto',
+  };
+  const liveFixNorm = normalizeCompactBible(
+    {
+      title: 'Dancing Plague 1518',
+      archetype: 'historical_documentary',
+      artStyle: 'Storybook ink illustration with solid-color background',
+      styleTag: 'Storybook ink illustration, plain backdrop',
+      colorPalette: 'ochre, slate blue, parchment',
+      lighting: 'soft overcast daylight',
+      era: '1518',
+      setting: 'Strasbourg',
+      worldStyle: 'Medieval European town',
+      cast: [{ name: 'Townspeople', role: 'Crowd', visualLock: 'Crowd in wool tunics and linen caps', shortLock: 'Crowded medieval townspeople', firstSceneIndex: 1 }],
+      locations: [
+        {
+          name: 'Town Square Stage',
+          locationType: 'exterior',
+          visualLock: 'Timber stage in cobblestone square with solid background sky and distant spire.',
+          shortLock: 'Timber stage under plain backdrop.',
+          fixedElements: ['wooden stage center', 'solid-color background sky', 'half-timbered houses left'],
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [
+        { name: 'Wooden Stage', shortLock: 'Raised oak stage platform', firstSceneIndex: 1 },
+        { name: 'Wooden Flute', shortLock: 'Carved wooden medieval flute', firstSceneIndex: 1 },
+      ],
+    },
+    liveFixReq,
+    liveFixReq.story,
+    [liveFixReq.story],
+    userExplicitlyRequestsSolidBackdrop(liveFixReq.characterStyle)
+  );
+
+  assert.ok(!/solid[- ]color background/i.test(liveFixNorm.styleProfile.artStyle), `artStyle should strip solid-color background: ${liveFixNorm.styleProfile.artStyle}`);
+  assert.ok(!/plain backdrop/i.test(liveFixNorm.styleProfile.styleTag || ''), `styleTag should strip plain backdrop: ${liveFixNorm.styleProfile.styleTag}`);
+  assert.ok(!/solid background sky/i.test(liveFixNorm.bible.locations[0].visualLock), `exterior visualLock should strip solid background sky: ${liveFixNorm.bible.locations[0].visualLock}`);
+  assert.ok(!/plain backdrop/i.test(liveFixNorm.bible.locations[0].exteriorLock || ''), `exteriorLock should strip plain backdrop: ${liveFixNorm.bible.locations[0].exteriorLock}`);
+  assert.ok(
+    !(liveFixNorm.bible.locations[0].fixedElements || []).some((el) => /solid[- ]color background/i.test(el)),
+    'exterior fixedElements should strip solid-color background sky'
+  );
+
+  // 3. Redundant structure prop dropped while portable prop kept
+  const propNames = (liveFixNorm.bible.props || []).map((p) => p.name);
+  assert.ok(!propNames.includes('Wooden Stage'), `Redundant "Wooden Stage" prop should be dropped when "Town Square Stage" is a Location, got: ${JSON.stringify(propNames)}`);
+  assert.ok(propNames.includes('Wooden Flute'), `Portable "Wooden Flute" prop must be kept, got: ${JSON.stringify(propNames)}`);
+
+  // 4. Prompt text rules check (natural sky/horizon, crowd-scale persistence, concise crowd cue)
+  const liveBiblePrompt = buildCompactBiblePrompt(liveFixReq, [
+    { index: 1, narratorLine: liveFixReq.story, estimatedSeconds: 3, beats: [{ beatIndex: 1, textSpan: liveFixReq.story, estimatedSeconds: 3 }] },
+  ]);
+  assert.ok(/natural sky and distant horizon/i.test(liveBiblePrompt), 'Bible prompt must require natural sky & distant horizon for exteriors');
+  assert.ok(/solid-color background/i.test(liveBiblePrompt) && /NEVER/i.test(liveBiblePrompt), 'Bible prompt must forbid solid-color background in artStyle/exteriors');
+  assert.ok(/hundreds of dancers crowding the street/i.test(liveBiblePrompt), 'Bible prompt must instruct crowd-scale escalations in locationStates');
+  assert.ok(/Wooden Stage/i.test(liveBiblePrompt) && /Town Square Stage/i.test(liveBiblePrompt), 'Bible prompt must forbid redundant structure props');
+
+  const liveBatchSys = buildImageBatchSystemInstruction(liveFixNorm.styleProfile, '--ar 9:16', liveFixNorm.bible);
+  assert.ok(/natural sky and distant horizon depth/i.test(liveBatchSys), 'Batch system instruction must require natural sky & horizon depth on exterior beats');
+  assert.ok(/PERSISTENT CROWD SCALE/i.test(liveBatchSys), 'Batch system instruction must enforce persistent crowd scale');
+  assert.ok(/concise 4-8 word crowd cue/i.test(liveBatchSys), 'Batch system instruction must enforce concise 4-8 word crowd cue');
+
+  console.log('PASS: Live-test surgical fixes (short-form splitting, solid-backdrop stripping, redundant structure prop dedupe, natural-sky/crowd-scale/concise-crowd-cue rules)');
 
   console.log('\nAll Text-to-Image behavior tests passed!');
 })().catch((err) => {

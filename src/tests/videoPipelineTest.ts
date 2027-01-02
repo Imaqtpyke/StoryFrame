@@ -13,7 +13,12 @@ import {
   saveGroundedCheckpoint,
 } from '../services/groundedCheckpoint';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
-import { formatEntityDisplayName, stripLightingFromArtStyle } from '../services/textSanitizers';
+import {
+  formatEntityDisplayName,
+  stripLightingFromArtStyle,
+  stripSolidBackdropPhrases,
+  userExplicitlyRequestsSolidBackdrop,
+} from '../services/textSanitizers';
 import { generateProductionMarkdown } from '../services/markdownExport';
 import { buildSingleBeatRewritePrompt } from '../services/beatRewriteService';
 import {
@@ -4726,6 +4731,207 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
       globalThis.fetch = originalFetch;
       clearGroundedCheckpoint(ckptKey);
     }
+  }
+
+  // 7) Live-fix checks: solid-backdrop stripping (default vs explicit flat style), checkpoint resume cleanup, redundant structure prop filtering, and natural-sky/crowd-scale/concise-crowd-cue prompt guidance
+  {
+    assert.equal(userExplicitlyRequestsSolidBackdrop('Stylized 2D animation'), false);
+    assert.equal(userExplicitlyRequestsSolidBackdrop('stickman whiteboard'), true);
+    assert.equal(userExplicitlyRequestsSolidBackdrop('minimalist infographic with solid-color background'), true);
+
+    const sampleBackdrop = 'Hand-painted gouache, high-contrast, saturated solid-color background, crisp ink outlines';
+    const strippedDefault = stripSolidBackdropPhrases(sampleBackdrop, false);
+    assert.ok(!/solid-color background/i.test(strippedDefault), `Expected solid-color background stripped: "${strippedDefault}"`);
+    assert.ok(/Hand-painted gouache/i.test(strippedDefault) && /crisp ink outlines/i.test(strippedDefault));
+    assert.equal(stripSolidBackdropPhrases(sampleBackdrop, true), sampleBackdrop);
+
+    const sysInstLive = buildVideoBatchSystemInstruction({
+      styleProfile: abVidStyle,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+      bible: abVidBible,
+    });
+    assert.ok(/natural skies and distant horizon depth/i.test(sysInstLive), 'System instruction must require natural skies + horizon depth');
+    assert.ok(/solid-color background/i.test(sysInstLive) && /plain backdrop/i.test(sysInstLive), 'System instruction must forbid solid-color/plain exterior backdrops');
+    assert.ok(/clean studio backdrops are ONLY for Character reference plates/i.test(sysInstLive), 'System instruction must scope clean studio backdrops to Character plates');
+    assert.ok(/crowd-scale escalations/i.test(sysInstLive) && /until narration explicitly says the crowd disperses/i.test(sysInstLive), 'System instruction must enforce persistent crowd-scale continuity');
+    assert.ok(/plural crowd cast entries/i.test(sysInstLive), 'System instruction must keep plural crowd cues concise');
+    assert.ok(sysInstLive.includes('ZERO --ar flags'), 'System instruction must preserve zero --ar on Flow Motion Prompt');
+
+    // Checkpoint resume strips solid-backdrop phrases on styleProfile & exterior locations (leaves interior untouched)
+    const originalFetch = globalThis.fetch;
+    const story = 'Townspeople gathered in the sunlit square while Clara checked her watch.';
+    const reqResume: GenerateStoryRequest = {
+      story,
+      characterStyle: 'Stylized 2D animation',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+      quotaSaverMode: true,
+      modelQuality: 'lite',
+    };
+    const planResume = planNarrationClips(reqResume);
+    const ckptKeyResume = buildCheckpointKey(
+      planResume.cleanNarration,
+      planResume.authorNotes,
+      reqResume.format || 'short',
+      'video',
+      reqResume.modelQuality || 'standard',
+      reqResume.characterStyle,
+      5,
+      'i2v',
+      false,
+      {
+        beatMode: reqResume.beatMode,
+        customScenes: reqResume.customScenes,
+        yearStamp: reqResume.yearStamp,
+        storyMode: reqResume.storyMode,
+        loopEndingToHook: reqResume.loopEndingToHook,
+        platform: reqResume.platform,
+        durationMode: reqResume.durationMode,
+        durationSeconds: reqResume.durationSeconds,
+        quotaSaverMode: reqResume.quotaSaverMode,
+        autoSubtitles: reqResume.autoSubtitles,
+      }
+    );
+    const dirtyBible: StoryBible = {
+      ...abVidBible,
+      styleTag: 'Stylized 2D animation, saturated blue solid background sky',
+      worldStyle: 'Stylized 2D animation, high-contrast, saturated solid-color background',
+      locations: [
+        {
+          id: 'square',
+          name: 'Town Square Stage',
+          locationType: 'exterior',
+          visualLock: 'Cobblestone square with a plain backdrop and solid-color background sky',
+          exteriorLock: 'Open square with solid background sky and timber stage',
+          fixedElements: ['timber platform', 'plain backdrop'],
+          moodTag: 'midday sunlight',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'workshop',
+          name: 'Clock Workshop',
+          locationType: 'interior',
+          visualLock: 'Warm oak room with plain backdrop curtain behind bench',
+          moodTag: 'warm lamp glow',
+          firstSceneIndex: 1,
+        },
+      ],
+    };
+    saveGroundedCheckpoint({
+      key: ckptKeyResume,
+      totalWords: planResume.totalWords,
+      updatedAt: Date.now(),
+      bible: dirtyBible,
+      shotPlan: {
+        beats: [
+          {
+            beatIndex: 1,
+            sceneIndex: 1,
+            beatInScene: 1,
+            narrationSpan: story,
+            locationId: 'square',
+            castIds: ['clara'],
+            propIds: [],
+            shotSize: 'Wide Shot',
+            cameraAngle: 'Low-Angle',
+            cameraMove: 'Lateral Parallax Truck',
+            visualProof: 'Crowd filling square',
+            stateNotes: 'dense crowd filling square',
+          },
+        ],
+        diversityAdjustments: [],
+      },
+      plannedScenes: planResume.plannedScenes,
+      completedScenes: [],
+    });
+    const makeSseResponse = (payload: unknown) =>
+      new Response(
+        `data: ${JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] }, finishReason: 'STOP' }],
+        })}\n\n`,
+        { status: 200, headers: { 'content-type': 'text/event-stream' } }
+      );
+    globalThis.fetch = (async () =>
+      makeSseResponse({
+        scenes: [
+          {
+            sceneIndex: 1,
+            beats: [
+              {
+                beatIndex: 1,
+                shotType: 'Wide Shot',
+                cameraAngle: 'Low-Angle',
+                cameraMovement: 'Lateral Parallax Truck',
+                locationId: 'square',
+                castIds: ['clara'],
+                startFramePrompt: 'Wide low-angle shot of Clara and dense crowd at Town Square Stage under bright clouds. --ar 9:16',
+                i2vMotionPrompt: 'Clara looks across the swaying crowd while the camera trucks laterally.',
+                ambientSfx: 'murmuring crowd and footsteps',
+              },
+            ],
+          },
+        ],
+      })) as typeof globalThis.fetch;
+    try {
+      const resumed = await executeVideoStoryboardPipeline(reqResume, 'test-key');
+      assert.ok(!/solid-color background|solid background sky/i.test(resumed.styleProfile.artStyle), `Resumed artStyle must strip solid-backdrop phrases: ${resumed.styleProfile.artStyle}`);
+      assert.ok(!/solid background sky/i.test(resumed.styleProfile.styleTag || ''), `Resumed styleTag must strip solid-backdrop phrases: ${resumed.styleProfile.styleTag}`);
+      const extLoc = resumed.storyBible?.locations.find((l) => l.id === 'square');
+      assert.ok(extLoc && !/plain backdrop|solid-color background|solid background sky/i.test(extLoc.visualLock || ''), `Resumed exterior visualLock must strip solid-backdrop phrases: ${extLoc?.visualLock}`);
+      assert.ok(extLoc && !/solid background sky/i.test(extLoc.exteriorLock || ''), `Resumed exteriorLock must strip solid-backdrop phrases: ${extLoc?.exteriorLock}`);
+      const intLoc = resumed.storyBible?.locations.find((l) => l.id === 'workshop');
+      assert.ok(intLoc && /plain backdrop/i.test(intLoc.visualLock || ''), 'Interior location must not be altered by exterior backdrop filter');
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearGroundedCheckpoint(ckptKeyResume);
+    }
+
+    // Redundant structure prop filtering via normalizeCompactBible
+    const dedupedBible = normalizeCompactBible(
+      {
+        title: 'Square Stage Test',
+        artStyle: 'Stylized 2D animation, solid-color background',
+        colorPalette: 'ochre and teal',
+        lighting: 'bright daylight',
+        era: '1518',
+        setting: 'Town Square Stage',
+        worldStyle: 'Stylized 2D animation',
+        cast: [{ id: 'clara', name: 'Clara', role: 'Baker', shortLock: 'linen apron', visualLock: 'Woman in linen apron', firstSceneIndex: 1 }],
+        locations: [
+          {
+            id: 'square_stage',
+            name: 'Town Square Stage',
+            locationType: 'exterior',
+            visualLock: 'Open cobblestone square with wooden stage and solid background sky',
+            firstSceneIndex: 1,
+          },
+        ],
+        props: [
+          { id: 'wooden_stage', name: 'Wooden Stage', shortLock: 'raised oak platform', firstSceneIndex: 1 },
+          { id: 'wooden_flute', name: 'Wooden Flute', shortLock: 'carved reed flute', firstSceneIndex: 1 },
+        ],
+      },
+      {
+        story: 'Clara stood near the Town Square Stage holding a wooden flute.',
+        characterStyle: 'Stylized 2D animation',
+        format: 'short',
+        platform: 'TikTok',
+        durationMode: 'automatic',
+        generationMode: 'video',
+        videoWorkflow: 'i2v',
+        targetVideoDuration: 5,
+      }
+    );
+    const propNames = (dedupedBible.bible.props || []).map((p) => p.name);
+    assert.ok(!propNames.includes('Wooden Stage'), `Redundant structure prop "Wooden Stage" must be dropped: ${JSON.stringify(propNames)}`);
+    assert.ok(propNames.includes('Wooden Flute'), `Distinct portable prop "Wooden Flute" must be kept: ${JSON.stringify(propNames)}`);
+    console.log('PASS: Live-fix checks (solid-backdrop stripping, checkpoint resume cleanup, redundant structure prop filter, natural-sky/crowd-scale/concise-crowd-cue rules)');
   }
 
   console.log('\nAll Text-to-Video pipeline tests passed!');
