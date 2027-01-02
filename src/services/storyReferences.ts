@@ -766,6 +766,9 @@ export function findFlatEmotionLabelIssues(
 const ALIAS_NON_DISTINCTIVE_RE =
   /^(?:flock|herd|pack|group|team|crew|squad|band|swarm|troop|unit|major|captain|doctor|prof|professor|colonel|general|sergeant|sir|lord|lady|harbor|harbour|port|dock|wharf|pier|tower|castle|palace|hall|gate|court|street|lane|road|avenue|alley|square|plaza|park|bridge|river|lake|coast|beach|shore|cliff|cave|hill|ridge|valley|plain|field|forest|woods|jungle|desert|marsh|swamp|island|city|town|village|station|market|shop|tavern|inn|church|temple|shrine|abbey|cellar|attic|roof|rooftop|watchman|keeper|guard|warden|sentinel|scout|hunter|rider|runner|walker|maker|smith|king|queen|prince|princess|duke|baron|chief|mayor|governor|minister|judge|priest|monk|nurse|officer|agent|pilot|driver|sailor|soldier|farmer|baker|miner|worker|clerk|merchant|stranger|traveler|wanderer|beggar|thief|spy|ghost|spirit|shadow|phantom|knight|ranger|archer|wizard|mage|witch|elder|master|young|senior|junior|little|great|grand|high|deep|dark|bright|pale|cold|warm|wild|lone|last|first|north|south|east|west|upper|lower|inner|outer|central|royal|ancient|modern|iron|steel|brass|copper|bronze)$/;
 
+const GROUP_TRAILING_WORD_RE =
+  /(?:s|people|folk|crowd|group|team|crew|flock|herd|pack|swarm|unit|corps|force|forces|guards|troops)$/i;
+
 export function findExactReferenceNameIssues(
   scenes: Scene[],
   bible: StoryBible,
@@ -773,11 +776,29 @@ export function findExactReferenceNameIssues(
 ): SharedStoryCheckIssue[] {
   const issues: SharedStoryCheckIssue[] = [];
   const locsById = new Map((bible.locations || []).map((l) => [l.id, l]));
-  const locationNameWords = new Set(
+  const locationSettingWords = new Set(
     (bible.locations || [])
-      .flatMap((l) => (l.name || '').toLowerCase().split(/[^a-z0-9]+/))
+      .flatMap((l) =>
+        [l.name, l.visualLock, l.exteriorLock, l.interiorLock]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+      )
       .filter((w) => w.length >= 3)
   );
+  const castTrailingWordCounts = new Map<string, number>();
+  for (const member of bible.cast || []) {
+    const tokens = (member.name || '')
+      .trim()
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+    if (tokens.length >= 2) {
+      const lastWord = tokens[tokens.length - 1];
+      castTrailingWordCounts.set(lastWord, (castTrailingWordCounts.get(lastWord) || 0) + 1);
+    }
+  }
 
   for (const sc of scenes) {
     for (const bt of sc.beats || []) {
@@ -788,7 +809,7 @@ export function findExactReferenceNameIssues(
       const isTightCloseUp = /close[\s-]+up/.test(shotLow) || shotLow.includes('macro');
 
       // Cast exact-name check: only when beat explicitly claims the cast member in castIds (non-ECU)
-      // or mentions their shortened alias without using the exact Continuity Sheet name.
+      // or mentions a unique personal surname alias without using the exact Continuity Sheet name.
       if (!isExtremeCloseUp) {
         const missingCastNames: string[] = [];
         const checkedCast = new Set<string>();
@@ -801,22 +822,28 @@ export function findExactReferenceNameIssues(
           if (hasExact) continue;
 
           const claimedById = activeCastIds.has(member.id);
-          const distinctiveWords = exactName
+          const nameTokens = exactName
             .toLowerCase()
             .split(/[^a-z0-9]+/)
-            .filter(
-              (w) =>
-                w.length >= 3 &&
-                !GENERIC_WORDS.has(w) &&
-                !ALIAS_NON_DISTINCTIVE_RE.test(w) &&
-                !locationNameWords.has(w)
-            );
-          const mentionsAlias =
-            distinctiveWords.length > 0 &&
-            distinctiveWords.some((w) => new RegExp(`\\b${escapeRegExp(w)}(?:s|es)?\\b`, 'i').test(promptVisual));
+            .filter(Boolean);
+          let mentionsAlias = false;
+          if (nameTokens.length >= 2) {
+            const surname = nameTokens[nameTokens.length - 1];
+            const isUniqueSurname =
+              surname.length >= 3 &&
+              castTrailingWordCounts.get(surname) === 1 &&
+              !ALIAS_NON_DISTINCTIVE_RE.test(surname) &&
+              !GENERIC_WORDS.has(surname) &&
+              !locationSettingWords.has(surname) &&
+              !GROUP_TRAILING_WORD_RE.test(surname);
+            if (isUniqueSurname) {
+              mentionsAlias = new RegExp(`\\b${escapeRegExp(surname)}\\b`, 'i').test(promptVisual);
+            }
+          }
 
-          // Flag if the prompt uses a shortened variant (like "emu" for "Emu Flock" or "Meredith" for "Major Meredith")
+          // Flag if the prompt uses a unique personal surname (like "Meredith" for "Major Meredith")
           // OR if it explicitly claims a castId on a non-close-up beat without naming them.
+          // Multi-word leading/modifier tokens never match standalone.
           if (mentionsAlias || (claimedById && !isTightCloseUp)) {
             checkedCast.add(member.id);
             missingCastNames.push(exactName);

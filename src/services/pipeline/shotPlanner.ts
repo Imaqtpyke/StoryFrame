@@ -165,6 +165,8 @@ export function buildShotPlanPrompt(params: {
     'Rules:',
     '- Return one planned entry for every listed beat, keeping beatIndex, sceneIndex, beatInScene, and narrationSpan exact.',
     '- Use exact entity IDs for locationId, castIds, and propIds (null or [] when none apply).',
+    '- Location cutaways: treat each scene\'s primary locationId as its default, not a rigid lock. You may make 1–2 beat documentary cutaways to another registered Story Bible location (or exterior cutaway) when a beat\'s narration explicitly shifts subject or action.',
+    '- Owner-aware props: only attach character-owned props in propIds on beats where that owner or the scene context actually brings the prop onto screen.',
     '- Vary shotSize (Wide Establishing, Wide, Medium Wide, Medium, Medium Close-Up, Close-Up, Detail Insert, Over-the-Shoulder) and cameraAngle (eye-level, low-angle, high-angle, dutch-angle, overhead, worm-eye) across consecutive beats; avoid starting with a generic Wide Establishing eye-level shot when a stronger visual hook fits.',
     '- Never repeat the same shotSize or cameraAngle 3 times in a row.',
     '- Cold-open visual hook: when beat 1 introduces the headline phenomenon (for example "The Dancing Plague"), stage a high-impact visual hook (such as hundreds of people in motion in a period setting with the main subject highlighted in the foreground) before beat 2 anchors the origin, year, or location.',

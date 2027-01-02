@@ -53,6 +53,7 @@ import {
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import {
   buildMasterReferenceSheets,
+  findExactReferenceNameIssues,
   formatAttachReferencesLine,
   resolveBeatReferences,
 } from '../services/storyReferences';
@@ -374,6 +375,14 @@ runTest('normalizeCompactBible preserves shortLock/firstSceneIndex and findImage
             locationId: 'jungle',
             castIds: ['juliane'],
           },
+          {
+            beatIndex: 4,
+            textSpan: 'then back to shelter.',
+            imagePrompt: 'Wide shot back at Lumberjack Shelter. --ar 9:16',
+            estimatedSeconds: 1,
+            locationId: 'shelter',
+            castIds: ['lumberjack'],
+          },
         ],
       },
     ],
@@ -382,7 +391,7 @@ runTest('normalizeCompactBible preserves shortLock/firstSceneIndex and findImage
 
   assert.ok(issues.some((i) => i.code === 'early_cast_spoiler' && i.sceneIndex === 4 && i.beatIndex === 2));
   assert.ok(issues.some((i) => i.code === 'early_location_spoiler' && i.sceneIndex === 4 && i.beatIndex === 2));
-  assert.ok(issues.some((i) => i.code === 'location_whiplash' && i.sceneIndex === 4 && i.beatIndex === 2));
+  assert.ok(issues.some((i) => i.code === 'location_whiplash' && i.sceneIndex === 4 && i.beatIndex === 3));
 });
 
 // 8. Style typo normalization, stateChanges -> stateTimeline, and keyLightDirection -> moodTag
@@ -1596,7 +1605,7 @@ runTest('Rebuilds stub after stripping non-year title-card, snaps location_whipl
       estimatedSeconds: 4.3,
       beats: [
         { beatIndex: 3, textSpan: 'fit round sockets,', locationId: 'lunar_module_interior', shotType: 'Medium Shot', imagePrompt: 'Medium shot inside Lunar Module Interior. --ar 9:16', estimatedSeconds: 1.5 },
-        { beatIndex: 4, textSpan: 'engineers in Houston', locationId: 'command_module_interior', shotType: 'Wide Shot', imagePrompt: 'Wide shot inside command module. --ar 9:16', estimatedSeconds: 1.3 },
+        { beatIndex: 4, textSpan: 'engineers in Houston', locationId: 'unregistered_houston_room', shotType: 'Wide Shot', imagePrompt: 'Wide shot inside command module. --ar 9:16', estimatedSeconds: 1.3 },
         { beatIndex: 5, textSpan: 'designed a makeshift adapter.', locationId: 'lunar_module_interior', shotType: 'Close-Up', imagePrompt: 'Close-up inside lunar module. --ar 9:16', estimatedSeconds: 1.5 },
       ],
     },
@@ -1616,7 +1625,7 @@ runTest('Rebuilds stub after stripping non-year title-card, snaps location_whipl
             {
               beatIndex: 4,
               shotType: 'Wide Shot',
-              locationId: 'command_module_interior', // model forgot to switch locationId back
+              locationId: 'unregistered_houston_room', // model forgot to switch locationId back
               visualFocus: 'Astronaut assembling cardboard adapter',
               imagePrompt: 'Wide high-angle shot inside Lunar Module Interior, a cramped lunar module cabin with gold foil walls, rendered in PS1 retro low-poly 3D. --ar 9:16',
             },
@@ -2546,7 +2555,8 @@ runTest('Fixes hallucinated 1919 letterpress stamp, Harbor Harbor dedupe, window
       '--ar 9:16'
     );
   assert.ok(!batchPrompt.includes('1919'), 'Rule 8 must not contain literal example year 1919');
-  assert.ok(batchPrompt.includes('hold one location per scene'));
+  assert.ok(batchPrompt.includes("primary default, not a rigid lock"));
+  assert.ok(batchPrompt.includes('documentary cutaways'));
   assert.ok(batchPrompt.includes('Never rewind an already-completed action'));
 
   // C. Hallucinated paper rectangle letterpress "1919" stripped & lowercase angle normalized to Title Case
@@ -2728,7 +2738,7 @@ runTest('Strips cardboard text 1934, stamps inline active states, flags omitted_
       '--ar 9:16'
     );
   assert.ok(batchPrompt.includes('Scene 7 [Active states: Nadia: wearing a dusty ochre leather harness and brass headlamp]'));
-  assert.ok(batchPrompt.includes('without A -> B -> A ping-pong'));
+  assert.ok(batchPrompt.includes('without rapid alternating ping-pong (A -> B -> A -> B)'));
   assert.ok(batchPrompt.includes('overhead fluorescents and streetlights unlit'));
   assert.ok(!batchPrompt.includes('1934'));
 
@@ -6538,8 +6548,8 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     `Expected empty_establishing_run on 3rd empty wide shot: ${JSON.stringify(emuIssues)}`
   );
   assert.ok(
-    emuIssues.some((i) => i.beatIndex === 4 && i.code === 'missing_exact_reference_name'),
-    `Expected missing_exact_reference_name when prompt writes "emus" instead of "Emu Flock": ${JSON.stringify(emuIssues)}`
+    !emuIssues.some((i) => i.beatIndex === 4 && i.code === 'missing_exact_reference_name' && i.message.includes('Emu Flock')),
+    `Leading word "emus" must not falsely alias group cast "Emu Flock" in missing_exact_reference_name: ${JSON.stringify(emuIssues)}`
   );
   console.log('PASS: Phase A & B + Storyboard Runner Image pipeline checks (no maxItems, fixedElements/scenePlan, exact names, empty establishing run, role strip, creature sheet)');
 
@@ -6673,7 +6683,7 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
 
   // 7. System instruction uses middle-ground lighting-free artStyle and concise rule set
   const p2Sys = buildImageBatchSystemInstruction(p2Norm.styleProfile, '--ar 9:16', p2Norm.bible);
-  assert.ok(p2Sys.includes('do NOT paste giant character paragraphs'), 'System instruction should enforce middle-ground concise prompts');
+  assert.ok(p2Sys.includes('short visual anchor phrase'), 'System instruction should enforce middle-ground concise prompts');
   assert.ok(!/even lighting/i.test(p2Sys), 'System instruction must not leak lighting into artStyle');
 
   // 8. Resumable checkpoint persists and restores Stage 2 shotPlan
@@ -6804,6 +6814,279 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
   assert.ok(/concise 4-8 word crowd cue/i.test(liveBatchSys), 'Batch system instruction must enforce concise 4-8 word crowd cue');
 
   console.log('PASS: Live-test surgical fixes (short-form splitting, solid-backdrop stripping, redundant structure prop dedupe, natural-sky/crowd-scale/concise-crowd-cue rules)');
+
+  // --- Generalized root-cause fixes unit tests ---
+  // 1. Multi-word Cast/Location/Prop names never match their leading modifier alone
+  const genAliasBible: StoryBible = {
+    archetype: 'historical_documentary',
+    styleTag: 'Painterly 2D cel animation',
+    colorPalette: 'ochre and slate',
+    lighting: 'overcast daylight',
+    era: '1880s',
+    worldStyle: 'Painterly 2D cel animation',
+    styleFamily: 'illustration_2d',
+    cast: [
+      { id: 'c_guards', name: 'Alderney Guards', role: 'Soldiers', visualLock: 'Two sentries in wool greatcoats and brass buttons.' },
+      { id: 'c_crowd', name: 'Restless Crowd', role: 'Bystanders', visualLock: 'Townspeople in linen aprons and dark caps.' },
+      { id: 'c_unique', name: 'Helena Vance', role: 'Courier', visualLock: 'Woman in leather satchel and slate cloak.' },
+      { id: 'c_dup1', name: 'Thomas Mercer', role: 'Merchant', visualLock: 'Man in gray vest.' },
+      { id: 'c_dup2', name: 'David Mercer', role: 'Clerk', visualLock: 'Man in brown coat.' },
+    ],
+    locations: [
+      { id: 'loc_square', name: 'Alderney Market Square', locationType: 'exterior', visualLock: 'Cobblestone plaza beneath a restless sky and stone arches.' },
+      { id: 'loc_bridge', name: 'River Tollhouse', locationType: 'exterior', visualLock: 'Timber bridge house spanning a misty river.' },
+    ],
+    props: [
+      { id: 'prop_used', name: 'Wax-Sealed Dispatch', shortLock: 'rolled parchment letter stamped with red wax' },
+      { id: 'prop_unused', name: 'Brass Astrolabe', shortLock: 'engraved pocket navigation disc' },
+    ],
+    events: [],
+    withheld: [],
+    forbidden: [],
+    assumptions: [],
+  };
+
+  const modifierOnlyScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'Fog drifted past the crossing.',
+      estimatedSeconds: 2,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Fog drifted past the crossing.',
+          imagePrompt: 'Wide eye-level shot across the Alderney border and a restless street at dawn, Painterly 2D cel animation. --ar 9:16',
+          estimatedSeconds: 2,
+          locationId: 'loc_square',
+          castIds: [],
+        },
+      ],
+    },
+  ];
+  const modifierIssues = findExactReferenceNameIssues(modifierOnlyScenes, genAliasBible, (b) => b.imagePrompt || '');
+  assert.equal(
+    modifierIssues.some((iss) => /Alderney Guards|Restless Crowd/i.test(iss.message)),
+    false,
+    `Leading modifiers must never falsely match multi-word cast names: ${JSON.stringify(modifierIssues)}`
+  );
+
+  // 2. Unique personal surname alias works ONLY for a unique 2+ word personal name not in locations/common roles
+  const uniqueSurnameScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'Vance handed over the envelope.',
+      estimatedSeconds: 2,
+      beats: [
+        {
+          beatIndex: 2,
+          textSpan: 'Vance handed over the envelope.',
+          imagePrompt: 'Medium low-angle shot of Vance crossing the plaza with a leather satchel, Painterly 2D cel animation. --ar 9:16',
+          estimatedSeconds: 2,
+          locationId: 'loc_square',
+          castIds: [],
+        },
+      ],
+    },
+  ];
+  const uniqueIssues = findExactReferenceNameIssues(uniqueSurnameScenes, genAliasBible, (b) => b.imagePrompt || '');
+  assert.ok(
+    uniqueIssues.some((iss) => iss.code === 'missing_exact_reference_name' && iss.message.includes('Helena Vance')),
+    `Unique surname "Vance" should resolve to "Helena Vance": ${JSON.stringify(uniqueIssues)}`
+  );
+
+  const dupSurnameScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'Mercer waited by the gate.',
+      estimatedSeconds: 2,
+      beats: [
+        {
+          beatIndex: 3,
+          textSpan: 'Mercer waited by the gate.',
+          imagePrompt: 'Medium eye-level shot of Mercer beside the tollhouse gate, Painterly 2D cel animation. --ar 9:16',
+          estimatedSeconds: 2,
+          locationId: 'loc_bridge',
+          castIds: [],
+        },
+      ],
+    },
+  ];
+  const dupIssues = findExactReferenceNameIssues(dupSurnameScenes, genAliasBible, (b) => b.imagePrompt || '');
+  assert.equal(
+    dupIssues.some((iss) => /Thomas Mercer|David Mercer/i.test(iss.message)),
+    false,
+    `Ambiguous surname "Mercer" shared by 2 cast members must not alias: ${JSON.stringify(dupIssues)}`
+  );
+
+  // 3. Structural short-form grammar guard across multiple verb + article/object patterns
+  const grammarSentences = [
+    'The courier delivered the sealed letter to the harbor gate.',
+    'Engineers inspected the damaged bridge before the afternoon storm.',
+    'Farmers harvested the golden grain across the terraced valley.',
+  ];
+  for (const s of grammarSentences) {
+    const splits = splitSentenceIntoPhraseBeats(s, { shortForm: true });
+    assert.ok(verifySceneBeatsJoinToNarration(s, splits).valid, `Exact join failed for: "${s}" -> ${JSON.stringify(splits)}`);
+    for (let k = 0; k < splits.length - 1; k++) {
+      const check = hasInvalidSplitEnding(splits[k], splits[k + 1]);
+      assert.equal(
+        check.invalid,
+        false,
+        `Invalid short-form split in "${s}": "${splits[k]}" | "${splits[k + 1]}" (${check.reason})`
+      );
+    }
+  }
+
+  // 4. duplicate_consecutive_beat strips shared Bible boilerplate (style + loc + cast/prop)
+  //    and skips different camera angles / distinct actions while flagging true clones
+  const dupTestScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'Helena Vance carried the dispatch across the plaza.',
+      estimatedSeconds: 6,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Helena Vance arrived',
+          shotType: 'Medium Shot',
+          cameraAngle: 'Eye-Level',
+          locationId: 'loc_square',
+          castIds: ['c_unique'],
+          estimatedSeconds: 2,
+          imagePrompt:
+            'Medium eye-level shot of Helena Vance in a leather satchel and slate cloak holding Wax-Sealed Dispatch rolled parchment letter stamped with red wax, stepping onto cobblestone plaza beneath a restless sky and stone arches, Painterly 2D cel animation. --ar 9:16',
+        },
+        {
+          beatIndex: 2,
+          textSpan: 'and inspected the seal.',
+          shotType: 'Medium Shot',
+          cameraAngle: 'High-Angle',
+          locationId: 'loc_square',
+          castIds: ['c_unique'],
+          estimatedSeconds: 2,
+          imagePrompt:
+            'Medium high-angle shot of Helena Vance in a leather satchel and slate cloak holding Wax-Sealed Dispatch rolled parchment letter stamped with red wax, stepping onto cobblestone plaza beneath a restless sky and stone arches, Painterly 2D cel animation. --ar 9:16',
+        },
+        {
+          beatIndex: 3,
+          textSpan: 'She slid it under the iron grate.',
+          shotType: 'Medium Shot',
+          cameraAngle: 'High-Angle',
+          locationId: 'loc_square',
+          castIds: ['c_unique'],
+          estimatedSeconds: 2,
+          imagePrompt:
+            'Medium high-angle shot of Helena Vance in a leather satchel and slate cloak tucking Wax-Sealed Dispatch rolled parchment letter stamped with red wax beneath a rusted iron grate beside dry moss, Painterly 2D cel animation. --ar 9:16',
+        },
+        {
+          beatIndex: 4,
+          textSpan: 'Then she froze beside the grate.',
+          shotType: 'Medium Shot',
+          cameraAngle: 'High-Angle',
+          locationId: 'loc_square',
+          castIds: ['c_unique'],
+          estimatedSeconds: 2,
+          imagePrompt:
+            'Medium high-angle shot of Helena Vance in a leather satchel and slate tucking Wax-Sealed Dispatch rolled parchment letter stamped with red wax beneath a rusted iron grate beside dry moss, Painterly 2D cel animation. --ar 9:16',
+        },
+      ],
+    },
+  ];
+  const dupCheckIssues = findImageContinuityIssues(dupTestScenes, genAliasBible);
+  assert.equal(
+    dupCheckIssues.some((iss) => iss.code === 'duplicate_consecutive_beat' && iss.beatIndex === 2),
+    false,
+    'Different camera angle must never flag duplicate_consecutive_beat'
+  );
+  assert.equal(
+    dupCheckIssues.some((iss) => iss.code === 'duplicate_consecutive_beat' && iss.beatIndex === 3),
+    false,
+    'Distinct core action sharing cast/prop/location locks must not flag duplicate_consecutive_beat'
+  );
+  assert.ok(
+    dupCheckIssues.some((iss) => iss.code === 'duplicate_consecutive_beat' && iss.beatIndex === 4),
+    'Truly identical framing, angle, and action must still flag duplicate_consecutive_beat'
+  );
+
+  // 5. location_whiplash allows clean single A->B->A cutaway to established B, flags A->B->A->B ping-pong
+  const cutawayCleanScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'She crossed the plaza as the tollhouse bell rang.',
+      estimatedSeconds: 6,
+      beats: [
+        { beatIndex: 1, textSpan: 'She crossed', shotType: 'Wide Shot', locationId: 'loc_square', imagePrompt: 'Wide shot at Alderney Market Square. --ar 9:16', estimatedSeconds: 2 },
+        { beatIndex: 2, textSpan: 'as the bell rang', shotType: 'Medium Shot', locationId: 'loc_bridge', imagePrompt: 'Medium shot at River Tollhouse. --ar 9:16', estimatedSeconds: 2 },
+        { beatIndex: 3, textSpan: 'toward the arches.', shotType: 'Close-Up', locationId: 'loc_square', imagePrompt: 'Close-up at Alderney Market Square. --ar 9:16', estimatedSeconds: 2 },
+      ],
+    },
+  ];
+  assert.equal(
+    findImageContinuityIssues(cutawayCleanScenes, genAliasBible).some((iss) => iss.code === 'location_whiplash'),
+    false,
+    'Single clean A->B->A cutaway to an established Story Bible location must not emit location_whiplash'
+  );
+
+  const pingPongScenes: Scene[] = [
+    {
+      index: 1,
+      narratorLine: 'She bounced back and forth.',
+      estimatedSeconds: 8,
+      beats: [
+        { beatIndex: 1, textSpan: 'Start', shotType: 'Wide Shot', locationId: 'loc_square', imagePrompt: 'Wide shot at Alderney Market Square. --ar 9:16', estimatedSeconds: 2 },
+        { beatIndex: 2, textSpan: 'Cut', shotType: 'Medium Shot', locationId: 'loc_bridge', imagePrompt: 'Medium shot at River Tollhouse. --ar 9:16', estimatedSeconds: 2 },
+        { beatIndex: 3, textSpan: 'Back', shotType: 'Close-Up', locationId: 'loc_square', imagePrompt: 'Close-up at Alderney Market Square. --ar 9:16', estimatedSeconds: 2 },
+        { beatIndex: 4, textSpan: 'Again', shotType: 'Medium Shot', locationId: 'loc_bridge', imagePrompt: 'Medium shot at River Tollhouse. --ar 9:16', estimatedSeconds: 2 },
+      ],
+    },
+  ];
+  assert.ok(
+    findImageContinuityIssues(pingPongScenes, genAliasBible).some((iss) => iss.code === 'location_whiplash'),
+    'Rapid alternating A->B->A->B ping-pong must emit location_whiplash'
+  );
+
+  // 6. markdownExport prunes 0-reference Prop from ## Prop Continuity Sheet while keeping referenced Prop
+  const exportedMd = generateProductionMarkdown(
+    {
+      request: {
+        story: 'Helena Vance delivered the Wax-Sealed Dispatch.',
+        characterStyle: 'Painterly 2D cel animation',
+        format: 'short',
+        platform: 'YouTube Shorts',
+        durationMode: 'automatic',
+        generationMode: 'image',
+        storyMode: 'auto',
+      },
+      title: 'Border Courier',
+      storyBible: genAliasBible,
+      styleProfile: {
+        artStyle: 'Painterly 2D cel animation',
+        styleFamily: 'illustration_2d',
+        colorPalette: 'ochre and slate',
+        lighting: 'overcast daylight',
+        aspectRatio: '9:16',
+      } as any,
+      scenes: dupTestScenes,
+      totalEstimatedSeconds: 6,
+      createdAt: new Date().toISOString(),
+    } as any,
+    'short',
+    'YouTube Shorts'
+  );
+  assert.ok(exportedMd.includes('## Prop Continuity Sheet'), 'Export must preserve exact Prop Continuity Sheet heading');
+  assert.ok(exportedMd.includes('Wax-Sealed Dispatch'), 'Referenced prop must be kept in Prop Continuity Sheet');
+  assert.ok(!exportedMd.includes('Brass Astrolabe'), '0-reference prop must be pruned from Prop Continuity Sheet');
+
+  // 7. System instruction includes concise repeated wardrobe reminder & documentary cutaway rules
+  const genSys = buildImageBatchSystemInstruction(
+    { artStyle: 'Painterly 2D cel animation', styleFamily: 'illustration_2d', colorPalette: 'ochre and slate', lighting: 'overcast daylight' } as any,
+    '--ar 9:16',
+    genAliasBible
+  );
+  assert.ok(/short visual anchor phrase/i.test(genSys), 'Batch system instruction must require concise wardrobe anchor phrase');
+  assert.ok(/documentary cutaways/i.test(genSys), 'Batch system instruction must allow documentary cutaways');
+
+  console.log('PASS: Generalized root-cause unit tests (multi-word modifiers, unique surname alias, structural grammar guards, boilerplate-stripped duplicate check, cutaway-aware whiplash, unused prop pruning)');
 
   console.log('\nAll Text-to-Image behavior tests passed!');
 })().catch((err) => {

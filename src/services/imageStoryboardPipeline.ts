@@ -1049,10 +1049,10 @@ export function buildImageBatchSystemInstruction(
   return [
     'You are a storyboard prompt writer crafting concise, self-contained Text-to-Image prompts.',
     'Core Rules:',
-    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Use each active Cast, Location (on Wide/Medium beats), and Prop EXACT Continuity Sheet name verbatim so reference plates auto-attach. For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces concisely (brief 4-8 word cue—do NOT paste giant character paragraphs onto every beat). For crowd cast entries (e.g. Townspeople), use a concise 4-8 word crowd cue instead of re-pasting a full multi-outfit crowd paragraph on every beat. On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
+    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Use each active Cast, Location (on Wide/Medium beats), and Prop EXACT Continuity Sheet name verbatim so reference plates auto-attach. For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces concisely; when a Cast or Group reference is attached, keep repeated wardrobe reminders concise using a short visual anchor phrase (4-8 words) rather than re-pasting the full sheet paragraph on every consecutive beat. For crowd cast entries (e.g. Townspeople), use a concise 4-8 word crowd cue instead of re-pasting a full multi-outfit crowd paragraph on every beat. On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
     '2. CLEAN PROSE: Write 1-2 smooth sentences with no meta labels ("Wide:", "Palette:"), no buzzwords (8K, 4K, masterpiece, ultra-detailed, hyperrealistic), and no snake_case JSON IDs inside imagePrompt or visualFocus.',
     '3. EXPRESSIVE FACIAL MICRO-CUES & GROUNDED GESTURES: Never use flat emotion labels ("looks scared", "sad expression"). Show observable cues (brows, eyelids, lips, explicit eye-gaze target) and physical weight/contact (gripping, bracing, shoulder/torso lean) rather than passive warm-up wording ("about to", "preparing to").',
-    '4. SHOT PLAN & SPATIAL CONTINUITY: Follow each beat\'s Planned Shot/Angle/Setting; hold one location per scene without A -> B -> A ping-pong. Respect [INTERIOR] vs [EXTERIOR] prepositions, maintain 180-degree screen direction, and never run 3+ Eye-Level shots in a row. On exterior beats, show a natural sky and distant horizon depth (clouds, distant rooftops/spires/hills) matching the locked art style—never flat solid-color skies unless the user explicitly requested a flat/solid-backdrop style.',
+    '4. SHOT PLAN & SPATIAL CONTINUITY: Follow each beat\'s Planned Shot/Angle/Setting. Treat a scene\'s location as its primary default, not a rigid lock: allow 1-2 beat documentary cutaways to another established Story Bible location when narration explicitly shifts subject or action, without rapid alternating ping-pong (A -> B -> A -> B). Only attach character-owned props when that owner or scene context actually brings the prop. Respect [INTERIOR] vs [EXTERIOR] prepositions, maintain 180-degree screen direction, and never run 3+ Eye-Level shots in a row. On exterior beats, show a natural sky and distant horizon depth (clouds, distant rooftops/spires/hills) matching the locked art style—never flat solid-color skies unless the user explicitly requested a flat/solid-backdrop style.',
     '5. LIGHTING & WORLD STATES: Honor each location\'s lighting, and let explicit narration shifts (time-of-day, weather, blackout) override it cleanly. Once night/blackout starts, keep subsequent scenes dark/unlit (overhead fluorescents and streetlights unlit) until morning/dawn/time jump; never mix sunlight and moonlight. Respect firstSceneIndex, withheldSecrets, active ageStages (never leak adult traits onto infants/children), stateChanges, propStates, and locationStates. PERSISTENT CROWD SCALE: once a street or square fills with dozens or hundreds of people, keep that dense background crowd present in every following scene in that area until narration explicitly says the crowd disperses—even when the foreground focuses on 1-2 subjects or officials on a stage. Never rewind an already-completed action. Stage intense beats as clear PG-13 camera-visible physical actions; keep modern analogies grounded without teleporting historical props.',
     '6. FROZEN VISUAL PROOF: Write visualFocus BEFORE imagePrompt (1 concrete visible line). Show visible physical proof for quantity/claim narration. Use sharp pattern-interrupt Close-Ups or Low-Angles on short pivot beats. Capture ONE frozen instant with subtle foreground depth: zero camera motion verbs, zero motion blur, zero audio/SFX cues, zero unfilmable inner thoughts.',
     `7. YEAR STAMP: ONLY when a beat narration explicitly contains a 4-digit calendar year, set yearStamp to that year and include crisp foreground overlay lettering placed flat in the upper frame (never carved or displayed on physical screens/walls/props) reading that exact year in ${typoText}. Zero year plaques/dates on beats without a 4-digit year.`,
@@ -2481,6 +2481,7 @@ const PROMPT_STOPWORDS = new Set([
   'angle', 'view', 'style', 'rendered', 'lighting', 'light', 'palette', 'color', 'scene', 'image',
   'shows', 'showing', 'their', 'there', 'they', 'them', 'her', 'his', 'she', 'him', 'its', 'are',
   'was', 'were', 'has', 'have', 'had', 'not', 'but', 'all', 'one', 'two', 'out', 'off', 'top',
+  'wide', 'medium', 'close', 'extreme',
 ]);
 
 export const NON_PHOTOREAL_FAMILIES: ReadonlySet<VisualStyleFamily> = new Set([
@@ -2831,10 +2832,86 @@ function collectLocationLockWords(loc?: StoryBibleLocation): Set<string> {
   return shared;
 }
 
+function collectCastAndPropLockWords(
+  bible: StoryBible,
+  beat: Beat,
+  prevBeat: Beat
+): Set<string> {
+  const shared = new Set<string>();
+  const castById = new Map(bible.cast.map((c) => [c.id, c]));
+  const propById = new Map((bible.props || []).map((p) => [p.id, p]));
+  const activeCast = new Set<StoryBibleCastMember>();
+  const activeProps = new Set<StoryBibleProp>();
+
+  for (const cid of [...(beat.castIds || []), ...(prevBeat.castIds || [])]) {
+    const member = castById.get(cid);
+    if (member) activeCast.add(member);
+  }
+  const beatPropIds = [
+    ...((beat as { propIds?: string[] }).propIds || []),
+    ...((prevBeat as { propIds?: string[] }).propIds || []),
+    ...(beat.visibleIds || []),
+    ...(prevBeat.visibleIds || []),
+    ...(beat.focusId ? [beat.focusId] : []),
+    ...(prevBeat.focusId ? [prevBeat.focusId] : []),
+  ];
+  for (const pid of beatPropIds) {
+    const prop = propById.get(pid);
+    if (prop) activeProps.add(prop);
+  }
+
+  const combinedPrompts = `${beat.imagePrompt || ''} ${prevBeat.imagePrompt || ''}`;
+  for (const member of bible.cast) {
+    if (!activeCast.has(member) && member.name) {
+      const rx = new RegExp(`\\b${escapeRegExp(member.name)}(?=$|[\\s.,;:!?)'"])`, 'i');
+      if (rx.test(combinedPrompts)) activeCast.add(member);
+    }
+  }
+  for (const prop of bible.props || []) {
+    if (!activeProps.has(prop) && prop.name) {
+      const rx = new RegExp(`\\b${escapeRegExp(prop.name)}(?=$|[\\s.,;:!?)'"])`, 'i');
+      if (rx.test(combinedPrompts)) activeProps.add(prop);
+    }
+  }
+
+  const parts: string[] = [];
+  for (const c of activeCast) {
+    parts.push(
+      c.name,
+      c.visualLock,
+      c.shortLock || '',
+      c.exteriorLock || '',
+      c.interiorLock || '',
+      c.faceLock || '',
+      c.detailLock || ''
+    );
+  }
+  for (const p of activeProps) {
+    parts.push(
+      p.name,
+      p.shortLock || '',
+      p.exteriorLock || '',
+      p.interiorLock || '',
+      p.detailLock || ''
+    );
+  }
+
+  const joined = parts
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ');
+  for (const w of joined.split(/\s+/)) {
+    if (w.length >= 3) shared.add(w);
+  }
+  return shared;
+}
+
 function promptContentWords(
   prompt: string,
   sharedStyleWords?: Set<string>,
-  sharedLocationWords?: Set<string>
+  sharedLocationWords?: Set<string>,
+  sharedCastPropWords?: Set<string>
 ): Set<string> {
   const cleaned = prompt
     .replace(/--ar\s+\d+:\d+/gi, ' ')
@@ -2846,7 +2923,8 @@ function promptContentWords(
       w.length >= 3 &&
       !PROMPT_STOPWORDS.has(w) &&
       !sharedStyleWords?.has(w) &&
-      !sharedLocationWords?.has(w)
+      !sharedLocationWords?.has(w) &&
+      !sharedCastPropWords?.has(w)
     ) {
       out.add(w);
     }
@@ -2939,16 +3017,26 @@ export function findImageContinuityIssues(
         });
       }
 
-      // 3. Intra-scene location ping-pong (A -> B -> A)
+      // 3. Intra-scene location whiplash: reserve for rapid alternating ping-pong (A -> B -> A -> B)
+      //    or jumps to an unexplained/unregistered location (!locById.has(midLoc)).
+      //    Allow a single clean mid-scene cutaway (A -> B -> A) to an established Story Bible location.
       if (i >= 2 && b.locationId && beats[i - 1].locationId && beats[i - 2].locationId) {
-        if (b.locationId === beats[i - 2].locationId && b.locationId !== beats[i - 1].locationId) {
-          const prevLocName = locById.get(beats[i - 1].locationId!)?.name || beats[i - 1].locationId;
-          issues.push({
-            sceneIndex: sc.index,
-            beatIndex: beats[i - 1].beatIndex,
-            code: 'location_whiplash',
-            message: `Location bounces through ${prevLocName} and right back inside Scene ${sc.index}.`,
-          });
+        const midLoc = beats[i - 1].locationId!;
+        const isABA = b.locationId === beats[i - 2].locationId && b.locationId !== midLoc;
+        if (isABA) {
+          const isUnregisteredMid = !locById.has(midLoc);
+          const isRapidPingPong = i >= 3 && beats[i - 3].locationId === midLoc;
+          if (isUnregisteredMid || isRapidPingPong) {
+            const prevLocName = locById.get(midLoc)?.name || midLoc;
+            issues.push({
+              sceneIndex: sc.index,
+              beatIndex: beats[i - 1].beatIndex,
+              code: 'location_whiplash',
+              message: isUnregisteredMid
+                ? `Location jumps to unregistered "${prevLocName}" and right back inside Scene ${sc.index}.`
+                : `Location rapidly ping-pongs through ${prevLocName} inside Scene ${sc.index}.`,
+            });
+          }
         }
       }
 
@@ -2976,11 +3064,13 @@ export function findImageContinuityIssues(
         const curAngle = (b.cameraAngle || '').toLowerCase();
         const prevAngle = (prev.cameraAngle || '').toLowerCase();
         const sameAngle = Boolean(curAngle && prevAngle && curAngle === prevAngle);
-        if (sameLoc) {
+        const differentAngle = Boolean(curAngle && prevAngle && curAngle !== prevAngle);
+        if (sameLoc && !differentAngle) {
           const sharedLocWords = collectLocationLockWords(loc);
+          const sharedCastPropWords = collectCastAndPropLockWords(bible, b, prev);
           const sim = jaccardSimilarity(
-            promptContentWords(promptText, sharedStyleWords, sharedLocWords),
-            promptContentWords(prev.imagePrompt || '', sharedStyleWords, sharedLocWords)
+            promptContentWords(promptText, sharedStyleWords, sharedLocWords, sharedCastPropWords),
+            promptContentWords(prev.imagePrompt || '', sharedStyleWords, sharedLocWords, sharedCastPropWords)
           );
           if ((sameShot && sim >= 0.55) || (sameShot && sameAngle && sim >= 0.38) || sim >= 0.72) {
             const refLabel = isCrossScene

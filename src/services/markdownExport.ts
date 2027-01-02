@@ -1,6 +1,6 @@
 import { Beat, GenerationMode, Scene, StoryFormat, StoryGenerationResult } from '../types';
 import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineExport';
-import { isConfinedSingleSettingStory } from './pipeline/activeHelpers';
+import { escapeRegExp, isConfinedSingleSettingStory } from './pipeline/activeHelpers';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
 import { formatAttachReferencesLine } from './storyReferences';
 import { stripLightingFromArtStyle } from './textSanitizers';
@@ -401,10 +401,39 @@ export function generateProductionMarkdown(
     lines.push('');
   }
 
+  const referencedPropIds = new Set<string>();
+  const propSearchCorpusParts: string[] = [];
+  for (const scene of scenes) {
+    if (scene.narratorLine) {
+      propSearchCorpusParts.push(scene.narratorLine);
+    }
+    for (const beat of scene.beats || []) {
+      const legacyPropIds = (beat as Beat & { propIds?: string[] }).propIds;
+      for (const pid of legacyPropIds || []) {
+        if (pid) referencedPropIds.add(pid);
+      }
+      for (const vid of beat.visibleIds || []) {
+        if (vid) referencedPropIds.add(vid);
+      }
+      if (beat.focusId) {
+        referencedPropIds.add(beat.focusId);
+      }
+      if (beat.textSpan) propSearchCorpusParts.push(beat.textSpan);
+      if (beat.imagePrompt) propSearchCorpusParts.push(beat.imagePrompt);
+      if (beat.startFramePrompt) propSearchCorpusParts.push(beat.startFramePrompt);
+      if (beat.i2vMotionPrompt) propSearchCorpusParts.push(beat.i2vMotionPrompt);
+    }
+  }
+  const propSearchCorpus = propSearchCorpusParts.join('\n');
+
   const locationKeySet = new Set(locEntries.map(([name]) => normalizeLookupKey(name)).filter(Boolean));
   const bibleProps = (result.storyBible?.props || []).filter((prop) => {
     const key = normalizeLookupKey(prop.name || '');
-    return !key || !locationKeySet.has(key);
+    if (key && locationKeySet.has(key)) return false;
+    if (prop.id && referencedPropIds.has(prop.id)) return true;
+    const pname = (prop.name || '').trim();
+    if (!pname) return false;
+    return new RegExp(`\\b${escapeRegExp(pname)}\\b`, 'i').test(propSearchCorpus);
   });
   if (bibleProps.length > 0) {
     lines.push('## Prop Continuity Sheet');

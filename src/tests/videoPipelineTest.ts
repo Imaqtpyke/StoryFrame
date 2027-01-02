@@ -4001,6 +4001,20 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
           i2vMotionPrompt: '(~3s clip) Clara walks across the courtyard stones. Audio: Wind gusts, no spoken dialogue.',
           imagePrompt: '(~3s clip) Clara walks across the courtyard stones. Audio: Wind gusts, no spoken dialogue.',
         },
+        {
+          beatIndex: 4,
+          textSpan: 'She ran right back inside.',
+          estimatedSeconds: 3,
+          locationId: 'hall',
+          castIds: ['clara'],
+          shotType: 'Medium Shot',
+          cameraAngle: 'High-Angle',
+          cameraMovement: 'Handheld POV',
+          startFramePrompt:
+            'Medium high-angle shot of Clara in a red coat stepping back into the wooden hall, PS1 retro low-poly 3D. --ar 9:16',
+          i2vMotionPrompt: '(~3s clip) Clara pulls the heavy wooden door shut behind her. Audio: Door latch clicking, no spoken dialogue.',
+          imagePrompt: '(~3s clip) Clara pulls the heavy wooden door shut behind her. Audio: Door latch clicking, no spoken dialogue.',
+        },
       ],
     },
   ];
@@ -4932,6 +4946,133 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     assert.ok(!propNames.includes('Wooden Stage'), `Redundant structure prop "Wooden Stage" must be dropped: ${JSON.stringify(propNames)}`);
     assert.ok(propNames.includes('Wooden Flute'), `Distinct portable prop "Wooden Flute" must be kept: ${JSON.stringify(propNames)}`);
     console.log('PASS: Live-fix checks (solid-backdrop stripping, checkpoint resume cleanup, redundant structure prop filter, natural-sky/crowd-scale/concise-crowd-cue rules)');
+  }
+
+  // 8) Cutaway-aware location_whiplash & concise wardrobe/cutaway prompt rules
+  {
+    const cutBible: StoryBible = {
+      ...abVidBible,
+      locations: [
+        {
+          id: 'loc_a',
+          name: 'Town Square',
+          locationType: 'exterior',
+          visualLock: 'Open cobblestone town square with clock tower and market stalls',
+          moodTag: 'midday daylight',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'loc_b',
+          name: 'City Council Hall',
+          locationType: 'interior',
+          visualLock: 'Stone council chamber with long oak table and arched windows',
+          moodTag: 'warm daylight',
+          firstSceneIndex: 1,
+        },
+      ],
+    };
+
+    const makeBeat = (beatIndex: number, locationId: string, shotType: string, cameraAngle: string, cameraMovement: string) => ({
+      beatIndex,
+      textSpan: `Beat ${beatIndex} narration.`,
+      estimatedSeconds: 5,
+      locationId,
+      castIds: ['clara'],
+      shotType,
+      cameraAngle,
+      cameraMovement,
+      startFramePrompt: `${shotType} ${cameraAngle.toLowerCase()} shot of Clara standing calmly at the ${locationId === 'loc_b' ? 'City Council Hall' : 'Town Square'}, Stylized 2D animation. --ar 9:16`,
+      i2vMotionPrompt: '(~5s clip) Clara shifts her weight and glances across the space as the camera moves gently.',
+      imagePrompt: '(~5s clip) Clara shifts her weight and glances across the space as the camera moves gently.',
+      ambientSfx: 'soft room ambience',
+    });
+
+    // 8a. Single clean cutaway (A -> B -> A) with registered B must NOT emit location_whiplash
+    const cleanCutawayIssues = findVideoContinuityIssues(
+      [
+        {
+          index: 1,
+          narratorLine: 'Clara watched the square, officials debated inside, then the square grew quiet.',
+          estimatedSeconds: 15,
+          beats: [
+            makeBeat(1, 'loc_a', 'Wide Shot', 'Low-Angle', 'Slow Push-In'),
+            makeBeat(2, 'loc_b', 'Medium Shot', 'High-Angle', 'Lateral Parallax Truck'),
+            makeBeat(3, 'loc_a', 'Close-Up', 'Overhead', 'Subtle 30-Degree Arc'),
+          ],
+        },
+      ],
+      cutBible
+    );
+    assert.ok(
+      !cleanCutawayIssues.some((i) => i.code === 'location_whiplash'),
+      `Single clean cutaway A -> B -> A with registered B must NOT emit location_whiplash, got: ${JSON.stringify(cleanCutawayIssues.filter((i) => i.code === 'location_whiplash'))}`
+    );
+
+    // 8b. Rapid ping-pong (A -> B -> A -> B) MUST emit location_whiplash
+    const pingPongIssues = findVideoContinuityIssues(
+      [
+        {
+          index: 1,
+          narratorLine: 'The camera kept bouncing back and forth rapidly.',
+          estimatedSeconds: 20,
+          beats: [
+            makeBeat(1, 'loc_a', 'Wide Shot', 'Low-Angle', 'Slow Push-In'),
+            makeBeat(2, 'loc_b', 'Medium Shot', 'High-Angle', 'Lateral Parallax Truck'),
+            makeBeat(3, 'loc_a', 'Close-Up', 'Overhead', 'Subtle 30-Degree Arc'),
+            makeBeat(4, 'loc_b', 'Medium Shot', 'Dutch Angle', 'Handheld POV'),
+          ],
+        },
+      ],
+      cutBible
+    );
+    assert.ok(
+      pingPongIssues.some((i) => i.code === 'location_whiplash'),
+      `Rapid ping-pong A -> B -> A -> B MUST emit location_whiplash, got: ${pingPongIssues.map((i) => i.code).join(', ')}`
+    );
+
+    // 8c. Unregistered jump (A -> unknown -> A) MUST emit location_whiplash
+    const unregisteredIssues = findVideoContinuityIssues(
+      [
+        {
+          index: 1,
+          narratorLine: 'Clara watched the square, cut to nowhere, and returned.',
+          estimatedSeconds: 15,
+          beats: [
+            makeBeat(1, 'loc_a', 'Wide Shot', 'Low-Angle', 'Slow Push-In'),
+            makeBeat(2, 'unregistered_nowhere', 'Medium Shot', 'High-Angle', 'Lateral Parallax Truck'),
+            makeBeat(3, 'loc_a', 'Close-Up', 'Overhead', 'Subtle 30-Degree Arc'),
+          ],
+        },
+      ],
+      cutBible
+    );
+    assert.ok(
+      unregisteredIssues.some((i) => i.code === 'location_whiplash'),
+      `Unregistered jump A -> unknown -> A MUST emit location_whiplash, got: ${unregisteredIssues.map((i) => i.code).join(', ')}`
+    );
+
+    // 8d. buildVideoBatchSystemInstruction includes concise wardrobe anchor, owner-gated prop, and documentary cutaway rules
+    const cutSysInst = buildVideoBatchSystemInstruction({
+      styleProfile: abVidStyle,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+      bible: cutBible,
+    });
+    assert.ok(
+      /When a Cast\/Group reference is attached, keep repeated wardrobe reminders concise/i.test(cutSysInst),
+      'System instruction must instruct concise repeated wardrobe reminders when Cast/Group reference is attached'
+    );
+    assert.ok(
+      /Only attach character-owned props when that owner or the scene context actually brings the prop/i.test(cutSysInst),
+      'System instruction must gate character-owned props on owner/scene context'
+    );
+    assert.ok(
+      /primary default, not a rigid lock/i.test(cutSysInst) && /1-2 beat documentary cutaways/i.test(cutSysInst),
+      'System instruction must allow 1-2 beat documentary cutaways to established Story Bible locations'
+    );
+
+    console.log('PASS: Cutaway-aware location_whiplash & concise wardrobe/cutaway prompt rules');
   }
 
   console.log('\nAll Text-to-Video pipeline tests passed!');

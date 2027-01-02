@@ -186,6 +186,62 @@ const CUT_PREPOSITIONS = new Set([
   'along',
 ]);
 
+const STRUCTURAL_DETERMINERS = new Set([
+  'a',
+  'an',
+  'the',
+  'his',
+  'her',
+  'their',
+  'its',
+  'my',
+  'our',
+  'this',
+  'that',
+  'these',
+  'those',
+]);
+
+const STRUCTURAL_PREPOSITIONS = new Set([
+  ...CUT_PREPOSITIONS,
+  'of',
+  'onto',
+  'below',
+  'between',
+  'near',
+  'upon',
+  'about',
+  'since',
+  'alongside',
+  'inside',
+  'outside',
+  'within',
+  'past',
+  'off',
+  'among',
+  'amongst',
+  'till',
+  'via',
+  'underneath',
+  'amid',
+]);
+
+function isPrepositionToken(cleanWord: string): boolean {
+  return STRUCTURAL_PREPOSITIONS.has(cleanWord);
+}
+
+function isInvalidSplitBeforeDeterminer(
+  lastClean: string,
+  nextClean: string,
+  endsWithClausePunct: boolean
+): boolean {
+  if (!STRUCTURAL_DETERMINERS.has(nextClean)) return false;
+  if (endsWithClausePunct) return false;
+  if (CONJUNCTIONS.has(lastClean)) return false;
+  if (isPrepositionToken(lastClean)) return false;
+  return true;
+}
+
 const STRANDED_FUNCTION_WORDS = new Set([
   'the',
   'a',
@@ -1480,9 +1536,26 @@ export function hasInvalidSplitEnding(
   if (
     nextBeatText &&
     !endsWithClausePunct &&
+    isPrepositionToken(lastClean)
+  ) {
+    return { invalid: true, token: lastClean, reason: 'ends on preposition' };
+  }
+  if (
+    nextBeatText &&
+    !endsWithClausePunct &&
     (STRANDED_FUNCTION_WORDS.has(lastClean) || WEAK_TRAILING_MODIFIERS.has(lastClean))
   ) {
     return { invalid: true, token: lastClean, reason: 'ends on determiner/preposition' };
+  }
+  if (
+    nextBeatText &&
+    isInvalidSplitBeforeDeterminer(lastClean, nextClean, endsWithClausePunct)
+  ) {
+    return {
+      invalid: true,
+      token: `${lastClean} ${nextClean}`,
+      reason: `splits directly before determiner "${nextClean}"`,
+    };
   }
   if (nextBeatText && TRAILING_LINKING_OR_AUX_VERBS.has(lastClean)) {
     return { invalid: true, token: lastClean, reason: 'ends on linking/auxiliary verb' };
@@ -1856,6 +1929,10 @@ export function splitSentenceIntoPhraseBeats(
         } else if (!endsWithClausePunct) {
           if (isMidProperName) {
             chunkCost += 2200;
+          } else if (isPrepositionToken(lastClean)) {
+            chunkCost += 2600;
+          } else if (isInvalidSplitBeforeDeterminer(lastClean, nextClean, endsWithClausePunct)) {
+            chunkCost += 2600;
           } else if (STRANDED_FUNCTION_WORDS.has(lastClean) || WEAK_TRAILING_MODIFIERS.has(lastClean)) {
             chunkCost += 2400;
           } else if (TRAILING_LINKING_OR_AUX_VERBS.has(lastClean)) {
@@ -1944,9 +2021,6 @@ export function splitSentenceIntoPhraseBeats(
         // 3. Before coordinating/subordinating conjunctions
         if (CONJUNCTIONS.has(nextClean) && safeBeforeBoundary) {
           chunkCost -= shortForm && nextClean === 'or' ? 120 : 90;
-        }
-        if (shortForm && nextClean === 'citing' && safeBeforeBoundary) {
-          chunkCost -= 95;
         }
 
         // 4. Keep relative "that"/"which" clause attached to its noun unless needed for <=8w cap
