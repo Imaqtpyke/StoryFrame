@@ -53,6 +53,7 @@ import {
   enforceShotPlanDiversity,
   parseAndValidateShotPlan,
   STORY_SHOT_PLAN_RESPONSE_SCHEMA,
+  syncEyeLevelOpeningToPlannedAngle,
   type PlannedBeatShot,
   type ShotPlanBeatInput,
   type ShotPlanEntityRegistry,
@@ -1667,7 +1668,13 @@ export function validateAndPolishImageScenes(
         /^eye[-\s]level$/i.test(cleanedRawAngle)
           ? syncedFraming.cameraAngle || cleanedRawAngle
           : cleanedRawAngle;
-      const cameraAngle = normalizeKnownAngleLabel(rawCandidateAngle);
+      const angleSynced = syncEyeLevelOpeningToPlannedAngle(
+        prompt,
+        normalizeKnownAngleLabel(rawCandidateAngle),
+        plannedShot?.cameraAngle
+      );
+      prompt = angleSynced.prompt;
+      const cameraAngle = angleSynced.cameraAngle;
       const shotType =
         syncedFraming.shotType ||
         generatedBeat?.shotType ||

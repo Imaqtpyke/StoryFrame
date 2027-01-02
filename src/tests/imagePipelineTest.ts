@@ -54,6 +54,7 @@ import {
   buildFallbackShotPlan,
   buildShotPlanPrompt,
   enforceShotPlanDiversity,
+  syncEyeLevelOpeningToPlannedAngle,
   parseAndValidateShotPlan,
   STORY_SHOT_PLAN_RESPONSE_SCHEMA,
 } from '../services/pipeline/shotPlanner';
@@ -8568,6 +8569,50 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     assert.ok(!propNames.includes('Bridge'), `Bridge should be pruned as part of Stone Bridge: ${propNames}`);
     assert.ok(propNames.includes('Iron Key'), `Portable Iron Key must be kept: ${propNames}`);
     console.log('PASS: redundant location-contained props are pruned while portable props remain');
+  }
+
+  // Test: 4-beat Eye-Level sequence is broken deterministically to <= 2 consecutive Eye-Level beats
+  {
+    const eyePlan = enforceShotPlanDiversity({
+      beats: [1, 2, 3, 4].map((beatIndex) => ({
+        beatIndex,
+        sceneIndex: 1,
+        beatInScene: beatIndex,
+        narrationSpan: `Beat ${beatIndex} narration.`,
+        locationId: 'l_main',
+        castIds: ['c_hero'],
+        propIds: [],
+        shotSize: 'Medium',
+        cameraAngle: 'Eye-Level',
+        visualProof: `Visual ${beatIndex}`,
+        stateNotes: null,
+      })),
+      diversityAdjustments: [],
+    });
+    let run = 0;
+    let maxRun = 0;
+    for (const b of eyePlan.beats) {
+      if (/^eye[\s-]*level$/i.test(b.cameraAngle)) {
+        run++;
+        if (run > maxRun) maxRun = run;
+      } else {
+        run = 0;
+      }
+    }
+    assert.ok(maxRun <= 2, `Expected max consecutive Eye-Level run <= 2, got ${maxRun}: ${JSON.stringify(eyePlan.beats.map((b) => b.cameraAngle))}`);
+    assert.ok(
+      /^low[\s-]*angle$|^high[\s-]*angle$/i.test(eyePlan.beats[2].cameraAngle),
+      `Expected 3rd Eye-Level beat rotated to low-angle or high-angle, got ${eyePlan.beats[2].cameraAngle}`
+    );
+
+    const synced = syncEyeLevelOpeningToPlannedAngle(
+      'Medium eye-level shot of Hero standing at Courtyard.',
+      'Eye-Level',
+      'low-angle'
+    );
+    assert.strictEqual(synced.cameraAngle, 'Low-Angle');
+    assert.ok(synced.prompt.startsWith('Medium low-angle shot'), `Expected opening synced to low-angle: ${synced.prompt}`);
+    console.log('PASS: 4-beat Eye-Level sequence broken to <=2 consecutive and drifted eye-level syncs to planned angle');
   }
 
   console.log('\nAll Text-to-Image behavior tests passed!');

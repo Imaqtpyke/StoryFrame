@@ -351,7 +351,8 @@ export function enforceShotPlanDiversity(plan: StoryShotPlan): StoryShotPlan {
     first.cameraAngle = newAngle;
   }
 
-  // 2. Break 3+ consecutive identical shotSize or cameraAngle
+  // 2. Break 3+ consecutive identical shotSize or cameraAngle (across scene boundaries too)
+  let eyeLevelAltToggle = 0;
   for (let i = 2; i < beats.length; i++) {
     const b0 = beats[i - 2];
     const b1 = beats[i - 1];
@@ -366,7 +367,15 @@ export function enforceShotPlanDiversity(plan: StoryShotPlan): StoryShotPlan {
 
     if (isSameShotValue(b0.cameraAngle, b1.cameraAngle) && isSameShotValue(b1.cameraAngle, b2.cameraAngle)) {
       const nextBeat = beats[i + 1];
-      const replacement = pickNextValue(b2.cameraAngle, nextBeat?.cameraAngle, CAMERA_ANGLE_ROTATION);
+      let replacement: string;
+      if (/\beye[\s-]*level\b/i.test(b2.cameraAngle)) {
+        const primary = eyeLevelAltToggle % 2 === 0 ? 'low-angle' : 'high-angle';
+        const fallback = primary === 'low-angle' ? 'high-angle' : 'low-angle';
+        replacement = nextBeat && isSameShotValue(primary, nextBeat.cameraAngle) ? fallback : primary;
+        eyeLevelAltToggle++;
+      } else {
+        replacement = pickNextValue(b2.cameraAngle, nextBeat?.cameraAngle, CAMERA_ANGLE_ROTATION);
+      }
       adjustments.push(`beat ${b2.beatIndex}: cameraAngle run "${b2.cameraAngle}" -> "${replacement}"`);
       b2.cameraAngle = replacement;
     }
@@ -376,6 +385,54 @@ export function enforceShotPlanDiversity(plan: StoryShotPlan): StoryShotPlan {
     beats,
     diversityAdjustments: adjustments,
   };
+}
+
+function normalizePlannedAngleDisplay(raw: string): string {
+  const low = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (/^low[\s-]*angle$/.test(low)) return 'Low-Angle';
+  if (/^high[\s-]*angle$/.test(low)) return 'High-Angle';
+  if (/^overhead$/.test(low)) return 'Overhead';
+  if (/^dutch[\s-]*angle$/.test(low)) return 'Dutch Angle';
+  if (/^over[\s-]*the[\s-]*shoulder$/.test(low)) return 'Over-the-Shoulder';
+  if (/^worm'?s?[\s-]*eye$/.test(low)) return "Worm's-Eye";
+  return 'Eye-Level';
+}
+
+/**
+ * If the model drifted back to "eye-level" on a beat whose Stage 2 Shot Plan
+ * explicitly assigned a non-Eye-Level angle, sync both the opening prompt
+ * phrase and cameraAngle metadata back to the planned angle.
+ */
+export function syncEyeLevelOpeningToPlannedAngle(
+  prompt: string,
+  actualAngle: string,
+  plannedAngle?: string
+): { prompt: string; cameraAngle: string } {
+  const isActualEyeLevel = !actualAngle || /^eye[\s-]*level$/i.test(actualAngle.trim());
+  const isPlannedEyeLevel = !plannedAngle || /^eye[\s-]*level$/i.test(plannedAngle.trim());
+  if (!isActualEyeLevel || isPlannedEyeLevel) {
+    return { prompt, cameraAngle: actualAngle };
+  }
+  const displayAngle = normalizePlannedAngleDisplay(plannedAngle!);
+  if (displayAngle === 'Eye-Level') {
+    return { prompt, cameraAngle: actualAngle };
+  }
+  const inlineAngle = displayAngle.toLowerCase();
+  const lead = prompt.slice(0, 72);
+  const eyeRe = /\beye[\s-]*level\b/i;
+  let updatedPrompt = prompt;
+  if (eyeRe.test(lead)) {
+    const replacedLead = lead.replace(eyeRe, (m) =>
+      m[0] === m[0].toUpperCase() && m[0] !== m[0].toLowerCase() ? displayAngle : inlineAngle
+    );
+    updatedPrompt = replacedLead + prompt.slice(72);
+  } else {
+    const shotLeadRe = /^((?:extreme\s+wide|wide\s+establishing|medium\s+wide|medium\s+close[\s-]*up|extreme\s+close[\s-]*up|close[\s-]*up|wide|medium|macro|insert|detail)(?:\s+shot)?)\s+(of\b)/i;
+    if (shotLeadRe.test(prompt)) {
+      updatedPrompt = prompt.replace(shotLeadRe, `$1 ${inlineAngle} $2`);
+    }
+  }
+  return { prompt: updatedPrompt, cameraAngle: displayAngle };
 }
 
 function matchMentionedIds(text: string, items: ShotPlanEntityItem[]): string[] {

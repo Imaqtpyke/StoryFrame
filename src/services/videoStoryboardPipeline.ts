@@ -75,6 +75,7 @@ import {
   enforceShotPlanDiversity,
   parseAndValidateShotPlan,
   PlannedBeatShot,
+  syncEyeLevelOpeningToPlannedAngle,
   ShotPlanBeatInput,
   ShotPlanEntityRegistry,
   STORY_SHOT_PLAN_RESPONSE_SCHEMA,
@@ -1028,7 +1029,13 @@ export function validateAndPolishVideoScenes(
         raw?.cameraAngle
       );
       const shotType = formatCameraMovementTitleCase(syncedMeta.shotType).replace(/\bOver-The-Shoulder\b/g, 'Over-the-Shoulder');
-      const cameraAngle = syncedMeta.cameraAngle;
+      const angleSynced = syncEyeLevelOpeningToPlannedAngle(
+        startFrame,
+        syncedMeta.cameraAngle,
+        plannedBeatShot?.cameraAngle
+      );
+      startFrame = angleSynced.prompt;
+      const cameraAngle = angleSynced.cameraAngle;
 
       // Deterministically anchor exact Continuity Sheet names into startFrame (never touching i2vMotionPrompt)
       const resolvedCastIds =
