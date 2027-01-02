@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "tsx src/tests/systemTestSuite.ts",
+    "test": "tsx src/tests/imagePipelineTest.ts && tsx src/tests/videoPipelineTest.ts",
     "eval:corpus": "tsx scripts/evalCorpus.ts",
     "eval:corpus:strict": "tsx scripts/evalCorpus.ts --strict",
     "eval:live": "tsx scripts/liveEval.ts"

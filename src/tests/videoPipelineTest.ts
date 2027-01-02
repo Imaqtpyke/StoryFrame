@@ -6,7 +6,7 @@ import {
   normalizeCompactBible,
   stripPromptMetaLeaksAndIds,
 } from '../services/imageStoryboardPipeline';
-import { planNarrationClips } from '../services/pipeline/lockSanitizers';
+import { planNarrationClips } from '../services/pipeline/activeHelpers';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import { formatEntityDisplayName } from '../services/textSanitizers';
 import { generateProductionMarkdown } from '../services/markdownExport';

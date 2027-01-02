@@ -8,7 +8,7 @@ import {
   StoryGenerationResult,
   VisualStyleFamily,
 } from '../types';
-import { validateAndSanitizeBeat } from './directPipeline';
+import { validateAndSanitizeBeat } from './pipeline/activeHelpers';
 import {
   executeGeminiSchemaCall,
   formatGemini429Error,

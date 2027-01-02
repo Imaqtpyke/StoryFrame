@@ -61,7 +61,7 @@ import {
   stripPromptMetaLeaksAndIds,
   SubtitleStyleSpec,
 } from './imageStoryboardPipeline';
-import { escapeRegExp, planNarrationClips, resolveTargetVideoDuration } from './pipeline/lockSanitizers';
+import { escapeRegExp, planNarrationClips, resolveTargetVideoDuration } from './pipeline/activeHelpers';
 import { sanitizeMotionForStillFrame } from './textSanitizers';
 import { hydrateAllIndexedDbStorage } from './workspaceStorage';
 

@@ -143,13 +143,31 @@ export function sanitizeMotionForStillFrame(text: string): string {
       .replace(/\bcamera\s+(?:[a-z]+ly\s+)?(?:pans?|tilts?|tracks?|dollies|pushes?\s*in|pulls?\s*back|zooms?|glides?|rotates?|sweeps?)[^.,;]*[.,;]?\s*/gi, '')
       .replace(/\b(?:slow|smooth|subtle|dramatic)\s+(?:push[\s-]*in|pull[\s-]*back|pan|tilt|zoom|tracking\s+shot|dolly\s+shot)\b[.,;]?\s*/gi, '')
       .replace(/\b(?:motion\s+blur|directional\s+blur|cuts?\s+to\s+black|cuts?\s+to\s+absolute\s+darkness)\b[.,;]?\s*/gi, '')
-      .replace(/,?\s*\b(?:amber|warm|golden|pale|cool)?\s*light\s+shifting\b/gi, ', angled light')
-      .replace(/\b(?:moving|advancing|rushing)\s+forward(?=\s*,|\s*$)/gi, 'tilted forward')
-      .replace(/\brapid\s+forward\s+velocity\b/gi, 'sweeping vertical crest')
-      .replace(/\bto\s+visually\s+imply\s+the\s+specified\s+height\s+and\s+speed\b/gi, 'showing clear vertical scale and motion')
       .replace(/,\s*,+/g, ',')
       .replace(/\s{2,}/g, ' ')
       .replace(/\s+([.,;!?])/g, '$1')
       .trim()
   );
 }
+
+/**
+ * Strips baked-in lighting clauses (e.g. "bright even lighting", "soft even lighting",
+ * "dramatic chiaroscuro lighting") from an artStyle string without corrupting non-lighting style words.
+ */
+export function stripLightingFromArtStyle(style: string): string {
+  if (!style) return '';
+  return style
+    .replace(
+      /(?:,\s*|\s+)(?:with|under|in)\s+(?:[a-z0-9-]+\s+){0,4}(?:lighting|illumination|daylight|sunlight|moonlight|candlelight|chiaroscuro|rim\s+light(?:ing)?|key\s+light(?:ing)?|backlight(?:ing)?)\b(?=\s*(?:,|\.|;|$))/gi,
+      ''
+    )
+    .replace(
+      /(?:^|,\s*)(?:[a-z0-9-]+\s+){0,4}(?:lighting|illumination|chiaroscuro|rim\s+light(?:ing)?|key\s+light(?:ing)?|backlight(?:ing)?)\s*(?=,|\.|;|$)/gi,
+      ''
+    )
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/^[\s,;:.]+|[\s,;]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+

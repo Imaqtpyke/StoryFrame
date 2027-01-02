@@ -33,7 +33,7 @@ import {
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
 } from './textSanitizers';
-import { escapeRegExp, planNarrationClips } from './pipeline/lockSanitizers';
+import { escapeRegExp, planNarrationClips } from './pipeline/activeHelpers';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
 import {
   findActiveAgeStageForCast,

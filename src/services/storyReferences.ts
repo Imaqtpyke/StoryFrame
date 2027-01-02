@@ -9,7 +9,7 @@ import {
   StoryFormat,
   StyleProfile,
 } from '../types';
-import { escapeRegExp } from './pipeline/lockSanitizers';
+import { escapeRegExp } from './pipeline/activeHelpers';
 
 export interface BeatReferenceSummary {
   cast: string[];
@@ -580,7 +580,7 @@ export function findMissingLocationAnchorIssues(
     for (const bt of sc.beats || []) {
       const shotLow = (bt.shotType || '').toLowerCase();
       if (
-        shotLow.includes('close-up') ||
+        /close[\s-]+up/.test(shotLow) ||
         shotLow.includes('macro') ||
         shotLow.includes('over-the-shoulder')
       ) {
@@ -768,8 +768,8 @@ export function findExactReferenceNameIssues(
       const promptVisual = stripEmbeddedSubtitleText(getPromptText(bt));
       if (!promptVisual) continue;
       const shotLow = (bt.shotType || '').toLowerCase();
-      const isExtremeCloseUp = shotLow.includes('extreme close-up') || shotLow.includes('macro');
-      const isTightCloseUp = shotLow.includes('close-up') || shotLow.includes('macro');
+      const isExtremeCloseUp = /extreme\s+close[\s-]+up/.test(shotLow) || shotLow.includes('macro');
+      const isTightCloseUp = /close[\s-]+up/.test(shotLow) || shotLow.includes('macro');
 
       // Cast exact-name check: only when beat explicitly claims the cast member in castIds (non-ECU)
       // or mentions their shortened alias without using the exact Continuity Sheet name.

@@ -48,7 +48,7 @@ import {
   normalizeRewrittenBeat,
   validateRewrittenBeatContinuity,
 } from '../services/beatRewriteService';
-import { buildBeatPatternDirective } from '../services/storyAdapter';
+import { buildBeatPatternDirective } from '../services/pipeline/activeHelpers';
 import { generateProductionMarkdown } from '../services/markdownExport';
 import {
   detectTailRepetitionLoop,

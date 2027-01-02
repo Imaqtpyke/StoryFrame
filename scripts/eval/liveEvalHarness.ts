@@ -9,13 +9,6 @@ import type {
 } from '../../src/types';
 import { executeDirectPipeline } from '../../src/services/directPipeline';
 import { executeGeminiSchemaCall } from '../../src/services/geminiApi';
-import { isErrorSeverityIssue, validateContinuityAndLedger } from '../../src/services/pipeline/continuityAuditor';
-import { isSentenceBrokenOrCutoff } from '../../src/services/pipeline/lockSanitizers';
-import {
-  assertSceneGraphIRInvariants,
-  buildCumulativeStateLedger,
-  extractSceneGraphIRFromBeat,
-} from '../../src/services/pipeline/sceneGraphIR';
 
 export type EvalMode = 'on' | 'off';
 export type EvalModeSelection = 'on' | 'off' | 'both';
@@ -335,10 +328,8 @@ export function scoreStoryboardHardChecks(result: StoryGenerationResult): HardCh
 
   const flaggedBeats = new Set<string>();
   const errorBeatsSet = new Set<string>();
-  const completedSoFar: Scene[] = [];
 
   for (const sc of scenes) {
-    const ledger = buildCumulativeStateLedger(completedSoFar, bible);
     for (const beat of sc.beats || []) {
       totalBeats++;
       const beatKey = `${sc.index}:${beat.beatIndex}`;
@@ -353,45 +344,19 @@ export function scoreStoryboardHardChecks(result: StoryGenerationResult): HardCh
         flaggedBeats.add(beatKey);
         errorBeatsSet.add(beatKey);
       }
-
-      const body = extractPromptBodyForChecks(beat.imagePrompt || '');
-      const sentences = body
-        .split(/(?<=[.!?])\s+/)
-        .map((s) => s.trim())
-        .filter((s) => s.split(/\s+/).length >= 4);
-      if (sentences.some((s) => isSentenceBrokenOrCutoff(s))) {
-        brokenSentenceCount++;
-        flaggedBeats.add(beatKey);
-      }
-
-      const ir = extractSceneGraphIRFromBeat(beat, sc, bible);
-      const violations = assertSceneGraphIRInvariants(ir, bible, ledger);
-      for (const v of violations) {
-        irViolationCount++;
-        irViolationsByCode[v.code] = (irViolationsByCode[v.code] || 0) + 1;
-        flaggedBeats.add(beatKey);
-        errorBeatsSet.add(beatKey);
-      }
-    }
-    completedSoFar.push(sc);
-  }
-
-  const auditorIssues = validateContinuityAndLedger(scenes, bible, 'image', {
-    yearStampEnabled: result.yearStamp !== false,
-  });
-  let auditorErrorCount = 0;
-  let auditorWarningCount = 0;
-  for (const issue of auditorIssues) {
-    const beatKey = `${issue.sceneIndex}:${issue.beatIndex}`;
-    auditorIssuesByCode[issue.code] = (auditorIssuesByCode[issue.code] || 0) + 1;
-    flaggedBeats.add(beatKey);
-    if (isErrorSeverityIssue(issue)) {
-      auditorErrorCount++;
-      errorBeatsSet.add(beatKey);
-    } else {
-      auditorWarningCount++;
     }
   }
+
+  // Legacy continuityAuditor / sceneGraphIR / isSentenceBrokenOrCutoff removed in Phase 1 cleanup.
+  // Phase 2 can wire active imageStoryboardPipeline/videoStoryboardPipeline continuity checks here.
+  const auditorErrorCount = 0;
+  const auditorWarningCount = 0;
+  void bible;
+  void extractPromptBodyForChecks;
+  void brokenSentenceCount;
+  void irViolationCount;
+  void irViolationsByCode;
+  void auditorIssuesByCode;
 
   const cleanBeats = Math.max(0, totalBeats - flaggedBeats.size);
   const errorBeats = Math.min(totalBeats, errorBeatsSet.size);

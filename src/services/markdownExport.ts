@@ -1,8 +1,9 @@
 import { Beat, GenerationMode, Scene, StoryFormat, StoryGenerationResult } from '../types';
 import { evaluateVideoClipVoiceoverPace, formatSrtTimestamp } from './timelineExport';
-import { isConfinedSingleSettingStory } from './storyAdapter';
+import { isConfinedSingleSettingStory } from './pipeline/activeHelpers';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
 import { formatAttachReferencesLine } from './storyReferences';
+import { stripLightingFromArtStyle } from './textSanitizers';
 
 const DANGLING_SLUG_WORDS = new Set([
   'a',
@@ -136,6 +137,13 @@ export function resolveBeatClipSeconds(
   return Math.max(1, Math.round(raw));
 }
 
+function stripAspectRatioFlag(prompt: string): string {
+  return (prompt || '')
+    .replace(/\s*--ar\s+\d+\s*:\s*\d+\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function getDisplayPromptForBeat(
   beat: Beat,
   result: StoryGenerationResult
@@ -143,7 +151,7 @@ export function getDisplayPromptForBeat(
   const isI2V = result.generationMode === 'video';
   if (isI2V) {
     const startFramePrompt = beat.startFramePrompt || '';
-    const primaryPrompt = beat.i2vMotionPrompt || beat.imagePrompt || '';
+    const primaryPrompt = stripAspectRatioFlag(beat.i2vMotionPrompt || beat.imagePrompt || '');
     return { primaryPrompt, startFramePrompt };
   }
   return { primaryPrompt: beat.imagePrompt || '' };
@@ -294,7 +302,9 @@ export function generateProductionMarkdown(
 
   if (result.styleProfile) {
     lines.push('## Visual Style Profile');
-    lines.push(`- **Art Style:** ${result.styleProfile.artStyle}`);
+    const cleanedArtStyle =
+      stripLightingFromArtStyle(result.styleProfile.artStyle) || result.styleProfile.artStyle;
+    lines.push(`- **Art Style:** ${cleanedArtStyle}`);
     lines.push(`- **Color Palette:** ${result.styleProfile.colorPalette}`);
     lines.push(`- **Lighting:** ${result.styleProfile.lighting}`);
     const locFallback = Object.keys(result.locationSheet || {}).join(', ');

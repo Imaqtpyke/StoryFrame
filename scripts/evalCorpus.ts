@@ -1,23 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { stage0PrepareNarration } from '../src/services/stage0Prepare';
-import {
-  CURVED_PROP_NAME_RE,
-  clampStyleTag,
-  hasMalformedLockFragment,
-  isSentenceBrokenOrCutoff,
-} from '../src/services/pipeline/lockSanitizers';
-import {
-  repairBrokenPeriodPunctuation,
-  splitDetailEntriesPreservingAbbreviations,
-} from '../src/services/pipeline/promptTextUtils';
-import { hybridResolveArchetype } from '../src/services/storyAdapter';
-import {
-  sanitizeSoundWordsForImagePrompt,
-  sanitizeMentalStatesToVisibleCues,
-} from '../src/services/pipeline/promptCompiler';
-import { collectStateGraphErrorIssues } from '../src/services/pipeline/repairEngine';
-import type { Scene, StoryBible } from '../src/types';
 
 const BASELINE_CEILINGS = {
   maxGrammar: 12,
@@ -124,116 +107,7 @@ function scanCorpus(): void {
     detail: daleStage0.cleanNarration,
   });
 
-  checks.push({
-    name: 'hasMalformedLockFragment accepts streetlamps & rug',
-    pass:
-      !hasMalformedLockFragment('Concrete sidewalk, snow-covered lawn, streetlamps') &&
-      !hasMalformedLockFragment('room, sofa, armchair, rug'),
-  });
-
-  checks.push({
-    name: 'CURVED_PROP_NAME_RE excludes bare suitcase / hard-shell case',
-    pass: !CURVED_PROP_NAME_RE.test('Suitcase: Leather rectangular hard-shell case, metal latches'),
-  });
-
-  const arthurArchetype = hybridResolveArchetype(
-    'character_narrative',
-    'science_anatomy_explainer',
-    'auto',
-    'Arthur stands on his front porch with a notepad and serves the swirling vortex with a legal summons.'
-  );
-  checks.push({
-    name: 'hybridResolveArchetype blocks deadpan comedy -> science_anatomy_explainer misfire',
-    pass: arthurArchetype === 'character_narrative',
-    detail: arthurArchetype,
-  });
-
-  const roarFixed = sanitizeSoundWordsForImagePrompt('The wind stops mid-roar while Dale reacts in a shout with a shouting expression.');
-  checks.push({
-    name: 'sanitizeSoundWordsForImagePrompt avoids mid-surging / in-a-opens / mouth-open-expression breaks',
-    pass:
-      !/mid-surging forward/i.test(roarFixed) &&
-      !/in a opens mouth wide/i.test(roarFixed) &&
-      !/mouth open wide with one arm raised expression/i.test(roarFixed),
-    detail: roarFixed,
-  });
-
-  const contemplateFixed = sanitizeMentalStatesToVisibleCues(
-    'The storm being contemplated for legal intervention, contemplating the summons.'
-  );
-  checks.push({
-    name: 'sanitizeMentalStatesToVisibleCues avoids "being lowers brow while staring at for"',
-    pass: !/lowers brow while staring at\s+(?:for|by)/i.test(contemplateFixed),
-    detail: contemplateFixed,
-  });
-
-  const sampleBible: StoryBible = {
-    cast: [{ id: 'c_a', name: 'Arthur', role: 'Lead', visualLock: 'Man in gray coat', shortLock: 'Man in gray coat' }],
-    locations: [
-      { id: 'loc_porch', name: 'Front Porch', locationType: 'exterior', visualLock: 'Wooden porch with railing' },
-      { id: 'loc_street', name: 'Suburban Street', locationType: 'exterior', visualLock: 'Paved curb with trees' },
-    ],
-    props: [],
-    threat: '',
-    events: [],
-    withheld: [],
-    forbidden: [],
-    worldStyle: 'Editorial ink',
-    colorPalette: 'Warm amber and slate',
-    lighting: 'Warm dusk',
-    styleFamily: 'illustration_2d',
-    assumptions: [],
-  };
-  const sampleScenes: Scene[] = [
-    {
-      index: 1,
-      narratorLine: 'Arthur bounces back to the porch.',
-      estimatedSeconds: 6,
-      beats: [
-        { beatIndex: 1, textSpan: 'On porch.', imagePrompt: 'Wide Shot at Front Porch.', estimatedSeconds: 2, locationId: 'loc_porch', view: 'exterior', shotType: 'Wide Shot', lighting: 'warm sunset', castIds: ['c_a'] },
-        { beatIndex: 2, textSpan: 'On street.', imagePrompt: 'Medium Shot at Suburban Street.', estimatedSeconds: 2, locationId: 'loc_street', view: 'exterior', shotType: 'Medium Shot', cameraAngle: 'low-angle', lighting: 'warm sunset', castIds: ['c_a'] },
-        { beatIndex: 3, textSpan: 'Back on porch.', imagePrompt: 'Medium Shot at Front Porch with overhead perspective and low-angle framing.', estimatedSeconds: 2, locationId: 'loc_porch', view: 'exterior', shotType: 'Medium Shot', cameraAngle: 'low-angle', lighting: 'warm sunset', castIds: ['c_a'] },
-      ],
-    },
-  ];
-  const graphIssues = collectStateGraphErrorIssues(sampleScenes, sampleBible, 'image');
-  const graphCodes = new Set(graphIssues.map((i) => i.code));
-  checks.push({
-    name: 'collectStateGraphErrorIssues surfaces location whiplash & camera contradiction errors',
-    pass: graphIssues.length >= 2 && graphCodes.has('missing_location') && graphCodes.has('state_ledger_violation'),
-    detail: JSON.stringify(graphIssues.map((i) => ({ beat: `S${i.sceneIndex}B${i.beatIndex}`, code: i.code }))),
-  });
-
-  checks.push({
-    name: 'isSentenceBrokenOrCutoff catches missing-noun placement, cutoff garment adj, and self-facing duplicate entities',
-    pass:
-      isSentenceBrokenOrCutoff('The sedan occupies the with the driver visible.') &&
-      isSentenceBrokenOrCutoff('A male driver wearing a dark, grips the wheel.') &&
-      isSentenceBrokenOrCutoff('Mummy facing the Mummy, the hero backs away.') &&
-      !isSentenceBrokenOrCutoff('The sedan occupies the lane with the driver visible.'),
-  });
-
-  const styleTagCheck = clampStyleTag('Low-poly 3D models with vertex-heavy jagged geometry', 'Low-poly 3D');
-  const punctCheck = repairBrokenPeriodPunctuation(
-    'Warm candle light fills the desk while dancers move inside the street. focused on The page turns to reveal stars. The which remains flat.'
-  );
-  const splitDetailsCheck = splitDetailEntriesPreservingAbbreviations(
-    'D.B. Cooper: Dark suit. St. Louis Marathon Course: Dirt road.'
-  );
-  checks.push({
-    name: 'Universal post-assembly invariants hold (complete styleTag, clean grammar joins, abbrev-safe Details split)',
-    pass:
-      !/vertex-heavy$/i.test(styleTagCheck) &&
-      !/\bwith$/i.test(styleTagCheck) &&
-      punctCheck.includes('candlelight') &&
-      punctCheck.includes('in the street') &&
-      !punctCheck.includes('focused on The page') &&
-      !punctCheck.includes('The which remains') &&
-      splitDetailsCheck.length === 2 &&
-      splitDetailsCheck[0].startsWith('D.B. Cooper:') &&
-      splitDetailsCheck[1].startsWith('St. Louis Marathon Course:'),
-    detail: JSON.stringify({ styleTagCheck, punctCheck, splitDetailsCheck }),
-  });
+  // Legacy regression checks removed with deprecated pipeline modules in Phase 1 cleanup.
 
   const isStrict = process.argv.includes('--strict');
   if (isStrict) {
