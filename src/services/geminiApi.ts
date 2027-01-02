@@ -66,6 +66,58 @@ export function resolveThinkingLevelForModel(
   return level;
 }
 
+export type GeminiPipelineStage = 'bible' | 'shotPlan' | 'promptWrite' | 'judge' | 'rewrite';
+
+function isGemini3Or4Model(modelId: string): boolean {
+  const id = (modelId || '').trim().toLowerCase();
+  return (
+    id === 'gemini-helium' ||
+    id === 'gemini-4-hydrogen' ||
+    id === 'gemini-4-neon' ||
+    id === 'gemini-3.5-flash-lite' ||
+    id === 'gemini-3.1-flash-lite-preview' ||
+    /^gemini-[34](?:[.-]|$)/.test(id)
+  );
+}
+
+/**
+ * Selects the recommended Gemini thinkingLevel for each storyboard pipeline stage.
+ * - bible / shotPlan: at least 'low' on Flash/Flash-Lite (never 'minimal'), 'medium' on Pro/Helium/Hydrogen/Neon.
+ * - promptWrite / judge: 'low' on Flash/Flash-Lite, 'medium' on Pro/Helium/Hydrogen/Neon.
+ * - rewrite: 'minimal' on Flash-Lite/Helium (clamped to 'low' on Hydrogen/Neon), 'low' otherwise.
+ */
+export function resolveThinkingLevelForStage(
+  modelId: string,
+  stage: GeminiPipelineStage
+): 'minimal' | 'low' | 'medium' | 'high' {
+  const id = (modelId || '').trim().toLowerCase();
+  const isFlashFamily = id.includes('flash');
+  const isFlashLite = id.includes('flash-lite') || id.includes('flash31lite') || id.includes('flash35lite');
+  const isHelium = id.includes('helium');
+  const isHigherTier =
+    id.includes('pro') ||
+    id.includes('helium') ||
+    id.includes('hydrogen') ||
+    id.includes('neon');
+
+  let desired: 'minimal' | 'low' | 'medium' | 'high';
+  switch (stage) {
+    case 'bible':
+    case 'shotPlan':
+    case 'promptWrite':
+    case 'judge':
+      desired = isHigherTier && !isFlashFamily ? 'medium' : 'low';
+      break;
+    case 'rewrite':
+      desired = isFlashLite || isHelium ? 'minimal' : 'low';
+      break;
+    default:
+      desired = 'low';
+  }
+
+  return resolveThinkingLevelForModel(modelId, desired);
+}
+
 export function getGeminiModelDisplayName(modelId?: string): string {
   if (!modelId) return 'the selected Gemini model';
   const info = SINGLE_MODEL_INFO[(modelId || '').trim()];
@@ -354,14 +406,12 @@ function buildGeminiGeneratePayload(opts: {
   if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
   if (responseSchema) generationConfig.responseSchema = responseSchema;
 
-  const isGemini4Family =
-    modelId === 'gemini-helium' || modelId === 'gemini-4-hydrogen' || modelId === 'gemini-4-neon';
   const usingThinking = isGeminiThinkingModel(modelId) && thinkingLevel !== 'none';
   if (usingThinking) {
     generationConfig.thinkingConfig = {
       thinkingLevel: resolveThinkingLevelForModel(modelId, thinkingLevel as 'minimal' | 'low' | 'medium' | 'high'),
     };
-  } else if (!isGemini4Family) {
+  } else if (!isGemini3Or4Model(modelId)) {
     if (typeof temperature === 'number') generationConfig.temperature = temperature;
     if (typeof topP === 'number') generationConfig.topP = topP;
   }
@@ -433,15 +483,18 @@ export async function fetchGeminiWithThinkingFallback(opts: {
     'Content-Type': 'application/json',
     ...(apiKey && apiKey.trim() ? { 'x-goog-api-key': apiKey.trim() } : {}),
   };
-  const makePayload = (level: 'minimal' | 'low' | 'medium' | 'high' | 'none') =>
+  const makePayload = (
+    level: 'minimal' | 'low' | 'medium' | 'high' | 'none',
+    schemaOverride?: { omitSchema?: boolean; mimeType?: string }
+  ) =>
     buildGeminiGeneratePayload({
       modelId,
       promptText,
       contents,
       systemInstruction,
       thinkingLevel: level,
-      responseMimeType,
-      responseSchema,
+      responseMimeType: schemaOverride?.mimeType ?? responseMimeType,
+      responseSchema: schemaOverride?.omitSchema ? undefined : responseSchema,
       temperature,
       topP,
       maxTokens,
@@ -464,10 +517,32 @@ export async function fetchGeminiWithThinkingFallback(opts: {
     }
   );
 
-  if (!resp.ok && resp.status === 400 && isThinkingModel) {
+  if (!resp.ok && resp.status === 400) {
     const firstErrText = await resp.text().catch(() => '');
-    if (/\bthink/i.test(firstErrText)) {
-      const fallbackAttempts = hasFallbackNext ? 1 : maxAttempts;
+    const fallbackAttempts = hasFallbackNext ? 1 : maxAttempts;
+    if (/too many states/i.test(firstErrText) && responseSchema) {
+      resp = await fetchWithExponentialBackoff(
+        (attemptSignal) =>
+          fetch(endpoint, {
+            method: 'POST',
+            headers: requestHeaders,
+            body: JSON.stringify(
+              makePayload(requestedLevel, {
+                omitSchema: true,
+                mimeType: responseMimeType || 'application/json',
+              })
+            ),
+            signal: attemptSignal || userSignal,
+          }),
+        {
+          signal: userSignal,
+          maxAttempts: fallbackAttempts,
+          initialDelayMs: 2000,
+          ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
+          onRetry,
+        }
+      );
+    } else if (isThinkingModel && /\bthink/i.test(firstErrText)) {
       const nextLevel: 'low' | 'none' = requestedLevel === 'minimal' ? 'low' : 'none';
       resp = await fetchWithExponentialBackoff(
         (attemptSignal) =>
@@ -695,7 +770,7 @@ export async function executeGeminiSchemaCall<T = unknown>(params: {
     responseSchema,
     zodSchema,
     responseMimeType = 'application/json',
-    temperature = 0.2,
+    temperature,
     thinkingLevel = 'minimal',
     errorContext = 'Gemini request',
     userSignal,

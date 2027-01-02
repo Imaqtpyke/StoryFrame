@@ -35,8 +35,17 @@ import {
   stripPhotorealContamination,
   stripPromptBuzzwords,
   stripPromptMetaLeaksAndIds,
+  splitScenesIntoBatches,
+  DIRECT_BATCH_SCHEMA,
   validateAndPolishImageScenes,
 } from '../services/imageStoryboardPipeline';
+import {
+  buildFallbackShotPlan,
+  buildShotPlanPrompt,
+  enforceShotPlanDiversity,
+  parseAndValidateShotPlan,
+  STORY_SHOT_PLAN_RESPONSE_SCHEMA,
+} from '../services/pipeline/shotPlanner';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
 import {
   buildMasterReferenceSheets,
@@ -56,6 +65,7 @@ import {
   getGeminiModelDisplayName,
   readGeminiSseStream,
   resolveGeminiModelId,
+  resolveThinkingLevelForStage,
 } from '../services/geminiApi';
 import {
   MAX_STORYBOARD_FEEDBACK_BYTES,
@@ -6528,6 +6538,164 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     `Expected missing_exact_reference_name when prompt writes "emus" instead of "Emu Flock": ${JSON.stringify(emuIssues)}`
   );
   console.log('PASS: Phase A & B + Storyboard Runner Image pipeline checks (no maxItems, fixedElements/scenePlan, exact names, empty establishing run, role strip, creature sheet)');
+
+  // --- Phase 2: Staged Image Pipeline, Lighting-Free artStyle, Shot Planner, Thinking Levels & Schema Hygiene ---
+  // 1. stripLightingFromArtStyle applied directly in normalizeCompactBible
+  const p2Norm = normalizeCompactBible(
+    {
+      title: 'Lighting Test',
+      artStyle: 'Hand-painted gouache with bright even lighting',
+      styleTag: 'Gouache illustration, soft even lighting',
+      colorPalette: 'Warm ochre and slate blue',
+      lighting: 'Late afternoon amber sun',
+      era: '1920s',
+      setting: 'Old theater',
+      worldStyle: 'Hand-painted gouache',
+      cast: [{ name: 'Clara', role: 'Lead', visualLock: 'Woman in burgundy coat', shortLock: 'Woman in burgundy coat', firstSceneIndex: 1 }],
+      locations: [{ name: 'Main Stage', locationType: 'interior', visualLock: 'Wooden theater stage with velvet curtains', shortLock: 'Wooden theater stage', fixedElements: ['velvet curtain left', 'footlights center'], firstSceneIndex: 1 }],
+      props: [{ name: 'Brass Lantern', shortLock: 'Weathered brass lantern', firstSceneIndex: 1 }],
+      scenePlan: [{ sceneIndex: 1, locationId: 'loc_1', timeOfDay: 'dusk', lightingMood: 'warm footlights' }],
+    },
+    {
+      story: 'Clara carries a brass lantern across the main stage.',
+      format: 'short',
+      platform: 'YouTube Shorts',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      characterStyle: 'Hand-painted gouache with bright even lighting',
+    }
+  );
+  assert.ok(!/even lighting/i.test(p2Norm.styleProfile.artStyle), `artStyle must be lighting-free, got: ${p2Norm.styleProfile.artStyle}`);
+  assert.ok(!/even lighting/i.test(p2Norm.styleProfile.styleTag || ''), `styleTag must be lighting-free, got: ${p2Norm.styleProfile.styleTag}`);
+  assert.ok(p2Norm.styleProfile.lighting.includes('amber'), 'Dedicated lighting field must remain intact');
+
+  // 2. Clause-level beat splitting keeps exact word-for-word narration without choppy fragments
+  const danceSentence = 'She stepped into the spotlight and spun around to dance it out to recover.';
+  const danceBeats = splitSentenceIntoPhraseBeats(danceSentence);
+  assert.ok(verifySceneBeatsJoinToNarration(danceSentence, danceBeats).valid, 'Split beats must match exact narration word-for-word');
+  assert.ok(!danceBeats.some((b) => /^to dance it$/i.test(b.trim())), `Should not chop orphan "to dance it": ${JSON.stringify(danceBeats)}`);
+
+  // 3. Shot Plan: build prompt, parse/validate, enforce diversity, fallback, and inject into batch prompt
+  const p2Registry = {
+    cast: p2Norm.bible.cast.map((c) => ({ id: c.id, name: c.name, cue: c.shortLock })),
+    locations: p2Norm.bible.locations.map((l) => ({ id: l.id, name: l.name, cue: l.exteriorLock || l.interiorLock || l.visualLock })),
+    props: (p2Norm.bible.props || []).map((p) => ({ id: p.id, name: p.name, cue: p.shortLock })),
+  };
+  const p2BeatInputs = [
+    { beatIndex: 1, sceneIndex: 1, beatInScene: 1, narrationSpan: 'Clara steps onstage.', durationSec: 2.5 },
+    { beatIndex: 2, sceneIndex: 1, beatInScene: 2, narrationSpan: 'She lifts the lantern.', durationSec: 2.5 },
+    { beatIndex: 3, sceneIndex: 1, beatInScene: 3, narrationSpan: 'Dust drifts in the beams.', durationSec: 2.5 },
+    { beatIndex: 4, sceneIndex: 1, beatInScene: 4, narrationSpan: 'Shadows stretch behind her.', durationSec: 2.5 },
+  ];
+  const spPrompt = buildShotPlanPrompt({ beats: p2BeatInputs, registry: p2Registry, mode: 'image', storyTitle: 'Lighting Test' });
+  assert.ok(spPrompt.includes('Clara') && spPrompt.includes('Main Stage'), 'Shot plan prompt must include canonical entity names');
+
+  const monotonousRaw = {
+    beats: p2BeatInputs.map((bi) => ({
+      beatIndex: bi.beatIndex,
+      sceneIndex: bi.sceneIndex,
+      beatInScene: bi.beatInScene,
+      narrationSpan: bi.narrationSpan,
+      locationId: 'Main Stage', // alias -> should normalize to canonical ID
+      castIds: ['clara'],
+      propIds: ['brass lantern'],
+      shotSize: 'Wide Establishing',
+      cameraAngle: 'eye-level',
+      cameraMove: null,
+      visualProof: 'Clara visible on wooden stage holding lantern',
+      stateNotes: null,
+    })),
+  };
+  const validatedSp = parseAndValidateShotPlan(monotonousRaw, p2Registry, 'image');
+  assert.equal(validatedSp.beats[0].locationId, p2Norm.bible.locations[0].id, 'Should normalize location name to canonical ID');
+  assert.equal(validatedSp.beats[0].castIds[0], p2Norm.bible.cast[0].id, 'Should normalize cast casing to canonical ID');
+  const diversifiedSp = enforceShotPlanDiversity(validatedSp);
+  assert.ok(diversifiedSp.diversityAdjustments.length > 0, 'Should adjust 4x repeated Wide Establishing / eye-level shots');
+
+  const fallbackSp = enforceShotPlanDiversity(buildFallbackShotPlan(p2BeatInputs, p2Registry, 'image'));
+  assert.equal(fallbackSp.beats.length, p2BeatInputs.length, 'Fallback shot plan must cover every beat');
+
+  const spMap = new Map(diversifiedSp.beats.map((b) => [`${b.sceneIndex}:${b.beatInScene}`, b]));
+  const p2BatchReq = buildBatchPromptsRequest(
+    [
+      {
+        index: 1,
+        narratorLine: 'Clara steps onstage.',
+        estimatedSeconds: 2.5,
+        beats: [{ beatIndex: 1, textSpan: 'Clara steps onstage.', estimatedSeconds: 2.5 }],
+      },
+    ],
+    p2Norm.bible,
+    p2Norm.styleProfile,
+    '--ar 9:16',
+    undefined,
+    undefined,
+    spMap
+  );
+  assert.ok(p2BatchReq.includes('[Shot Plan:'), 'Batch prompt must inject [Shot Plan: ...] when provided');
+  assert.ok(!/even lighting/i.test(p2BatchReq.split('\n').find((l) => l.startsWith('Locked Art Style')) || ''), 'Locked Art Style line must be lighting-free');
+
+  // 4. Default batch size tightened to 12 beats
+  const sixteenBeats = Array.from({ length: 16 }, (_, idx) => ({
+    index: idx + 1,
+    narratorLine: `Line ${idx + 1}.`,
+    estimatedSeconds: 2.5,
+    beats: [{ beatIndex: 1, textSpan: `Line ${idx + 1}.`, estimatedSeconds: 2.5 }],
+  }));
+  const defaultBatches = splitScenesIntoBatches(sixteenBeats);
+  assert.equal(defaultBatches.length, 2, '16 beats with default batch size 12 should split into 2 batches');
+  assert.equal(defaultBatches[0].length, 12, 'First batch should hold 12 beats');
+
+  // 5. ZERO maxItems / minItems across ALL active Gemini schemas
+  const allActiveSchemas = [
+    ['COMPACT_BIBLE_SCHEMA', COMPACT_BIBLE_SCHEMA],
+    ['DIRECT_BATCH_SCHEMA', DIRECT_BATCH_SCHEMA],
+    ['STORY_SHOT_PLAN_RESPONSE_SCHEMA', STORY_SHOT_PLAN_RESPONSE_SCHEMA],
+  ] as const;
+  for (const [name, schema] of allActiveSchemas) {
+    const serialized = JSON.stringify(schema);
+    assert.ok(!/"maxItems"\s*:/.test(serialized), `${name} must not contain maxItems`);
+    assert.ok(!/"minItems"\s*:/.test(serialized), `${name} must not contain minItems`);
+  }
+
+  // 6. thinkingLevel >= 'low' for bible & shotPlan on Flash / Flash-Lite, scaling to 'medium' on Pro/Helium/Hydrogen/Neon
+  assert.equal(resolveThinkingLevelForStage('gemini-3.5-flash-lite', 'bible'), 'low');
+  assert.equal(resolveThinkingLevelForStage('gemini-3.5-flash-lite', 'shotPlan'), 'low');
+  assert.equal(resolveThinkingLevelForStage('gemini-3.1-flash-lite-preview', 'bible'), 'low');
+  assert.equal(resolveThinkingLevelForStage('gemini-3.1-flash-lite-preview', 'shotPlan'), 'low');
+  assert.equal(resolveThinkingLevelForStage('gemini-4-hydrogen', 'bible'), 'medium');
+  assert.equal(resolveThinkingLevelForStage('gemini-4-neon', 'shotPlan'), 'medium');
+  assert.equal(resolveThinkingLevelForStage('gemini-helium', 'bible'), 'medium');
+
+  // 7. System instruction uses middle-ground lighting-free artStyle and concise rule set
+  const p2Sys = buildImageBatchSystemInstruction(p2Norm.styleProfile, '--ar 9:16', p2Norm.bible);
+  assert.ok(p2Sys.includes('do NOT paste giant character paragraphs'), 'System instruction should enforce middle-ground concise prompts');
+  assert.ok(!/even lighting/i.test(p2Sys), 'System instruction must not leak lighting into artStyle');
+
+  // 8. Resumable checkpoint persists and restores Stage 2 shotPlan
+  const p2CkptKey = buildCheckpointKey('Clara steps onstage.', undefined, 'short', 'image', 'standard');
+  saveGroundedCheckpoint({
+    key: p2CkptKey,
+    totalWords: 3,
+    updatedAt: Date.now(),
+    bible: p2Norm.bible,
+    plannedScenes: [
+      {
+        index: 1,
+        narratorLine: 'Clara steps onstage.',
+        estimatedSeconds: 2.5,
+        beats: [{ beatIndex: 1, textSpan: 'Clara steps onstage.', estimatedSeconds: 2.5 }],
+      },
+    ],
+    shotPlan: diversifiedSp,
+    completedScenes: [],
+  });
+  const { getGroundedCheckpoint: getP2Ckpt } = await import('../services/groundedCheckpoint');
+  const restoredP2Ckpt = getP2Ckpt(p2CkptKey);
+  assert.ok(restoredP2Ckpt?.shotPlan && restoredP2Ckpt.shotPlan.beats.length === diversifiedSp.beats.length, 'Checkpoint must persist and restore Stage 2 shotPlan');
+  clearGroundedCheckpoint(p2CkptKey);
+
+  console.log('PASS: Phase 2 Image pipeline checks (lighting-free artStyle, clause-level splitting, Shot Plan + diversity, batch size 12, no maxItems/minItems, thinkingLevel >= low, shotPlan checkpoint persistence)');
 
   console.log('\nAll Text-to-Image behavior tests passed!');
 })().catch((err) => {

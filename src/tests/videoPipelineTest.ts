@@ -7,23 +7,37 @@ import {
   stripPromptMetaLeaksAndIds,
 } from '../services/imageStoryboardPipeline';
 import { planNarrationClips } from '../services/pipeline/activeHelpers';
+import {
+  buildCheckpointKey,
+  clearGroundedCheckpoint,
+  saveGroundedCheckpoint,
+} from '../services/groundedCheckpoint';
 import { buildSceneStateGraph } from '../services/pipeline/sceneStateGraph';
-import { formatEntityDisplayName } from '../services/textSanitizers';
+import { formatEntityDisplayName, stripLightingFromArtStyle } from '../services/textSanitizers';
 import { generateProductionMarkdown } from '../services/markdownExport';
 import { buildSingleBeatRewritePrompt } from '../services/beatRewriteService';
+import {
+  buildFallbackShotPlan,
+  buildShotPlanPrompt,
+  enforceShotPlanDiversity,
+  parseAndValidateShotPlan,
+  STORY_SHOT_PLAN_RESPONSE_SCHEMA,
+} from '../services/pipeline/shotPlanner';
 import {
   buildVideoBatchPrompt,
   buildVideoBatchSystemInstruction,
   buildVideoPolishPrompt,
   clampVideoBibleFirstScenes,
   detectConflictingCameraMoves,
+  executeVideoStoryboardPipeline,
   findVideoContinuityIssues,
   polishFlaggedVideoScenes,
   splitVideoScenesEvenly,
   syncShotMetadataWithStartFrame,
   validateAndPolishVideoScenes,
+  VIDEO_BATCH_SCHEMA,
 } from '../services/videoStoryboardPipeline';
-import { readGeminiSseStream } from '../services/geminiApi';
+import { readGeminiSseStream, resolveThinkingLevelForStage } from '../services/geminiApi';
 import { GenerateStoryRequest, StoryBible, StyleProfile } from '../types';
 
 function runTest(name: string, fn: () => void) {
@@ -213,7 +227,7 @@ runTest('validateAndPolishVideoScenes syncs headers, strips motion leaks, locks 
   assert.ok(beat.startFramePrompt?.includes('1941'), 'Expected embedded 1941 Year Stamp');
   assert.ok(!/smooth motion|85mm|bokeh/i.test(beat.startFramePrompt || ''), beat.startFramePrompt);
   assert.ok(beat.i2vMotionPrompt?.startsWith('(~5s clip) '), beat.i2vMotionPrompt);
-  assert.ok(beat.i2vMotionPrompt?.endsWith(' --ar 9:16'), `Motion prompt must end with --ar 9:16: ${beat.i2vMotionPrompt}`);
+  assert.ok(!/--ar\s+\d+:\d+/i.test(beat.i2vMotionPrompt || ''), `Motion prompt must NOT include --ar: ${beat.i2vMotionPrompt}`);
   assert.ok(beat.i2vMotionPrompt?.includes('Inside 3M Laboratory'), 'Interior phrasing should say Inside');
   assert.ok(beat.i2vMotionPrompt?.includes('In 1941, George de Mestral examined burdock burrs under his microscope.'), 'Must lock exact voiceover line');
   assert.ok(!beat.i2vMotionPrompt?.includes('WRONG HALLUCINATED LINE'), 'Must replace hallucinated voiceover');
@@ -245,7 +259,8 @@ runTest('validateAndPolishVideoScenes syncs headers, strips motion leaks, locks 
     5,
     false
   );
-  assert.ok(silentScenes[0].beats[0].i2vMotionPrompt?.endsWith('no spoken dialogue. --ar 9:16'));
+  assert.ok(silentScenes[0].beats[0].i2vMotionPrompt?.endsWith('no spoken dialogue.'));
+  assert.ok(!/--ar\s+\d+:\d+/i.test(silentScenes[0].beats[0].i2vMotionPrompt || ''));
   assert.ok(!silentScenes[0].beats[0].i2vMotionPrompt?.includes('Should disappear'));
 });
 
@@ -963,7 +978,7 @@ runTest('Groups video clips into multi-beat scenes, embeds locked subtitles, bal
     assert.ok(
       bt.i2vMotionPrompt?.includes(`Keep the embedded subtitle "${expectedLine}" sharp, legible, and completely stationary`) &&
         bt.i2vMotionPrompt?.includes('Audio: Voiceover says:') &&
-        bt.i2vMotionPrompt?.endsWith(' --ar 9:16'),
+        !/--ar\s+\d+:\d+/i.test(bt.i2vMotionPrompt || ''),
       `Bad 9:16 subtitle motion prompt: ${bt.i2vMotionPrompt}`
     );
     assert.ok(
@@ -1820,7 +1835,7 @@ runTest('Enforces single-dominant AI-safe camera moves, flags conflicting camera
   assert.ok(batchPrompt.includes('Lateral Parallax Truck'), 'Batch system instruction must list Lateral Parallax Truck');
   assert.ok(batchPrompt.includes('Subtle 30-Degree Arc'), 'Batch system instruction must list Subtle 30-Degree Arc');
   assert.ok(batchPrompt.includes('Handheld POV'), 'Batch system instruction must list Handheld POV');
-  assert.ok(batchPrompt.includes('ACTION-FIRST CONTINUOUS'), 'Batch system instruction must enforce action-first I2V discipline');
+  assert.ok(batchPrompt.includes('PURE ACTION-FIRST'), 'Batch system instruction must enforce action-first I2V discipline');
   assert.ok(batchPrompt.includes('EXPRESSIVE FACIAL MICRO-CUES & SPEAKER TRACKING'), 'Batch system instruction must include facial micro-cues & anchored eye gaze rule');
 
   // 2. detectConflictingCameraMoves catches stacked axes and ignores valid single-axis moves or character head tilts
@@ -1972,8 +1987,8 @@ runTest('Enforces single-dominant AI-safe camera moves, flags conflicting camera
     format: 'short',
     instruction: 'Make it feel tenser',
   });
-  assert.ok(rewritePrompt.includes('ONE single dominant AI-safe camera move'));
-  assert.ok(rewritePrompt.includes('action-first continuous motion'));
+  assert.ok(rewritePrompt.includes('ONE dominant AI-safe camera move'));
+  assert.ok(rewritePrompt.includes('ZERO --ar flags'));
 });
 
 runTest('Round 1 Snyder torture fixes: POV typo, a/an article, push/pull & lateral+POV conflicts, duplicate framing/location, style dedupe, and audio/realization leaks', () => {
@@ -3475,10 +3490,10 @@ runTest('Clive Wearing specificity, Video PROPS/cutaway wiring, continuity check
       clipSec: 3,
       includeVoiceover: false,
     });
-  assert.ok(batchPrompt.includes('PROPS (lock exact color'), 'Video batch prompt must include PROPS block');
+  assert.ok(batchPrompt.includes('PROPS (use EXACT name verbatim'), 'Video batch prompt must include PROPS block');
   assert.ok(batchPrompt.includes('worn brown leather-bound journal'), 'Video batch prompt must list prop shortLock');
-  assert.ok(batchPrompt.includes('drab grey wool trousers'), 'Video batch prompt must pass full cast visualLock');
-  assert.ok(batchPrompt.includes('metal hospital bed, and scarred oak desk'), 'Video batch prompt must pass full location visualLock');
+  assert.ok(batchPrompt.includes('CAST (use EXACT name verbatim'), 'Video batch prompt must include concise CAST block');
+  assert.ok(batchPrompt.includes('LOCATIONS (use EXACT name verbatim'), 'Video batch prompt must include concise LOCATIONS block');
   assert.ok(batchPrompt.includes('3D anatomical cross-section or macro cutaway'), 'Video batch system instruction must wire science anatomy cutaway rule');
 
   // 2. Validator catches start-frame motion leaks, meta words, retro-3D blur, 2x identical shot+angle+move, missing appearance, and prop color drift
@@ -3718,7 +3733,7 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
       clipSec: 3,
       includeVoiceover: false,
     });
-  assert.ok(batchPrompt.includes('at least 2 fixed spatial landmarks'));
+  assert.ok(batchPrompt.includes('EXACT Continuity Sheet name verbatim'));
   assert.ok(batchPrompt.includes('zero optical blur on retro low-poly 3D'));
   assert.ok(batchPrompt.includes('never carved or displayed on physical screens, walls, or props'));
 
@@ -3737,7 +3752,8 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
   );
 
   const polishPrompt = buildVideoPolishPrompt(issues, scenes, bible, styleProfile, '--ar 9:16', 3);
-  assert.ok(polishPrompt.includes('2+ fixed wall, floor, or furniture details'));
+  assert.ok(polishPrompt.includes('exact Continuity Sheet names verbatim'));
+  assert.ok(polishPrompt.includes('ZERO --ar flags'));
 });
 
 (async () => {
@@ -4184,7 +4200,7 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     clipSec: 5,
     includeVoiceover: true,
   });
-  assert.ok(abVidPrompt.includes('Fixed landmarks: tall arched window on left wall'));
+  assert.ok(abVidPrompt.includes('LOCATIONS (use EXACT name verbatim'));
   assert.ok(abVidPrompt.includes('[Planned Setting: Clock Workshop (id=workshop) | time=evening | lighting=warm tungsten lamp glow]'));
 
   const abVidScenes = validateAndPolishVideoScenes(
@@ -4300,6 +4316,417 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
   assert.ok(abVidMd.includes('- **Transition:** Continuous (Chain Last Frame from Previous Clip)'));
   assert.ok(abVidMd.includes('- **Transition:** Cut'));
   console.log('PASS: Phase A & B + Storyboard Runner Video pipeline checks (closed-mouth VO rule, exact names, empty establishing run, transitionType, Markdown export)');
+
+  // Phase 2: Video pipeline targeted tests
+  // 1) stripLightingFromArtStyle applied across video prompts & startFrame fallback/append
+  {
+    const litStyle: StyleProfile = {
+      artStyle: 'Hand-painted gouache with bright even lighting, textured paper',
+      colorPalette: 'warm ochre and slate blue',
+      lighting: 'dim candle glow',
+      era: '1930s',
+      setting: 'Harbor Workshop',
+      eraAndSetting: '1930s - Harbor Workshop',
+      styleFamily: 'illustration_2d',
+    };
+    const cleaned = stripLightingFromArtStyle(litStyle.artStyle);
+    assert.ok(!/bright even lighting/i.test(cleaned), `Expected lighting stripped: "${cleaned}"`);
+    const sysInst = buildVideoBatchSystemInstruction({
+      styleProfile: litStyle,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+      bible: abVidBible,
+    });
+    assert.ok(!/bright even lighting/i.test(sysInst), 'System instruction must strip baked-in lighting from artStyle');
+    assert.ok(sysInst.includes(cleaned), 'System instruction must use cleaned lighting-free artStyle');
+    assert.ok(sysInst.includes('ZERO --ar flags'), 'System instruction must ban --ar on i2vMotionPrompt');
+
+    const promptWithLitStyle = buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 1,
+          narratorLine: 'Clara checked the brass gear.',
+          estimatedSeconds: 5,
+          beats: [{ beatIndex: 1, textSpan: 'Clara checked the brass gear.', estimatedSeconds: 5 }],
+        },
+      ],
+      bible: abVidBible,
+      styleProfile: litStyle,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+    });
+    assert.ok(!/bright even lighting/i.test(promptWithLitStyle), 'Batch prompt must strip baked-in lighting from artStyle');
+
+    const polishedLit = validateAndPolishVideoScenes(
+      [
+        {
+          sceneIndex: 1,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Medium Shot',
+              cameraAngle: 'Eye-Level',
+              cameraMovement: 'Slow Push-In',
+              locationId: 'workshop',
+              startFramePrompt: 'Medium eye-level shot of Clara at the workbench. --ar 9:16',
+              i2vMotionPrompt: 'Clara turns the brass gear as the camera pushes in slowly. --ar 9:16',
+              ambientSfx: 'soft brass click',
+            },
+          ],
+        },
+      ],
+      [
+        {
+          index: 1,
+          narratorLine: 'Clara checked the brass gear.',
+          estimatedSeconds: 5,
+          beats: [{ beatIndex: 1, textSpan: 'Clara checked the brass gear.', estimatedSeconds: 5 }],
+        },
+      ],
+      abVidBible,
+      litStyle,
+      '--ar 9:16',
+      5,
+      false
+    );
+    assert.ok(
+      !/bright even lighting/i.test(polishedLit[0].beats[0].startFramePrompt || ''),
+      `Appended artStyle must be lighting-free: ${polishedLit[0].beats[0].startFramePrompt}`
+    );
+    assert.ok(
+      !/--ar\s+\d+:\d+/i.test(polishedLit[0].beats[0].i2vMotionPrompt || ''),
+      `i2vMotionPrompt must have zero --ar flags: ${polishedLit[0].beats[0].i2vMotionPrompt}`
+    );
+    assert.ok(
+      polishedLit[0].beats[0].startFramePrompt?.endsWith(' --ar 9:16'),
+      'startFramePrompt must keep trailing --ar flag'
+    );
+    console.log('PASS: Phase 2 stripLightingFromArtStyle & pure Flow Motion Prompt (no --ar)');
+  }
+
+  // 2) Shot Plan integration + diversity enforcement + fallback
+  {
+    const registry = {
+      cast: [{ id: 'clara', name: 'Clara Voss', cue: 'mechanic' }],
+      locations: [{ id: 'workshop', name: 'Clock Workshop', cue: 'interior' }],
+      props: [{ id: 'sundial', name: 'Brass Sundial', cue: 'brass dial' }],
+    };
+    const shotBeats = [1, 2, 3, 4].map((i) => ({
+      beatIndex: i,
+      sceneIndex: 1,
+      beatInScene: i,
+      narrationSpan: `Beat ${i} narration.`,
+      durationSec: 5,
+    }));
+    const spPrompt = buildShotPlanPrompt({ beats: shotBeats, registry, mode: 'video', storyTitle: 'Sundial' });
+    assert.ok(spPrompt.includes('Clara Voss') && spPrompt.includes('Clock Workshop'));
+    const rawMonotone = {
+      beats: [1, 2, 3, 4].map((i) => ({
+        beatIndex: i,
+        sceneIndex: 1,
+        beatInScene: i,
+        narrationSpan: `Beat ${i} narration.`,
+        locationId: 'Clock Workshop',
+        castIds: ['Clara Voss'],
+        propIds: ['Brass Sundial'],
+        shotSize: 'Wide Establishing',
+        cameraAngle: 'Eye-Level',
+        cameraMove: 'Slow Push-In',
+        visualProof: `Concrete visual proof ${i}`,
+        stateNotes: i === 2 ? 'lantern lit' : null,
+      })),
+    };
+    const parsedPlan = parseAndValidateShotPlan(rawMonotone, registry, 'video');
+    assert.equal(parsedPlan.beats[0].locationId, 'workshop');
+    assert.deepEqual(parsedPlan.beats[0].castIds, ['clara']);
+    assert.deepEqual(parsedPlan.beats[0].propIds, ['sundial']);
+    const diversePlan = enforceShotPlanDiversity(parsedPlan);
+    assert.ok(diversePlan.diversityAdjustments.length > 0, 'Expected diversity adjustments on monotone shot plan');
+
+    const fallbackPlan = buildFallbackShotPlan(shotBeats, registry, 'video');
+    assert.equal(fallbackPlan.beats.length, 4);
+
+    const plannedBatchPrompt = buildVideoBatchPrompt({
+      batchScenes: [
+        {
+          index: 1,
+          narratorLine: 'Beat 1 narration. Beat 2 narration.',
+          estimatedSeconds: 10,
+          beats: [
+            { beatIndex: 1, textSpan: 'Beat 1 narration.', estimatedSeconds: 5 },
+            { beatIndex: 2, textSpan: 'Beat 2 narration.', estimatedSeconds: 5 },
+          ],
+        },
+      ],
+      bible: abVidBible,
+      styleProfile: abVidStyle,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+      shotPlan: diversePlan,
+    });
+    assert.ok(plannedBatchPrompt.includes('[Planned Shot:'), 'buildVideoBatchPrompt must embed Shot Plan hints');
+    assert.ok(plannedBatchPrompt.includes('visualProof="Concrete visual proof 2"'));
+    assert.ok(plannedBatchPrompt.includes('stateNotes="lantern lit"'));
+    console.log('PASS: Phase 2 Shot Plan integration, canonical normalization, diversity, and fallback');
+  }
+
+  // 3) ZERO maxItems/minItems in Video Gemini schemas
+  {
+    const findForbiddenBounds = (obj: unknown, path = '$'): string[] => {
+      if (!obj || typeof obj !== 'object') return [];
+      const hits: string[] = [];
+      for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+        if (k === 'maxItems' || k === 'minItems') hits.push(`${path}.${k}`);
+        hits.push(...findForbiddenBounds(v, `${path}.${k}`));
+      }
+      return hits;
+    };
+    assert.deepEqual(findForbiddenBounds(VIDEO_BATCH_SCHEMA), [], 'VIDEO_BATCH_SCHEMA must have ZERO maxItems/minItems');
+    assert.deepEqual(
+      findForbiddenBounds(STORY_SHOT_PLAN_RESPONSE_SCHEMA),
+      [],
+      'STORY_SHOT_PLAN_RESPONSE_SCHEMA must have ZERO maxItems/minItems'
+    );
+    console.log('PASS: Phase 2 ZERO maxItems/minItems in Video Gemini schemas');
+  }
+
+  // 4) thinkingLevel >= 'low' for Bible and Shot Plan across Flash / Flash-Lite / Pro / Hydrogen / Neon
+  {
+    const rank: Record<string, number> = { minimal: 0, low: 1, medium: 2, high: 3 };
+    for (const modelId of [
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite-preview',
+      'gemini-3.8-flash',
+      'gemini-helium',
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+    ]) {
+      const bibleLvl = resolveThinkingLevelForStage(modelId, 'bible');
+      const shotPlanLvl = resolveThinkingLevelForStage(modelId, 'shotPlan');
+      assert.ok(rank[bibleLvl] >= rank.low, `${modelId} bible thinkingLevel must be >= low, got ${bibleLvl}`);
+      assert.ok(rank[shotPlanLvl] >= rank.low, `${modelId} shotPlan thinkingLevel must be >= low, got ${shotPlanLvl}`);
+    }
+    console.log('PASS: Phase 2 thinkingLevel >= low for Bible & Shot Plan across all models');
+  }
+
+  // 5) End-to-end quotaSaverMode skips Judge pass & stays within 3 calls (Bible + Shot Plan + 1 Batch) with no temperature sent
+  {
+    const originalFetch = globalThis.fetch;
+    const capturedCalls: Array<{ thinkingLevel?: string; hasTemp: boolean; hasTopP: boolean }> = [];
+    const makeSseResponse = (payload: unknown) =>
+      new Response(
+        `data: ${JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] }, finishReason: 'STOP' }],
+        })}\n\n`,
+        { status: 200, headers: { 'content-type': 'text/event-stream' } }
+      );
+    const mockBible = {
+      title: 'Quota Saver Video Test',
+      archetype: 'character_narrative',
+      artStyle: 'Hand-painted gouache with bright even lighting',
+      colorPalette: 'ochre and slate',
+      lighting: 'warm desk lamp',
+      era: '1930s',
+      setting: 'Clock Workshop',
+      worldStyle: 'Hand-painted gouache',
+      cast: [{ id: 'clara', name: 'Clara', role: 'Watchmaker', shortLock: 'red coat', visualLock: 'Woman in red coat', firstSceneIndex: 1 }],
+      locations: [{ id: 'workshop', name: 'Clock Workshop', locationType: 'interior', shortLock: 'oak desk', visualLock: 'Interior workshop', firstSceneIndex: 1 }],
+    };
+    const mockShotPlan = {
+      beats: [
+        {
+          beatIndex: 1,
+          sceneIndex: 1,
+          beatInScene: 1,
+          narrationSpan: 'Clara opened the brass watch inside the workshop.',
+          locationId: 'workshop',
+          castIds: ['clara'],
+          propIds: [],
+          shotSize: 'Medium Shot',
+          cameraAngle: 'Low-Angle',
+          cameraMove: 'Slow Push-In',
+          visualProof: 'Hands lifting open brass watch cover',
+          stateNotes: null,
+        },
+      ],
+    };
+    const mockBatch = {
+      scenes: [
+        {
+          sceneIndex: 1,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Medium Shot',
+              cameraAngle: 'Low-Angle',
+              cameraMovement: 'Slow Push-In',
+              locationId: 'workshop',
+              castIds: ['clara'],
+              startFramePrompt: 'Medium low-angle shot of Clara opening a brass watch inside Clock Workshop. --ar 9:16',
+              // Deliberately leave out Audio/motion to create continuity issues that WOULD trigger Judge if quotaSaverMode didn't skip it
+              i2vMotionPrompt: 'Desk.',
+              ambientSfx: 'quiet tick',
+            },
+          ],
+        },
+      ],
+    };
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      const genCfg = body.generationConfig || {};
+      capturedCalls.push({
+        thinkingLevel: genCfg.thinkingConfig?.thinkingLevel,
+        hasTemp: 'temperature' in genCfg,
+        hasTopP: 'topP' in genCfg,
+      });
+      if (capturedCalls.length === 1) return makeSseResponse(mockBible);
+      if (capturedCalls.length === 2) return makeSseResponse(mockShotPlan);
+      return makeSseResponse(mockBatch);
+    }) as typeof globalThis.fetch;
+    try {
+      const qsResult = await executeVideoStoryboardPipeline(
+        {
+          story: 'Clara opened the brass watch inside the workshop.',
+          characterStyle: 'Hand-painted gouache with bright even lighting',
+          format: 'short',
+          platform: 'TikTok',
+          durationMode: 'automatic',
+          generationMode: 'video',
+          videoWorkflow: 'i2v',
+          targetVideoDuration: 5,
+          quotaSaverMode: true,
+          modelQuality: 'lite',
+        },
+        'test-key'
+      );
+      assert.equal(capturedCalls.length, 3, `Expected Bible + ShotPlan + Batch (Judge skipped), got ${capturedCalls.length} calls`);
+      assert.ok(capturedCalls.every((c) => !c.hasTemp && !c.hasTopP), `No temperature/topP should be sent: ${JSON.stringify(capturedCalls)}`);
+      assert.equal(capturedCalls[0].thinkingLevel, 'low', 'Bible call must use thinkingLevel >= low');
+      assert.equal(capturedCalls[1].thinkingLevel, 'low', 'Shot Plan call must use thinkingLevel >= low');
+      assert.ok(!/bright even lighting/i.test(qsResult.styleProfile.artStyle), `Result artStyle must be lighting-free: ${qsResult.styleProfile.artStyle}`);
+      assert.ok(!/--ar\s+\d+:\d+/i.test(qsResult.scenes[0].beats[0].i2vMotionPrompt || ''), 'Result i2vMotionPrompt must not include --ar');
+      console.log('PASS: Phase 2 quotaSaverMode skips Judge pass, omits temperature, and keeps artStyle lighting-free');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  // 6) Checkpoint persistence/reuse of Stage 2 shotPlan skips re-calling Shot Plan on resume
+  {
+    const originalFetch = globalThis.fetch;
+    const story = 'Clara wound the pocket watch beside the lantern.';
+    const req: GenerateStoryRequest = {
+      story,
+      characterStyle: 'Hand-painted gouache',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+      quotaSaverMode: true,
+      modelQuality: 'lite',
+    };
+    const plan = planNarrationClips(req);
+    const ckptKey = buildCheckpointKey(
+      plan.cleanNarration,
+      plan.authorNotes,
+      req.format || 'short',
+      'video',
+      req.modelQuality || 'standard',
+      req.characterStyle,
+      5,
+      'i2v',
+      false,
+      {
+        beatMode: req.beatMode,
+        customScenes: req.customScenes,
+        yearStamp: req.yearStamp,
+        storyMode: req.storyMode,
+        loopEndingToHook: req.loopEndingToHook,
+        platform: req.platform,
+        durationMode: req.durationMode,
+        durationSeconds: req.durationSeconds,
+        quotaSaverMode: req.quotaSaverMode,
+        autoSubtitles: req.autoSubtitles,
+      }
+    );
+    saveGroundedCheckpoint({
+      key: ckptKey,
+      totalWords: plan.totalWords,
+      updatedAt: Date.now(),
+      bible: abVidBible,
+      shotPlan: {
+        beats: [
+          {
+            beatIndex: 1,
+            sceneIndex: 1,
+            beatInScene: 1,
+            narrationSpan: story,
+            locationId: 'workshop',
+            castIds: ['clara'],
+            propIds: [],
+            shotSize: 'Close-Up',
+            cameraAngle: 'High-Angle',
+            cameraMove: 'Slow Push-In',
+            visualProof: 'SAVED_CKPT_VISUAL_PROOF',
+            stateNotes: null,
+          },
+        ],
+        diversityAdjustments: [],
+      },
+      plannedScenes: plan.plannedScenes,
+      completedScenes: [],
+    });
+
+    const capturedPrompts: string[] = [];
+    const statusMsgs: string[] = [];
+    const makeSseResponse = (payload: unknown) =>
+      new Response(
+        `data: ${JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] }, finishReason: 'STOP' }],
+        })}\n\n`,
+        { status: 200, headers: { 'content-type': 'text/event-stream' } }
+      );
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      capturedPrompts.push(JSON.stringify(body.contents || ''));
+      return makeSseResponse({
+        scenes: [
+          {
+            sceneIndex: 1,
+            beats: [
+              {
+                beatIndex: 1,
+                shotType: 'Close-Up',
+                cameraAngle: 'High-Angle',
+                cameraMovement: 'Slow Push-In',
+                locationId: 'workshop',
+                castIds: ['clara'],
+                startFramePrompt: 'Close-up high-angle shot of Clara winding the pocket watch. Hand-painted gouache. --ar 9:16',
+                i2vMotionPrompt: 'Clara winds the crown slowly while the camera pushes in.',
+                ambientSfx: 'crisp watch ticking',
+              },
+            ],
+          },
+        ],
+      });
+    }) as typeof globalThis.fetch;
+
+    try {
+      await executeVideoStoryboardPipeline(req, 'test-key', undefined, (msg) => statusMsgs.push(msg));
+      assert.equal(capturedPrompts.length, 1, `Expected ONLY 1 batch call when Bible + shotPlan are checkpointed, got ${capturedPrompts.length}`);
+      assert.ok(capturedPrompts[0].includes('SAVED_CKPT_VISUAL_PROOF'), 'Batch prompt must reuse saved checkpoint shotPlan');
+      assert.ok(statusMsgs.some((m) => /Resuming saved shot plan/i.test(m)), `Expected resume status message, got: ${JSON.stringify(statusMsgs)}`);
+      console.log('PASS: Phase 2 checkpoint reuses saved shotPlan without re-calling Shot Plan');
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearGroundedCheckpoint(ckptKey);
+    }
+  }
 
   console.log('\nAll Text-to-Video pipeline tests passed!');
 })().catch((err) => {

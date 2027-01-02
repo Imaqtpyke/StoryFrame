@@ -582,7 +582,8 @@ export function findMissingLocationAnchorIssues(
       if (
         /close[\s-]+up/.test(shotLow) ||
         shotLow.includes('macro') ||
-        shotLow.includes('over-the-shoulder')
+        shotLow.includes('over-the-shoulder') ||
+        /\b(?:insert|detail)\b/.test(shotLow)
       ) {
         continue;
       }
@@ -600,7 +601,14 @@ export function findMissingLocationAnchorIssues(
       if (elementKeywordsList.length < 2) continue;
 
       const matchedElements = elementKeywordsList.filter((kws) =>
-        kws.some((kw) => new RegExp(`\\b${escapeRegExp(kw)}\\b`, 'i').test(promptVisual))
+        kws.some((kw) => {
+          const base = escapeRegExp(kw);
+          // Match simple English plurals (row/rows, arch/arches, balcony/balconies)
+          const pluralRe = kw.endsWith('y') && kw.length > 3
+            ? new RegExp(`\\b${escapeRegExp(kw.slice(0, -1))}(?:y|ies)\\b`, 'i')
+            : new RegExp(`\\b${base}(?:s|es)?\\b`, 'i');
+          return pluralRe.test(promptVisual);
+        })
       ).length;
 
       if (matchedElements === 0) {
@@ -608,7 +616,7 @@ export function findMissingLocationAnchorIssues(
           sceneIndex: sc.index,
           beatIndex: bt.beatIndex,
           code: 'missing_location_anchor',
-          message: `${loc.name} is missing its fixed spatial landmarks on a ${bt.shotType || 'Medium/Wide'} beat; include 1-2 locked anchors (${fixed.slice(0, 3).join('; ')}).`,
+          message: `${loc.name} is missing its fixed spatial landmarks on a ${bt.shotType || 'Medium/Wide'} beat; include 1-2 brief anchors (${fixed.slice(0, 3).join('; ')}).`,
         });
       }
     }
@@ -755,6 +763,9 @@ export function findFlatEmotionLabelIssues(
  * name inside each Image Prompt / Video Start Frame so Storyboard Runner's exact-name
  * auto-attachment connects Ready reference plates reliably.
  */
+const ALIAS_NON_DISTINCTIVE_RE =
+  /^(?:flock|herd|pack|group|team|crew|squad|band|swarm|troop|unit|major|captain|doctor|prof|professor|colonel|general|sergeant|sir|lord|lady|harbor|harbour|port|dock|wharf|pier|tower|castle|palace|hall|gate|court|street|lane|road|avenue|alley|square|plaza|park|bridge|river|lake|coast|beach|shore|cliff|cave|hill|ridge|valley|plain|field|forest|woods|jungle|desert|marsh|swamp|island|city|town|village|station|market|shop|tavern|inn|church|temple|shrine|abbey|cellar|attic|roof|rooftop|watchman|keeper|guard|warden|sentinel|scout|hunter|rider|runner|walker|maker|smith|king|queen|prince|princess|duke|baron|chief|mayor|governor|minister|judge|priest|monk|nurse|officer|agent|pilot|driver|sailor|soldier|farmer|baker|miner|worker|clerk|merchant|stranger|traveler|wanderer|beggar|thief|spy|ghost|spirit|shadow|phantom|knight|ranger|archer|wizard|mage|witch|elder|master|young|senior|junior|little|great|grand|high|deep|dark|bright|pale|cold|warm|wild|lone|last|first|north|south|east|west|upper|lower|inner|outer|central|royal|ancient|modern|iron|steel|brass|copper|bronze)$/;
+
 export function findExactReferenceNameIssues(
   scenes: Scene[],
   bible: StoryBible,
@@ -762,6 +773,11 @@ export function findExactReferenceNameIssues(
 ): SharedStoryCheckIssue[] {
   const issues: SharedStoryCheckIssue[] = [];
   const locsById = new Map((bible.locations || []).map((l) => [l.id, l]));
+  const locationNameWords = new Set(
+    (bible.locations || [])
+      .flatMap((l) => (l.name || '').toLowerCase().split(/[^a-z0-9]+/))
+      .filter((w) => w.length >= 3)
+  );
 
   for (const sc of scenes) {
     for (const bt of sc.beats || []) {
@@ -792,7 +808,8 @@ export function findExactReferenceNameIssues(
               (w) =>
                 w.length >= 3 &&
                 !GENERIC_WORDS.has(w) &&
-                !/^(?:flock|herd|pack|group|team|crew|squad|band|swarm|troop|unit|major|captain|doctor|prof|professor|colonel|general|sergeant|sir|lord|lady)$/.test(w)
+                !ALIAS_NON_DISTINCTIVE_RE.test(w) &&
+                !locationNameWords.has(w)
             );
           const mentionsAlias =
             distinctiveWords.length > 0 &&
@@ -812,7 +829,6 @@ export function findExactReferenceNameIssues(
             code: 'missing_exact_reference_name',
             message: `Include exact Continuity Sheet name${missingCastNames.length > 1 ? 's' : ''} (${missingCastNames.map((n) => `"${n}"`).join(', ')}) so reference auto-attachment matches.`,
           });
-          continue;
         }
       }
 

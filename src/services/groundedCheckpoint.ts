@@ -1,4 +1,5 @@
 import { Scene, StoryBible } from '../types';
+import type { StoryShotPlan } from './pipeline/shotPlanner';
 import { getSafeLocalStorage } from './storageUtils';
 import {
   idbDelete,
@@ -36,6 +37,7 @@ export interface GroundedPipelineCheckpoint {
   updatedAt: number;
   bible?: StoryBible;
   plannedScenes?: PlannedClipScene[];
+  shotPlan?: StoryShotPlan;
   completedScenes: Scene[];
   lastDepicts?: string[];
 }

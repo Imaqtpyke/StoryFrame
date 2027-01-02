@@ -8,7 +8,12 @@ import {
   StoryGenerationResult,
   StyleProfile,
 } from '../types';
-import { executeGeminiSchemaCall, paceGeminiStep } from './geminiApi';
+import {
+  executeGeminiSchemaCall,
+  paceGeminiStep,
+  resolveGeminiModelId,
+  resolveThinkingLevelForStage,
+} from './geminiApi';
 import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
@@ -62,10 +67,21 @@ import {
   SubtitleStyleSpec,
 } from './imageStoryboardPipeline';
 import { escapeRegExp, planNarrationClips, resolveTargetVideoDuration } from './pipeline/activeHelpers';
-import { sanitizeMotionForStillFrame } from './textSanitizers';
+import {
+  buildFallbackShotPlan,
+  buildShotPlanPrompt,
+  enforceShotPlanDiversity,
+  parseAndValidateShotPlan,
+  PlannedBeatShot,
+  ShotPlanBeatInput,
+  ShotPlanEntityRegistry,
+  STORY_SHOT_PLAN_RESPONSE_SCHEMA,
+  StoryShotPlan,
+} from './pipeline/shotPlanner';
+import { sanitizeMotionForStillFrame, stripLightingFromArtStyle } from './textSanitizers';
 import { hydrateAllIndexedDbStorage } from './workspaceStorage';
 
-const VIDEO_BATCH_SCHEMA: Record<string, unknown> = {
+export const VIDEO_BATCH_SCHEMA: Record<string, unknown> = {
   type: 'OBJECT',
   properties: {
     scenes: {
@@ -473,6 +489,7 @@ export function buildVideoBatchSystemInstruction(params: {
   subtitleSpec?: SubtitleStyleSpec;
 }): string {
   const { styleProfile, aspectFlag, clipSec, includeVoiceover, bible, subtitleSpec } = params;
+  const cleanArtStyle = stripLightingFromArtStyle(styleProfile.artStyle) || styleProfile.artStyle;
   const typoText = bible.yearStampTypography
     ? `${bible.yearStampTypography.fontStyle} in ${bible.yearStampTypography.color} (${bible.yearStampTypography.plate})`
     : 'clean bold ivory serif title-card lettering';
@@ -485,15 +502,24 @@ export function buildVideoBatchSystemInstruction(params: {
         ]
       : []),
     'CRITICAL RULES:',
-    `1. startFramePrompt (100% FROZEN STILL OPENING KEYFRAME, 50-78 words): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear, mobile-readable silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."). Always use the EXACT Continuity Sheet name verbatim for every active Cast member, Location (on Wide and Medium shots), and recurring Prop so Storyboard Runner reference plates auto-attach reliably. On EVERY Wide, Medium, and Medium Close-Up beat naming a cast member, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces from CAST; on Close-Up beats, preserve their locked hair, facial traits, glasses/accessories, and visible collar. On Wide and Medium beats, weave at least 2 fixed spatial landmarks (walls, windows, floor, or fixed furniture) from the active location's Fixed landmarks so the room never rotates between clips, and keep every recurring prop's exact locked color and material from PROPS. For quantity or expenditure claims (e.g. "thousands of rounds"), stage visible physical proof (spent brass casings, empty tins, smoke). Never run 3+ empty wide establishing shots in a row when narration introduces an operation, migration, or conflict. Add natural foreground depth framing when fitting, then Setting & Lighting (let explicit narration time-of-day or lighting cues override baseline lighting), and place the exact art style ONCE at the very end (${styleProfile.artStyle}), followed by ${aspectFlag}. Match surfaces to ${styleProfile.artStyle} (${buildStyleNativeSurfaceGuidance(styleProfile.artStyle, styleProfile.styleFamily)}). Zero motion words, zero optical blur on retro low-poly 3D, zero camera movement verbs, zero audio cues, and zero meta labels ("Details:", "Palette:").${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs, pathogens, or biological/mechanical mechanisms, stage a clean 3D anatomical cross-section or macro cutaway rendered in the locked art style paired with "Macro Penetration Push-In".' : ''}`,
-    `2. i2vMotionPrompt (ACTION-FIRST CONTINUOUS ${clipSec}s MOTION, 30-46 words): Always start with "(~${clipSec}s clip) " and focus purely on camera movement, subject action, pacing, and what MOVES next - do NOT waste words re-describing static outfits or room layouts already locked in startFramePrompt (Storyboard Runner animates the approved Start Frame directly as keyframe 1). Stage ONE clear primary physical gesture grounded through weight and contact (hands gripping, bracing, lifting, or resting on surfaces) plus subtle secondary micro-life and foreground parallax (breathing, fabric shift, dust motes, flickering light, or drifting smoke - never write "remains static" or "remains still" for the main subject). Keep subjects' mouths CLOSED during off-screen narration unless the beat explicitly depicts on-screen spoken dialogue. Pair with ONE single dominant AI-safe camera move written inside a natural sentence paced for ${clipSec} seconds. Do NOT write "Audio:" or "Ambient:" inside i2vMotionPrompt (put foley strictly in ambientSfx). Always use real human character names (never snake_case IDs or fake age surnames).`,
+    `1. startFramePrompt (CONCISE 100% FROZEN STILL OPENING KEYFRAME, 28-55 words): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."). Always use the EXACT Continuity Sheet name verbatim for every active Cast member, Location (on Wide and Medium shots), and recurring Prop so Storyboard Runner reference plates auto-attach reliably. Do NOT copy-paste giant full cast or room-landmark paragraphs into every beat — add only an optional brief 4-8 word visual cue when it helps distinguish state, expression, or prop condition. Follow the beat's Planned Shot if provided. For quantity or expenditure claims (e.g. "thousands of rounds"), stage visible physical proof matching visualProof. Never run 3+ empty wide establishing shots in a row when narration introduces an operation, migration, or conflict. Add brief Setting & Lighting (let explicit narration time-of-day or lighting cues override baseline lighting), and place the clean lighting-free art style ONCE at the very end (${cleanArtStyle}), followed by ${aspectFlag}. Match surfaces to ${cleanArtStyle} (${buildStyleNativeSurfaceGuidance(cleanArtStyle, styleProfile.styleFamily)}). Zero motion words, zero optical blur on retro low-poly 3D, zero camera movement verbs, zero audio cues, and zero meta labels ("Details:", "Palette:").${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs, pathogens, or biological/mechanical mechanisms, stage a clean 3D anatomical cross-section or macro cutaway rendered in the locked art style paired with "Macro Penetration Push-In".' : ''}`,
+    `2. i2vMotionPrompt (PURE ACTION-FIRST ${clipSec}s MOTION, 25-42 words): Always start with "(~${clipSec}s clip) " and write STRICTLY camera movement, subject action, pacing, and what MOVES next. ZERO --ar flags, ZERO re-described static outfits or rooms already locked in startFramePrompt. Stage ONE clear primary physical gesture grounded through weight and contact (hands gripping, bracing, lifting, or resting on surfaces) plus subtle secondary micro-life and foreground parallax (breathing, fabric shift, dust motes, flickering light, or drifting smoke - never write "remains static" or "remains still" for the main subject). Keep subjects' mouths CLOSED during off-screen narration unless the beat explicitly depicts on-screen spoken dialogue. Pair with ONE single dominant AI-safe camera move written inside a natural sentence paced for ${clipSec} seconds. Put foley strictly in ambientSfx (do NOT write "Audio:" or "Ambient:" inside i2vMotionPrompt). Always use real human character names (never snake_case IDs or fake age surnames).`,
     '3. SINGLE DOMINANT AI-SAFE CAMERA MOVE (NEVER STACK OR CONTRADICT): Choose ONE primary camera move matched to the beat\'s emotional role and NEVER combine competing camera axes or opposite directions on the same axis. Never repeat the same cameraMovement label on two consecutive clips. Format cameraMovement in Title Case (e.g. "Slow Push-In", "Lateral Parallax Truck", "Subtle 30-Degree Arc", "Handheld POV", "Crane Boom Up", "Pedestal Down", "Macro Penetration Push-In", "Whip Pan", "Impact Micro-Shake", or "Locked-Off Static" strictly on tight Close-Ups, never Wide shots). Keep camera wording natural lowercase inside i2vMotionPrompt prose (spell "POV", never "PPV").',
     `4. ambientSfx: 4-10 concrete words describing realistic foley/room tone ONLY (no spoken words, no square brackets). ${includeVoiceover ? 'The pipeline automatically appends the exact spoken Voiceover line.' : 'No spoken dialogue.'}`,
     '5. EXPRESSIVE FACIAL MICRO-CUES & SPEAKER TRACKING: Never use flat emotion labels ("looks scared", "sad expression", "angry face", "worried look"). Show emotion through observable facial muscles and a restrained transition across the clip (brows knitted or raised, eyelids narrowing or widening, jaw clenching or slackening, lips pressing or parting, head tilt, explicit eye-gaze target). Keep follow-up dialogue beats on the actual speaker implied by the narration.',
-    '6. SETTING PLAN, TRANSITION TYPE & 180-DEGREE SCREEN DIRECTION: Follow each scene\'s Planned Setting unless narration explicitly moves elsewhere; keep consecutive beats in the same active location without A -> B -> A ping-pong. Set transitionType to "Continuous" when a clip continues unbroken action in the same location right after the previous beat (for Google Flow last-frame chaining), and "Cut" on Scene 1 Beat 1, location changes, or time jumps. Maintain 180-degree screen direction (consistent travel direction and left/right facing). Keep blackout/night scenes dark until dawn or a time jump, and use dedicated vignette locations for modern analogies without teleporting historical props.',
+    '6. SETTING PLAN, TRANSITION TYPE & 180-DEGREE SCREEN DIRECTION: Follow each scene\'s Planned Setting and beat shot plan unless narration explicitly moves elsewhere; keep consecutive beats in the same active location without A -> B -> A ping-pong. Set transitionType to "Continuous" when a clip continues unbroken action in the same location right after the previous beat (for Google Flow last-frame chaining), and "Cut" on Scene 1 Beat 1, location changes, or time jumps. Maintain 180-degree screen direction. Keep blackout/night scenes dark until dawn or a time jump, without teleporting historical props.',
     '7. TIMELINE, SPOILERS, HEADER SYNC & NO REWIND: Never show cast, locations, or props before firstScene, and never reveal withheldSecrets before revealScene. Honor active ageStages, character stateChanges (layered onto base clothing), propStates (broken/opened/burned/empty), and locationStates (flooded/charred/blackout/wrecked). Never rewind an already-completed action or prop state or repeat the exact same subject action back-to-back across adjacent clips. Sync shotType and cameraAngle with startFramePrompt\'s opening words (valid cameraAngle labels only; never duplicate Over-the-Shoulder in both fields) and vary framing across consecutive clips. Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes, and never write unfilmable abstractions.',
     `8. YEAR STAMP: ONLY when a beat's own textSpan explicitly contains a 4-digit calendar year, set yearStamp and include crisp foreground graphic title-card overlay lettering placed flat in the upper frame (never carved or displayed on physical screens, walls, or props) reading that exact year in ${typoText} inside startFramePrompt. Add zero year bars, plates, or title cards on beats without a 4-digit year.`,
   ].join('\n');
+}
+
+function buildShotPlanLookup(shotPlan?: StoryShotPlan): Map<string, PlannedBeatShot> {
+  const map = new Map<string, PlannedBeatShot>();
+  if (!shotPlan) return map;
+  for (const b of shotPlan.beats) {
+    map.set(`${b.sceneIndex}:${b.beatInScene}`, b);
+  }
+  return map;
 }
 
 export function buildVideoBatchPrompt(params: {
@@ -507,6 +533,7 @@ export function buildVideoBatchPrompt(params: {
   priorEndingSummary?: string;
   subtitleSpec?: SubtitleStyleSpec;
   loopOpeningHook?: string;
+  shotPlan?: StoryShotPlan;
 }): string {
   const {
     batchScenes,
@@ -515,7 +542,11 @@ export function buildVideoBatchPrompt(params: {
     clipSec,
     priorEndingSummary,
     loopOpeningHook,
+    shotPlan,
   } = params;
+
+  const cleanArtStyle = stripLightingFromArtStyle(styleProfile.artStyle) || styleProfile.artStyle;
+  const plannedByKey = buildShotPlanLookup(shotPlan);
 
   const batchMinScene = batchScenes.length > 0 ? Math.min(...batchScenes.map((s) => s.index)) : 1;
   const batchMaxScene = batchScenes.length > 0 ? Math.max(...batchScenes.map((s) => s.index)) : batchMinScene;
@@ -524,8 +555,7 @@ export function buildVideoBatchPrompt(params: {
     bible.cast.length > 0
       ? bible.cast
           .map((c) => {
-            const fullLock = c.visualLock || c.shortLock;
-            const briefLock = c.shortLock && c.shortLock !== fullLock ? ` (short lock: ${c.shortLock})` : '';
+            const briefLock = c.shortLock || c.visualLock;
             const ageNote =
               c.ageStages && c.ageStages.length > 0
                 ? ` Life stages: ${c.ageStages
@@ -537,18 +567,14 @@ export function buildVideoBatchPrompt(params: {
                     })
                     .join('; ')}.`
                 : '';
-            return `- ${c.id} (${c.name}, ${c.role}) [firstScene: ${c.firstSceneIndex || 1}]: ${fullLock}${briefLock}${ageNote}`;
+            return `- ${c.id} (${c.name}, ${c.role}) [firstScene: ${c.firstSceneIndex || 1}]: ${briefLock}${ageNote}`;
           })
           .join('\n')
       : '- (none)';
 
   const locLines = bible.locations
     .map((l) => {
-      const fixedNote =
-        Array.isArray(l.fixedElements) && l.fixedElements.length > 0
-          ? ` | Fixed landmarks: ${l.fixedElements.join('; ')}`
-          : '';
-      return `- ${l.id} (${l.name}) [${(l.locationType || 'exterior').toUpperCase()}] [lighting: ${l.moodTag || styleProfile.lighting}] [firstScene: ${l.firstSceneIndex || 1}]: ${l.visualLock || l.exteriorLock || l.interiorLock}${fixedNote}`;
+      return `- ${l.id} (${l.name}) [${(l.locationType || 'exterior').toUpperCase()}] [lighting: ${l.moodTag || styleProfile.lighting}] [firstScene: ${l.firstSceneIndex || 1}]: ${l.visualLock || l.exteriorLock || l.interiorLock}`;
     })
     .join('\n');
 
@@ -624,7 +650,19 @@ export function buildVideoBatchPrompt(params: {
       const stateTag = activeParts.length ? ` [Active states: ${activeParts.join('; ')}]` : '';
       const header = `Scene ${sc.index}${planTag}${stateTag} (~${totalSec}s total, ${sc.beats.length} beat${sc.beats.length === 1 ? '' : 's'}): "${sc.narratorLine}"`;
       const beatLines = sc.beats.map((bt, bIdx) => {
-        const line = `  Beat ${bt.beatIndex} (~${bt.estimatedSeconds || clipSec}s clip): "${bt.textSpan}"`;
+        const plannedShot = plannedByKey.get(`${sc.index}:${bt.beatIndex}`);
+        const shotHints: string[] = [];
+        if (plannedShot) {
+          shotHints.push(`shot=${plannedShot.shotSize}, angle=${plannedShot.cameraAngle}`);
+          if (plannedShot.cameraMove) shotHints.push(`move=${plannedShot.cameraMove}`);
+          if (plannedShot.locationId) shotHints.push(`loc=${plannedShot.locationId}`);
+          if (plannedShot.castIds.length > 0) shotHints.push(`cast=[${plannedShot.castIds.join(',')}]`);
+          if (plannedShot.propIds.length > 0) shotHints.push(`props=[${plannedShot.propIds.join(',')}]`);
+          if (plannedShot.visualProof) shotHints.push(`visualProof="${plannedShot.visualProof}"`);
+          if (plannedShot.stateNotes) shotHints.push(`stateNotes="${plannedShot.stateNotes}"`);
+        }
+        const shotLine = shotHints.length > 0 ? `\n    [Planned Shot: ${shotHints.join(' | ')}]` : '';
+        const line = `  Beat ${bt.beatIndex} (~${bt.estimatedSeconds || clipSec}s clip): "${bt.textSpan}"${shotLine}`;
         const nextBeat = sc.beats[bIdx + 1];
         if (nextBeat) {
           return `${line}\n    (Read-only next beat in Scene ${sc.index} - use ONLY to avoid inventing wrong props, do NOT depict its future action early: "${nextBeat.textSpan}")`;
@@ -641,7 +679,7 @@ export function buildVideoBatchPrompt(params: {
 
   return [
     `Write paired Google Flow Image-to-Video prompts for every Beat inside every Scene below (each Beat is one ${clipSec}-second video clip). Follow all system instructions strictly.`,
-    `Locked Art Style: ${styleProfile.artStyle}. Palette: ${styleProfile.colorPalette}. Global Lighting: ${styleProfile.lighting}.`,
+    `Locked Art Style (lighting-free): ${cleanArtStyle}. Palette: ${styleProfile.colorPalette}. Global Lighting: ${styleProfile.lighting}.`,
     getConciseArchetypeDirective(bible.archetype),
     ...(summaryText ? [`Story Summary: ${summaryText}`] : []),
     ...(eventsList.length > 0 ? [`Key Plot Events: ${eventsList.map((e, idx) => `${idx + 1}. ${e}`).join(' ')}`] : []),
@@ -654,22 +692,22 @@ export function buildVideoBatchPrompt(params: {
         ]
       : []),
     '',
-    'CAST (never show before firstScene):',
+    'CAST (use EXACT name verbatim in startFramePrompt; do NOT paste full descriptions on every beat; never show before firstScene):',
     castLines,
     '',
-    'LOCATIONS (respect interior/exterior, keep wall/floor/furniture anchors locked per room, and never invent outdoor daylight inside an interior):',
+    'LOCATIONS (use EXACT name verbatim on Wide/Medium shots; respect interior/exterior and mood lighting):',
     locLines,
     ...(propLines
       ? [
           '',
-          'PROPS (lock exact color, material, and hardware across every beat; never flip a brown diary to black or a black piano to brown wood):',
+          'PROPS (use EXACT name verbatim when featured; keep color/material consistent):',
           propLines,
         ]
       : []),
     ...(stateLines
       ? [
           '',
-          'ACTIVE STATE CHANGES (layer onto base outfit; NEVER carry a defeated/injured/previous-era state past a time jump like "Nine years later" or "After World War II" unless that clip explicitly restates it):',
+          'ACTIVE STATE CHANGES (layer onto base outfit; respect explicit end boundaries and time jumps):',
           stateLines,
         ]
       : []),
@@ -746,10 +784,11 @@ export function validateAndPolishVideoScenes(
       }
 
       if (!startFrame) {
+        const cleanFallbackStyle = stripLightingFromArtStyle(styleProfile.artStyle) || styleProfile.artStyle;
         const placeClause = loc
           ? `${locType === 'interior' ? 'inside' : 'at'} ${loc.visualLock}`
           : `at ${styleProfile.setting}`;
-        startFrame = `Medium eye-level shot depicting ${pb.textSpan} ${placeClause} under ${loc?.moodTag || styleProfile.lighting}, rendered in ${styleProfile.artStyle}.`;
+        startFrame = `Medium eye-level shot depicting ${pb.textSpan} ${placeClause} under ${loc?.moodTag || styleProfile.lighting}, rendered in ${cleanFallbackStyle}.`;
       }
 
       // Exterior vs interior preposition guard
@@ -871,7 +910,7 @@ export function validateAndPolishVideoScenes(
         .replace(/[.,;:\s]+$/, '')
         .trim();
       // Ensure locked art style medium prefix is preserved (re-attaches prefix when model echoed only palette tail)
-      const fullArtStyle = (styleProfile.artStyle || '').trim();
+      const fullArtStyle = (stripLightingFromArtStyle(styleProfile.artStyle || '') || styleProfile.artStyle || '').trim();
       if (fullArtStyle) {
         // Strip earlier exact duplicate comma-separated style clauses echoed before the final fullArtStyle tail
         const styleClauses = fullArtStyle
@@ -1005,7 +1044,7 @@ export function validateAndPolishVideoScenes(
       const subtitleMotionDirective = subtitleSpec
         ? ` ${subtitleSpec.videoMotionDirective(pb.textSpan)}`
         : '';
-      const i2vMotionPrompt = `(~${beatClipSec}s clip) ${motionBody.replace(/[.,;:\s]+$/, '')}.${subtitleMotionDirective} ${audioLine} ${aspectFlag}`;
+      const i2vMotionPrompt = `(~${beatClipSec}s clip) ${motionBody.replace(/[.,;:\s]+$/, '')}.${subtitleMotionDirective} ${audioLine}`;
 
       const isFirstBeatOfStory = planned.index === 1 && bIdx === 0;
       const rawTransition = raw?.transitionType;
@@ -1617,12 +1656,14 @@ export function buildVideoPolishPrompt(
     })
     .join('\n');
 
+  const cleanArtStyle = stripLightingFromArtStyle(styleProfile.artStyle) || styleProfile.artStyle;
+
   return [
     `Rewrite ONLY the flagged ${clipSec}s Google Flow video beats below to fix their issues. Return JSON matching { scenes: [{ sceneIndex, beats: [{ beatIndex, ... }] }] }.`,
-    `Style: ${styleProfile.artStyle}. Palette: ${styleProfile.colorPalette}. Lighting: ${styleProfile.lighting}.`,
+    `Style (lighting-free): ${cleanArtStyle}. Palette: ${styleProfile.colorPalette}. Lighting: ${styleProfile.lighting}.`,
     'Rules:',
-    `- startFramePrompt: 100% frozen still opening frame (50-75 words), Subject-First with explicit shot framing & angle, locked character hair/face and exact garment specifics from Cast, 2+ fixed wall, floor, or furniture details from Locations, locked prop colors/materials from Props, mid-action silhouette pose & anchored eye gaze, location lighting, art style last (${styleProfile.artStyle}), ending with ${aspectFlag}.`,
-    `- i2vMotionPrompt: Start with "(~${clipSec}s clip) ", action-first continuous physical motion evolving from startFramePrompt (do not re-describe static outfits/backgrounds) + restrained expression transition/micro-life + ONE single dominant AI-safe camera move fitting ${clipSec}s, ending with ${aspectFlag}.`,
+    `- startFramePrompt: Concise 100% frozen still opening frame (28-55 words), Subject-First with explicit shot framing & angle, exact Continuity Sheet names verbatim (no giant pasted cast/landmark paragraphs), optional brief 4-8 word cue when helpful, mid-action silhouette pose & anchored eye gaze, location lighting, lighting-free art style last (${cleanArtStyle}), ending with ${aspectFlag}.`,
+    `- i2vMotionPrompt: Start with "(~${clipSec}s clip) ", strictly camera movement, subject action, pacing, and ambient sound (put foley in ambientSfx). ZERO --ar flags, ZERO re-described static outfits or rooms.`,
     '- Keep ambientSfx concrete foley/room tone only (no spoken words, no square brackets).',
     '- Vary shotType, cameraAngle, or cameraMovement if repeated_framing is flagged.',
     '- Fix conflicting_camera_moves by removing stacked/competing camera axes and keeping ONE single dominant AI-safe camera movement (Slow Push-In, Lateral Parallax Truck, Subtle 30-Degree Arc, Handheld POV, Crane Boom Up, Macro Penetration Push-In, Whip Pan / Impact Micro-Shake, or Locked-Off Static for subtle micro-expressions).',
@@ -1804,6 +1845,46 @@ export function clampVideoBibleFirstScenes(
   return { ...bible, locations, cast };
 }
 
+function buildVideoShotPlanRegistry(bible: StoryBible): ShotPlanEntityRegistry {
+  return {
+    cast: (bible.cast || []).map((c) => ({
+      id: c.id,
+      name: c.name,
+      cue: c.shortLock || c.role,
+    })),
+    locations: (bible.locations || []).map((l) => ({
+      id: l.id,
+      name: l.name,
+      cue: l.locationType || l.moodTag,
+    })),
+    props: (bible.props || []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      cue: p.shortLock,
+    })),
+  };
+}
+
+function buildVideoShotPlanBeatInputs(
+  plannedScenes: PlannedClipScene[],
+  clipSec: number
+): ShotPlanBeatInput[] {
+  const inputs: ShotPlanBeatInput[] = [];
+  let flatIdx = 1;
+  for (const sc of plannedScenes) {
+    for (const bt of sc.beats || []) {
+      inputs.push({
+        beatIndex: flatIdx++,
+        sceneIndex: sc.index,
+        beatInScene: bt.beatIndex,
+        narrationSpan: bt.textSpan,
+        durationSec: bt.estimatedSeconds || clipSec,
+      });
+    }
+  }
+  return inputs;
+}
+
 export async function executeVideoStoryboardPipeline(
   req: GenerateStoryRequest,
   apiKey: string,
@@ -1815,6 +1896,7 @@ export async function executeVideoStoryboardPipeline(
     throw new DOMException('Cancelled by user', 'AbortError');
   }
 
+  const modelId = resolveGeminiModelId(req.modelQuality);
   const clipSec = resolveTargetVideoDuration(req) || 5;
   const includeVoiceover = Boolean(req.videoVoiceoverAudio);
   const aspectFlag: '--ar 9:16' | '--ar 16:9' = req.format === 'long' ? '--ar 16:9' : '--ar 9:16';
@@ -1864,11 +1946,12 @@ export async function executeVideoStoryboardPipeline(
     bible = existingCkpt.bible;
     archetype = bible.archetype || 'character_narrative';
     title = bible.storyGist || 'Untitled Video Story';
+    const rawResumedStyle =
+      cleanStyleDescription(req.characterStyle || '') ||
+      cleanStyleDescription(bible.worldStyle || '') ||
+      bible.worldStyle;
     styleProfile = {
-      artStyle:
-        cleanStyleDescription(req.characterStyle || '') ||
-        cleanStyleDescription(bible.worldStyle || '') ||
-        bible.worldStyle,
+      artStyle: stripLightingFromArtStyle(rawResumedStyle) || rawResumedStyle,
       styleTag: bible.styleTag,
       colorPalette: bible.colorPalette,
       lighting: bible.lighting,
@@ -1892,14 +1975,14 @@ export async function executeVideoStoryboardPipeline(
       return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
     };
     let rawBible: RawBible;
+    const bibleThinkingLevel = resolveThinkingLevelForStage(modelId, 'bible');
     try {
       rawBible = await executeGeminiSchemaCall<RawBible>({
         apiKey,
         prompt: biblePrompt,
         modelQuality: req.modelQuality,
         responseSchema: COMPACT_BIBLE_SCHEMA,
-        temperature: 0.25,
-        thinkingLevel: 'low',
+        thinkingLevel: bibleThinkingLevel,
         maxTokens: 16384,
         maxStreamChars: 32000,
         errorContext: 'Building Video Story Bible',
@@ -1914,8 +1997,7 @@ export async function executeVideoStoryboardPipeline(
         prompt: `${biblePrompt}\n\nANTI-REPETITION: Keep JSON concise and finish the object cleanly. Do NOT repeat phrases or entries.`,
         modelQuality: req.modelQuality,
         responseSchema: COMPACT_BIBLE_SCHEMA,
-        temperature: 0.15,
-        thinkingLevel: 'minimal',
+        thinkingLevel: bibleThinkingLevel,
         maxTokens: 16384,
         maxStreamChars: 32000,
         errorContext: 'Building Video Story Bible',
@@ -1930,7 +2012,10 @@ export async function executeVideoStoryboardPipeline(
       plan.plannedScenes.map((s) => s.narratorLine)
     );
     bible = normalized.bible;
-    styleProfile = normalized.styleProfile;
+    styleProfile = {
+      ...normalized.styleProfile,
+      artStyle: stripLightingFromArtStyle(normalized.styleProfile.artStyle) || normalized.styleProfile.artStyle,
+    };
     title = normalized.title;
     archetype = normalized.archetype;
 
@@ -1948,7 +2033,66 @@ export async function executeVideoStoryboardPipeline(
 
   const completedIdxSet = new Set(completedScenes.map((s) => s.index));
   const remainingScenes = plan.plannedScenes.filter((s) => !completedIdxSet.has(s.index));
-  const batches = splitVideoScenesEvenly(remainingScenes, 8);
+
+  // Call 2: Full-story Shot Plan (single call with checkpoint reuse & graceful fallback)
+  let shotPlan: StoryShotPlan | undefined =
+    existingCkpt?.shotPlan &&
+    Array.isArray(existingCkpt.shotPlan.beats) &&
+    existingCkpt.shotPlan.beats.length > 0
+      ? existingCkpt.shotPlan
+      : undefined;
+  if (remainingScenes.length > 0) {
+    if (shotPlan) {
+      onStatusMessage?.('Resuming saved shot plan...');
+    } else {
+      const shotPlanRegistry = buildVideoShotPlanRegistry(bible);
+      const shotPlanBeats = buildVideoShotPlanBeatInputs(plan.plannedScenes, clipSec);
+      try {
+        await paceGeminiStep({ apiKey, userSignal, onStatusMessage });
+        onStatusMessage?.('Planning visual shots across storyboard...');
+        const shotPlanPrompt = buildShotPlanPrompt({
+          beats: shotPlanBeats,
+          registry: shotPlanRegistry,
+          mode: 'video',
+          storyTitle: title,
+        });
+        const rawShotPlan = await executeGeminiSchemaCall<unknown>({
+          apiKey,
+          prompt: shotPlanPrompt,
+          modelQuality: req.modelQuality,
+          responseSchema: STORY_SHOT_PLAN_RESPONSE_SCHEMA,
+          thinkingLevel: resolveThinkingLevelForStage(modelId, 'shotPlan'),
+          maxTokens: 16384,
+          maxStreamChars: Math.max(24000, shotPlanBeats.length * 1600),
+          errorContext: 'Planning Video Shot Plan',
+          userSignal,
+          onStatusMessage,
+        });
+        shotPlan = enforceShotPlanDiversity(
+          parseAndValidateShotPlan(rawShotPlan, shotPlanRegistry, 'video')
+        );
+      } catch (err) {
+        if (userSignal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw err;
+        }
+        console.warn('Video Shot Plan fell back to deterministic plan:', err);
+        shotPlan = enforceShotPlanDiversity(
+          buildFallbackShotPlan(shotPlanBeats, shotPlanRegistry, 'video')
+        );
+      }
+      saveGroundedCheckpoint({
+        key: checkpointKey,
+        totalWords: plan.totalWords,
+        updatedAt: Date.now(),
+        bible,
+        shotPlan,
+        plannedScenes: plan.plannedScenes,
+        completedScenes,
+      });
+    }
+  }
+
+  const batches = splitVideoScenesEvenly(remainingScenes, 12);
 
   for (let bIdx = 0; bIdx < batches.length; bIdx++) {
     if (userSignal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
@@ -1956,7 +2100,7 @@ export async function executeVideoStoryboardPipeline(
     const startNum = batch[0]?.index || 1;
     const endNum = batch[batch.length - 1]?.index || startNum;
 
-    if (bIdx > 0 || existingCkpt?.bible) {
+    if (bIdx > 0 || existingCkpt?.bible || shotPlan) {
       await paceGeminiStep({ apiKey, userSignal, onStatusMessage });
     }
 
@@ -2035,13 +2179,13 @@ export async function executeVideoStoryboardPipeline(
       const msg = err instanceof Error ? err.message : String(err ?? '');
       return /truncated at the output token limit|runaway repetition loop|exceeded \d+ characters/i.test(msg);
     };
+    const promptWriteThinkingLevel = resolveThinkingLevelForStage(modelId, 'promptWrite');
     const runVideoBatchWithRetry = async (
       subBatch: PlannedClipScene[],
       subPriorSummary: string | undefined,
       subLoopHook: string | undefined,
-      temp: number,
       hasRetriedSingle: boolean,
-      retryThinkingLevel: 'low' | 'minimal' = 'low',
+      retryThinkingLevel: 'minimal' | 'low' | 'medium' | 'high' = promptWriteThinkingLevel,
       antiRepeatHint = false
     ): Promise<RawVideoBatch> => {
       const subStart = subBatch[0].index;
@@ -2060,6 +2204,7 @@ export async function executeVideoStoryboardPipeline(
         priorEndingSummary: subPriorSummary,
         subtitleSpec,
         loopOpeningHook: subLoopHook,
+        shotPlan,
       });
       const requestPrompt = antiRepeatHint
         ? `${basePrompt}\n\nANTI-REPETITION: Output concise valid JSON only. Do NOT repeat phrases, sentences, or clips. Finish the JSON object cleanly.`
@@ -2079,7 +2224,6 @@ export async function executeVideoStoryboardPipeline(
           systemInstruction,
           modelQuality: req.modelQuality,
           responseSchema: VIDEO_BATCH_SCHEMA,
-          temperature: temp,
           thinkingLevel: retryThinkingLevel,
           maxTokens: 16384,
           maxStreamChars,
@@ -2102,9 +2246,8 @@ export async function executeVideoStoryboardPipeline(
             left,
             subPriorSummary,
             undefined,
-            0.2,
             false,
-            'minimal',
+            'low',
             true
           );
           const leftLast = left[left.length - 1];
@@ -2132,9 +2275,8 @@ export async function executeVideoStoryboardPipeline(
             right,
             rightSummary,
             subLoopHook,
-            0.2,
             false,
-            'minimal',
+            'low',
             true
           );
           return {
@@ -2152,9 +2294,8 @@ export async function executeVideoStoryboardPipeline(
             subBatch,
             subPriorSummary,
             subLoopHook,
-            0.15,
             true,
-            'minimal',
+            'low',
             true
           );
         }
@@ -2166,7 +2307,6 @@ export async function executeVideoStoryboardPipeline(
       batch,
       priorEndingSummary,
       loopOpeningHook,
-      0.3,
       false
     );
 
@@ -2188,6 +2328,7 @@ export async function executeVideoStoryboardPipeline(
       totalWords: plan.totalWords,
       updatedAt: Date.now(),
       bible,
+      shotPlan,
       plannedScenes: plan.plannedScenes,
       completedScenes,
     });
@@ -2272,10 +2413,11 @@ export async function polishFlaggedVideoScenes(params: {
   executeCall?: (opts: {
     apiKey: string;
     prompt: string;
+    systemInstruction?: string;
     modelQuality?: GenerateStoryRequest['modelQuality'];
     responseSchema: Record<string, unknown>;
-    temperature: number;
-    thinkingLevel: 'low';
+    temperature?: number;
+    thinkingLevel: 'minimal' | 'low' | 'medium' | 'high';
     maxTokens: number;
     maxStreamChars: number;
     errorContext: string;
@@ -2343,6 +2485,7 @@ export async function polishFlaggedVideoScenes(params: {
 
   let succeededChunks = 0;
   let lastError: unknown = null;
+  const judgeThinkingLevel = resolveThinkingLevelForStage(resolveGeminiModelId(modelQuality), 'judge');
 
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
     if (userSignal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
@@ -2383,8 +2526,7 @@ export async function polishFlaggedVideoScenes(params: {
           systemInstruction: polishSystemInstruction,
           modelQuality,
           responseSchema: VIDEO_BATCH_SCHEMA,
-          temperature: 0.25,
-          thinkingLevel: 'low',
+          thinkingLevel: judgeThinkingLevel,
           maxTokens: 16384,
           maxStreamChars: chunkMaxStreamChars,
           errorContext: 'Polishing Flagged Video Beats',
@@ -2400,8 +2542,7 @@ export async function polishFlaggedVideoScenes(params: {
           systemInstruction: polishSystemInstruction,
           modelQuality,
           responseSchema: VIDEO_BATCH_SCHEMA,
-          temperature: 0.15,
-          thinkingLevel: 'low',
+          thinkingLevel: judgeThinkingLevel,
           maxTokens: 16384,
           maxStreamChars: chunkMaxStreamChars,
           errorContext: 'Polishing Flagged Video Beats',

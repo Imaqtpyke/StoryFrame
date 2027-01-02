@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type {
   Beat,
   GeminiModelQuality,
+  GenerationMode,
   GenerateStoryRequest,
   Scene,
   StoryBible,
@@ -9,6 +10,8 @@ import type {
 } from '../../src/types';
 import { executeDirectPipeline } from '../../src/services/directPipeline';
 import { executeGeminiSchemaCall } from '../../src/services/geminiApi';
+import { generateProductionMarkdown } from '../../src/services/markdownExport';
+import { stripLightingFromArtStyle } from '../../src/services/textSanitizers';
 
 export type EvalMode = 'on' | 'off';
 export type EvalModeSelection = 'on' | 'off' | 'both';
@@ -125,6 +128,8 @@ export interface HardCheckScore {
   errorFreeBeatRate: number;
   avgBeatSeconds: number;
   slowBeatCount: number;
+  shortBeatCount: number;
+  videoClipDurationIssues: number;
   stubBeatCount: number;
   brokenSentenceCount: number;
   irViolationCount: number;
@@ -132,14 +137,21 @@ export interface HardCheckScore {
   auditorWarningCount: number;
   irViolationsByCode: Record<string, number>;
   auditorIssuesByCode: Record<string, number>;
+  // Current Flow export-format checks
+  missingFlowHeaders: string[];
+  exactNameMisses: number;
+  videoArLeaks: number;
+  artStyleLightingLeaks: number;
+  proseCorruptionHits: number;
+  wideEyeLevelOpeningShare: number;
+  consecutiveRepeatRuns: number;
 }
 
 export interface BlindRubricSubscores {
-  locationAccuracy: number;
-  identityAndOutfit: number;
-  propContinuity: number;
-  framingAndLighting: number;
-  visualClarity: number;
+  visualProof: number;
+  framingVariety: number;
+  stateConsistency: number;
+  promptPurity: number;
 }
 
 export interface BlindJudgeDefect {
@@ -160,6 +172,7 @@ export interface ScriptEvalResult {
   genre: string;
   title: string;
   mode: EvalMode;
+  generationMode: GenerationMode;
   durationMs: number;
   error?: string;
   hard?: HardCheckScore;
@@ -183,11 +196,18 @@ export interface ModeEvalSummary {
   totalAuditorWarnings: number;
   totalStubs: number;
   totalBrokenSentences: number;
+  totalExactNameMisses: number;
+  totalVideoArLeaks: number;
+  totalArtStyleLightingLeaks: number;
+  totalProseCorruptions: number;
+  avgWideEyeLevelOpeningShare: number;
+  totalConsecutiveRepeatRuns: number;
   topIssueCodes: Array<{ code: string; count: number; source: 'ir' | 'auditor' | 'judge' }>;
 }
 
 export interface LiveEvalReport {
   timestamp: string;
+  generationMode: GenerationMode;
   modelQuality: GeminiModelQuality;
   modeSelection: EvalModeSelection;
   judgeEnabled: boolean;
@@ -199,23 +219,16 @@ export interface LiveEvalReport {
 const BLIND_RUBRIC_JUDGE_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
-    overallScore: { type: 'number', description: '0-100 overall prompt visual accuracy score' },
+    overallScore: { type: 'number', description: '0-100 overall score (sum of 4 subscores)' },
     subscores: {
       type: 'object',
       properties: {
-        locationAccuracy: { type: 'number', description: '0-20' },
-        identityAndOutfit: { type: 'number', description: '0-20' },
-        propContinuity: { type: 'number', description: '0-20' },
-        framingAndLighting: { type: 'number', description: '0-20' },
-        visualClarity: { type: 'number', description: '0-20' },
+        visualProof: { type: 'number', description: '0-25 concrete visual proof of narration claims' },
+        framingVariety: { type: 'number', description: '0-25 shot size and camera angle variety' },
+        stateConsistency: { type: 'number', description: '0-25 beat-level active state consistency and boundaries' },
+        promptPurity: { type: 'number', description: '0-25 clean prose, no baked-in lighting, pure video motion prompt' },
       },
-      required: [
-        'locationAccuracy',
-        'identityAndOutfit',
-        'propContinuity',
-        'framingAndLighting',
-        'visualClarity',
-      ],
+      required: ['visualProof', 'framingVariety', 'stateConsistency', 'promptPurity'],
     },
     defects: {
       type: 'array',
@@ -227,11 +240,11 @@ const BLIND_RUBRIC_JUDGE_SCHEMA: Record<string, unknown> = {
           issueType: {
             type: 'string',
             enum: [
-              'wrong_room',
-              'metaphor_as_prop',
-              'outfit_or_identity_drift',
-              'misplaced_prop',
-              'header_contradiction',
+              'missing_visual_proof',
+              'repetitive_framing',
+              'state_bleed',
+              'video_motion_impurity',
+              'lighting_in_style',
               'broken_prose',
               'other',
             ],
@@ -248,11 +261,10 @@ const BLIND_RUBRIC_JUDGE_SCHEMA: Record<string, unknown> = {
 const BlindJudgeResponseSchema = z.looseObject({
   overallScore: z.number(),
   subscores: z.looseObject({
-    locationAccuracy: z.number(),
-    identityAndOutfit: z.number(),
-    propContinuity: z.number(),
-    framingAndLighting: z.number(),
-    visualClarity: z.number(),
+    visualProof: z.number(),
+    framingVariety: z.number(),
+    stateConsistency: z.number(),
+    promptPurity: z.number(),
   }),
   defects: z
     .array(
@@ -310,57 +322,215 @@ function buildEmptyBibleFallback(result: StoryGenerationResult): StoryBible {
   );
 }
 
+const FLOW_HEADERS = [
+  '## Visual Style Profile',
+  '## Cast Continuity Sheet',
+  '## Location Continuity Sheet',
+  '## Prop Continuity Sheet',
+] as const;
+
+const PROSE_CORRUPTION_RE =
+  /mid-(?:surging|running|walking|rushing|advancing|moving) forward|tilted forward(?:\s+through|\s+across|\s+into|\s+along|\s+toward)|\blowers brow while staring at\s+(?:for|by)\b|\bin a opens mouth wide\b|\bmouth open wide with one arm raised expression\b|\bwearing a dark,|\boccupies the with\b|\bcluttered The protagonist\b|\bMummy facing the Mummy\b|\b(\w+)\s+facing the\s+\1\b|\b(?:a|an|the)\s+(?:a|an|the)\b/gi;
+
+function bumpCode(map: Record<string, number>, code: string, by = 1): void {
+  map[code] = (map[code] || 0) + by;
+}
+
+function escapeNameRe(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsExactName(text: string, name: string): boolean {
+  const clean = name.trim();
+  if (!clean) return true;
+  const re = new RegExp(`(?<![a-z0-9])${escapeNameRe(clean)}(?![a-z0-9])`, 'i');
+  return re.test(text);
+}
+
 /**
- * Zero-API deterministic + Scene-Graph IR scorer for any generated storyboard.
+ * Zero-API deterministic checker for the current Google Flow export format (Image & Video).
  */
-export function scoreStoryboardHardChecks(result: StoryGenerationResult): HardCheckScore {
+export function scoreStoryboardHardChecks(
+  result: StoryGenerationResult,
+  generationModeOverride?: GenerationMode
+): HardCheckScore {
   const scenes: Scene[] = Array.isArray(result.scenes) ? result.scenes : [];
   const bible = buildEmptyBibleFallback(result);
+  const mode: GenerationMode = generationModeOverride ?? result.generationMode ?? 'image';
   const irViolationsByCode: Record<string, number> = {};
   const auditorIssuesByCode: Record<string, number> = {};
+
+  const castById = new Map<string, string>();
+  for (const c of bible.cast || []) {
+    if (c?.id && c?.name) castById.set(c.id, c.name);
+  }
+  const locById = new Map<string, string>();
+  for (const l of bible.locations || []) {
+    if (l?.id && l?.name) locById.set(l.id, l.name);
+  }
+
+  // 1. Exported Flow Markdown header check
+  const exportedMd = generateProductionMarkdown(
+    { ...result, generationMode: mode },
+    'short',
+    'tiktok'
+  );
+  const missingFlowHeaders = FLOW_HEADERS.filter((h) => !exportedMd.includes(h));
+  if (missingFlowHeaders.length > 0) {
+    bumpCode(irViolationsByCode, 'missing_flow_header', missingFlowHeaders.length);
+  }
+
+  // 2. Art Style lighting leak check
+  const rawArtStyle = (result.styleProfile?.artStyle || '').trim();
+  const artStyleLightingLeaks =
+    rawArtStyle && stripLightingFromArtStyle(rawArtStyle) !== rawArtStyle ? 1 : 0;
+  if (artStyleLightingLeaks > 0) {
+    bumpCode(irViolationsByCode, 'lighting_in_art_style', artStyleLightingLeaks);
+  }
 
   let totalBeats = 0;
   let totalBeatSeconds = 0;
   let slowBeatCount = 0;
+  let shortBeatCount = 0;
+  let videoClipDurationIssues = 0;
   let stubBeatCount = 0;
   let brokenSentenceCount = 0;
-  let irViolationCount = 0;
+  let exactNameMisses = 0;
+  let videoArLeaks = 0;
+  let proseCorruptionHits = 0;
+
+  let openingScenesCount = 0;
+  let wideEyeLevelOpenings = 0;
+  let prevShotKey = '';
+  let runLen = 0;
+  let consecutiveRepeatRuns = 0;
 
   const flaggedBeats = new Set<string>();
   const errorBeatsSet = new Set<string>();
+  const maxVideoClipSec = (Number(result.targetVideoDuration) || 8) + 0.5;
 
   for (const sc of scenes) {
-    for (const beat of sc.beats || []) {
+    const beats = sc.beats || [];
+    if (beats.length > 0) {
+      openingScenesCount++;
+      const firstShot = (beats[0].shotType || '').toLowerCase();
+      const firstAngle = (beats[0].cameraAngle || '').toLowerCase();
+      if (/wide\s+establishing|\bwide\b/.test(firstShot) && /eye[\s-]*level/.test(firstAngle)) {
+        wideEyeLevelOpenings++;
+      }
+    }
+
+    for (const beat of beats) {
       totalBeats++;
       const beatKey = `${sc.index}:${beat.beatIndex}`;
       const sec = Number(beat.estimatedSeconds) || 0;
       totalBeatSeconds += sec;
-      if (sec > 3.5) {
-        slowBeatCount++;
+
+      if (mode === 'image') {
+        if (sec > 3.5) slowBeatCount++;
+        if (sec > 0 && sec < 1.8) {
+          shortBeatCount++;
+          bumpCode(auditorIssuesByCode, 'short_image_beat');
+        }
+      } else {
+        if (sec <= 0 || sec > maxVideoClipSec) {
+          videoClipDurationIssues++;
+          bumpCode(auditorIssuesByCode, 'video_clip_duration');
+          flaggedBeats.add(beatKey);
+          errorBeatsSet.add(beatKey);
+        }
       }
 
-      if (isLikelyStubBeat(beat)) {
+      const primaryStill =
+        mode === 'video' ? beat.startFramePrompt || beat.imagePrompt || '' : beat.imagePrompt || '';
+
+      if (isLikelyStubBeat({ ...beat, imagePrompt: primaryStill })) {
         stubBeatCount++;
+        bumpCode(irViolationsByCode, 'stub_beat');
         flaggedBeats.add(beatKey);
         errorBeatsSet.add(beatKey);
+      }
+
+      // Exact Continuity Sheet name matching for attached cast/location IDs
+      const missingNames: string[] = [];
+      for (const cid of beat.castIds || []) {
+        const cname = castById.get(cid);
+        if (cname && !containsExactName(primaryStill, cname)) {
+          missingNames.push(cname);
+        }
+      }
+      if (beat.locationId) {
+        const lname = locById.get(beat.locationId);
+        const isClose = /close[\s-]+up|insert|detail/i.test(beat.shotType || '');
+        if (lname && !isClose && !containsExactName(primaryStill, lname)) {
+          missingNames.push(lname);
+        }
+      }
+      if (missingNames.length > 0) {
+        exactNameMisses += missingNames.length;
+        bumpCode(irViolationsByCode, 'exact_name_miss', missingNames.length);
+        flaggedBeats.add(beatKey);
+        errorBeatsSet.add(beatKey);
+      }
+
+      // Video Flow Motion Prompt --ar leak check
+      if (mode === 'video') {
+        const motion = beat.i2vMotionPrompt || '';
+        if (/--ar\s+\d+:\d+/i.test(motion)) {
+          videoArLeaks++;
+          bumpCode(irViolationsByCode, 'video_motion_ar_leak');
+          flaggedBeats.add(beatKey);
+          errorBeatsSet.add(beatKey);
+        }
+      }
+
+      // Prose corruption check (including "tilted forward" regression)
+      const combinedText = `${primaryStill}\n${mode === 'video' ? beat.i2vMotionPrompt || '' : ''}`;
+      const hits = combinedText.match(PROSE_CORRUPTION_RE) || [];
+      if (hits.length > 0) {
+        proseCorruptionHits += hits.length;
+        brokenSentenceCount += hits.length;
+        bumpCode(irViolationsByCode, 'prose_corruption', hits.length);
+        flaggedBeats.add(beatKey);
+        errorBeatsSet.add(beatKey);
+      }
+
+      // Consecutive shot/angle repeat run tracking (3+ identical in a row)
+      const shotKey = `${(beat.shotType || '').trim().toLowerCase()}|${(beat.cameraAngle || '').trim().toLowerCase()}`;
+      if (shotKey !== '|' && shotKey === prevShotKey) {
+        runLen++;
+        if (runLen === 3) {
+          consecutiveRepeatRuns++;
+          bumpCode(auditorIssuesByCode, 'consecutive_shot_repeat');
+          flaggedBeats.add(beatKey);
+        }
+      } else {
+        prevShotKey = shotKey;
+        runLen = 1;
       }
     }
   }
 
-  // Legacy continuityAuditor / sceneGraphIR / isSentenceBrokenOrCutoff removed in Phase 1 cleanup.
-  // Phase 2 can wire active imageStoryboardPipeline/videoStoryboardPipeline continuity checks here.
-  const auditorErrorCount = 0;
-  const auditorWarningCount = 0;
-  void bible;
-  void extractPromptBodyForChecks;
-  void brokenSentenceCount;
-  void irViolationCount;
-  void irViolationsByCode;
-  void auditorIssuesByCode;
+  // Also verify rendered Markdown Flow Motion Prompt lines contain zero --ar flags
+  if (mode === 'video') {
+    const mdMotionLines = exportedMd.match(/^\s*-\s*\*\*Flow Motion Prompt:\*\*\s*(.+)$/gim) || [];
+    for (const line of mdMotionLines) {
+      if (/--ar\s+\d+:\d+/i.test(line)) {
+        videoArLeaks++;
+        bumpCode(irViolationsByCode, 'video_motion_ar_leak_md');
+      }
+    }
+  }
+
+  const irViolationCount = Object.values(irViolationsByCode).reduce((a, b) => a + b, 0);
+  const auditorWarningCount = Object.values(auditorIssuesByCode).reduce((a, b) => a + b, 0);
+  const auditorErrorCount = errorBeatsSet.size;
 
   const cleanBeats = Math.max(0, totalBeats - flaggedBeats.size);
   const errorBeats = Math.min(totalBeats, errorBeatsSet.size);
   const round1 = (v: number) => Math.round(v * 10) / 10;
+  const wideEyeLevelOpeningShare =
+    openingScenesCount > 0 ? round1((wideEyeLevelOpenings / openingScenesCount) * 100) : 0;
 
   return {
     totalBeats,
@@ -370,6 +540,8 @@ export function scoreStoryboardHardChecks(result: StoryGenerationResult): HardCh
     errorFreeBeatRate: totalBeats > 0 ? round1(((totalBeats - errorBeats) / totalBeats) * 100) : 0,
     avgBeatSeconds: totalBeats > 0 ? Math.round((totalBeatSeconds / totalBeats) * 100) / 100 : 0,
     slowBeatCount,
+    shortBeatCount,
+    videoClipDurationIssues,
     stubBeatCount,
     brokenSentenceCount,
     irViolationCount,
@@ -377,7 +549,55 @@ export function scoreStoryboardHardChecks(result: StoryGenerationResult): HardCh
     auditorWarningCount,
     irViolationsByCode,
     auditorIssuesByCode,
+    missingFlowHeaders,
+    exactNameMisses,
+    videoArLeaks,
+    artStyleLightingLeaks,
+    proseCorruptionHits,
+    wideEyeLevelOpeningShare,
+    consecutiveRepeatRuns,
   };
+}
+
+/**
+ * Builds the blind fresh-eyes rubric judge prompt (exported so callers can inspect or reuse without triggering live API calls).
+ */
+export function buildRubricJudgePrompt(
+  scenes: Scene[],
+  generationMode: GenerationMode = 'image'
+): string {
+  const isVideo = generationMode === 'video';
+  const blindStoryboard = scenes
+    .map((sc) => {
+      const beatLines = (sc.beats || []).map((b) => {
+        if (isVideo) {
+          return `  S${sc.index}B${b.beatIndex} [${b.estimatedSeconds}s]: Start Frame: ${b.startFramePrompt || b.imagePrompt || '(empty)'}\n    Flow Motion: ${b.i2vMotionPrompt || '(empty)'}`;
+        }
+        return `  S${sc.index}B${b.beatIndex} [${b.estimatedSeconds}s]: ${b.imagePrompt || '(empty)'}`;
+      });
+      return `Scene ${sc.index} Narration: "${sc.narratorLine}"\n${beatLines.join('\n')}`;
+    })
+    .join('\n\n');
+
+  const modeLabel = isVideo ? 'text-to-video (Start Frame + Flow Motion)' : 'text-to-image';
+  const purityNote = isVideo
+    ? 'Clean grammar, zero lighting phrases baked into Art Style, and Flow Motion Prompt stays pure (camera move, action, pacing, ambient sound only — zero `--ar` flags, zero re-described static outfits/rooms).'
+    : 'Clean grammar, no truncated fragments, no stub prompts, and zero lighting phrases baked into Art Style.';
+
+  return `You are an impartial, first-time quality reviewer grading finished ${modeLabel} storyboard prompts.
+You have NO Story Bible — evaluate ONLY the narration and final prompts below.
+
+Score each dimension from 0 to 25 (be strict and realistic, do not inflate scores):
+- visualProof (0-25): Every beat shows concrete visual evidence for its narration claim; metaphors are not literalized as props.
+- framingVariety (0-25): Shot sizes and camera angles vary purposefully across scenes without monotonous Wide Establishing + eye-level repetition.
+- stateConsistency (0-25): Beat-level active states (poses, injuries, weather, open/closed props) match narration and end cleanly when narration moves on.
+- promptPurity (0-25): ${purityNote}
+
+Set overallScore (0-100) equal to the sum of the 4 subscores.
+List up to 10 concrete defects found (return [] if none).
+
+STORYBOARD:
+${blindStoryboard}`;
 }
 
 /**
@@ -389,32 +609,10 @@ export async function scoreStoryboardWithBlindJudge(
   apiKey: string,
   modelQuality: GeminiModelQuality = 'standard',
   userSignal?: AbortSignal,
-  onStatusMessage?: (msg: string) => void
+  onStatusMessage?: (msg: string) => void,
+  generationMode: GenerationMode = 'image'
 ): Promise<BlindJudgeScore> {
-  const blindStoryboard = scenes
-    .map((sc) => {
-      const beatLines = (sc.beats || []).map(
-        (b) => `  S${sc.index}B${b.beatIndex}: ${b.imagePrompt || '(empty)'}`
-      );
-      return `Scene ${sc.index} Narration: "${sc.narratorLine}"\n${beatLines.join('\n')}`;
-    })
-    .join('\n\n');
-
-  const prompt = `You are an impartial, first-time quality reviewer grading finished text-to-image storyboard prompts.
-You have NO Story Bible — evaluate ONLY the narration and final image prompts below.
-
-Score each dimension from 0 to 20 (be strict and realistic, do not inflate scores):
-- locationAccuracy (0-20): Every beat sits in the right room/venue matching narration; no sudden unmotivated room jumps or indoor/outdoor swaps.
-- identityAndOutfit (0-20): Characters keep consistent face, age, hair, and garment colors across beats; no unexplained outfit drift or phantom unmentioned characters.
-- propContinuity (0-20): Held/worn props match narration and stay consistent; metaphors/stains are NOT turned into literal solid props; indoor-only items do not appear oddly outdoors.
-- framingAndLighting (0-20): Shots/angles are physically possible (no inanimate over-the-shoulder, no full-body extreme close-up) and lighting matches interior/exterior/time-of-day.
-- visualClarity (0-20): Clean grammatical sentences, no truncated fragments, no empty/stub prompts, clear single visual action per beat.
-
-Set overallScore (0-100) equal to the sum of the 5 subscores.
-List up to 10 concrete defects found (return [] if none).
-
-STORYBOARD:
-${blindStoryboard}`;
+  const prompt = buildRubricJudgePrompt(scenes, generationMode);
 
   const raw = await executeGeminiSchemaCall<z.infer<typeof BlindJudgeResponseSchema>>({
     apiKey,
@@ -422,7 +620,6 @@ ${blindStoryboard}`;
     modelQuality,
     responseSchema: BLIND_RUBRIC_JUDGE_SCHEMA,
     zodSchema: BlindJudgeResponseSchema,
-    temperature: 0.1,
     thinkingLevel: 'low',
     errorContext: 'Blind rubric judge',
     userSignal,
@@ -431,18 +628,16 @@ ${blindStoryboard}`;
   });
 
   const subscores: BlindRubricSubscores = {
-    locationAccuracy: clamp(Math.round(raw.subscores.locationAccuracy), 0, 20),
-    identityAndOutfit: clamp(Math.round(raw.subscores.identityAndOutfit), 0, 20),
-    propContinuity: clamp(Math.round(raw.subscores.propContinuity), 0, 20),
-    framingAndLighting: clamp(Math.round(raw.subscores.framingAndLighting), 0, 20),
-    visualClarity: clamp(Math.round(raw.subscores.visualClarity), 0, 20),
+    visualProof: clamp(Math.round(raw.subscores.visualProof), 0, 25),
+    framingVariety: clamp(Math.round(raw.subscores.framingVariety), 0, 25),
+    stateConsistency: clamp(Math.round(raw.subscores.stateConsistency), 0, 25),
+    promptPurity: clamp(Math.round(raw.subscores.promptPurity), 0, 25),
   };
   const sum =
-    subscores.locationAccuracy +
-    subscores.identityAndOutfit +
-    subscores.propContinuity +
-    subscores.framingAndLighting +
-    subscores.visualClarity;
+    subscores.visualProof +
+    subscores.framingVariety +
+    subscores.stateConsistency +
+    subscores.promptPurity;
 
   const defects: BlindJudgeDefect[] = (raw.defects || [])
     .map((d) => ({
@@ -475,7 +670,9 @@ export function computeBlendedAccuracy(
 export function buildEvalRequestForScript(
   script: EvalCorpusScript,
   mode: EvalMode,
-  modelQuality: GeminiModelQuality = 'standard'
+  modelQuality: GeminiModelQuality = 'standard',
+  generationMode: GenerationMode = 'image',
+  targetVideoDuration = 5
 ): GenerateStoryRequest {
   return {
     story: script.story,
@@ -483,7 +680,8 @@ export function buildEvalRequestForScript(
     format: 'short',
     platform: 'tiktok',
     durationMode: 'automatic',
-    generationMode: 'image',
+    generationMode,
+    ...(generationMode === 'video' ? { targetVideoDuration } : {}),
     modelQuality,
     beatMode: 'automatic',
     storyMode: 'auto',
@@ -510,6 +708,12 @@ function summarizeMode(mode: EvalMode, results: ScriptEvalResult[]): ModeEvalSum
   let totalAuditorWarnings = 0;
   let totalStubs = 0;
   let totalBrokenSentences = 0;
+  let totalExactNameMisses = 0;
+  let totalVideoArLeaks = 0;
+  let totalArtStyleLightingLeaks = 0;
+  let totalProseCorruptions = 0;
+  let sumWideEyeLevelOpeningShare = 0;
+  let totalConsecutiveRepeatRuns = 0;
 
   for (const r of succeeded) {
     const h = r.hard!;
@@ -523,6 +727,12 @@ function summarizeMode(mode: EvalMode, results: ScriptEvalResult[]): ModeEvalSum
     totalAuditorWarnings += h.auditorWarningCount;
     totalStubs += h.stubBeatCount;
     totalBrokenSentences += h.brokenSentenceCount;
+    totalExactNameMisses += h.exactNameMisses;
+    totalVideoArLeaks += h.videoArLeaks;
+    totalArtStyleLightingLeaks += h.artStyleLightingLeaks;
+    totalProseCorruptions += h.proseCorruptionHits;
+    sumWideEyeLevelOpeningShare += h.wideEyeLevelOpeningShare;
+    totalConsecutiveRepeatRuns += h.consecutiveRepeatRuns;
 
     if (r.judge) {
       sumJudge += r.judge.overallScore;
@@ -566,6 +776,12 @@ function summarizeMode(mode: EvalMode, results: ScriptEvalResult[]): ModeEvalSum
     totalAuditorWarnings,
     totalStubs,
     totalBrokenSentences,
+    totalExactNameMisses,
+    totalVideoArLeaks,
+    totalArtStyleLightingLeaks,
+    totalProseCorruptions,
+    avgWideEyeLevelOpeningShare: succeeded.length > 0 ? round1(sumWideEyeLevelOpeningShare / denom) : 0,
+    totalConsecutiveRepeatRuns,
     topIssueCodes: Array.from(issueMap.values())
       .sort((a, b) => b.count - a.count)
       .slice(0, 10),
@@ -576,6 +792,8 @@ export async function runLiveEvalSuite(options: {
   apiKey: string;
   scripts?: readonly EvalCorpusScript[];
   modeSelection?: EvalModeSelection;
+  generationMode?: GenerationMode;
+  targetVideoDuration?: number;
   modelQuality?: GeminiModelQuality;
   includeBlindJudge?: boolean;
   userSignal?: AbortSignal;
@@ -585,6 +803,8 @@ export async function runLiveEvalSuite(options: {
     apiKey,
     scripts = UNSEEN_EVAL_CORPUS,
     modeSelection = 'both',
+    generationMode = 'image',
+    targetVideoDuration = 5,
     modelQuality = 'standard',
     includeBlindJudge = true,
     userSignal,
@@ -603,7 +823,7 @@ export async function runLiveEvalSuite(options: {
       if (userSignal?.aborted) break;
       runIdx++;
       onProgress?.(
-        `[${runIdx}/${totalRuns}] Running "${script.title}" (${script.genre}) — Low-Call ${mode.toUpperCase()}...`
+        `[${runIdx}/${totalRuns}] Running "${script.title}" (${script.genre}) [${generationMode}] — Low-Call ${mode.toUpperCase()}...`
       );
       const started = Date.now();
       const entry: ScriptEvalResult = {
@@ -611,17 +831,24 @@ export async function runLiveEvalSuite(options: {
         genre: script.genre,
         title: script.title,
         mode,
+        generationMode,
         durationMs: 0,
       };
       try {
-        const req = buildEvalRequestForScript(script, mode, modelQuality);
+        const req = buildEvalRequestForScript(
+          script,
+          mode,
+          modelQuality,
+          generationMode,
+          targetVideoDuration
+        );
         const generated = await executeDirectPipeline(
           req,
           apiKey,
           userSignal,
           (status) => onProgress?.(`  -> ${status}`)
         );
-        const hard = scoreStoryboardHardChecks(generated);
+        const hard = scoreStoryboardHardChecks(generated, generationMode);
         entry.hard = hard;
 
         if (includeBlindJudge && !userSignal?.aborted) {
@@ -631,7 +858,8 @@ export async function runLiveEvalSuite(options: {
               apiKey,
               modelQuality,
               userSignal,
-              (status) => onProgress?.(`  -> ${status}`)
+              (status) => onProgress?.(`  -> ${status}`),
+              generationMode
             );
           } catch (judgeErr) {
             entry.judgeError = judgeErr instanceof Error ? judgeErr.message : String(judgeErr);
@@ -660,6 +888,7 @@ export async function runLiveEvalSuite(options: {
 
   return {
     timestamp: new Date().toISOString(),
+    generationMode,
     modelQuality,
     modeSelection,
     judgeEnabled: includeBlindJudge,
@@ -671,9 +900,10 @@ export async function runLiveEvalSuite(options: {
 
 export function formatEvalReportMarkdown(report: LiveEvalReport): string {
   const lines: string[] = [];
-  lines.push('# StoryFrame Phase C — Live Unseen-Script Evaluation Report');
+  lines.push(`# StoryFrame Live Unseen-Script Evaluation Report (${report.generationMode.toUpperCase()})`);
   lines.push('');
   lines.push(`- **Timestamp:** ${report.timestamp}`);
+  lines.push(`- **Generation Mode:** ${report.generationMode}`);
   lines.push(`- **Model Quality:** ${report.modelQuality}`);
   lines.push(`- **Modes Tested:** ${report.modeSelection}`);
   lines.push(`- **Blind Fresh-Eyes Judge:** ${report.judgeEnabled ? 'Enabled (60% hard / 40% judge)' : 'Disabled (100% hard)'}`);
@@ -684,13 +914,13 @@ export function formatEvalReportMarkdown(report: LiveEvalReport): string {
   lines.push('');
 
   lines.push('## Mode Summary');
-  lines.push('| Mode | Scripts OK | Total Beats | Avg Pace (s) | Clean-Beat % | Error-Free % | Blind Judge | Combined Accuracy | IR Violations | Auditor Err/Warn | Stubs | Broken |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| Mode | Scripts OK | Total Beats | Avg Pace (s) | Clean-Beat % | Error-Free % | Blind Judge | Combined Accuracy | Name Misses | Video --ar | Light in Style | Wide+Eye Open % | Repeat Runs |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const mode of ['on', 'off'] as const) {
     const s = report.summaries[mode];
     if (!s) continue;
     lines.push(
-      `| Low-Call ${mode.toUpperCase()} | ${s.scriptsSucceeded}/${s.scriptsAttempted} | ${s.totalBeats} | ${s.avgBeatSeconds}s | ${s.avgCleanBeatRate}% | ${s.avgErrorFreeBeatRate}% | ${s.avgBlindJudgeScore !== null ? `${s.avgBlindJudgeScore}/100` : 'n/a'} | **${s.avgCombinedAccuracy}%** | ${s.totalIrViolations} | ${s.totalAuditorErrors}/${s.totalAuditorWarnings} | ${s.totalStubs} | ${s.totalBrokenSentences} |`
+      `| Low-Call ${mode.toUpperCase()} | ${s.scriptsSucceeded}/${s.scriptsAttempted} | ${s.totalBeats} | ${s.avgBeatSeconds}s | ${s.avgCleanBeatRate}% | ${s.avgErrorFreeBeatRate}% | ${s.avgBlindJudgeScore !== null ? `${s.avgBlindJudgeScore}/100` : 'n/a'} | **${s.avgCombinedAccuracy}%** | ${s.totalExactNameMisses} | ${s.totalVideoArLeaks} | ${s.totalArtStyleLightingLeaks} | ${s.avgWideEyeLevelOpeningShare}% | ${s.totalConsecutiveRepeatRuns} |`
     );
   }
   lines.push('');

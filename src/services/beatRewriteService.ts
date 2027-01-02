@@ -24,6 +24,7 @@ import {
   isCartoonOrAnimatedStyle,
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
+  stripLightingFromArtStyle,
 } from './textSanitizers';
 
 export interface SingleBeatRewriteParams {
@@ -91,7 +92,8 @@ function buildFallbackBibleFromResult(result: StoryGenerationResult): StoryBible
     name,
     visualLock,
   }));
-  const artStyle = result.styleProfile?.artStyle || 'Cinematic visual storytelling';
+  const rawArtStyle = result.styleProfile?.artStyle || 'Cinematic visual storytelling';
+  const artStyle = stripLightingFromArtStyle(rawArtStyle) || rawArtStyle;
   return {
     cast,
     threat: '',
@@ -122,13 +124,15 @@ export function buildSingleBeatRewritePrompt(params: {
   const targetClipSec = result.targetVideoDuration || beat.estimatedSeconds || 5;
   const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
   const bible = buildFallbackBibleFromResult(result);
+  const rawArtStyle = result.styleProfile?.artStyle || bible.worldStyle || '';
+  const cleanArtStyle = stripLightingFromArtStyle(rawArtStyle) || rawArtStyle;
   const styleFamily: VisualStyleFamily =
     bible.styleFamily ||
     result.styleProfile?.styleFamily ||
-    classifyVisualStyleFamily(result.styleProfile?.artStyle || bible.worldStyle);
+    classifyVisualStyleFamily(cleanArtStyle);
   const renderCue = getStyleNativeRenderCue(
     styleFamily,
-    result.styleProfile?.artStyle || bible.worldStyle
+    cleanArtStyle
   );
 
   const isWideShot = /\bwide\b|\bestablishing\b/i.test(beat.shotType || '');
@@ -241,10 +245,10 @@ export function buildSingleBeatRewritePrompt(params: {
     : 'NEXT BEAT: None (Final beat of scene).';
 
   const modeRules = isI2V
-    ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (100% frozen still opening keyframe caught mid-action with silhouette-clear pose, facial micro-cues + anchored eye gaze, 2+ fixed location landmarks on Wide/Medium shots, and natural foreground depth ending with ${arFlag}, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", action-first continuous motion without re-describing static outfits/backgrounds from startFramePrompt, ONE grounded physical gesture + restrained micro-life, keep subjects' mouths CLOSED during off-screen narration unless on-screen speech is explicitly depicted, restrained expression transition + anchored eye gaze, and ONE single dominant AI-safe camera move matching the beat's emotion - never stack conflicting camera axes, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}, zero --ar flags). Also set imagePrompt equal to i2vMotionPrompt.`
-    : `- TEXT-TO-IMAGE RULES: Keep this a crisp frozen still-frame moment caught mid-action with grounded physical weight/contact (what hands grip, brace, or rest on), observable facial-muscle micro-cues + anchored eye gaze (never flat emotion labels like "looks scared" or "sad expression"), 2+ fixed location landmarks on Wide/Medium shots, and subtle foreground depth ending with ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
+    ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (concise frozen still opening keyframe: exact Continuity Sheet name + brief 4-8 word visual cue + short clean "${cleanArtStyle}" tag + ${arFlag}, caught mid-action with silhouette-clear pose and facial micro-cues, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", pure camera move, subject action, pacing, and ambient sound — ZERO --ar flags, ZERO re-described static outfits or rooms; keep subjects' mouths CLOSED during off-screen narration unless on-screen speech is explicitly depicted, ONE grounded physical gesture + restrained micro-life, and ONE dominant AI-safe camera move matching the beat's emotion, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}). Also set imagePrompt equal to i2vMotionPrompt.`
+    : `- TEXT-TO-IMAGE RULES: Keep this a concise frozen still-frame moment caught mid-action: exact Continuity Sheet name + brief 4-8 word visual cue for key subjects (do NOT paste full character/location paragraphs), grounded physical weight/contact, observable facial-muscle micro-cues + anchored eye gaze (never flat emotion labels like "looks scared" or "sad expression"), short clean "${cleanArtStyle}" tag, and ${arFlag}, with ZERO camera motion verbs (no dolly, pan, zoom, push-in) and ZERO audio/sound cues.`;
 
-  const isCartoonStyle = isCartoonOrAnimatedStyle(result.styleProfile?.artStyle || bible.worldStyle);
+  const isCartoonStyle = isCartoonOrAnimatedStyle(cleanArtStyle);
   const yearStampRule =
     !isVideoMode && beat.yearStamp && result.yearStamp !== false
       ? `\n7. YEAR STAMP REQUIRED: Keep the title card reading exact "${beat.yearStamp}" matching the art style lettering.`
@@ -282,7 +286,7 @@ IMMEDIATE NEIGHBORS (MUST STAY VISUALLY DISTINCT):
 LOCKED STORY BIBLE & VISUAL CONTINUITY:
 ${bible.storyGist ? `- Story Gist: ${bible.storyGist}` : ''}${archetype ? `\n- Story Adapter Profile: ${archetype}` : ''}${bible.events && bible.events.length > 0 ? `\n- Key Plot Events: ${bible.events.map((e, i) => `${i + 1}. ${e}`).join(' ')}` : ''}${plannedSettingSummary ? `\n- Planned Setting for Scene ${scene.index}: ${plannedSettingSummary}` : ''}
 - Aspect Ratio & Orientation: ${format === 'short' ? 'Vertical 9:16 portrait composition' : 'Cinematic 16:9 widescreen composition'}
-- Visual Style (${styleFamily}): ${result.styleProfile?.artStyle || bible.worldStyle}
+- Visual Style (${styleFamily}): ${cleanArtStyle}
 - Color Palette: ${result.styleProfile?.colorPalette || bible.colorPalette || 'Consistent with style profile'}
 - Lighting State: ${lightingContext || 'Natural directional lighting'}
 - Style-Native Craft: ${renderCue}
@@ -463,7 +467,6 @@ export async function rewriteSingleBeatPrompt(
       prompt,
       modelQuality,
       responseSchema: REWRITE_RESPONSE_SCHEMA,
-      temperature: 0.25,
       thinkingLevel: 'minimal',
       maxTokens: 4096,
       maxStreamChars: 12000,

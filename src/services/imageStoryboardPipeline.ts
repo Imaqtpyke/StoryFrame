@@ -20,7 +20,11 @@ import {
   StyleProfile,
   VisualStyleFamily,
 } from '../types';
-import { executeGeminiSchemaCall } from './geminiApi';
+import {
+  executeGeminiSchemaCall,
+  resolveGeminiModelId,
+  resolveThinkingLevelForStage,
+} from './geminiApi';
 import {
   buildCheckpointKey,
   clearGroundedCheckpoint,
@@ -32,9 +36,21 @@ import {
   classifyVisualStyleFamily,
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
+  stripLightingFromArtStyle,
 } from './textSanitizers';
 import { escapeRegExp, planNarrationClips } from './pipeline/activeHelpers';
 import { buildSceneStateGraph } from './pipeline/sceneStateGraph';
+import {
+  buildFallbackShotPlan,
+  buildShotPlanPrompt,
+  enforceShotPlanDiversity,
+  parseAndValidateShotPlan,
+  STORY_SHOT_PLAN_RESPONSE_SCHEMA,
+  type PlannedBeatShot,
+  type ShotPlanBeatInput,
+  type ShotPlanEntityRegistry,
+  type StoryShotPlan,
+} from './pipeline/shotPlanner';
 import {
   findActiveAgeStageForCast,
   findEmptyEstablishingRunIssues,
@@ -316,7 +332,7 @@ export const COMPACT_BIBLE_SCHEMA: Record<string, unknown> = {
   ],
 };
 
-const DIRECT_BATCH_SCHEMA: Record<string, unknown> = {
+export const DIRECT_BATCH_SCHEMA: Record<string, unknown> = {
   type: 'OBJECT',
   properties: {
     scenes: {
@@ -593,9 +609,11 @@ export function normalizeCompactBible(
     ? allSceneTexts.map((t) => (t || '').toLowerCase())
     : [];
   const requestedStyle = cleanStyleDescription(req.characterStyle || '');
-  const artStyle = requestedStyle || cleanStyleDescription(raw.artStyle || '') || 'Cinematic editorial illustration';
+  const rawArtStyle = requestedStyle || cleanStyleDescription(raw.artStyle || '') || 'Cinematic editorial illustration';
+  const artStyle = stripLightingFromArtStyle(rawArtStyle) || rawArtStyle;
   const styleFamily: VisualStyleFamily = classifyVisualStyleFamily(artStyle);
-  const styleTag = cleanText(raw.styleTag, artStyle).slice(0, 80);
+  const rawStyleTag = cleanText(raw.styleTag, artStyle).slice(0, 80);
+  const styleTag = stripLightingFromArtStyle(rawStyleTag).slice(0, 80) || artStyle.slice(0, 80);
   const colorPalette = cleanText(raw.colorPalette, 'Balanced natural tones with subtle warm highlights');
   const lighting = cleanText(raw.lighting, 'Directional natural light with soft atmospheric shadows');
   const era = cleanText(raw.era, 'Contemporary');
@@ -960,20 +978,20 @@ export function buildImageBatchSystemInstruction(
   const typoText = typo
     ? `${typo.fontStyle}, ${typo.color} text on a ${typo.plate}`
     : 'clean bold serif ivory lettering on a subtle dark upper band';
-  const surfaceGuidance = buildStyleNativeSurfaceGuidance(styleProfile.artStyle, styleProfile.styleFamily);
+  const cleanArtStyle = stripLightingFromArtStyle(styleProfile.artStyle) || styleProfile.artStyle;
+  const surfaceGuidance = buildStyleNativeSurfaceGuidance(cleanArtStyle, styleProfile.styleFamily);
 
   return [
-    'You are a storyboard prompt writer crafting self-contained, natural-language Text-to-Image prompts.',
+    'You are a storyboard prompt writer crafting concise, self-contained Text-to-Image prompts.',
     'Core Rules:',
-    `1. SUBJECT-FIRST STRUCTURE & LOCKED CONTINUITY (55-82 WORDS): Open EVERY prompt directly with Shot Framing + Camera Angle + Subject & Action (e.g. "Wide eye-level shot of...", "Medium low-angle shot of...", "Close-up high-angle shot of..."), then Setting & Lighting, and place the locked Art Style LAST (${styleProfile.artStyle}). On Wide, Medium, and Medium Close-Up beats naming a cast member, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces from Cast; on Close-Up beats, preserve their locked hair, facial traits, glasses/accessories, and visible collar. On Wide and Medium beats, weave at least 2 fixed spatial landmarks (walls, floor, fixed furniture/windows) from the active location's fixedElements so the room layout stays anchored. Keep every recurring prop's exact locked color and material. Weave tactile surface cues native to "${styleProfile.artStyle}" directly into scene nouns (${surfaceGuidance}), and bind colors from "${styleProfile.colorPalette}" to physical objects.${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs, pathogens, or biological/mechanical mechanisms, stage a clean 3D anatomical cross-section or macro cutaway rendered in the locked art style.' : ''}`,
-    '2. CLEAN NATURAL PROSE & EXACT CONTINUITY SHEET NAMES: Write 2-3 smooth, grammatically complete sentences with no meta labels ("Wide:", "Close:", "Palette:", "Key-Light:", "Details:"), no buzzwords (8K, 4K, masterpiece, ultra-detailed, hyperrealistic), and no snake_case JSON IDs inside imagePrompt or visualFocus. Always use the EXACT Continuity Sheet name verbatim for every active Cast member, Location (on Wide and Medium beats), and recurring Prop (never swap in generic synonyms or shortened aliases) so reference plates auto-attach reliably.',
-    '3. EXPRESSIVE FACIAL MICRO-CUES & GROUNDED GESTURES: Never use flat emotion labels ("looks scared", "sad expression", "angry face", "worried look"). Show emotion through observable facial muscles and gaze (brows knitted or raised, eyelids narrowed or wide, jaw clenched or slack, lips pressed or parted, head tilt, explicit eye-gaze target). Ground every character gesture through physical weight and contact (what hands are gripping, bracing against, resting on, or lifting, plus shoulder/torso lean) rather than stiff idle standing or passive warm-up wording ("about to", "preparing to").',
-    '4. SETTING PLAN, LOCATION LOCKS & 180-DEGREE SCREEN DIRECTION: Follow each scene\'s Planned Setting unless the narration explicitly moves to another location; hold one location per scene without A -> B -> A ping-pong. Respect [INTERIOR] vs [EXTERIOR] prepositions strictly (never "inside" an exterior space). Maintain 180-degree screen direction (consistent travel direction and left/right facing across exchanges).',
-    '5. LIGHTING & TIME-OF-DAY CONTINUITY: Use the Planned Setting lighting or location baseline as default, and let explicit narration shifts (morning, noon, sunset, overcast, midnight, power outage, blackout, candles) override it cleanly. Once night or blackout darkness starts, keep subsequent scenes dark/unlit (using candles, flashlights, phone beams, or emergency glow, with overhead fluorescents and streetlights unlit and stalled trains stopped) until morning, dawn, or a time jump. Never mix contradictory sunlight and moonlight in the same frame.',
-    '6. TIMELINE, SPOILERS & WORLD-STATE LOCKS: Never show cast, locations, or props before their "enters Scene N", and never reveal or hint at withheldSecrets before their reveal scene. Respect active ageStages (never leak adult traits onto infants/children or older accessories backward onto younger scenes; keep the character\'s real first name visible even when aged). Layer active character stateChanges ON TOP of locked base clothing/hair on Wide and Medium beats, and honor active propStates (broken, opened, burned, empty) and locationStates (flooded, charred, wrecked, blackout). Never rewind an already-completed action or prop state.',
-    '7. MODERN ANALOGIES, QUANTITY PAYOFFS & VARIED FROZEN MOMENTS: For modern or commemorative analogies ("today", "whenever a friend..."), stage anonymous modern people in dedicated vignette settings without teleporting historical props into modern rooms or bags. For intense/mythological/dark beats (pregnancy, birth, swallowing, chains, freeing prisoners), stage clear PG-13 camera-visible physical actions. For quantity or expenditure claims (e.g. "thousands of rounds", "dozens of wrecks"), show visible physical proof (piles of spent brass casings, empty ammo tins, gun smoke, crowded silhouettes). Never run 3+ empty wide establishing shots in a row when narration introduces an operation, migration, or conflict, and never repeat the exact same subject action back-to-back across adjacent beats. Write visualFocus BEFORE imagePrompt (1 concrete visible line). Use sharp pattern-interrupt Close-Ups or Low-Angles on short pivot beats. Vary shotType and cameraAngle across consecutive beats (never repeat the same shotType + cameraAngle in the same location, and never run 3+ Eye-Level shots in a row). Capture ONE frozen still instant with subtle foreground depth: zero camera motion verbs, zero motion blur, zero audio/SFX cues, zero unfilmable mental-state commentary, and zero invented clocks/timers unless mentioned.',
-    `8. EMBEDDED YEAR STAMP: ONLY when a beat narration explicitly contains a 4-digit calendar year, set yearStamp to that exact year and include crisp foreground graphic title-card overlay lettering placed flat in the upper frame (never carved or displayed on physical screens/walls/props) reading that exact year in ${typoText}. Add zero year plaques, dates, or title cards on beats without a 4-digit year.`,
-    `9. End EVERY imagePrompt with the exact flag: ${aspectFlag}`,
+    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Use each active Cast, Location (on Wide/Medium beats), and Prop EXACT Continuity Sheet name verbatim so reference plates auto-attach. For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces concisely (brief 4-8 word cue—do NOT paste giant character paragraphs onto every beat). On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
+    '2. CLEAN PROSE: Write 1-2 smooth sentences with no meta labels ("Wide:", "Palette:"), no buzzwords (8K, 4K, masterpiece, ultra-detailed, hyperrealistic), and no snake_case JSON IDs inside imagePrompt or visualFocus.',
+    '3. EXPRESSIVE FACIAL MICRO-CUES & GROUNDED GESTURES: Never use flat emotion labels ("looks scared", "sad expression"). Show observable cues (brows, eyelids, lips, explicit eye-gaze target) and physical weight/contact (gripping, bracing, shoulder/torso lean) rather than passive warm-up wording ("about to", "preparing to").',
+    '4. SHOT PLAN & SPATIAL CONTINUITY: Follow each beat\'s Planned Shot/Angle/Setting; hold one location per scene without A -> B -> A ping-pong. Respect [INTERIOR] vs [EXTERIOR] prepositions, maintain 180-degree screen direction, and never run 3+ Eye-Level shots in a row.',
+    '5. LIGHTING & WORLD STATES: Honor each location\'s lighting, and let explicit narration shifts (time-of-day, weather, blackout) override it cleanly. Once night/blackout starts, keep subsequent scenes dark/unlit (overhead fluorescents and streetlights unlit) until morning/dawn/time jump; never mix sunlight and moonlight. Respect firstSceneIndex, withheldSecrets, active ageStages (never leak adult traits onto infants/children), stateChanges, propStates, and locationStates. Never rewind an already-completed action. Stage intense beats as clear PG-13 camera-visible physical actions; keep modern analogies grounded without teleporting historical props.',
+    '6. FROZEN VISUAL PROOF: Write visualFocus BEFORE imagePrompt (1 concrete visible line). Show visible physical proof for quantity/claim narration. Use sharp pattern-interrupt Close-Ups or Low-Angles on short pivot beats. Capture ONE frozen instant with subtle foreground depth: zero camera motion verbs, zero motion blur, zero audio/SFX cues, zero unfilmable inner thoughts.',
+    `7. YEAR STAMP: ONLY when a beat narration explicitly contains a 4-digit calendar year, set yearStamp to that year and include crisp foreground overlay lettering placed flat in the upper frame (never carved or displayed on physical screens/walls/props) reading that exact year in ${typoText}. Zero year plaques/dates on beats without a 4-digit year.`,
+    `8. End EVERY imagePrompt with: ${aspectFlag}`,
   ].join('\n');
 }
 
@@ -983,7 +1001,8 @@ export function buildBatchPromptsRequest(
   styleProfile: StyleProfile,
   aspectFlag: string,
   prevBeatSummary?: string,
-  loopOpeningHook?: string
+  loopOpeningHook?: string,
+  shotPlanByKey?: Map<string, PlannedBeatShot>
 ): string {
   const asInlineLock = (raw: string): string => {
     const stripped = raw.trim().replace(/[.,;:\s]+$/, '');
@@ -1102,7 +1121,18 @@ export function buildBatchPromptsRequest(
       const stateTag = activeStates.length > 0 ? ` [Active states: ${activeStates.join('; ')}]` : '';
       const beatLines = sc.beats
         .map((b, bIdx) => {
-          const line = `  Beat ${b.beatIndex}: "${b.textSpan}"`;
+          const sp = shotPlanByKey?.get(`${sc.index}:${b.beatIndex}`);
+          const spParts: string[] = [];
+          if (sp) {
+            spParts.push(`shot=${sp.shotSize}`, `angle=${sp.cameraAngle}`);
+            if (sp.locationId) spParts.push(`loc=${locNameById.get(sp.locationId) || sp.locationId} (${sp.locationId})`);
+            if (sp.castIds.length > 0) spParts.push(`cast=[${sp.castIds.map((id) => castNameById.get(id) || id).join(', ')}]`);
+            if (sp.propIds.length > 0) spParts.push(`props=[${sp.propIds.map((id) => propNameById.get(id) || id).join(', ')}]`);
+            if (sp.visualProof) spParts.push(`proof="${sp.visualProof}"`);
+            if (sp.stateNotes) spParts.push(`state="${sp.stateNotes}"`);
+          }
+          const spTag = spParts.length > 0 ? `\n    [Shot Plan: ${spParts.join(' | ')}]` : '';
+          const line = `  Beat ${b.beatIndex}: "${b.textSpan}"${spTag}`;
           const nextBeat = sc.beats[bIdx + 1];
           if (nextBeat) {
             return `${line}\n    (Read-only next beat in Scene ${sc.index} - use ONLY to avoid inventing wrong props or rewinding, do NOT depict its future action early: "${nextBeat.textSpan}")`;
@@ -1117,10 +1147,11 @@ export function buildBatchPromptsRequest(
   const summaryText = (bible.storyGist || '').trim();
   const eventsList = (bible.events || []).filter(Boolean);
   const forbiddenList = (bible.forbidden || []).filter(Boolean);
+  const cleanArtStyle = stripLightingFromArtStyle(styleProfile.artStyle) || styleProfile.artStyle;
 
   return [
-    'Write ONE self-contained, natural-language Text-to-Image prompt for EVERY beat below. Follow all system instructions strictly.',
-    `Locked Art Style: ${styleProfile.artStyle}. Palette: ${styleProfile.colorPalette}. Global Lighting: ${styleProfile.lighting}. Aspect Ratio: ${aspectFlag}.`,
+    'Write ONE self-contained, concise Text-to-Image prompt for EVERY beat below. Follow all system instructions.',
+    `Locked Art Style (lighting-free): ${cleanArtStyle}. Palette: ${styleProfile.colorPalette}. Global Lighting: ${styleProfile.lighting}. Aspect Ratio: ${aspectFlag}.`,
     getConciseArchetypeDirective(bible.archetype),
     summaryText ? `Story Summary: ${summaryText}` : '',
     eventsList.length > 0 ? `Key Plot Events: ${eventsList.map((e, idx) => `${idx + 1}. ${e}`).join(' ')}` : '',
@@ -1156,7 +1187,7 @@ export function buildBatchPromptsRequest(
     .join('\n');
 }
 
-export function splitScenesIntoBatches(plannedScenes: PlannedClipScene[], maxBeatsPerBatch = 16): PlannedClipScene[][] {
+export function splitScenesIntoBatches(plannedScenes: PlannedClipScene[], maxBeatsPerBatch = 12): PlannedClipScene[][] {
   const batches: PlannedClipScene[][] = [];
   let current: PlannedClipScene[] = [];
   let currentBeats = 0;
@@ -1713,16 +1744,23 @@ export async function executeImageStoryboardPipeline(
   let archetype: StoryArchetype;
   const completedScenes: Scene[] = [];
 
+  const activeModelId = resolveGeminiModelId(normalizedReq.modelQuality);
+  const bibleThinkingLevel = resolveThinkingLevelForStage(activeModelId, 'bible');
+  const shotPlanThinkingLevel = resolveThinkingLevelForStage(activeModelId, 'shotPlan');
+  const promptWriteThinkingLevel = resolveThinkingLevelForStage(activeModelId, 'promptWrite');
+
   if (existingCkpt?.bible && existingCkpt.totalWords === plan.totalWords) {
     bible = existingCkpt.bible;
     archetype = bible.archetype || 'character_narrative';
     title = bible.storyGist || 'Untitled Story';
+    const rawResumedArtStyle =
+      cleanStyleDescription(normalizedReq.characterStyle || '') ||
+      cleanStyleDescription(bible.worldStyle || '') ||
+      bible.worldStyle;
+    const resumedArtStyle = stripLightingFromArtStyle(rawResumedArtStyle) || rawResumedArtStyle;
     styleProfile = {
-      artStyle:
-        cleanStyleDescription(normalizedReq.characterStyle || '') ||
-        cleanStyleDescription(bible.worldStyle || '') ||
-        bible.worldStyle,
-      styleTag: bible.styleTag,
+      artStyle: resumedArtStyle,
+      styleTag: stripLightingFromArtStyle(bible.styleTag || '') || resumedArtStyle,
       colorPalette: bible.colorPalette,
       lighting: bible.lighting,
       era: bible.era,
@@ -1751,8 +1789,7 @@ export async function executeImageStoryboardPipeline(
         prompt: biblePrompt,
         modelQuality: normalizedReq.modelQuality,
         responseSchema: COMPACT_BIBLE_SCHEMA,
-        temperature: 0.25,
-        thinkingLevel: 'low',
+        thinkingLevel: bibleThinkingLevel,
         maxTokens: 16384,
         maxStreamChars: 32000,
         errorContext: 'Building Story Bible',
@@ -1767,8 +1804,7 @@ export async function executeImageStoryboardPipeline(
         prompt: `${biblePrompt}\n\nANTI-REPETITION: Keep JSON concise and finish the object cleanly. Do NOT repeat phrases or entries.`,
         modelQuality: normalizedReq.modelQuality,
         responseSchema: COMPACT_BIBLE_SCHEMA,
-        temperature: 0.15,
-        thinkingLevel: 'minimal',
+        thinkingLevel: bibleThinkingLevel,
         maxTokens: 16384,
         maxStreamChars: 32000,
         errorContext: 'Building Story Bible',
@@ -1797,9 +1833,84 @@ export async function executeImageStoryboardPipeline(
     });
   }
 
+  // Call 2: 1-call full-story Shot Plan (graceful fallback if offline/mocked)
+  const shotPlanRegistry: ShotPlanEntityRegistry = {
+    cast: bible.cast.map((c) => ({ id: c.id, name: c.name, cue: c.shortLock })),
+    locations: bible.locations.map((l) => ({ id: l.id, name: l.name, cue: l.exteriorLock || l.interiorLock || l.visualLock })),
+    props: (bible.props || []).map((p) => ({ id: p.id, name: p.name, cue: p.shortLock })),
+  };
+  const shotPlanInputs: ShotPlanBeatInput[] = [];
+  let globalBeatIdx = 0;
+  for (const sc of plan.plannedScenes) {
+    for (const b of sc.beats) {
+      globalBeatIdx++;
+      shotPlanInputs.push({
+        beatIndex: globalBeatIdx,
+        sceneIndex: sc.index,
+        beatInScene: b.beatIndex,
+        narrationSpan: b.textSpan,
+        durationSec: b.estimatedSeconds,
+      });
+    }
+  }
+  let shotPlan: StoryShotPlan;
+  if (
+    existingCkpt?.totalWords === plan.totalWords &&
+    existingCkpt?.shotPlan &&
+    Array.isArray(existingCkpt.shotPlan.beats) &&
+    existingCkpt.shotPlan.beats.length > 0
+  ) {
+    shotPlan = existingCkpt.shotPlan;
+    onStatusMessage?.('Resuming saved shot plan...');
+  } else {
+    try {
+      onStatusMessage?.('Planning visual shots across storyboard...');
+      const rawShotPlan = await executeGeminiSchemaCall<unknown>({
+        apiKey,
+        prompt: buildShotPlanPrompt({
+          beats: shotPlanInputs,
+          registry: shotPlanRegistry,
+          mode: 'image',
+          storyTitle: title,
+        }),
+        modelQuality: normalizedReq.modelQuality,
+        responseSchema: STORY_SHOT_PLAN_RESPONSE_SCHEMA,
+        thinkingLevel: shotPlanThinkingLevel,
+        maxTokens: 16384,
+        maxStreamChars: Math.max(24000, shotPlanInputs.length * 1800),
+        errorContext: 'Planning storyboard shots',
+        userSignal,
+        onStatusMessage,
+      });
+      shotPlan = enforceShotPlanDiversity(
+        parseAndValidateShotPlan(rawShotPlan, shotPlanRegistry, 'image')
+      );
+    } catch (err) {
+      if (userSignal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw err;
+      }
+      shotPlan = enforceShotPlanDiversity(
+        buildFallbackShotPlan(shotPlanInputs, shotPlanRegistry, 'image')
+      );
+    }
+    saveGroundedCheckpoint({
+      key: checkpointKey,
+      totalWords: plan.totalWords,
+      updatedAt: Date.now(),
+      bible,
+      plannedScenes: plan.plannedScenes,
+      shotPlan,
+      completedScenes,
+    });
+  }
+  const shotPlanByKey = new Map<string, PlannedBeatShot>();
+  for (const sp of shotPlan.beats) {
+    shotPlanByKey.set(`${sp.sceneIndex}:${sp.beatInScene}`, sp);
+  }
+
   const completedIdxSet = new Set(completedScenes.map((s) => s.index));
   const remainingScenes = plan.plannedScenes.filter((sc) => !completedIdxSet.has(sc.index));
-  const batches = splitScenesIntoBatches(remainingScenes, 16);
+  const batches = splitScenesIntoBatches(remainingScenes, 12);
 
   for (let i = 0; i < batches.length; i++) {
     if (userSignal?.aborted) {
@@ -1881,7 +1992,6 @@ export async function executeImageStoryboardPipeline(
       subBatch: PlannedClipScene[],
       subPrevSummary: string | undefined,
       subLoopHook: string | undefined,
-      temp: number,
       hasRetriedSingle: boolean,
       antiRepeatHint = false
     ): Promise<RawBatch> => {
@@ -1896,7 +2006,8 @@ export async function executeImageStoryboardPipeline(
         styleProfile,
         aspectFlag,
         subPrevSummary,
-        subLoopHook
+        subLoopHook,
+        shotPlanByKey
       );
       const requestPrompt = antiRepeatHint
         ? `${basePrompt}\n\nANTI-REPETITION: Output concise valid JSON only. Do NOT repeat phrases, sentences, or beats. Finish the JSON object cleanly.`
@@ -1909,8 +2020,7 @@ export async function executeImageStoryboardPipeline(
           systemInstruction,
           modelQuality: normalizedReq.modelQuality,
           responseSchema: DIRECT_BATCH_SCHEMA,
-          temperature: temp,
-          thinkingLevel: 'minimal',
+          thinkingLevel: promptWriteThinkingLevel,
           maxTokens: 16384,
           maxStreamChars,
           errorContext: `Writing ${subLabel}`,
@@ -1928,7 +2038,7 @@ export async function executeImageStoryboardPipeline(
           onStatusMessage?.(
             `${subLabel} looped or hit output limit; splitting into smaller batches to recover...`
           );
-          const leftRaw = await runImageBatchWithRetry(left, subPrevSummary, undefined, 0.25, false, true);
+          const leftRaw = await runImageBatchWithRetry(left, subPrevSummary, undefined, false, true);
           const leftLast = left[left.length - 1];
           const leftRawLastScene = Array.isArray(leftRaw?.scenes) ? leftRaw.scenes[leftRaw.scenes.length - 1] : undefined;
           const leftRawLastBeats = Array.isArray(leftRawLastScene?.beats) ? leftRawLastScene.beats : [];
@@ -1945,7 +2055,7 @@ export async function executeImageStoryboardPipeline(
           ]
             .filter(Boolean)
             .join(' | ');
-          const rightRaw = await runImageBatchWithRetry(right, rightSummary, subLoopHook, 0.25, false, true);
+          const rightRaw = await runImageBatchWithRetry(right, rightSummary, subLoopHook, false, true);
           return {
             scenes: [
               ...(Array.isArray(leftRaw?.scenes) ? leftRaw.scenes : []),
@@ -1955,13 +2065,13 @@ export async function executeImageStoryboardPipeline(
         }
         if (!hasRetriedSingle) {
           onStatusMessage?.(`Scene ${subStart} looped or hit output limit; retrying with tighter focus...`);
-          return runImageBatchWithRetry(subBatch, subPrevSummary, subLoopHook, 0.15, true, true);
+          return runImageBatchWithRetry(subBatch, subPrevSummary, subLoopHook, true, true);
         }
         throw err;
       }
     };
 
-    const rawBatch = await runImageBatchWithRetry(batch, prevBeatSummary, loopOpeningHook, 0.35, false);
+    const rawBatch = await runImageBatchWithRetry(batch, prevBeatSummary, loopOpeningHook, false);
 
     const mappedRawScenes: Scene[] = (Array.isArray(rawBatch.scenes) ? rawBatch.scenes : []).map(
       (rs, rsIdx) => ({
@@ -2001,6 +2111,7 @@ export async function executeImageStoryboardPipeline(
       updatedAt: Date.now(),
       bible,
       plannedScenes: plan.plannedScenes,
+      shotPlan,
       completedScenes,
     });
 
@@ -3640,10 +3751,11 @@ export async function polishFlaggedImageScenes(params: {
   executeCall?: (opts: {
     apiKey: string;
     prompt: string;
+    systemInstruction?: string;
     modelQuality?: GenerateStoryRequest['modelQuality'];
     responseSchema: Record<string, unknown>;
-    temperature: number;
-    thinkingLevel: 'low';
+    temperature?: number;
+    thinkingLevel: 'minimal' | 'low' | 'medium' | 'high';
     maxTokens: number;
     maxStreamChars: number;
     errorContext: string;
@@ -3665,6 +3777,7 @@ export async function polishFlaggedImageScenes(params: {
     throwOnAllChunksFailed = true,
     executeCall = executeGeminiSchemaCall,
   } = params;
+  const judgeThinkingLevel = resolveThinkingLevelForStage(resolveGeminiModelId(modelQuality), 'judge');
 
   const detectedIssues = params.initialIssues ?? findImageContinuityIssues(scenes, bible);
   const beforeBeatCount = new Set(detectedIssues.map((iss) => `${iss.sceneIndex}:${iss.beatIndex}`)).size;
@@ -3724,8 +3837,7 @@ export async function polishFlaggedImageScenes(params: {
           systemInstruction: polishSystemInstruction,
           modelQuality,
           responseSchema: DIRECT_BATCH_SCHEMA,
-          temperature: 0.25,
-          thinkingLevel: 'low',
+          thinkingLevel: judgeThinkingLevel,
           maxTokens: 16384,
           maxStreamChars: chunkMaxStreamChars,
           errorContext: 'Polishing flagged beats',
@@ -3740,8 +3852,7 @@ export async function polishFlaggedImageScenes(params: {
           systemInstruction: polishSystemInstruction,
           modelQuality,
           responseSchema: DIRECT_BATCH_SCHEMA,
-          temperature: 0.15,
-          thinkingLevel: 'low',
+          thinkingLevel: judgeThinkingLevel,
           maxTokens: 16384,
           maxStreamChars: chunkMaxStreamChars,
           errorContext: 'Polishing flagged beats',

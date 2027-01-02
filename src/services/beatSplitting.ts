@@ -1691,17 +1691,17 @@ function mergeTrailingThemeClauses(beats: string[]): string[] {
 }
 
 /**
- * Splits a single narration sentence into natural phrase-level beats (3 to 5 words target,
- * hard max 6 words normally, up to 7-10 to keep modifiers/prepositional phrases intact).
- * Merges beats under 1.0s into a neighbor unless they form a full clause.
+ * Splits a single narration sentence into clause-level visual beats (~2.5s / ~6+ words floor,
+ * target 6-9 words, up to 12 words to keep complete visual ideas intact).
  * Never ends a beat on a determiner, adjective, adverb, participle, preposition, or orphaned transitive verb.
+ * Guarantees exact word-for-word preservation when joined with spaces.
  */
 export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
   const normalized = (sentence || '').trim().replace(/\s+/g, ' ');
   if (!normalized) return [];
 
   const tokens = normalized.split(' ').filter(Boolean);
-  if (tokens.length <= 4) {
+  if (tokens.length <= 8) {
     return [tokens.join(' ')];
   }
 
@@ -1711,14 +1711,14 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
   dp[n] = 0;
 
   for (let i = n - 2; i >= 0; i--) {
-    const maxJ = Math.min(n, i + 8);
+    const maxJ = Math.min(n, i + 12);
     for (let j = i + 2; j <= maxJ; j++) {
-      // Never produce a 1-word tail
-      if (j < n && n - j < 2) continue;
+      // Never produce a tiny 1-3 word orphaned tail
+      if (j < n && n - j < 4) continue;
 
       const isSingleWholeBeat = i === 0 && j === n;
-      // Rule 8: Any sentence over 8 words must split at a phrase boundary
-      if (isSingleWholeBeat && n > 8) continue;
+      // Keep sentences up to 11 words intact as a single visual beat when possible
+      if (isSingleWholeBeat && n > 11) continue;
 
       if (!Number.isFinite(dp[j])) continue;
 
@@ -1729,24 +1729,28 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       const endsWithClausePunct = hasClausePunctuation(lastToken);
       const nextClean = j < n ? cleanWordToken(tokens[j]) : '';
 
-      // Base beat cost + length preference (target 3-5 words; hard max 8 words)
-      let chunkCost = 22;
+      // Base beat cost + length preference (target 6-9 words / ~2.5s-3.9s clause-level visual ideas)
+      let chunkCost = 30;
       if (isSingleWholeBeat) {
-        chunkCost = 700;
-      } else if (len === 2) chunkCost += 8;
-      else if (len === 3 || len === 4) chunkCost -= 8;
-      else if (len === 5) chunkCost += 2;
-      else if (len === 6) chunkCost += 32;
-      else if (len === 7) chunkCost += 95;
-      else if (len === 8) chunkCost += 240;
+        chunkCost = 120;
+      } else if (len <= 2) chunkCost += 420;
+      else if (len === 3) chunkCost += 260;
+      else if (len === 4) chunkCost += 130;
+      else if (len === 5) chunkCost += 55;
+      else if (len === 6 || len === 7 || len === 8) chunkCost -= 20;
+      else if (len === 9 || len === 10) chunkCost += 5;
+      else if (len === 11) chunkCost += 35;
+      else if (len === 12) chunkCost += 90;
 
-      // Merge / avoid any beat under 1.0s (< 3 words) unless it is a standalone date phrase ("In 1919,")
+      // Strongly avoid chopping sub-2.5s (< 6 word) non-date beats unless it is a standalone date phrase ("In 1919,")
       const sliceTokens = tokens.slice(i, j);
       const sliceText = sliceTokens.join(' ');
       const isDateBeat = isStandaloneDatePhrase(sliceText);
       const estimatedSec = Math.round((len / 2.33) * 10) / 10;
       if (!isSingleWholeBeat && estimatedSec < 1.0 && !isDateBeat) {
         chunkCost += 1500;
+      } else if (!isSingleWholeBeat && estimatedSec < 2.5 && !isDateBeat) {
+        chunkCost += endsWithClausePunct ? 60 : 280;
       }
       if (isDateBeat && j < n) {
         chunkCost -= i === 0 ? 320 : 160;
@@ -1756,7 +1760,7 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
       if (j < n) {
         const isPhrasalParticleOk =
           PHRASAL_CONJUNCTION_OK_PARTICLES.has(lastClean) &&
-          (CONJUNCTIONS.has(nextClean) || (CUT_PREPOSITIONS.has(nextClean) && nextClean !== 'of') || endsWithClausePunct);
+          (CONJUNCTIONS.has(nextClean) || endsWithClausePunct);
 
         const isCoordinateAdjBeforeAdj =
           endsWithClausePunct &&
@@ -1947,24 +1951,80 @@ export function splitSentenceIntoPhraseBeats(sentence: string): string[] {
     let pos = 0;
     while (pos < n) {
       const rem = n - pos;
-      if (rem <= 8 && (fallback.length > 0 || rem <= 4)) {
+      if (rem <= 11) {
         fallback.push(tokens.slice(pos).join(' '));
         break;
       }
-      const step = rem === 6 || rem === 5 ? Math.floor(rem / 2) : rem === 7 ? 3 : 4;
+      const step = Math.min(8, Math.max(6, Math.floor(rem / 2)));
       fallback.push(tokens.slice(pos, pos + step).join(' '));
       pos += step;
     }
-    return repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(fallback)));
+    return mergeShortClauseBeats(
+      repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(fallback)))
+    );
   }
 
-  return repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(beats)));
+  return mergeShortClauseBeats(
+    repairInvalidSplitBoundaries(mergeTrailingThemeClauses(mergeSubSecondNonClauseBeats(beats)))
+  );
+}
+
+/**
+ * Merges very short (< 6 words / < ~2.5s) non-date beats into their shorter neighbor
+ * when the merged chunk stays <= 12 words, preventing mid-phrase chops like "to dance it".
+ */
+function mergeShortClauseBeats(beats: string[]): string[] {
+  if (!Array.isArray(beats) || beats.length <= 1) return beats;
+  const out = [...beats];
+  let safety = 0;
+  while (out.length > 1 && safety < 20) {
+    safety++;
+    let mergedAny = false;
+    for (let idx = 0; idx < out.length; idx++) {
+      const words = out[idx].trim().split(/\s+/).filter(Boolean).length;
+      if (words === 0 || words >= 6 || isStandaloneDatePhrase(out[idx])) continue;
+
+      const curWords = words;
+      const prevWords = idx > 0 ? out[idx - 1].trim().split(/\s+/).filter(Boolean).length : Number.POSITIVE_INFINITY;
+      const nextWords = idx < out.length - 1 ? out[idx + 1].trim().split(/\s+/).filter(Boolean).length : Number.POSITIVE_INFINITY;
+
+      const prevCand = idx > 0 ? `${out[idx - 1]} ${out[idx]}`.trim() : '';
+      const nextCand = idx < out.length - 1 ? `${out[idx]} ${out[idx + 1]}`.trim() : '';
+
+      const prevBreaksRight =
+        idx < out.length - 1 && hasInvalidSplitEnding(prevCand, out[idx + 1]).invalid;
+      const prevBreaksLeft =
+        idx >= 2 && hasInvalidSplitEnding(out[idx - 2], prevCand).invalid;
+      const nextBreaksLeft =
+        idx > 0 && hasInvalidSplitEnding(out[idx - 1], nextCand).invalid;
+      const nextBreaksRight =
+        idx + 2 < out.length && hasInvalidSplitEnding(nextCand, out[idx + 2]).invalid;
+
+      const canMergePrev = prevWords + curWords <= 12 && !prevBreaksLeft && !prevBreaksRight;
+      const canMergeNext = nextWords + curWords <= 12 && !nextBreaksLeft && !nextBreaksRight;
+      if (!canMergePrev && !canMergeNext) continue;
+
+      const endsWithClausePunct = CLAUSE_END_PUNCT_RE.test(out[idx]);
+      const pickPrev =
+        canMergePrev && (!canMergeNext || (endsWithClausePunct ? prevWords <= nextWords + 2 : prevWords <= nextWords));
+
+      if (pickPrev) {
+        out.splice(idx - 1, 2, prevCand);
+      } else {
+        out.splice(idx, 2, nextCand);
+      }
+      mergedAny = true;
+      break;
+    }
+    if (!mergedAny) break;
+  }
+  return out;
 }
 
 /**
  * Lightweight post-pass: if any non-final beat still ends on a determiner, adjective,
  * preposition, or orphaned transitive verb, shift 1-2 tokens right (or merge adjacent beats
- * if combined length <= 10 words) without losing or reordering any narration word.
+ * if combined length <= 12 words) without losing or reordering any narration word.
  */
 function repairInvalidSplitBoundaries(beats: string[]): string[] {
   if (!Array.isArray(beats) || beats.length <= 1) return beats;
@@ -1987,7 +2047,7 @@ function repairInvalidSplitBoundaries(beats: string[]): string[] {
     for (let borrow = 1; borrow <= Math.min(2, rightTokens.length - 2); borrow++) {
       const candLeft = [...leftTokens, ...rightTokens.slice(0, borrow)].join(' ');
       const candRight = rightTokens.slice(borrow).join(' ');
-      if (!hasInvalidSplitEnding(candLeft, candRight).invalid && candLeft.split(/\s+/).length <= 9) {
+      if (!hasInvalidSplitEnding(candLeft, candRight).invalid && candLeft.split(/\s+/).length <= 12) {
         out[i] = candLeft;
         out[i + 1] = candRight;
         shifted = true;
@@ -1999,8 +2059,8 @@ function repairInvalidSplitBoundaries(beats: string[]): string[] {
       continue;
     }
 
-    // Otherwise merge when the combined beat stays comfortably readable (<= 10 words)
-    if (leftTokens.length + rightTokens.length <= 10) {
+    // Otherwise merge when the combined beat stays comfortably readable (<= 12 words)
+    if (leftTokens.length + rightTokens.length <= 12) {
       out.splice(i, 2, `${out[i]} ${out[i + 1]}`.trim());
       continue;
     }
