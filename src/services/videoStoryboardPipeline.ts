@@ -79,7 +79,9 @@ import {
   StoryShotPlan,
 } from './pipeline/shotPlanner';
 import {
+  collapseConsecutiveDuplicateWords,
   sanitizeMotionForStillFrame,
+  stripLeakedYearStampOverlay,
   stripLightingFromArtStyle,
   stripSolidBackdropPhrases,
   userExplicitlyRequestsSolidBackdrop,
@@ -1049,7 +1051,12 @@ export function validateAndPolishVideoScenes(
       const subtitleMotionDirective = subtitleSpec
         ? ` ${subtitleSpec.videoMotionDirective(pb.textSpan)}`
         : '';
-      const i2vMotionPrompt = `(~${beatClipSec}s clip) ${motionBody.replace(/[.,;:\s]+$/, '')}.${subtitleMotionDirective} ${audioLine}`;
+      const i2vMotionPrompt = collapseConsecutiveDuplicateWords(
+        `(~${beatClipSec}s clip) ${motionBody.replace(/[.,;:\s]+$/, '')}.${subtitleMotionDirective} ${audioLine}`
+      );
+      startFrame = collapseConsecutiveDuplicateWords(
+        stripLeakedYearStampOverlay(startFrame, Boolean(finalYearStamp))
+      );
 
       const isFirstBeatOfStory = planned.index === 1 && bIdx === 0;
       const rawTransition = raw?.transitionType;

@@ -20,10 +20,12 @@ import { findActiveAgeStageForCast } from './storyReferences';
 import { findVideoContinuityIssues } from './videoStoryboardPipeline';
 import {
   classifyVisualStyleFamily,
+  collapseConsecutiveDuplicateWords,
   getStyleNativeRenderCue,
   isCartoonOrAnimatedStyle,
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
+  stripLeakedYearStampOverlay,
   stripLightingFromArtStyle,
 } from './textSanitizers';
 
@@ -107,6 +109,46 @@ function buildFallbackBibleFromResult(result: StoryGenerationResult): StoryBible
     styleFamily: result.styleProfile?.styleFamily || classifyVisualStyleFamily(artStyle),
     assumptions: [],
   };
+}
+
+function findAdjacentBeatsAcrossStory(
+  scenes: Scene[] | undefined,
+  sceneIndex: number,
+  beatIndex: number
+): { prev: Beat | null; next: Beat | null } {
+  if (!Array.isArray(scenes) || scenes.length === 0) {
+    return { prev: null, next: null };
+  }
+  const flat: Array<{ sceneIndex: number; beat: Beat }> = [];
+  for (const s of scenes) {
+    for (const b of s.beats || []) {
+      flat.push({ sceneIndex: s.index, beat: b });
+    }
+  }
+  const pos = flat.findIndex(
+    (entry) => entry.sceneIndex === sceneIndex && entry.beat.beatIndex === beatIndex
+  );
+  if (pos === -1) {
+    return { prev: null, next: null };
+  }
+  return {
+    prev: pos > 0 ? flat[pos - 1].beat : null,
+    next: pos < flat.length - 1 ? flat[pos + 1].beat : null,
+  };
+}
+
+function getBeatVisualSnippet(b: Beat, maxChars = 160): string {
+  const focus =
+    typeof (b as { visualFocus?: unknown }).visualFocus === 'string'
+      ? (b as { visualFocus?: string }).visualFocus!.trim()
+      : '';
+  const source =
+    focus ||
+    (b.visualJob || '').trim() ||
+    (b.startFramePrompt || b.imagePrompt || '').trim();
+  const collapsed = source.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxChars) return collapsed;
+  return `${collapsed.slice(0, maxChars - 1).trimEnd()}…`;
 }
 
 export function buildSingleBeatRewritePrompt(params: {
@@ -236,13 +278,17 @@ export function buildSingleBeatRewritePrompt(params: {
     .filter(Boolean)
     .join(' | ');
 
-  const prevNeighbor = prevBeat
-    ? `PREVIOUS BEAT (Beat ${prevBeat.beatIndex} - "${prevBeat.textSpan}"): [${prevBeat.shotType || 'Shot'}, ${prevBeat.cameraAngle || 'eye-level'}] ${prevBeat.startFramePrompt || prevBeat.imagePrompt}`
-    : 'PREVIOUS BEAT: None (Opening beat of scene).';
+  const storyNeighbors = findAdjacentBeatsAcrossStory(result.scenes, scene.index, beat.beatIndex);
+  const resolvedPrevBeat = prevBeat ?? storyNeighbors.prev;
+  const resolvedNextBeat = nextBeat ?? storyNeighbors.next;
 
-  const nextNeighbor = nextBeat
-    ? `NEXT BEAT (Beat ${nextBeat.beatIndex} - "${nextBeat.textSpan}"): [${nextBeat.shotType || 'Shot'}, ${nextBeat.cameraAngle || 'eye-level'}] ${nextBeat.startFramePrompt || nextBeat.imagePrompt}`
-    : 'NEXT BEAT: None (Final beat of scene).';
+  const prevNeighbor = resolvedPrevBeat
+    ? `Previous Beat (Beat ${resolvedPrevBeat.beatIndex}): shotType="${resolvedPrevBeat.shotType || 'Shot'}", cameraAngle="${resolvedPrevBeat.cameraAngle || 'eye-level'}", action="${getBeatVisualSnippet(resolvedPrevBeat)}"`
+    : 'Previous Beat: None (opening beat of story).';
+
+  const nextNeighbor = resolvedNextBeat
+    ? `Next Beat (Beat ${resolvedNextBeat.beatIndex}): shotType="${resolvedNextBeat.shotType || 'Shot'}", cameraAngle="${resolvedNextBeat.cameraAngle || 'eye-level'}", action="${getBeatVisualSnippet(resolvedNextBeat)}"`
+    : 'Next Beat: None (final beat of story).';
 
   const modeRules = isI2V
     ? `- GOOGLE FLOW I2V RULES (~${targetClipSec}s clip): Return BOTH startFramePrompt (concise frozen still opening keyframe: exact Continuity Sheet name + brief 4-8 word visual cue + short clean "${cleanArtStyle}" tag + ${arFlag}, caught mid-action with silhouette-clear pose and facial micro-cues, zero camera motion or audio words) AND i2vMotionPrompt (starting with "(~${targetClipSec}s clip) ", pure camera move, subject action, pacing, and ambient sound — ZERO --ar flags, ZERO re-described static outfits or rooms; keep subjects' mouths CLOSED during off-screen narration unless on-screen speech is explicitly depicted, ONE grounded physical gesture + restrained micro-life, and ONE dominant AI-safe camera move matching the beat's emotion, ${result.videoVoiceoverAudio ? 'ending with spoken voiceover + concrete ambient SFX' : 'ending with "Audio: [concrete ambient SFX], no dialogue."'}). Also set imagePrompt equal to i2vMotionPrompt.`
@@ -279,7 +325,7 @@ ${beat.visualJob ? `- Beat Context Note: ${beat.visualJob}` : ''}${beat.visualPa
 - Current Prompt: "${beat.imagePrompt}"
 ${beat.startFramePrompt ? `- Current Start Frame: "${beat.startFramePrompt}"` : ''}
 
-IMMEDIATE NEIGHBORS (MUST STAY VISUALLY DISTINCT):
+Adjacent Beat Context:
 - ${prevNeighbor}
 - ${nextNeighbor}
 
@@ -306,7 +352,7 @@ STRICT REVISION RULES:
 2. Write clear, complete natural sentences starting directly with framing and angle, followed by subject, pose/expression, setting, lighting, and world style. Keep empty AI quality buzzwords OUT (no 8K, 4K, masterpiece, ultra-detailed, hyperrealistic, trending on artstation).
 3. ZERO captions/text overlays (except the requested Year Stamp title card if active), ZERO Kelvin/percentage math, ZERO square-bracketed templates like [SFX], ZERO em dashes, and ZERO snake_case IDs. Always use the EXACT Continuity Sheet name verbatim for every active Cast member, Location (on Wide/Medium shots), and recurring Prop so reference plates auto-attach reliably.
 4. Honor ${styleFamily} craft natively: never inject photoreal lens jargon (no 85mm, bokeh, film grain) onto stickman/2D/minimalist/low-poly styles unless photoreal. Never add gloves, watches, or accessories not in the cast locks.
-5. Make framing/pose clearly distinct from both neighboring beats while maintaining consistent 180-degree screen direction (travel direction and left/right character facing) and the locked Key-Light direction.
+5. Maintain chronological progression and avoid repeating the exact staging/framing of the immediately preceding or following beat while keeping consistent 180-degree screen direction (travel direction and left/right character facing) and the locked Key-Light direction.
 6. If the rewrite shifts framing or angle, update shotType and cameraAngle so metadata matches the prompt.${yearStampRule}${cartoonVocabRule}${adapterRule}
 ${modeRules}`;
 }
@@ -338,11 +384,15 @@ export function normalizeRewrittenBeat(params: {
   const isI2V = isVideoMode;
   const bible = buildFallbackBibleFromResult(result);
 
+  const allowYearStamp = Boolean(originalBeat.yearStamp && result.yearStamp !== false);
+
   if (!isVideoMode) {
     const arFlag = format === 'long' ? '--ar 16:9' : '--ar 9:16';
     const styleFamily = bible.styleFamily || result.styleProfile?.styleFamily;
     let cleanPrompt = sanitizeMotionForStillFrame(normalizeUnicodeAndDashes(rawPrompt));
     cleanPrompt = cleanPrompt.replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
+    cleanPrompt = stripLeakedYearStampOverlay(cleanPrompt, allowYearStamp);
+    cleanPrompt = collapseConsecutiveDuplicateWords(cleanPrompt);
     cleanPrompt = stripPromptBuzzwords(cleanPrompt, styleFamily)
       .replace(/,\s*,+/g, ',')
       .replace(/\s{2,}/g, ' ')
@@ -357,7 +407,7 @@ export function normalizeRewrittenBeat(params: {
       shotType: rawShotType?.trim() || originalBeat.shotType || 'Medium Shot',
       cameraAngle: rawCameraAngle?.trim() || originalBeat.cameraAngle || 'eye-level',
       cameraMovement: 'Static Crisp Frame',
-      ...(originalBeat.yearStamp && result.yearStamp !== false ? { yearStamp: originalBeat.yearStamp } : {}),
+      ...(allowYearStamp ? { yearStamp: originalBeat.yearStamp } : {}),
       userRewritten: true,
     };
   }
@@ -389,12 +439,24 @@ export function normalizeRewrittenBeat(params: {
   return {
     ...originalBeat,
     ...sanitized,
-    imagePrompt: normalizeUnicodeAndDashes(sanitized.imagePrompt),
+    imagePrompt: collapseConsecutiveDuplicateWords(
+      stripLeakedYearStampOverlay(normalizeUnicodeAndDashes(sanitized.imagePrompt), allowYearStamp)
+    ),
     ...(sanitized.startFramePrompt
-      ? { startFramePrompt: sanitizeMotionForStillFrame(sanitized.startFramePrompt) }
+      ? {
+          startFramePrompt: collapseConsecutiveDuplicateWords(
+            stripLeakedYearStampOverlay(
+              sanitizeMotionForStillFrame(sanitized.startFramePrompt),
+              allowYearStamp
+            )
+          ),
+        }
+      : {}),
+    ...(sanitized.i2vMotionPrompt
+      ? { i2vMotionPrompt: collapseConsecutiveDuplicateWords(sanitized.i2vMotionPrompt) }
       : {}),
     cameraMovement: sanitized.cameraMovement,
-    ...(originalBeat.yearStamp && result.yearStamp !== false ? { yearStamp: originalBeat.yearStamp } : {}),
+    ...(allowYearStamp ? { yearStamp: originalBeat.yearStamp } : {}),
     userRewritten: true,
   };
 }
@@ -435,12 +497,13 @@ export async function rewriteSingleBeatPrompt(
     throw new Error('Add a Gemini API key in Model & API Settings before rewriting a beat.');
   }
 
+  const storyNeighbors = findAdjacentBeatsAcrossStory(result.scenes, scene.index, beat.beatIndex);
   const prompt = buildSingleBeatRewritePrompt({
     result,
     scene,
     beat,
-    prevBeat,
-    nextBeat,
+    prevBeat: prevBeat ?? storyNeighbors.prev,
+    nextBeat: nextBeat ?? storyNeighbors.next,
     format,
     instruction: trimmedInstruction,
   });

@@ -104,8 +104,74 @@ const LEASH_COMPANION_RE = /\b(dog|puppy|hound|pup|cat|kitten|pet|vacuum|cleaner
 
 const TRANSITION_CUE_RE = /\b(meanwhile|outside|inside|later|across|back at|runs? to|walks? to|enters?|exits?|steps? out|heads? to|arrives?|spotted|cut to|switches? to|inside the|out onto)\b/i;
 
-const GARMENT_COLOR_RE = /\b((?:dark|light|bright|pale|deep|faded|navy|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|tan|beige|olive|maroon|crimson|teal|gold|silver|mustard|burgundy|charcoal|cream|plaid)\s+(?:(?:button[- ]?up|button[- ]?down|collared|polo|flannel|cotton|wool|denim|leather|silk|linen|knitted|knit|long[- ]?sleeved?|short[- ]?sleeved?|sleeveless|zip[- ]?up|dress|work|casual|formal|plain|fitted|oversized)\s+){0,2}(?:vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench))\b/gi;
-const GARMENT_NOUN_RE = /\b(vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench)\b/i;
+const GARMENT_BASE_NOUN_PATTERN =
+  'vest|coat|jacket|cardigan|sweater|apron|hat|cap|helmet|scarf|cape|robe|gloves|boots|suit|shirt|hoodie|blouse|dress|blazer|overcoat|raincoat|trench';
+const GARMENT_NOUN_RE = new RegExp(`^(?:[a-z]+-)*(${GARMENT_BASE_NOUN_PATTERN})$`, 'i');
+const COLOR_SHADE_RE = /^(?:dark|light|bright|pale|deep|faded|muted|pastel|soft|washed|vivid|dusty|rich)$/i;
+const COLOR_HUE_RE =
+  /^(?:navy|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|tan|beige|olive|maroon|crimson|teal|gold|golden|silver|mustard|burgundy|charcoal|cream|ivory|plaid|khaki|indigo|violet|amber|rust|coral|cyan|magenta|bronze|copper|ochre|slate|emerald|cobalt|scarlet|turquoise|lavender|mint|plum|sand|taupe|chestnut|espresso|mahogany|camel|sage|forest|denim|azure|royal|sky|midnight)$/i;
+const GARMENT_CLAUSE_SPLIT_RE = /[,.;:()—–!?]+/;
+const GARMENT_TOKEN_RE = /[A-Za-z][A-Za-z'-]*/g;
+const GARMENT_COLOR_LOOKBACK_TOKENS = 5;
+
+function extractGarmentBaseNoun(token: string): string | null {
+  const clean = (token || '').toLowerCase().replace(/^['-]+|['-]+$/g, '');
+  if (!clean) return null;
+  const m = clean.match(GARMENT_NOUN_RE);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function matchColorHueToken(token: string): string | null {
+  const clean = (token || '').toLowerCase().replace(/^['-]+|['-]+$/g, '');
+  if (!clean) return null;
+  if (COLOR_HUE_RE.test(clean)) return clean;
+  if (clean.includes('-')) {
+    const tail = clean.split('-').pop() || '';
+    if (COLOR_HUE_RE.test(tail)) return tail;
+  }
+  return null;
+}
+
+function extractColorGarmentMatches(
+  text: string
+): Array<{ color: string; noun: string; raw: string }> {
+  const results: Array<{ color: string; noun: string; raw: string }> = [];
+  if (!text) return results;
+  const clauses = text.split(GARMENT_CLAUSE_SPLIT_RE);
+  for (const clause of clauses) {
+    const tokens = clause.match(GARMENT_TOKEN_RE) || [];
+    for (let i = 0; i < tokens.length; i++) {
+      const noun = extractGarmentBaseNoun(tokens[i]);
+      if (!noun) continue;
+      const startIdx = Math.max(0, i - GARMENT_COLOR_LOOKBACK_TOKENS);
+      let matchedColor: string | null = null;
+      let matchedIdx = -1;
+      for (let j = i - 1; j >= startIdx; j--) {
+        const hue = matchColorHueToken(tokens[j]);
+        if (hue) {
+          matchedColor = hue;
+          matchedIdx = j;
+          break;
+        }
+      }
+      if (!matchedColor) {
+        for (let j = i - 1; j >= startIdx; j--) {
+          const clean = tokens[j].toLowerCase();
+          if (COLOR_SHADE_RE.test(clean)) {
+            matchedColor = clean;
+            matchedIdx = j;
+            break;
+          }
+        }
+      }
+      if (matchedColor && matchedIdx >= 0) {
+        const raw = tokens.slice(matchedIdx, i + 1).join(' ').toLowerCase();
+        results.push({ color: matchedColor, noun, raw });
+      }
+    }
+  }
+  return results;
+}
 
 const NOTE_CONTEXT_RE = /\b(note|notes|letter|sticky|card|message|text(?:ed|s)?|writes?|wrote|written|writing|diary|journal|entr(?:y|ies)|reads?|slip|paper|label|envelope|memo|post-?it)\b/i;
 const SIGN_CONTEXT_RE = /\b(sign|signs|banner|poster|plaque|headline|billboard|screen|chalkboard|marquee|board|labeled|labelled|neon)\b/i;
@@ -318,10 +384,9 @@ function extractWardrobeHints(prompt: string, castNames: string[]): Record<strin
       let match: RegExpExecArray | null;
       while ((match = re.exec(prompt)) !== null) {
         const windowText = prompt.slice(match.index, Math.min(prompt.length, match.index + castName.length + 140));
-        GARMENT_COLOR_RE.lastIndex = 0;
-        let gm: RegExpExecArray | null;
-        while ((gm = GARMENT_COLOR_RE.exec(windowText)) !== null) {
-          const token = gm[1].toLowerCase().replace(/\s+/g, ' ').trim();
+        const garmentMatches = extractColorGarmentMatches(windowText);
+        for (const gm of garmentMatches) {
+          const token = gm.raw;
           if (!seen.has(token)) {
             seen.add(token);
             found.push(token);
@@ -391,9 +456,27 @@ function extractOverlaysFromText(
 function parseGarmentParts(token: string): { color: string; noun: string } | null {
   const parts = token.trim().split(/\s+/);
   if (parts.length < 2) return null;
-  const noun = parts[parts.length - 1];
-  const color = parts[0];
-  if (!GARMENT_NOUN_RE.test(noun)) return null;
+  const noun = extractGarmentBaseNoun(parts[parts.length - 1]);
+  if (!noun) return null;
+  const startIdx = Math.max(0, parts.length - 1 - GARMENT_COLOR_LOOKBACK_TOKENS);
+  let color: string | null = null;
+  for (let i = parts.length - 2; i >= startIdx; i--) {
+    const hue = matchColorHueToken(parts[i]);
+    if (hue) {
+      color = hue;
+      break;
+    }
+  }
+  if (!color) {
+    for (let i = parts.length - 2; i >= startIdx; i--) {
+      const clean = parts[i].toLowerCase().replace(/^['-]+|['-]+$/g, '');
+      if (COLOR_SHADE_RE.test(clean)) {
+        color = clean;
+        break;
+      }
+    }
+  }
+  if (!color) return null;
   return { color, noun };
 }
 
@@ -764,13 +847,14 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
             const parsedPrev = parseGarmentParts(firstGarment);
             const currBeatObj = scene.beats.find((b) => b.beatIndex === curr.beatIndex);
             const currActionOnly = ((currBeatObj?.imagePrompt || '').split(/\bDetails:\s*/i)[0] || '').toLowerCase();
-            const materialRe = '(?:wool|linen|cotton|silk|leather|denim|flannel|canvas|velvet|tweed|fleece|knit|nylon|polyester|coarse)\\s+';
+            const actionMatches = extractColorGarmentMatches(currActionOnly);
             const stillPresentInAction =
-              parsedPrev &&
-              new RegExp(
-                `\\b${escapeRegExp(parsedPrev.color)}\\s+(?:${materialRe}){0,2}${escapeRegExp(parsedPrev.noun)}\\b`,
-                'i'
-              ).test(currActionOnly);
+              parsedPrev !== null &&
+              actionMatches.some(
+                (m) =>
+                  m.noun === parsedPrev.noun &&
+                  normalizeGarmentColorFamily(m.color) === normalizeGarmentColorFamily(parsedPrev.color)
+              );
             if (!stillPresentInAction) {
               pushAnomaly(curr, {
                 code: 'wardrobe_drift',

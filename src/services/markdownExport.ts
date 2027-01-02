@@ -325,7 +325,56 @@ export function generateProductionMarkdown(
   const bibleCast = result.storyBible?.cast || [];
   const bibleLocations = result.storyBible?.locations || [];
 
-  const charEntries = Object.entries(result.characterSheet || {});
+  const referencedCastIds = new Set<string>();
+  const referencedLocationIds = new Set<string>();
+  const referencedPropIds = new Set<string>();
+  const sheetSearchCorpusParts: string[] = [];
+  for (const scene of scenes) {
+    if (scene.narratorLine) {
+      sheetSearchCorpusParts.push(scene.narratorLine);
+    }
+    for (const beat of scene.beats || []) {
+      for (const cid of beat.castIds || []) {
+        if (cid) referencedCastIds.add(cid);
+      }
+      if (beat.locationId) {
+        referencedLocationIds.add(beat.locationId);
+      }
+      const legacyPropIds = (beat as Beat & { propIds?: string[] }).propIds;
+      for (const pid of legacyPropIds || []) {
+        if (pid) referencedPropIds.add(pid);
+      }
+      for (const vid of beat.visibleIds || []) {
+        if (vid) {
+          referencedCastIds.add(vid);
+          referencedPropIds.add(vid);
+        }
+      }
+      if (beat.focusId) {
+        referencedCastIds.add(beat.focusId);
+        referencedPropIds.add(beat.focusId);
+      }
+      if (beat.textSpan) sheetSearchCorpusParts.push(beat.textSpan);
+      if (beat.imagePrompt) sheetSearchCorpusParts.push(beat.imagePrompt);
+      if (beat.startFramePrompt) sheetSearchCorpusParts.push(beat.startFramePrompt);
+      if (beat.i2vMotionPrompt) sheetSearchCorpusParts.push(beat.i2vMotionPrompt);
+    }
+  }
+  const sheetSearchCorpus = sheetSearchCorpusParts.join('\n');
+  const matchesSheetCorpus = (candidate?: string): boolean => {
+    const clean = (candidate || '').trim();
+    if (!clean) return false;
+    return new RegExp(`\\b${escapeRegExp(clean)}\\b`, 'i').test(sheetSearchCorpus);
+  };
+
+  const charEntries = Object.entries(result.characterSheet || {}).filter(([name]) => {
+    const lookupKey = normalizeLookupKey(name);
+    const member = bibleCast.find(
+      (c) => normalizeLookupKey(c.name) === lookupKey || normalizeLookupKey(c.id) === lookupKey
+    );
+    if (member?.id && referencedCastIds.has(member.id)) return true;
+    return matchesSheetCorpus(name) || matchesSheetCorpus(member?.name);
+  });
   if (charEntries.length > 0) {
     lines.push('## Cast Continuity Sheet');
     for (const [name, desc] of charEntries) {
@@ -364,7 +413,15 @@ export function generateProductionMarkdown(
     lines.push('');
   }
 
-  const locEntries = Object.entries(result.locationSheet || {});
+  const allLocEntries = Object.entries(result.locationSheet || {});
+  const locEntries = allLocEntries.filter(([name]) => {
+    const lookupKey = normalizeLookupKey(name);
+    const loc = bibleLocations.find(
+      (l) => normalizeLookupKey(l.name) === lookupKey || normalizeLookupKey(l.id) === lookupKey
+    );
+    if (loc?.id && referencedLocationIds.has(loc.id)) return true;
+    return matchesSheetCorpus(name) || matchesSheetCorpus(loc?.name);
+  });
   if (locEntries.length > 0) {
     lines.push('## Location Continuity Sheet');
     for (const [name, desc] of locEntries) {
@@ -401,39 +458,12 @@ export function generateProductionMarkdown(
     lines.push('');
   }
 
-  const referencedPropIds = new Set<string>();
-  const propSearchCorpusParts: string[] = [];
-  for (const scene of scenes) {
-    if (scene.narratorLine) {
-      propSearchCorpusParts.push(scene.narratorLine);
-    }
-    for (const beat of scene.beats || []) {
-      const legacyPropIds = (beat as Beat & { propIds?: string[] }).propIds;
-      for (const pid of legacyPropIds || []) {
-        if (pid) referencedPropIds.add(pid);
-      }
-      for (const vid of beat.visibleIds || []) {
-        if (vid) referencedPropIds.add(vid);
-      }
-      if (beat.focusId) {
-        referencedPropIds.add(beat.focusId);
-      }
-      if (beat.textSpan) propSearchCorpusParts.push(beat.textSpan);
-      if (beat.imagePrompt) propSearchCorpusParts.push(beat.imagePrompt);
-      if (beat.startFramePrompt) propSearchCorpusParts.push(beat.startFramePrompt);
-      if (beat.i2vMotionPrompt) propSearchCorpusParts.push(beat.i2vMotionPrompt);
-    }
-  }
-  const propSearchCorpus = propSearchCorpusParts.join('\n');
-
-  const locationKeySet = new Set(locEntries.map(([name]) => normalizeLookupKey(name)).filter(Boolean));
+  const locationKeySet = new Set(allLocEntries.map(([name]) => normalizeLookupKey(name)).filter(Boolean));
   const bibleProps = (result.storyBible?.props || []).filter((prop) => {
     const key = normalizeLookupKey(prop.name || '');
     if (key && locationKeySet.has(key)) return false;
     if (prop.id && referencedPropIds.has(prop.id)) return true;
-    const pname = (prop.name || '').trim();
-    if (!pname) return false;
-    return new RegExp(`\\b${escapeRegExp(pname)}\\b`, 'i').test(propSearchCorpus);
+    return matchesSheetCorpus(prop.name);
   });
   if (bibleProps.length > 0) {
     lines.push('## Prop Continuity Sheet');

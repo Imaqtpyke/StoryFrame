@@ -5,6 +5,8 @@ import {
   verifySceneBeatsJoinToNarration,
 } from '../services/beatSplitting';
 import {
+  collapseConsecutiveDuplicateWords,
+  stripLeakedYearStampOverlay,
   stripSolidBackdropPhrases,
   userExplicitlyRequestsSolidBackdrop,
 } from '../services/textSanitizers';
@@ -6541,7 +6543,7 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     },
   ];
   const emuAttach = formatAttachReferencesLine(emuScenes[0].beats[3], emuBible);
-  assert.ok(emuAttach.includes('Emu Flock'), `Attach References should match shortened alias "emus" -> "Emu Flock", got: ${emuAttach}`);
+  assert.ok(!emuAttach.includes('Emu Flock'), `Leading word "emus" must not falsely alias group cast "Emu Flock", got: ${emuAttach}`);
   const emuIssues = findImageContinuityIssues(emuScenes, emuBible);
   assert.ok(
     emuIssues.some((i) => i.beatIndex === 3 && i.code === 'empty_establishing_run'),
@@ -7087,6 +7089,392 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
   assert.ok(/documentary cutaways/i.test(genSys), 'Batch system instruction must allow documentary cutaways');
 
   console.log('PASS: Generalized root-cause unit tests (multi-word modifiers, unique surname alias, structural grammar guards, boilerplate-stripped duplicate check, cutaway-aware whiplash, unused prop pruning)');
+
+  // --- Post-a4947b8 Generalized Bugfix Tests ---
+  {
+    const sharedBible: StoryBible = {
+      colorPalette: 'slate blue and warm ochre',
+      lighting: 'overcast daylight',
+      era: '1971',
+      worldStyle: 'Painterly 2D cel animation',
+      styleFamily: 'illustration_2d',
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+      cast: [
+        {
+          id: 'alex',
+          name: 'Alex Mercer',
+          role: 'Courier',
+          visualLock: 'Man in dark grey trench coat.',
+          shortLock: 'Man in dark grey trench coat',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'elena',
+          name: 'Elena Mercer',
+          role: 'Archivist',
+          visualLock: 'Woman in yellow dress.',
+          shortLock: 'Woman in yellow dress',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'unused_cast',
+          name: 'Victor Hale',
+          role: 'Inspector',
+          visualLock: 'Man in brown tweed suit.',
+          shortLock: 'Man in brown tweed suit',
+          firstSceneIndex: 2,
+        },
+      ],
+      locations: [
+        {
+          id: 'airfield',
+          name: 'North Airfield',
+          locationType: 'exterior',
+          visualLock: 'Wide concrete tarmac under grey clouds.',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'unused_loc',
+          name: 'Subterranean Vault',
+          locationType: 'interior',
+          visualLock: 'Reinforced steel archive vault.',
+          firstSceneIndex: 2,
+        },
+      ],
+      props: [
+        {
+          id: 'dispatch_case',
+          name: 'Leather Courier Satchel',
+          shortLock: 'Worn leather courier satchel',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'short_satchel',
+          name: 'Satchel',
+          shortLock: 'Shorter prop name used to verify longest-first masking',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'used_prop',
+          name: 'Brass Compass',
+          shortLock: 'Small weathered brass pocket compass',
+          firstSceneIndex: 1,
+        },
+        {
+          id: 'unused_prop',
+          name: 'Silver Sextant',
+          shortLock: 'Antique marine sextant in wooden box',
+          firstSceneIndex: 2,
+        },
+      ],
+    };
+
+    // 1. Shared-surname & substring-collision isolation
+    const alexOnlyBeat = {
+      beatIndex: 1,
+      textSpan: 'Alex Mercer checked the manifest.',
+      shotType: 'Medium Shot',
+      locationId: 'airfield',
+      castIds: ['alex'],
+      estimatedSeconds: 3,
+      imagePrompt: 'Medium shot of Alex Mercer holding the Leather Courier Satchel and Brass Compass at North Airfield. --ar 9:16',
+    };
+    const resolved = resolveBeatReferences(alexOnlyBeat, sharedBible);
+    assert.ok(resolved.cast.includes('Alex Mercer'), `Expected Alex Mercer to be attached: ${JSON.stringify(resolved.cast)}`);
+    assert.ok(!resolved.cast.includes('Elena Mercer'), `Shared surname "Mercer" must NEVER attach Elena Mercer: ${JSON.stringify(resolved.cast)}`);
+    assert.ok(resolved.props.includes('Leather Courier Satchel'), `Expected full prop name to attach: ${JSON.stringify(resolved.props)}`);
+    assert.ok(!resolved.props.includes('Satchel'), `Longest-first masking must block substring alias "Satchel" inside already-matched prop name: ${JSON.stringify(resolved.props)}`);
+
+    // Verify findExactReferenceNameIssues does NOT falsely flag Elena Mercer via shared surname "Mercer"
+    const nameIssues = findExactReferenceNameIssues(
+      [
+        {
+          index: 1,
+          narratorLine: 'Alex Mercer waited by the hangar.',
+          estimatedSeconds: 3,
+          beats: [alexOnlyBeat],
+        },
+      ],
+      sharedBible,
+      (b) => b.imagePrompt || ''
+    );
+    assert.equal(
+      nameIssues.some((iss) => iss.message.includes('Elena Mercer')),
+      false,
+      `findExactReferenceNameIssues must NOT flag Elena Mercer for shared surname "Mercer": ${JSON.stringify(nameIssues)}`
+    );
+
+    // 2. Single-beat Year Stamp isolation & duplicate-word cleanup
+    const withOverlay = 'Wide shot of North Airfield in 1971. A translucent corner bar displays 1971. --ar 9:16';
+    const strippedOverlay = stripLeakedYearStampOverlay(withOverlay, false);
+    assert.ok(!/translucent corner bar/i.test(strippedOverlay), `Expected leaked corner bar overlay to be stripped: ${strippedOverlay}`);
+    assert.ok(/in 1971/i.test(strippedOverlay), `Normal scene prose "in 1971" must be preserved: ${strippedOverlay}`);
+    assert.ok(strippedOverlay.endsWith('--ar 9:16'), `Aspect flag must remain intact: ${strippedOverlay}`);
+
+    const keptOverlay = stripLeakedYearStampOverlay(withOverlay, true);
+    assert.equal(keptOverlay, withOverlay, 'When allowYearStamp is true, overlay text must be preserved unchanged');
+
+    const fgLettering = 'Medium shot of the tarmac. Crisp foreground overlay lettering in the upper frame reading 1971. --ar 9:16';
+    assert.ok(
+      !/foreground overlay lettering/i.test(stripLeakedYearStampOverlay(fgLettering, false)),
+      'Expected foreground overlay lettering reading 1971 to be stripped'
+    );
+
+    assert.equal(collapseConsecutiveDuplicateWords('Tarmac tarmac runway'), 'Tarmac runway');
+    assert.equal(collapseConsecutiveDuplicateWords('She had had enough of that that plan.'), 'She had had enough of that that plan.');
+
+    // 3. Generalized wardrobe_drift (compound garments + clause proximity vs true color conflict)
+    const matchingWardrobeGraph = buildSceneStateGraph({
+      title: 'Wardrobe Match Test',
+      totalDurationSeconds: 4,
+      generationMode: 'image',
+      characterSheet: {},
+      locationSheet: {},
+      storyBible: sharedBible,
+      styleProfile: {
+        artStyle: 'Painterly 2D cel animation',
+        styleFamily: 'illustration_2d',
+        colorPalette: 'slate blue and warm ochre',
+        lighting: 'overcast daylight',
+        aspectRatio: '9:16',
+      } as any,
+      scenes: [
+        {
+          index: 1,
+          narratorLine: 'Elena Mercer stood on the tarmac.',
+          estimatedSeconds: 8,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'Elena Mercer stood on the tarmac.',
+              shotType: 'Wide Shot',
+              locationId: 'airfield',
+              castIds: ['elena'],
+              estimatedSeconds: 4,
+              imagePrompt: 'Wide shot of Elena Mercer in a yellow dress at North Airfield. --ar 9:16',
+            },
+            {
+              beatIndex: 2,
+              textSpan: 'She turned toward the hangar.',
+              shotType: 'Medium Shot',
+              locationId: 'airfield',
+              castIds: ['elena'],
+              estimatedSeconds: 4,
+              imagePrompt: 'Medium shot of Elena Mercer in a pale yellow cotton A-line mini-dress at North Airfield. --ar 9:16',
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(
+      matchingWardrobeGraph.anomalies.some((c) => c.code === 'wardrobe_drift'),
+      false,
+      `Locked "yellow dress" vs "pale yellow cotton A-line mini-dress" must NOT trigger wardrobe_drift: ${JSON.stringify(matchingWardrobeGraph.anomalies)}`
+    );
+
+    const conflictingWardrobeGraph = buildSceneStateGraph({
+      title: 'Wardrobe Conflict Test',
+      totalDurationSeconds: 8,
+      generationMode: 'image',
+      characterSheet: {},
+      locationSheet: {},
+      storyBible: sharedBible,
+      styleProfile: {
+        artStyle: 'Painterly 2D cel animation',
+        styleFamily: 'illustration_2d',
+        colorPalette: 'slate blue and warm ochre',
+        lighting: 'overcast daylight',
+        aspectRatio: '9:16',
+      } as any,
+      scenes: [
+        {
+          index: 1,
+          narratorLine: 'Elena Mercer stood on the tarmac.',
+          estimatedSeconds: 8,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'Elena Mercer stood on the tarmac.',
+              shotType: 'Wide Shot',
+              locationId: 'airfield',
+              castIds: ['elena'],
+              estimatedSeconds: 4,
+              imagePrompt: 'Wide shot of Elena Mercer in a yellow dress at North Airfield. --ar 9:16',
+            },
+            {
+              beatIndex: 2,
+              textSpan: 'She turned toward the hangar.',
+              shotType: 'Medium Shot',
+              locationId: 'airfield',
+              castIds: ['elena'],
+              estimatedSeconds: 4,
+              imagePrompt: 'Medium shot of Elena Mercer in a red mini-dress at North Airfield. --ar 9:16',
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(
+      conflictingWardrobeGraph.anomalies.some((c) => c.code === 'wardrobe_drift'),
+      true,
+      `Locked "yellow dress" vs "red mini-dress" MUST trigger wardrobe_drift: ${JSON.stringify(conflictingWardrobeGraph.anomalies)}`
+    );
+
+    // 4. Neighbor-aware beat rewrite (including cross-scene neighbors when prevBeat/nextBeat are null)
+    const neighborScenes: Scene[] = [
+      {
+        index: 1,
+        narratorLine: 'First line.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'First line.',
+            shotType: 'Wide Establishing',
+            cameraAngle: 'High-Angle',
+            locationId: 'airfield',
+            castIds: ['alex'],
+            estimatedSeconds: 3,
+            imagePrompt: 'Wide high-angle establishing shot of North Airfield tarmac in rain. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 2,
+        narratorLine: 'Middle line.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Middle line.',
+            shotType: 'Medium Shot',
+            cameraAngle: 'Eye-Level',
+            locationId: 'airfield',
+            castIds: ['alex'],
+            estimatedSeconds: 3,
+            imagePrompt: 'Medium eye-level shot of Alex Mercer checking the Brass Compass. --ar 9:16',
+          },
+        ],
+      },
+      {
+        index: 3,
+        narratorLine: 'Final line.',
+        estimatedSeconds: 3,
+        beats: [
+          {
+            beatIndex: 1,
+            textSpan: 'Final line.',
+            shotType: 'Close-Up',
+            cameraAngle: 'Low-Angle',
+            locationId: 'airfield',
+            castIds: ['elena'],
+            estimatedSeconds: 3,
+            imagePrompt: 'Close-up low-angle shot of Elena Mercer closing the ledger door. --ar 9:16',
+          },
+        ],
+      },
+    ];
+    const rewritePrompt = buildSingleBeatRewritePrompt({
+      result: {
+        request: {
+          story: 'First line. Middle line. Final line.',
+          characterStyle: 'Painterly 2D cel animation',
+          format: 'short',
+          platform: 'YouTube Shorts',
+          durationMode: 'automatic',
+          generationMode: 'image',
+          storyMode: 'auto',
+        },
+        title: 'Station Ledger',
+        storyBible: sharedBible,
+        styleProfile: {
+          artStyle: 'Painterly 2D cel animation',
+          styleFamily: 'illustration_2d',
+          colorPalette: 'slate blue and warm ochre',
+          lighting: 'overcast daylight',
+          aspectRatio: '9:16',
+        } as any,
+        scenes: neighborScenes,
+        totalEstimatedSeconds: 9,
+        createdAt: new Date().toISOString(),
+      } as any,
+      scene: neighborScenes[1],
+      beat: neighborScenes[1].beats[0],
+      prevBeat: null,
+      nextBeat: null,
+      format: 'short',
+      instruction: 'Clarify the compass inspection.',
+    });
+    assert.ok(/Adjacent Beat Context/i.test(rewritePrompt), 'Rewrite prompt must include Adjacent Beat Context');
+    assert.ok(/Wide Establishing/i.test(rewritePrompt) && /High-Angle/i.test(rewritePrompt), 'Rewrite prompt must include previous beat framing');
+    assert.ok(/Close-Up/i.test(rewritePrompt) && /Low-Angle/i.test(rewritePrompt), 'Rewrite prompt must include next beat framing');
+    assert.ok(/chronological/i.test(rewritePrompt) && /avoid repeating/i.test(rewritePrompt), 'Rewrite prompt must instruct chronological progression and anti-repeat framing');
+
+    // 5. 0-beat Cast, Location, and Prop pruning in markdownExport
+    const prunedMd = generateProductionMarkdown(
+      {
+        request: {
+          story: 'Alex Mercer checked the Brass Compass at North Airfield.',
+          characterStyle: 'Painterly 2D cel animation',
+          format: 'short',
+          platform: 'YouTube Shorts',
+          durationMode: 'automatic',
+          generationMode: 'image',
+          storyMode: 'auto',
+        },
+        title: 'Station Ledger',
+        storyBible: sharedBible,
+        characterSheet: {
+          'Alex Mercer': 'Man in dark grey trench coat.',
+          'Victor Hale': 'Man in brown tweed suit.',
+        },
+        locationSheet: {
+          'North Airfield': 'Wide concrete tarmac under grey clouds.',
+          'Subterranean Vault': 'Reinforced steel archive vault.',
+        },
+        styleProfile: {
+          artStyle: 'Painterly 2D cel animation',
+          styleFamily: 'illustration_2d',
+          colorPalette: 'slate blue and warm ochre',
+          lighting: 'overcast daylight',
+          aspectRatio: '9:16',
+        } as any,
+        scenes: [
+          {
+            index: 1,
+            narratorLine: 'Alex Mercer checked the Brass Compass at North Airfield.',
+            estimatedSeconds: 3,
+            beats: [alexOnlyBeat],
+          },
+        ],
+        totalEstimatedSeconds: 3,
+        createdAt: new Date().toISOString(),
+      } as any,
+      'short',
+      'YouTube Shorts'
+    );
+    const extractSheetSection = (md: string, heading: string) => {
+      const start = md.indexOf(heading);
+      assert.ok(start >= 0, `Must preserve ${heading} heading`);
+      const after = md.slice(start + heading.length);
+      const next = after.search(/\n## /);
+      return next >= 0 ? after.slice(0, next) : after;
+    };
+    const castSheet = extractSheetSection(prunedMd, '## Cast Continuity Sheet');
+    const locationSheet = extractSheetSection(prunedMd, '## Location Continuity Sheet');
+    const propSheet = extractSheetSection(prunedMd, '## Prop Continuity Sheet');
+    assert.ok(castSheet.includes('Alex Mercer'), 'Referenced cast member must be kept in Cast Continuity Sheet');
+    assert.ok(!castSheet.includes('Victor Hale'), '0-beat cast member must be pruned from Cast Continuity Sheet');
+    assert.ok(locationSheet.includes('North Airfield'), 'Referenced location must be kept in Location Continuity Sheet');
+    assert.ok(!locationSheet.includes('Subterranean Vault'), '0-beat location must be pruned from Location Continuity Sheet');
+    assert.ok(propSheet.includes('Brass Compass'), 'Referenced prop must be kept in Prop Continuity Sheet');
+    assert.ok(!propSheet.includes('Silver Sextant'), '0-beat prop must be pruned from Prop Continuity Sheet');
+
+    console.log('PASS: Post-a4947b8 bugfix tests (shared-surname/substring isolation, year-stamp & duplicate-word sanitizers, generalized wardrobe_drift, neighbor-aware beat rewrite, 0-beat Cast/Location/Prop pruning)');
+  }
 
   console.log('\nAll Text-to-Image behavior tests passed!');
 })().catch((err) => {

@@ -5075,6 +5075,121 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     console.log('PASS: Cutaway-aware location_whiplash & concise wardrobe/cutaway prompt rules');
   }
 
+  // --- Post-a4947b8 Video-mode smoke test: year-stamp overlay stripping & duplicate-word cleanup ---
+  {
+    const req: GenerateStoryRequest = {
+      story: 'Alex Mercer crossed the rain-slicked tarmac in 1971.',
+      characterStyle: '3D stylized low-poly',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      videoVoiceoverAudio: false,
+      targetVideoDuration: 5,
+      yearStamp: true,
+    };
+    const { bible, styleProfile } = normalizeCompactBible(
+      {
+        title: 'Tarmac Departure',
+        archetype: 'historical_documentary',
+        artStyle: '3D stylized low-poly',
+        colorPalette: 'slate blue and warm amber',
+        lighting: 'overcast dusk',
+        era: '1971',
+        setting: 'Regional Airfield',
+        worldStyle: '3D stylized low-poly',
+        cast: [
+          {
+            id: 'alex',
+            name: 'Alex Mercer',
+            role: 'Courier',
+            visualLock: 'Man in dark grey trench coat.',
+            firstSceneIndex: 1,
+          },
+        ],
+        locations: [
+          {
+            id: 'tarmac',
+            name: 'Regional Airfield',
+            locationType: 'exterior',
+            visualLock: 'Rain-slicked concrete tarmac.',
+            firstSceneIndex: 1,
+          },
+        ],
+      },
+      req
+    );
+
+    const validated = validateAndPolishVideoScenes(
+      [
+        {
+          sceneIndex: 1,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Wide Shot',
+              cameraAngle: 'Eye-Level',
+              cameraMovement: 'Slow Push-In',
+              locationId: 'tarmac',
+              castIds: ['alex'],
+              // No yearStamp on this beat -> leaked overlay MUST be stripped
+              startFramePrompt:
+                'Wide eye-level shot of Alex Mercer crossing the Tarmac tarmac at Regional Airfield in 1971. A translucent corner bar displays 1971. Rendered in 3D stylized low-poly. --ar 9:16',
+              i2vMotionPrompt:
+                'Alex Mercer walks across the Tarmac tarmac as rain falls gently while camera performs a slow push-in. Audio: Soft rain, no spoken dialogue.',
+              ambientSfx: 'soft rain on concrete',
+            },
+          ],
+        },
+      ],
+      [
+        {
+          index: 1,
+          narratorLine: 'Alex Mercer crossed the rain-slicked tarmac.',
+          estimatedSeconds: 5,
+          beats: [
+            {
+              beatIndex: 1,
+              textSpan: 'Alex Mercer crossed the rain-slicked tarmac.',
+              estimatedSeconds: 5,
+            },
+          ],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16',
+      5,
+      false
+    );
+
+    const beat = validated[0].beats[0];
+    assert.ok(!beat.yearStamp, `Beat without explicit year text should not carry a yearStamp, got: ${beat.yearStamp}`);
+    assert.ok(
+      !/translucent corner bar displays 1971/i.test(beat.startFramePrompt || ''),
+      `Leaked year-stamp overlay must be stripped from startFramePrompt: ${beat.startFramePrompt}`
+    );
+    assert.ok(
+      /in 1971/i.test(beat.startFramePrompt || ''),
+      `Normal scene prose "in 1971" must be preserved in startFramePrompt: ${beat.startFramePrompt}`
+    );
+    assert.ok(
+      !/\btarmac\s+tarmac\b/i.test(beat.startFramePrompt || ''),
+      `Duplicate words must be collapsed in startFramePrompt: ${beat.startFramePrompt}`
+    );
+    assert.ok(
+      !/\btarmac\s+tarmac\b/i.test(beat.i2vMotionPrompt || ''),
+      `Duplicate words must be collapsed in i2vMotionPrompt: ${beat.i2vMotionPrompt}`
+    );
+    assert.ok(
+      !/--ar\s+\d+:\d+/i.test(beat.i2vMotionPrompt || ''),
+      `Video i2vMotionPrompt must NOT contain --ar flag: ${beat.i2vMotionPrompt}`
+    );
+
+    console.log('PASS: Video-mode year-stamp overlay stripping, duplicate-word cleanup, and zero --ar on motion prompt');
+  }
+
   console.log('\nAll Text-to-Video pipeline tests passed!');
 })().catch((err) => {
   console.error(err);

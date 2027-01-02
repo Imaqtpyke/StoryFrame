@@ -224,3 +224,79 @@ export function stripSolidBackdropPhrases(text: string, allowSolidBackdrop = fal
     .trim();
   return cleaned;
 }
+
+const ALLOWED_CONSECUTIVE_DUPLICATE_WORDS = new Set([
+  'had',
+  'that',
+  'very',
+  'so',
+  'no',
+  'bye',
+  'ha',
+  'yes',
+  'well',
+  'now',
+  'there',
+]);
+
+/**
+ * Collapses accidental consecutive duplicate words at location/noun boundaries
+ * (case-insensitive, preserving the first token's casing), while keeping a
+ * small allowlist of valid English doublings intact.
+ */
+export function collapseConsecutiveDuplicateWords(text: string): string {
+  if (!text) return text;
+  let current = text;
+  while (true) {
+    let changed = false;
+    const next = current.replace(/\b([A-Za-z]{2,})\s+\1\b/gi, (match, word: string) => {
+      if (ALLOWED_CONSECUTIVE_DUPLICATE_WORDS.has(word.toLowerCase())) {
+        return match;
+      }
+      changed = true;
+      return word;
+    });
+    current = next;
+    if (!changed) break;
+  }
+  return current;
+}
+
+/**
+ * Strips leaked graphic overlay / title-card / corner bar / upper-frame lettering
+ * sentences or clauses that display or read a 4-digit year when year stamps are
+ * disallowed. Leaves normal historical prose (e.g. "in 1971", "a 1971 propeller plane")
+ * untouched.
+ */
+export function stripLeakedYearStampOverlay(text: string, allowYearStamp: boolean): string {
+  if (allowYearStamp || !text) return text;
+
+  const overlaySubject =
+    '(?:(?:a|an|the)\\s+)?(?:[a-z0-9-]+\\s+){0,4}(?:title[\\s-]*card|year[\\s-]*stamp(?:\\s+overlay)?|corner\\s+(?:bar|badge|banner|label|stamp|card|overlay|text|lettering)|(?:upper|lower|top|bottom)[\\s-]*(?:frame|third|corner|edge|left|right)?\\s*(?:overlay|text|lettering|bar|banner|card|title)|foreground\\s+(?:overlay|text|lettering)|graphic\\s+overlay|text\\s+overlay|screen\\s+overlay|overlay\\s+(?:text|lettering|bar|card|banner)|on[\\s-]*screen\\s+(?:text|year|title|stamp|overlay|lettering)|date[\\s-]*stamp|time[\\s-]*stamp)';
+
+  const overlayYearClause = `${overlaySubject}(?:\\s+(?:in|at|on|along|near|of|across|matching)\\s+[^.,;!?]{1,50}?)?\\s*(?::|displays?|displaying|displayed|reads?|reading|shows?|showing|shown|stating|states?|bearing|bears?|featuring|features?|with\\s+(?:the\\s+)?year)\\s*(?:the\\s+year\\s+)?["'“”]?\\b[12]\\d{3}\\b["'“”]?(?:\\s+(?:in|at|on|along|matching|styled)[^.,;!?]{0,40})?`;
+
+  const sentenceRe = new RegExp(`(?:^|(?<=[.!?]\\s))\\s*${overlayYearClause}[.!?]*`, 'gi');
+  const inlineClauseRe = new RegExp(
+    `(?:(?:,\\s*|\\s+)(?:with|and|plus|featuring)\\s+)?${overlayYearClause}(?=\\s*(?:[.,;!?]|$))`,
+    'gi'
+  );
+
+  return text
+    .replace(sentenceRe, ' ')
+    .replace(inlineClauseRe, (match, offset: number, full: string) => {
+      const trimmed = match.trimStart();
+      if (trimmed.startsWith(',') && offset > 0 && full.slice(0, offset).trim()) {
+        return '';
+      }
+      return ' ';
+    })
+    .replace(/,\s*\./g, '.')
+    .replace(/\.\s*\./g, '.')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s+([.,;!?])/g, '$1')
+    .replace(/^[\s,;:.]+/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+

@@ -34,8 +34,10 @@ import {
 } from './groundedCheckpoint';
 import {
   classifyVisualStyleFamily,
+  collapseConsecutiveDuplicateWords,
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
+  stripLeakedYearStampOverlay,
   stripLightingFromArtStyle,
   stripSolidBackdropPhrases,
   userExplicitlyRequestsSolidBackdrop,
@@ -1631,6 +1633,9 @@ export function validateAndPolishImageScenes(
         prompt = `${prompt.replace(/[.,;:\s]+$/, '')}, rendered in ${styleProfile.artStyle}.`;
       }
 
+      prompt = collapseConsecutiveDuplicateWords(
+        stripLeakedYearStampOverlay(prompt, Boolean(finalYearStamp))
+      );
       const cleanedPrompt = prompt.replace(/[.,;:\s]+$/, '');
       prompt = subtitleSpec
         ? `${cleanedPrompt}. ${subtitleSpec.imageDirective(pb.textSpan)} ${aspectFlag}`
