@@ -36,6 +36,7 @@ import {
   COMPACT_BIBLE_SCHEMA,
   extractExplicitYearStamp,
   findImageContinuityIssues,
+  findMissingCharacterAppearanceMessages,
   findOmittedStateLockIssues,
   isTransientActionState,
   mergePolishedBeats,
@@ -8394,6 +8395,179 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     assert.ok(!unwrapped.includes('(Captain Thorne)'), `Expected parens removed: ${unwrapped}`);
     assert.ok(unwrapped.includes('Captain Thorne'), `Expected exact name preserved: ${unwrapped}`);
     console.log('PASS: Scene 1 hooks, reference-backed appearance lock, and (<Exact Name>) unwrap work cleanly');
+  }
+
+  // Test: Entity-agnostic Close-Up lock check works for non-human characters (robots/animals)
+  {
+    const nonHumanBible: StoryBible = {
+      era: 'Sci-Fi',
+      colorPalette: 'brushed steel and amber',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'Clean flat-shaded 3D',
+      styleTag: 'Clean flat-shaded 3D',
+      lighting: 'soft daylight',
+      cast: [
+        {
+          id: 'c_bot',
+          name: 'Scout Unit',
+          role: 'robot',
+          visualLock: 'compact wheeled copper chassis with twin glowing amber optics and stubby antenna',
+          shortLock: 'copper wheeled robot with amber optics',
+          firstSceneIndex: 1,
+        },
+      ],
+      locations: [
+        {
+          id: 'l_bay',
+          name: 'Docking Bay',
+          locationType: 'interior',
+          visualLock: 'clean white hangar bay',
+          moodTag: 'soft daylight',
+          firstSceneIndex: 1,
+        },
+      ],
+      props: [],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+    };
+    const nonHumanCuMsg = findMissingCharacterAppearanceMessages(
+      'Close-up eye-level shot of compact copper Scout Unit with glowing amber optics at Docking Bay.',
+      'Close-Up',
+      1,
+      nonHumanBible,
+      'eye-level'
+    );
+    assert.strictEqual(
+      nonHumanCuMsg.length,
+      0,
+      `Non-human Close-Up matching 2+ Story Bible descriptor tokens must NOT flag: ${JSON.stringify(nonHumanCuMsg)}`
+    );
+    const bareNonHumanCuMsg = findMissingCharacterAppearanceMessages(
+      'Close-up eye-level shot of Scout Unit at Docking Bay.',
+      'Close-Up',
+      1,
+      nonHumanBible,
+      'eye-level'
+    );
+    assert.strictEqual(
+      bareNonHumanCuMsg.length,
+      1,
+      'Non-human Close-Up with zero visual descriptors should still flag'
+    );
+    console.log('PASS: Close-Up appearance lock works generically for non-human entities');
+  }
+
+  // Test: sceneStateGraph allows single clean A->B->A cutaway to registered location (no error), flags A->B->A->B
+  {
+    const cutBible: StoryBible = {
+      era: 'Historical',
+      colorPalette: 'stone grey',
+      styleFamily: 'stylized_3d',
+      worldStyle: 'Clean flat-shaded 3D',
+      styleTag: 'Clean flat-shaded 3D',
+      lighting: 'soft daylight',
+      cast: [],
+      locations: [
+        { id: 'loc_a', name: 'Council Hall', locationType: 'interior', visualLock: 'stone hall', firstSceneIndex: 1 },
+        { id: 'loc_b', name: 'Outer Courtyard', locationType: 'exterior', visualLock: 'cobble yard', firstSceneIndex: 1 },
+      ],
+      props: [],
+      events: [],
+      withheld: [],
+      forbidden: [],
+      assumptions: [],
+    };
+    const mkCutResult = (locs: string[]) => ({
+      title: 'Cutaway Test',
+      totalDurationSeconds: locs.length * 2,
+      generationMode: 'image' as const,
+      storyBible: cutBible,
+      styleProfile: {
+        artStyle: 'Clean flat-shaded 3D',
+        lighting: 'soft daylight',
+        colorPalette: 'stone grey',
+        setting: 'Council Hall',
+        eraAndSetting: 'Historical',
+      },
+      characterSheet: {},
+      locationSheet: { 'Council Hall': 'stone hall', 'Outer Courtyard': 'cobble yard' },
+      scenes: [
+        {
+          index: 1,
+          narratorLine: 'They debated inside, glanced outside, and returned to the ruling.',
+          estimatedSeconds: locs.length * 2,
+          beats: locs.map((locationId, idx) => ({
+            beatIndex: idx + 1,
+            textSpan: `beat ${idx + 1}`,
+            estimatedSeconds: 2,
+            shotType: 'Medium',
+            cameraAngle: 'eye-level',
+            locationId,
+            imagePrompt: `Medium shot at ${locationId === 'loc_a' ? 'Council Hall' : 'Outer Courtyard'}. Clean flat-shaded 3D. --ar 9:16`,
+          })),
+        },
+      ],
+    });
+    const abaGraph = buildSceneStateGraph(mkCutResult(['loc_a', 'loc_b', 'loc_a']));
+    assert.strictEqual(
+      abaGraph.anomalies.filter((a) => a.code === 'location_whiplash' && a.severity === 'error').length,
+      0,
+      `Single A->B->A cutaway to registered location must NOT emit location_whiplash error: ${JSON.stringify(abaGraph.anomalies)}`
+    );
+    const ababGraph = buildSceneStateGraph(mkCutResult(['loc_a', 'loc_b', 'loc_a', 'loc_b']));
+    assert.ok(
+      ababGraph.anomalies.some((a) => a.code === 'location_whiplash' && a.severity === 'error'),
+      `Rapid A->B->A->B ping-pong MUST emit location_whiplash error: ${JSON.stringify(ababGraph.anomalies)}`
+    );
+    console.log('PASS: sceneStateGraph allows single A->B->A cutaway and flags rapid A->B->A->B ping-pong');
+  }
+
+  // Test: Redundant prop whose full name appears inside a Location Continuity Sheet name is pruned
+  {
+    const { bible: redPropBible } = normalizeCompactBible(
+      {
+        title: 'Structure Prop Test',
+        locations: [
+          {
+            id: 'l_sq',
+            name: 'Town Square Gallows',
+            locationType: 'exterior',
+            visualLock: 'timber frame on stone square',
+            shortLock: 'timber square',
+            firstSceneIndex: 1,
+          },
+          {
+            id: 'l_br',
+            name: 'Stone Bridge',
+            locationType: 'exterior',
+            visualLock: 'arched stone bridge over river',
+            shortLock: 'arched bridge',
+            firstSceneIndex: 1,
+          },
+        ],
+        props: [
+          { id: 'p_gal', name: 'Gallows', shortLock: 'wooden gallows frame', firstSceneIndex: 1 },
+          { id: 'p_br', name: 'Bridge', shortLock: 'stone arch bridge', firstSceneIndex: 1 },
+          { id: 'p_key', name: 'Iron Key', shortLock: 'heavy iron key', firstSceneIndex: 1 },
+        ],
+      },
+      {
+        story: 'Test story.',
+        characterStyle: '',
+        format: 'short',
+        platform: 'TikTok',
+        generationMode: 'image',
+        durationMode: 'automatic',
+      },
+      ''
+    );
+    const propNames = (redPropBible.props || []).map((p) => p.name);
+    assert.ok(!propNames.includes('Gallows'), `Gallows should be pruned as part of Town Square Gallows: ${propNames}`);
+    assert.ok(!propNames.includes('Bridge'), `Bridge should be pruned as part of Stone Bridge: ${propNames}`);
+    assert.ok(propNames.includes('Iron Key'), `Portable Iron Key must be kept: ${propNames}`);
+    console.log('PASS: redundant location-contained props are pruned while portable props remain');
   }
 
   console.log('\nAll Text-to-Image behavior tests passed!');

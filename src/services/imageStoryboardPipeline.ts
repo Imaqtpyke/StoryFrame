@@ -820,7 +820,12 @@ export function normalizeCompactBible(
     const toks = norm.split(' ').filter(Boolean);
     const head = toks[toks.length - 1] || '';
     if (!head || PORTABLE_PROP_NOUNS.has(head)) return false;
-    return locTrailingNouns.has(head);
+    if (locTrailingNouns.has(head)) return true;
+    // Any prop whose full normalized name appears as a whole-word phrase inside a
+    // Location Continuity Sheet name (e.g. "Gallows" inside "Town Square Gallows",
+    // "Bridge" inside "Stone Bridge") is a built-in structure of that location.
+    const phraseRx = new RegExp(`\\b${escapeRegExp(norm)}\\b`, 'i');
+    return locations.some((l) => phraseRx.test(normalizeEntityWords(l.name)));
   };
 
   const props: StoryBibleProp[] = (Array.isArray(raw.props) ? raw.props : [])
@@ -2717,20 +2722,59 @@ export function findMissingCharacterAppearanceMessages(
       for (const shm of stateHeadMarkers) allHeadMarkers.add(shm);
     }
 
+    const entityVisualTokens = new Set<string>();
+    const nameWordSet = new Set(
+      cleanName
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean)
+    );
+    const VISUAL_TOKEN_STOP = new Set([
+      'with', 'from', 'that', 'this', 'these', 'those', 'very', 'into', 'onto', 'over', 'under', 'near',
+      'wearing', 'wears', 'worn', 'holds', 'holding', 'looks', 'looking', 'has', 'have', 'and', 'the', 'for',
+      'always', 'clean', 'character', 'figure', 'person', 'shot', 'frame', 'view', 'year', 'years', 'old',
+      'slightly', 'soft', 'hard', 'both', 'each', 'some', 'more', 'most', 'only', 'also', 'when', 'where',
+      'around', 'across', 'through', 'along', 'between', 'beneath', 'above', 'below', 'behind', 'front', 'back',
+      'left', 'right', 'side', 'center', 'centered', 'full', 'half', 'part', 'parts', 'pair', 'style', 'look',
+    ]);
+    for (const member of group) {
+      const activeStage = findActiveAgeStageForCast(member, sceneIndex);
+      const descSource = activeStage
+        ? `${activeStage.visualLock || ''} ${activeStage.shortLock || ''}`
+        : `${member.visualLock || ''} ${member.shortLock || ''} ${member.faceLock || ''}`;
+      for (const tok of descSource.toLowerCase().split(/[^a-z0-9]+/)) {
+        if (tok.length >= 3 && !/^\d+$/.test(tok) && !VISUAL_TOKEN_STOP.has(tok) && !nameWordSet.has(tok)) {
+          entityVisualTokens.add(tok);
+        }
+      }
+      const stateDescs = activeStates
+        .filter((st) => st.castId === member.id)
+        .map((st) => st.condition || '')
+        .join(' ');
+      for (const tok of stateDescs.toLowerCase().split(/[^a-z0-9]+/)) {
+        if (tok.length >= 3 && !/^\d+$/.test(tok) && !VISUAL_TOKEN_STOP.has(tok) && !nameWordSet.has(tok)) {
+          entityVisualTokens.add(tok);
+        }
+      }
+    }
+
     if (isTightCloseUp) {
       // Skip pure hand/object close-ups where the character's face/head is not the framed subject
       const isHandOrObjectCloseUp =
         /\bclose[-\s]?up\b[^.,;]{0,36}\b(?:of|on)\s+(?:[a-z'-]+\s+){0,4}(?:hands?|fingers?|palm|wrist|boots?|shoes?|feet|pocket|blade|key|diary|letter|note|coin|watch|ring|phone|bottle|cup|plate|door|lock|handle|knob|sundial|compass|lantern)\b/i.test(
           promptLow
         ) && !/\b(?:face|eyes|eyebrows|jaw|lips|cheeks|forehead|brow|profile|expression)\b/i.test(promptLow);
-      if (!hasEligibleHeadMember || isHandOrObjectCloseUp) continue;
+      if ((!hasEligibleHeadMember && entityVisualTokens.size < 2) || isHandOrObjectCloseUp) continue;
 
       const hasAnyHead = Array.from(allHeadMarkers).some((marker) =>
         new RegExp(`\\b${escapeRegExp(marker)}\\b`, 'i').test(promptLow)
       );
-      if (!hasAnyHead) {
+      const matchedVisualTokens = Array.from(entityVisualTokens).filter((tok) =>
+        new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'i').test(promptLow)
+      );
+      if (!hasAnyHead && matchedVisualTokens.length < 2) {
         messages.push(
-          `${preferred.name} is named in a Close-Up without locked hair, facial, or accessory specifics; weave their Story Bible face/hair lock (${preferredLockDisplay}).`
+          `${preferred.name} is named in a Close-Up without locked appearance specifics; weave their Story Bible description (${preferredLockDisplay}).`
         );
       }
       continue;

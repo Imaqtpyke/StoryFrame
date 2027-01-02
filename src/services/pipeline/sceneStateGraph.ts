@@ -703,15 +703,23 @@ export function buildSceneStateGraph(result: StoryGenerationResult): SceneStateG
           locationSwitches++;
           const isCutawayTransition =
             isInsertOrCutawayLocation(locationName) || isInsertOrCutawayLocation(prevNode.locationName);
+          const registeredLocIds = new Set(locations.map((l) => l.id).filter(Boolean));
+          const isPrevRegistered = Boolean(prevNode.locationId && registeredLocIds.has(prevNode.locationId));
+          const isCurRegistered = Boolean(locationId && registeredLocIds.has(locationId));
           const isPingPong = seenLocationsInScene.includes(locToken);
           const hasTransition = TRANSITION_CUE_RE.test(`${scene.narratorLine || ''} ${textSpan}`);
-          if (!isCutawayTransition && (isPingPong || !hasTransition)) {
+          const isSingleRegisteredCutaway = isPingPong && locationSwitches <= 2 && isPrevRegistered && isCurRegistered;
+          const isRapidPingPong = isPingPong && locationSwitches >= 3;
+          const isUnregisteredHop = !isCutawayTransition && (prevNode.locationId ? !isPrevRegistered : false);
+          if (!isCutawayTransition && !isSingleRegisteredCutaway && (isRapidPingPong || isUnregisteredHop || (!isPingPong && !hasTransition))) {
             pushAnomaly(node, {
               code: 'location_whiplash',
-              severity: isPingPong ? 'error' : 'warning',
-              message: isPingPong
-                ? `Location whiplash: jumped from ${prevNode.locationName} back to ${locationName} inside Scene ${scene.index}.`
-                : `Mid-scene location shift from ${prevNode.locationName} to ${locationName} without a transition cue.`,
+              severity: isRapidPingPong || isUnregisteredHop ? 'error' : 'warning',
+              message: isRapidPingPong
+                ? `Location whiplash: rapidly ping-ponging back to ${locationName} inside Scene ${scene.index}.`
+                : isUnregisteredHop
+                  ? `Location whiplash: jumped through unregistered ${prevNode.locationName} inside Scene ${scene.index}.`
+                  : `Mid-scene location shift from ${prevNode.locationName} to ${locationName} without a transition cue.`,
               sceneIndex: scene.index,
               beatIndex: beat.beatIndex,
             });
