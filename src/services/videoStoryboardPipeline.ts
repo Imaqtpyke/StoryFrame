@@ -83,6 +83,7 @@ import {
   collapseConsecutiveDuplicateWords,
   sanitizeMotionForStillFrame,
   sanitizeStoryTitle,
+  stripLeakedSheetTagsAndParentheticalEchoes,
   stripLeakedYearStampOverlay,
   stripLightingFromArtStyle,
   stripSolidBackdropPhrases,
@@ -511,13 +512,13 @@ export function buildVideoBatchSystemInstruction(params: {
         ]
       : []),
     'CRITICAL RULES:',
-    `1. startFramePrompt (CONCISE 100% FROZEN STILL OPENING KEYFRAME, 28-55 words): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."). Always write the EXACT Continuity Sheet name verbatim for every visible Cast member, the planned Location (on Wide and Medium shots), and any recurring Prop — formatted naturally as <Exact Name> (<brief visual cue>) when helpful (e.g. "Elena Vance (weathered canvas coat) crossing Harbor Dock (rain-slicked planks)") — so Storyboard Runner reference plates auto-attach reliably. Only attach character-owned props when that owner or the scene context actually brings the prop into frame. When a Cast/Group reference is attached, keep repeated wardrobe reminders concise — use a short visual anchor phrase rather than re-pasting the full sheet paragraph on every consecutive beat, and do NOT copy-paste giant full cast or room-landmark paragraphs into every beat (add only an optional brief 4-8 word visual cue when it helps distinguish state, expression, or prop condition, including plural crowd cast entries, e.g. "dense crowd in period tunics" rather than multi-outfit lists). Follow the beat's Planned Shot if provided. For quantity or expenditure claims (e.g. "thousands of rounds"), stage visible physical proof matching visualProof. Never run 3+ empty wide establishing shots in a row when narration introduces an operation, migration, or conflict. Add brief Setting & Lighting (let explicit narration time-of-day or lighting cues override baseline lighting). On exterior locations/beats, render natural skies and distant horizon depth (clouds, distant rooftops, hills, or atmospheric depth) matching the locked art style — NEVER write "solid-color background", "plain backdrop", or "solid background sky" unless the user explicitly requested a flat/solid-backdrop style (clean studio backdrops are ONLY for Character reference plates). Place the clean lighting-free art style ONCE at the very end (${cleanArtStyle}), followed by ${aspectFlag}. Match surfaces to ${cleanArtStyle} (${buildStyleNativeSurfaceGuidance(cleanArtStyle, styleProfile.styleFamily)}). Zero motion words, zero optical blur on retro low-poly 3D, zero camera movement verbs, zero audio cues, and zero meta labels ("Details:", "Palette:").${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs, pathogens, or biological/mechanical mechanisms, stage a clean 3D anatomical cross-section or macro cutaway rendered in the locked art style paired with "Macro Penetration Push-In".' : ''}`,
+    `1. startFramePrompt (CONCISE 100% FROZEN STILL OPENING KEYFRAME, 28-55 words): Open Subject-First with Shot Framing + Camera Angle + Subject caught mid-action in a clear silhouette pose with an explicit eye-gaze anchor (e.g. "Wide eye-level shot of...", "Macro close-up, high-angle shot of...", "Medium low-angle shot of..."). Always write the EXACT Continuity Sheet name verbatim in natural prose for every visible Cast member, the planned Location (on Wide and Medium shots), and any recurring Prop (e.g. "Elena Vance in a weathered canvas coat crossing Harbor Dock over rain-slicked planks") — so Storyboard Runner reference plates auto-attach reliably. NEVER dump parenthetical Continuity Sheet descriptions (e.g. "Name (full description...)") and NEVER leak metadata tags or prefixes like "[Exterior]", "[Interior]", "Exterior ", or "Interior " inside generated prompt prose. Only attach character-owned props when that owner or the scene context actually brings the prop into frame. When a Cast/Group reference is attached, keep repeated wardrobe reminders concise — use a short visual anchor phrase woven naturally into prose rather than re-pasting the full sheet paragraph on every consecutive beat, and do NOT copy-paste giant full cast or room-landmark paragraphs into every beat (keep plural crowd cast entries concise, e.g. "dense crowd in period tunics" rather than multi-outfit lists). Follow the beat's Planned Shot if provided. For quantity or expenditure claims (e.g. "thousands of rounds"), stage visible physical proof matching visualProof. Never run 3+ empty wide establishing shots in a row when narration introduces an operation, migration, or conflict. Add brief Setting & Lighting (let explicit narration time-of-day or lighting cues override baseline lighting). On exterior locations/beats, render natural skies and distant horizon depth (clouds, distant rooftops, hills, or atmospheric depth) matching the locked art style — NEVER write "solid-color background", "plain backdrop", or "solid background sky" unless the user explicitly requested a flat/solid-backdrop style (clean studio backdrops are ONLY for Character reference plates). Place the clean lighting-free art style ONCE at the very end (${cleanArtStyle}), followed by ${aspectFlag}. Match surfaces to ${cleanArtStyle} (${buildStyleNativeSurfaceGuidance(cleanArtStyle, styleProfile.styleFamily)}). Zero motion words, zero optical blur on retro low-poly 3D, zero camera movement verbs, zero audio cues, and zero meta labels ("Details:", "Palette:").${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs, pathogens, or biological/mechanical mechanisms, stage a clean 3D anatomical cross-section or macro cutaway rendered in the locked art style paired with "Macro Penetration Push-In".' : ''}`,
     `2. i2vMotionPrompt (PURE ACTION-FIRST ${clipSec}s MOTION, 25-42 words): Always start with "(~${clipSec}s clip) " and write STRICTLY camera movement, subject action, pacing, and what MOVES next. ZERO --ar flags, ZERO re-described static outfits or rooms already locked in startFramePrompt. Stage ONE clear primary physical gesture grounded through weight and contact (hands gripping, bracing, lifting, or resting on surfaces) plus subtle secondary micro-life and foreground parallax (breathing, fabric shift, dust motes, flickering light, or drifting smoke - never write "remains static" or "remains still" for the main subject). Keep subjects' mouths CLOSED during off-screen narration unless the beat explicitly depicts on-screen spoken dialogue. Pair with ONE single dominant AI-safe camera move written inside a natural sentence paced for ${clipSec} seconds. Put foley strictly in ambientSfx (do NOT write "Audio:" or "Ambient:" inside i2vMotionPrompt). Always use real human character names (never snake_case IDs or fake age surnames).`,
     '3. SINGLE DOMINANT AI-SAFE CAMERA MOVE (NEVER STACK OR CONTRADICT): Choose ONE primary camera move matched to the beat\'s emotional role and NEVER combine competing camera axes or opposite directions on the same axis. Never repeat the same cameraMovement label on two consecutive clips. Format cameraMovement in Title Case (e.g. "Slow Push-In", "Lateral Parallax Truck", "Subtle 30-Degree Arc", "Handheld POV", "Crane Boom Up", "Pedestal Down", "Macro Penetration Push-In", "Whip Pan", "Impact Micro-Shake", or "Locked-Off Static" strictly on tight Close-Ups, never Wide shots). Keep camera wording natural lowercase inside i2vMotionPrompt prose (spell "POV", never "PPV").',
     `4. ambientSfx: 4-10 concrete words describing realistic foley/room tone ONLY (no spoken words, no square brackets). ${includeVoiceover ? 'The pipeline automatically appends the exact spoken Voiceover line.' : 'No spoken dialogue.'}`,
     '5. EXPRESSIVE FACIAL MICRO-CUES & SPEAKER TRACKING: Never use flat emotion labels ("looks scared", "sad expression", "angry face", "worried look"). Show emotion through observable facial muscles and a restrained transition across the clip (brows knitted or raised, eyelids narrowing or widening, jaw clenching or slackening, lips pressing or parting, head tilt, explicit eye-gaze target). Keep follow-up dialogue beats on the actual speaker implied by the narration.',
     '6. SETTING PLAN, TRANSITION TYPE & 180-DEGREE SCREEN DIRECTION: Treat each scene\'s Planned Setting as its primary default, not a rigid lock — keep consecutive beats in the same active location when narration stays there, while allowing 1-2 beat documentary cutaways to another established Story Bible location when narration explicitly shifts subject or action (avoid accidental rapid ping-ponging A -> B -> A -> B or unexplained jumps to unregistered locations). Set transitionType to "Continuous" when a clip continues unbroken action in the same location right after the previous beat (for Google Flow last-frame chaining), and "Cut" on Scene 1 Beat 1, location changes, or time jumps. Maintain 180-degree screen direction. Keep blackout/night scenes dark until dawn or a time jump, without teleporting historical props.',
-    '7. TIMELINE, SPOILERS, CROWD SCALE, HEADER SYNC & NO REWIND: Never show cast, locations, or props before firstScene, and never reveal withheldSecrets before revealScene. Honor active ageStages, character stateChanges (layered onto base clothing), propStates (broken/opened/burned/empty), and locationStates (flooded/charred/blackout/wrecked/crowd-scale escalations). Once a street, square, or exterior fills with a dense crowd, keep that dense background crowd visible across following scenes in that area until narration explicitly says the crowd disperses — even when foreground focuses on 1-2 subjects or officials on a stage. Never rewind an already-completed action or prop state or repeat the exact same subject action back-to-back across adjacent clips. Sync shotType and cameraAngle with startFramePrompt\'s opening words (valid cameraAngle labels only; never duplicate Over-the-Shoulder in both fields) and vary framing across consecutive clips. Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes, and never write unfilmable abstractions.',
+    '7. TIMELINE, CHRONOLOGICAL PROGRESSION, SPOILERS, CROWD SCALE & HEADER SYNC: Follow each clip\'s planned action and focal moment strictly in chronological order — depict ONLY the specific event in that clip\'s narration span, never jump ahead to a later beat\'s payoff early, and never skip a concrete event or location transition mentioned in that clip. Never show cast, locations, or props before firstScene, and never reveal withheldSecrets before revealScene. Honor active ageStages, character stateChanges (layered onto base clothing), propStates (broken/opened/burned/empty), and locationStates (flooded/charred/blackout/wrecked/crowd-scale escalations). Once a street, square, or exterior fills with a dense crowd, keep that dense background crowd visible across following scenes in that area until narration explicitly says the crowd disperses — even when foreground focuses on 1-2 subjects or officials on a stage. Never rewind an already-completed action or prop state and never repeat the exact same subject action back-to-back across consecutive beats — give each consecutive clip a genuinely distinct visual moment or focal detail. Sync shotType and cameraAngle with startFramePrompt\'s opening words (valid cameraAngle labels only; never duplicate Over-the-Shoulder in both fields) and vary framing across consecutive clips. Never use photoreal lens/skin terms (85mm, bokeh, DSLR, film grain, skin pores) on stylized art modes, and never write unfilmable abstractions.',
     `8. YEAR STAMP: ONLY when a beat's own textSpan explicitly contains a 4-digit calendar year, set yearStamp and include crisp foreground graphic title-card overlay lettering placed flat in the upper frame (never carved or displayed on physical screens, walls, or props) reading that exact year in ${typoText} inside startFramePrompt. Add zero year bars, plates, or title cards on beats without a 4-digit year.`,
   ].join('\n');
 }
@@ -576,21 +577,21 @@ export function buildVideoBatchPrompt(params: {
                     })
                     .join('; ')}.`
                 : '';
-            return `- ${c.id} (${c.name}, ${c.role}) [firstScene: ${c.firstSceneIndex || 1}]: ${briefLock}${ageNote}`;
+            return `- id=${c.id} | name="${c.name}" | role=${c.role} | firstScene=${c.firstSceneIndex || 1} | look: ${briefLock}${ageNote}`;
           })
           .join('\n')
       : '- (none)';
 
   const locLines = bible.locations
     .map((l) => {
-      return `- ${l.id} (${l.name}) [${(l.locationType || 'exterior').toUpperCase()}] [lighting: ${l.moodTag || styleProfile.lighting}] [firstScene: ${l.firstSceneIndex || 1}]: ${l.visualLock || l.exteriorLock || l.interiorLock}`;
+      return `- id=${l.id} | name="${l.name}" | settingType=${(l.locationType || 'exterior').toLowerCase()} | lighting=${l.moodTag || styleProfile.lighting} | firstScene=${l.firstSceneIndex || 1} | visual: ${l.visualLock || l.exteriorLock || l.interiorLock}`;
     })
     .join('\n');
 
   const propLines =
     (bible.props || []).length > 0
       ? (bible.props || [])
-          .map((p) => `- ${p.id} (${p.name}) [firstScene: ${p.firstSceneIndex || 1}]: ${p.shortLock}`)
+          .map((p) => `- id=${p.id} | name="${p.name}" | firstScene=${p.firstSceneIndex || 1} | visual: ${p.shortLock}`)
           .join('\n')
       : '';
 
@@ -718,15 +719,15 @@ export function buildVideoBatchPrompt(params: {
         ]
       : []),
     '',
-    'CAST (use EXACT name verbatim in startFramePrompt; do NOT paste full descriptions on every beat; never show before firstScene):',
+    'CAST (use EXACT name verbatim in natural prose inside startFramePrompt; NO parenthetical sheet dumps; do NOT paste full descriptions on every beat; never show before firstScene):',
     castLines,
     '',
-    'LOCATIONS (use EXACT name verbatim on Wide/Medium shots; respect interior/exterior and mood lighting):',
+    'LOCATIONS (use EXACT name verbatim in natural prose on Wide/Medium shots; NO [Exterior]/[Interior] tags or "Exterior "/"Interior " prefixes; respect interior/exterior and mood lighting):',
     locLines,
     ...(propLines
       ? [
           '',
-          'PROPS (use EXACT name verbatim when featured; keep color/material consistent):',
+          'PROPS (use EXACT name verbatim in natural prose when featured; NO parenthetical sheet dumps; keep color/material consistent):',
           propLines,
         ]
       : []),
@@ -765,6 +766,11 @@ export function validateAndPolishVideoScenes(
 ): Scene[] {
   const locById = new Map(bible.locations.map((l) => [l.id, l]));
   const castById = new Map(bible.cast.map((c) => [c.id, c]));
+  const knownEntityNames = [
+    ...bible.cast.map((c) => c.name),
+    ...bible.locations.map((l) => l.name),
+    ...(bible.props || []).map((p) => p.name),
+  ].filter(Boolean);
   const fallbackLoc = bible.locations[0];
   const typoDesc = bible.yearStampTypography
     ? `${bible.yearStampTypography.fontStyle} in ${bible.yearStampTypography.color} (${bible.yearStampTypography.plate})`
@@ -808,6 +814,7 @@ export function validateAndPolishVideoScenes(
       let startFrame = stripVideoMotionLeaksFromStartFrame(raw?.startFramePrompt || '');
       startFrame = startFrame.replace(/\s*--ar\s+\d+:\d+\b/gi, '').trim();
       startFrame = stripPromptMetaLeaksAndIds(startFrame, bible);
+      startFrame = stripLeakedSheetTagsAndParentheticalEchoes(startFrame, knownEntityNames);
       startFrame = stripPromptBuzzwords(startFrame, bible.styleFamily);
       startFrame = stripPhotorealContamination(startFrame, bible.styleFamily);
       startFrame = startFrame.replace(/\bDetails\s*:.*$/i, '').trim();
@@ -1038,6 +1045,7 @@ export function validateAndPolishVideoScenes(
         activeCast,
         shotType,
         allCast: bible.cast,
+        artStyle: fullArtStyle,
       });
 
       const subtitleStartDirective = subtitleSpec ? ` ${subtitleSpec.imageDirective(pb.textSpan)}` : '';

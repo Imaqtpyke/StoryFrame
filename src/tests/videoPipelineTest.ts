@@ -5438,6 +5438,155 @@ runTest('Silent Voyage of Sayo regressions (Video Mode): prompt wording, year-st
     console.log('PASS: buildVideoPolishPrompt passes explicit target location and exact cast names for repair');
   }
 
+  // Test: Parenthetical sheet-dump & Exterior prefix stripping, pre-style-suffix location anchor, Close-Up cast skip, pure motion prompt
+  {
+    const req: GenerateStoryRequest = {
+      story: 'The courier stepped onto the wet cobblestones. A brass compass trembled in a gloved hand.',
+      characterStyle: '3D stylized low-poly',
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'video',
+      videoWorkflow: 'i2v',
+      targetVideoDuration: 5,
+    };
+    const { bible, styleProfile } = normalizeCompactBible(
+      {
+        title: 'Clocktower Signal',
+        archetype: 'character_narrative',
+        artStyle: '3D stylized low-poly',
+        colorPalette: 'slate gray and brass gold',
+        lighting: 'cool overcast dusk',
+        era: '1932',
+        setting: 'Cobblestone Plaza',
+        worldStyle: '3D stylized low-poly',
+        cast: [
+          {
+            id: 'nora_vale',
+            name: 'Nora Vale',
+            role: 'Courier',
+            visualLock: 'Woman in ochre wool coat carrying a canvas satchel.',
+            firstSceneIndex: 1,
+          },
+        ],
+        locations: [
+          {
+            id: 'cobblestone_plaza',
+            name: 'Cobblestone Plaza',
+            locationType: 'exterior',
+            visualLock: 'Wide open square lined with stone arches and iron lamps.',
+            firstSceneIndex: 1,
+          },
+          {
+            id: 'signal_tower',
+            name: 'Signal Tower',
+            locationType: 'exterior',
+            visualLock: 'Weathered brick clocktower overlooking the plaza.',
+            firstSceneIndex: 2,
+          },
+        ],
+        props: [
+          {
+            id: 'brass_compass',
+            name: 'Brass Compass',
+            shortLock: 'scuffed circular brass compass with cracked glass cover',
+            firstSceneIndex: 1,
+          },
+        ],
+      },
+      req
+    );
+
+    const validated = validateAndPolishVideoScenes(
+      [
+        {
+          sceneIndex: 1,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Wide Shot',
+              cameraAngle: 'Eye-Level',
+              cameraMovement: 'Slow Push-In',
+              locationId: 'cobblestone_plaza',
+              castIds: ['nora_vale'],
+              startFramePrompt:
+                'Wide eye-level shot of Nora Vale (Woman in ochre wool coat carrying a canvas satchel) holding Brass Compass (scuffed circular brass compass with cracked glass cover), set on Exterior wet cobblestones, [Exterior] at dusk, rendered in 3D stylized low-poly.',
+              i2vMotionPrompt: 'Nora Vale strides across the slick stones as camera performs a slow push-in. --ar 9:16',
+              ambientSfx: 'steady footsteps on wet stone',
+            },
+          ],
+        },
+        {
+          sceneIndex: 2,
+          beats: [
+            {
+              beatIndex: 1,
+              shotType: 'Close-Up',
+              cameraAngle: 'High-Angle',
+              cameraMovement: 'Locked-Off Static',
+              locationId: 'signal_tower',
+              castIds: ['nora_vale'],
+              startFramePrompt:
+                'Close-up high-angle shot of a brass compass resting on a damp stone ledge at Signal Tower, rendered in 3D stylized low-poly.',
+              i2vMotionPrompt: 'The compass needle trembles slightly while camera holds steady. --ar 9:16',
+              ambientSfx: 'soft metallic ticking',
+            },
+          ],
+        },
+      ],
+      [
+        {
+          index: 1,
+          narratorLine: 'The courier stepped onto the wet cobblestones.',
+          estimatedSeconds: 5,
+          beats: [{ beatIndex: 1, textSpan: 'The courier stepped onto the wet cobblestones.', estimatedSeconds: 5 }],
+        },
+        {
+          index: 2,
+          narratorLine: 'A brass compass trembled in a gloved hand.',
+          estimatedSeconds: 5,
+          beats: [{ beatIndex: 1, textSpan: 'A brass compass trembled in a gloved hand.', estimatedSeconds: 5 }],
+        },
+      ],
+      bible,
+      styleProfile,
+      '--ar 9:16',
+      5,
+      false
+    );
+
+    const sf1 = validated[0].beats[0].startFramePrompt || '';
+    const mot1 = validated[0].beats[0].i2vMotionPrompt || '';
+    assert.ok(!sf1.includes('Woman in ochre wool coat carrying a canvas satchel'), `Parenthetical cast dump must be stripped: ${sf1}`);
+    assert.ok(!sf1.includes('scuffed circular brass compass with cracked glass cover'), `Parenthetical prop dump must be stripped: ${sf1}`);
+    assert.ok(!/\[Exterior\]|\bExterior\s+/i.test(sf1), `Leaked Exterior tag/prefix must be stripped: ${sf1}`);
+    const locIdx = sf1.indexOf('Cobblestone Plaza');
+    const styleIdx = sf1.toLowerCase().indexOf('3d stylized low-poly');
+    assert.ok(locIdx !== -1 && styleIdx !== -1 && locIdx < styleIdx, `Missing location must anchor BEFORE art style suffix: ${sf1}`);
+    assert.ok(!/--ar\s+\d+:\d+/i.test(mot1), `i2vMotionPrompt must stay free of --ar: ${mot1}`);
+
+    const sf2 = validated[1].beats[0].startFramePrompt || '';
+    const mot2 = validated[1].beats[0].i2vMotionPrompt || '';
+    assert.ok(!sf2.includes('Nora Vale'), `Close-Up shot must skip blind cast insertion: ${sf2}`);
+    assert.ok(!/--ar\s+\d+:\d+/i.test(mot2), `i2vMotionPrompt must stay free of --ar: ${mot2}`);
+    console.log('PASS: Video startFramePrompt strips sheet dumps/Exterior prefixes, anchors before style suffix, skips Close-Up cast insertion, and keeps motion prompt free of --ar');
+
+    // Test: buildVideoBatchSystemInstruction forbids parenthetical dumps & metadata prefixes and reinforces chronological per-beat progression
+    const sys = buildVideoBatchSystemInstruction({
+      styleProfile,
+      aspectFlag: '--ar 9:16',
+      clipSec: 5,
+      includeVoiceover: false,
+      bible,
+    });
+    assert.ok(!sys.includes('<Exact Name> (<brief visual cue>)'), 'Must remove inline <Exact Name> (<brief visual cue>) syntax');
+    assert.ok(/NEVER dump parenthetical/i.test(sys), 'Must explicitly forbid parenthetical sheet dumps');
+    assert.ok(/\[Exterior\].*\[Interior\]/i.test(sys), 'Must explicitly forbid [Exterior]/[Interior] tags');
+    assert.ok(/strictly in chronological order/i.test(sys), 'Must reinforce strict chronological order');
+    assert.ok(/distinct visual moment/i.test(sys), 'Must reinforce distinct visual moments across consecutive beats');
+    console.log('PASS: buildVideoBatchSystemInstruction forbids parenthetical dumps & metadata prefixes and reinforces chronological per-beat progression');
+  }
+
   console.log('\nAll Text-to-Video pipeline tests passed!');
 })().catch((err) => {
   console.error(err);

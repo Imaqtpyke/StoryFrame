@@ -7,6 +7,7 @@ import {
 import {
   collapseConsecutiveDuplicateWords,
   sanitizeStoryTitle,
+  stripLeakedSheetTagsAndParentheticalEchoes,
   stripLeakedYearStampOverlay,
   stripSolidBackdropPhrases,
   userExplicitlyRequestsSolidBackdrop,
@@ -35,6 +36,8 @@ import {
   COMPACT_BIBLE_SCHEMA,
   extractExplicitYearStamp,
   findImageContinuityIssues,
+  findOmittedStateLockIssues,
+  isTransientActionState,
   mergePolishedBeats,
   normalizeCompactBible,
   polishFlaggedImageScenes,
@@ -1414,7 +1417,7 @@ runTest('Strips inline Title-card clause without truncating art style and protec
   const p1 = polished[0].beats[0].imagePrompt;
   assert.equal(
     p1,
-    'Wide eye-level shot of a cramped canvas tent interior illuminated by dim ambient light from entrance, rendered in PS1 retro low-poly 3D, inside Expedition Tent Interior. --ar 9:16'
+    'Wide eye-level shot of a cramped canvas tent interior illuminated by dim ambient light from entrance, inside Expedition Tent Interior, rendered in PS1 retro low-poly 3D. --ar 9:16'
   );
 
   const p2 = polished[0].beats[1].imagePrompt;
@@ -2005,7 +2008,7 @@ runTest('Strips dangling corner phrase left after non-year title card and protec
   );
   const p = polished[0].beats[0].imagePrompt;
   assert.ok(!/bottom corner/i.test(p), `Dangling corner phrase should be stripped, got: ${p}`);
-  assert.ok(p.includes('equipment. PS1 retro low-poly 3D'), `Expected clean punctuation before style, got: ${p}`);
+  assert.ok(p.includes('equipment, inside Radar Lab. PS1 retro low-poly 3D'), `Expected clean punctuation before style, got: ${p}`);
 
   const splitCases = [
     'The mold was secreting a chemical defense against bacteria.',
@@ -2539,7 +2542,7 @@ runTest('Fixes hallucinated 1919 letterpress stamp, Harbor Harbor dedupe, window
       beats: [{ beatIndex: 1, textSpan: 'Clara threw on her heavy navy wool coat.', estimatedSeconds: 3 }],
     },
   ]);
-  assert.ok(biblePrompt.includes('added/removed outerwear/costumes'));
+  assert.ok(biblePrompt.includes('wearing/without headgear or outerwear'));
   assert.ok(biblePrompt.includes('do not mark "windowless" if keyLightDirection uses window light'));
 
   const batchPrompt =
@@ -6279,7 +6282,7 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     abStyle,
     '--ar 9:16'
   );
-  assert.ok(abBatchPrompt.includes('Fixed landmarks: tall arched window on left wall'));
+  assert.ok(abBatchPrompt.includes('fixed landmarks: tall arched window on left wall'));
   assert.ok(abBatchPrompt.includes('[Planned Setting: Clock Workshop (id=workshop) | time=evening | lighting=warm tungsten lamp glow]'));
 
   const abRewritePrompt = buildSingleBeatRewritePrompt({
@@ -7707,6 +7710,213 @@ runTest('Silent Voyage of Sayo regressions (Image Mode): age-stage siblings, OTS
     assert.ok(polishPrompt.includes('Required target locationId & exact name: loc_stage (Stage)'), polishPrompt);
     assert.ok(polishPrompt.includes('Exact Continuity Sheet names to use verbatim: location="Stage"'), polishPrompt);
     console.log('PASS: buildTargetedPolishPrompt passes explicit target locationId and exact Continuity Sheet names');
+  }
+
+  // Generalized polish regression suite (clean natural prose, persistent state filtering, chronological beats)
+  {
+    // 1. stripLeakedSheetTagsAndParentheticalEchoes
+    const cleanedSheet = stripLeakedSheetTagsAndParentheticalEchoes(
+      'Wide shot of Exterior Harbor Pier (Exterior weathered wooden dock stretching beneath slate gray clouds and tall mooring posts) beside the [Exterior] stone seawall and an exterior wall. Clara Vance (35-year-old woman in wool navy coat with brass buttons and short brown hair) walks past.',
+      ['Harbor Pier', 'Clara Vance']
+    );
+    assert.ok(!cleanedSheet.includes('(Exterior weathered'), `Should strip parenthetical sheet dump: ${cleanedSheet}`);
+    assert.ok(!cleanedSheet.includes('(35-year-old woman'), `Should strip long cast sheet dump: ${cleanedSheet}`);
+    assert.ok(!/\[Exterior\]/i.test(cleanedSheet), `Should strip [Exterior] tag: ${cleanedSheet}`);
+    assert.ok(!/\bof Exterior Harbor Pier\b/.test(cleanedSheet), `Should strip leaked Exterior prefix after "of ": ${cleanedSheet}`);
+    assert.ok(cleanedSheet.includes('Harbor Pier'), `Should keep entity name: ${cleanedSheet}`);
+    assert.ok(cleanedSheet.includes('Clara Vance'), `Should keep cast name: ${cleanedSheet}`);
+    assert.ok(cleanedSheet.includes('exterior wall'), `Should preserve normal lowercase prose "exterior wall": ${cleanedSheet}`);
+    const cleanedSetting = stripLeakedSheetTagsAndParentheticalEchoes(
+      'Setting is Exterior Quarry Road. Close-up of a rough exterior wall under flat cloudlight.',
+      ['Quarry Road']
+    );
+    assert.ok(cleanedSetting.includes('Setting is Quarry Road'), `Should strip leaked Exterior after "Setting is ": ${cleanedSetting}`);
+    assert.ok(cleanedSetting.includes('exterior wall'), `Should keep lowercase "exterior wall": ${cleanedSetting}`);
+    console.log('PASS: stripLeakedSheetTagsAndParentheticalEchoes cleans sheet dumps & leaked prefixes while keeping natural prose');
+
+    // 2. ensureExactReferenceNames inserts location BEFORE art style suffix and skips blind cast insertion on Close-Up / Medium Close-Up
+    const styleSuffix = 'Painterly 2D cel animation';
+    const anchoredBeforeStyle = ensureExactReferenceNames({
+      prompt: `Wide shot of a dusty lantern swinging in the breeze, rendered in ${styleSuffix}. --ar 9:16`,
+      location: {
+        id: 'loc_pier',
+        name: 'Harbor Pier',
+        locationType: 'exterior',
+        visualLock: 'Weathered wooden dock.',
+      },
+      activeCast: [],
+      shotType: 'Wide Shot',
+      allCast: [],
+      artStyle: styleSuffix,
+    });
+    const locIdx = anchoredBeforeStyle.indexOf('at Harbor Pier');
+    const styleIdx = anchoredBeforeStyle.indexOf(`rendered in ${styleSuffix}`);
+    assert.ok(locIdx > -1 && styleIdx > -1 && locIdx < styleIdx, `Location anchor must precede art style suffix: "${anchoredBeforeStyle}"`);
+
+    const cuCast = {
+      id: 'c_clara',
+      name: 'Clara Vance',
+      role: 'Inspector',
+      visualLock: 'Woman in navy coat.',
+      shortLock: 'Woman in navy coat.',
+      firstSceneIndex: 1,
+    };
+    const cuPrompt = ensureExactReferenceNames({
+      prompt: `Close-Up of a cracked brass pocket watch resting on oak planks, rendered in ${styleSuffix}. --ar 9:16`,
+      location: {
+        id: 'loc_pier',
+        name: 'Harbor Pier',
+        locationType: 'exterior',
+        visualLock: 'Weathered wooden dock.',
+      },
+      activeCast: [cuCast],
+      shotType: 'Close-Up',
+      allCast: [cuCast],
+      artStyle: styleSuffix,
+    });
+    assert.ok(!/featuring Clara Vance/i.test(cuPrompt), `Close-Up must skip blind ", featuring <Character>": "${cuPrompt}"`);
+    const mcuPrompt = ensureExactReferenceNames({
+      prompt: `Medium Close-Up of a dripping iron valve bolted to rusted pipework, rendered in ${styleSuffix}. --ar 9:16`,
+      location: undefined,
+      activeCast: [cuCast],
+      shotType: 'Medium Close-Up',
+      allCast: [cuCast],
+      artStyle: styleSuffix,
+    });
+    assert.ok(!/featuring Clara Vance/i.test(mcuPrompt), `Medium Close-Up must skip blind ", featuring <Character>": "${mcuPrompt}"`);
+    console.log('PASS: ensureExactReferenceNames inserts location before artStyle suffix and skips blind cast insertion on Close-Up/MCU');
+
+    // 3. buildImageBatchSystemInstruction forbids parenthetical sheet dumps & [Exterior]/[Interior] prefixes, enforces chronological action order
+    const genericReq: GenerateStoryRequest = {
+      story: 'An inspector crossed the harbor pier and examined a cracked lantern.',
+      characterStyle: styleSuffix,
+      format: 'short',
+      platform: 'TikTok',
+      durationMode: 'automatic',
+      generationMode: 'image',
+      yearStamp: false,
+      storyMode: 'auto',
+    };
+    const genericNorm = normalizeCompactBible(
+      {
+        title: 'Harbor Lantern',
+        archetype: 'mystery_thriller',
+        artStyle: styleSuffix,
+        colorPalette: 'slate blue and warm brass',
+        lighting: 'overcast morning light',
+        era: '1932',
+        setting: 'Harbor Pier',
+        worldStyle: styleSuffix,
+        cast: [cuCast],
+        locations: [{ id: 'loc_pier', name: 'Harbor Pier', locationType: 'exterior', visualLock: 'Wooden dock.', firstSceneIndex: 1 }],
+      },
+      genericReq
+    );
+    const sysInstr = buildImageBatchSystemInstruction(genericNorm.styleProfile, '--ar 9:16', genericNorm.bible);
+    assert.ok(/NEVER emit parenthetical sheet dumps/i.test(sysInstr), 'Must forbid parenthetical sheet dumps');
+    assert.ok(/\[Exterior\]/i.test(sysInstr) && /\[Interior\]/i.test(sysInstr), 'Must explicitly forbid [Exterior]/[Interior] prefixes');
+    assert.ok(/chronological/i.test(sysInstr), 'Must enforce chronological beat-by-beat action order');
+    assert.ok(!sysInstr.includes('<Exact Name> (<brief visual cue>)'), 'Must not instruct inline parenthetical syntax');
+    const batchReq = buildBatchPromptsRequest(
+      [
+        {
+          index: 1,
+          narratorLine: 'An inspector crossed the harbor pier.',
+          estimatedSeconds: 3,
+          beats: [{ beatIndex: 1, textSpan: 'An inspector crossed the harbor pier.', estimatedSeconds: 3 }],
+        },
+      ],
+      genericNorm.bible,
+      genericNorm.styleProfile,
+      '--ar 9:16'
+    );
+    assert.ok(batchReq.includes('- Name: Clara Vance | id: c_clara'), `Cast block should use clean labeled lines: ${batchReq}`);
+    assert.ok(batchReq.includes('- Name: Harbor Pier | id: loc_pier'), `Location block should use clean labeled lines: ${batchReq}`);
+    console.log('PASS: buildImageBatchSystemInstruction and buildBatchPromptsRequest enforce clean natural prose & chronological order');
+
+    // 4. buildCompactBiblePrompt restricts stateChanges to persistent appearance/wardrobe/injury states only
+    const compactPrompt = buildCompactBiblePrompt(genericReq, [
+      {
+        index: 1,
+        narratorLine: 'An inspector crossed the harbor pier.',
+        estimatedSeconds: 3,
+        beats: [{ beatIndex: 1, textSpan: 'An inspector crossed the harbor pier.', estimatedSeconds: 3 }],
+      },
+    ]);
+    assert.ok(/persistent visual appearance, wardrobe, prop-wear, or injury states/i.test(compactPrompt), 'Must define stateChanges as persistent appearance/wardrobe/injury states');
+    assert.ok(/FORBID transient actions, poses, postures, or vehicle occupancy/i.test(compactPrompt), 'Must explicitly forbid transient actions/poses/occupancy in stateChanges');
+    console.log('PASS: buildCompactBiblePrompt restricts stateChanges to persistent appearance/wardrobe/injury states');
+
+    // 5. findOmittedStateLockIssues skips transient posture/action states while flagging persistent appearance/injury states
+    assert.equal(isTransientActionState('sitting inside a vintage automobile'), true);
+    assert.equal(isTransientActionState('drinking from a glass bottle'), true);
+    assert.equal(isTransientActionState('collapsed flat on the ground'), true);
+    assert.equal(isTransientActionState('bandaged left arm'), false);
+    assert.equal(isTransientActionState('mud-stained torn shirt'), false);
+
+    const stateTestBible: StoryBible = {
+      ...genericNorm.bible,
+      stateTimeline: [
+        { castId: 'c_clara', fromSceneIndex: 1, condition: 'sitting inside a vintage automobile', visibleMarkers: [] },
+        { castId: 'c_clara', fromSceneIndex: 1, condition: 'drinking from a glass bottle', visibleMarkers: [] },
+        { castId: 'c_clara', fromSceneIndex: 1, condition: 'collapsed flat on the ground', visibleMarkers: [] },
+        { castId: 'c_clara', fromSceneIndex: 1, condition: 'bandaged left forearm', visibleMarkers: [] },
+        { castId: 'c_clara', fromSceneIndex: 1, condition: 'muddy torn shirt', visibleMarkers: [] },
+      ],
+    };
+    const stateTestScene: Scene = {
+      index: 2,
+      narratorLine: 'Clara Vance stepped onto the dock and looked out over the bay.',
+      estimatedSeconds: 3,
+      beats: [
+        {
+          beatIndex: 1,
+          textSpan: 'Clara Vance stepped onto the dock',
+          estimatedSeconds: 3,
+          shotType: 'Medium Shot',
+          castIds: ['c_clara'],
+          locationId: 'loc_pier',
+          imagePrompt: 'Medium shot of Clara Vance walking along Harbor Pier overlooking calm harbor water. --ar 9:16',
+        },
+      ],
+    };
+    const stateIssues = findOmittedStateLockIssues(stateTestScene, stateTestBible, (bt) => bt.imagePrompt);
+    const issueMsgs = stateIssues.map((i) => i.message).join(' | ');
+    assert.ok(!issueMsgs.includes('sitting inside a vintage automobile'), `Should skip transient state: ${issueMsgs}`);
+    assert.ok(!issueMsgs.includes('drinking from a glass bottle'), `Should skip transient state: ${issueMsgs}`);
+    assert.ok(!issueMsgs.includes('collapsed flat on the ground'), `Should skip transient state: ${issueMsgs}`);
+    assert.ok(issueMsgs.includes('bandaged left forearm'), `Should flag persistent injury state: ${issueMsgs}`);
+    assert.ok(issueMsgs.includes('muddy torn shirt'), `Should flag persistent wardrobe state: ${issueMsgs}`);
+    console.log('PASS: findOmittedStateLockIssues skips transient posture/action states while flagging persistent injury/wardrobe states');
+
+    // 6. buildShotPlanPrompt enforces strict beat-by-beat chronological alignment and distinct visual moments across consecutive beats
+    const spPrompt = buildShotPlanPrompt({
+      mode: 'image',
+      beats: [
+        {
+          beatIndex: 1,
+          sceneIndex: 1,
+          beatInScene: 1,
+          narrationSpan: 'Clara stepped onto the foggy pier',
+          durationSec: 2,
+        },
+        {
+          beatIndex: 2,
+          sceneIndex: 1,
+          beatInScene: 2,
+          narrationSpan: 'and spotted a cracked brass lantern.',
+          durationSec: 2,
+        },
+      ],
+      registry: {
+        locations: [{ id: 'loc_pier', name: 'Harbor Pier' }],
+        cast: [{ id: 'c_clara', name: 'Clara Vance' }],
+        props: [{ id: 'p_lantern', name: 'Brass Lantern' }],
+      },
+    });
+    assert.ok(/chronological/i.test(spPrompt), `Shot plan prompt should enforce chronological alignment: ${spPrompt}`);
+    assert.ok(/distinct/i.test(spPrompt), `Shot plan prompt should enforce distinct visual moments across consecutive beats: ${spPrompt}`);
+    console.log('PASS: buildShotPlanPrompt enforces strict beat-by-beat chronological alignment and distinct visual moments');
   }
 
   console.log('\nAll Text-to-Image behavior tests passed!');

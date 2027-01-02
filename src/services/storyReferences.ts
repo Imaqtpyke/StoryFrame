@@ -1050,10 +1050,79 @@ function replaceStandaloneAliasOutsideExact(
   return { text: rebuilt, replaced };
 }
 
+const TRAILING_STYLE_SENTENCE_RE =
+  /([.!?])(\s+)((?:(?:Rendered|Illustrated|Styled|Painted|Drawn|Crafted)\s+in|(?:Art|Visual)\s+style\s*:|Style\s*:|In\s+the\s+style\s+of|Faithful\s+to|Clean,|Bold\s+cartoon\s+outlines,|Hand-drawn\s+2D\s+linework|Handcrafted\s+tactile\s+miniature|Cohesive\s+stylized\s+3D|Grounded\s+natural\s+optics)[^.!?]*[.!?]?)$/i;
+
+const TRAILING_STYLE_CLAUSE_RE =
+  /(,\s*(?:(?:rendered|illustrated|styled|painted|drawn|crafted)\s+in|in\s+the\s+style\s+of|faithful\s+to)[^.!?]*[.!?]?)$/i;
+
+const STYLE_INTRODUCER_RE =
+  /(?:(?:rendered|illustrated|styled|painted|drawn|crafted)\s+in|in\s+the\s+style\s+of|faithful\s+to|(?:art|visual)\s+style\s*:|style\s*:)\s*$/i;
+
+function splitTrailingStyleSuffix(
+  body: string,
+  artStyle?: string
+): { mainBody: string; styleSuffix: string } {
+  const cleanStyle = (artStyle || '').trim().replace(/[.,;:\s]+$/, '');
+  if (cleanStyle.length >= 4) {
+    const styleRe = new RegExp(escapeRegExp(cleanStyle), 'gi');
+    let match: RegExpExecArray | null;
+    let lastEndMatch: RegExpExecArray | null = null;
+    while ((match = styleRe.exec(body)) !== null) {
+      const after = body.slice(match.index + match[0].length);
+      if (/^[.!?,\s]*$/.test(after)) {
+        lastEndMatch = match;
+      }
+    }
+    if (lastEndMatch && lastEndMatch.index > 0) {
+      let splitIdx = lastEndMatch.index;
+      const before = body.slice(0, splitIdx);
+      const introMatch = before.match(STYLE_INTRODUCER_RE);
+      if (introMatch && introMatch.index !== undefined) {
+        splitIdx = introMatch.index;
+      }
+      const prefix = body.slice(0, splitIdx);
+      const sentBoundary = prefix.match(/([.!?])(\s+)$/);
+      if (sentBoundary && sentBoundary.index !== undefined) {
+        const cutAt = sentBoundary.index + sentBoundary[1].length;
+        const mainBody = body.slice(0, cutAt).trimEnd();
+        const styleSuffix = body.slice(cutAt);
+        if (mainBody) return { mainBody, styleSuffix };
+      }
+      const commaBoundary = prefix.match(/(,\s*)$/);
+      if (commaBoundary && commaBoundary.index !== undefined) {
+        const mainBody = body.slice(0, commaBoundary.index).trimEnd();
+        const styleSuffix = body.slice(commaBoundary.index);
+        if (mainBody) return { mainBody, styleSuffix };
+      }
+      if (prefix.trim()) {
+        return { mainBody: prefix.trimEnd(), styleSuffix: body.slice(splitIdx) };
+      }
+    }
+  }
+
+  const sentMatch = body.match(TRAILING_STYLE_SENTENCE_RE);
+  if (sentMatch && sentMatch.index !== undefined) {
+    const cutAt = sentMatch.index + sentMatch[1].length;
+    const mainBody = body.slice(0, cutAt).trimEnd();
+    const styleSuffix = body.slice(cutAt);
+    if (mainBody) return { mainBody, styleSuffix };
+  }
+
+  const clauseMatch = body.match(TRAILING_STYLE_CLAUSE_RE);
+  if (clauseMatch && clauseMatch.index !== undefined) {
+    const mainBody = body.slice(0, clauseMatch.index).trimEnd();
+    const styleSuffix = body.slice(clauseMatch.index);
+    if (mainBody) return { mainBody, styleSuffix };
+  }
+
+  return { mainBody: body, styleSuffix: '' };
+}
+
 /**
  * Pure deterministic 0-API-call post-pass that anchors exact Continuity Sheet
  * location and active cast names into a beat prompt while preserving trailing
- * `--ar X:Y` flags and embedded subtitle directives.
+ * artStyle suffixes, `--ar X:Y` flags, and embedded subtitle directives.
  */
 export function ensureExactReferenceNames(params: {
   prompt: string;
@@ -1061,6 +1130,7 @@ export function ensureExactReferenceNames(params: {
   activeCast?: StoryBibleCastMember[];
   shotType?: string;
   allCast?: StoryBibleCastMember[];
+  artStyle?: string;
 }): string {
   const original = params.prompt || '';
   if (!original.trim()) return original;
@@ -1091,7 +1161,7 @@ export function ensureExactReferenceNames(params: {
 
   const additions: string[] = [];
 
-  // a) Location anchor (skip on close-up, extreme close-up, macro, insert, detail)
+  // a) Location anchor (skip on close-up, medium close-up, extreme close-up, macro, insert, detail)
   const locName = (params.location?.name || '').trim();
   if (!isTightCloseUp && locName) {
     const hasExactLoc = new RegExp(`\\b${escapeRegExp(locName)}\\b`, 'i').test(body);
@@ -1101,9 +1171,12 @@ export function ensureExactReferenceNames(params: {
     }
   }
 
-  // b) Active cast anchor (skip on extreme close-up, macro, insert, detail)
+  // b) Active cast anchor:
+  //    - Always allow replacing an unambiguous unique trailing surname alias if present in the prompt text.
+  //    - Skip blind ", featuring <Character>" insertion on close-up, medium close-up, extreme close-up,
+  //      macro, insert, and detail shots.
   const activeCast = params.activeCast || [];
-  if (!isExtremeCloseUp && activeCast.length > 0) {
+  if (activeCast.length > 0) {
     const referenceCastList = params.allCast && params.allCast.length > 0 ? params.allCast : activeCast;
     const castTrailingWordCounts = new Map<string, number>();
     for (const member of referenceCastList) {
@@ -1180,8 +1253,10 @@ export function ensureExactReferenceNames(params: {
         }
       }
 
-      seenMissingIds.add(member.id);
-      missingCastNames.push(exactName);
+      if (!isTightCloseUp) {
+        seenMissingIds.add(member.id);
+        missingCastNames.push(exactName);
+      }
     }
 
     if (missingCastNames.length > 0) {
@@ -1190,14 +1265,16 @@ export function ensureExactReferenceNames(params: {
   }
 
   if (additions.length > 0) {
+    const { mainBody, styleSuffix } = splitTrailingStyleSuffix(body, params.artStyle);
+    let target = mainBody;
     let trailingPunct = '';
-    const punctMatch = body.match(/([.!?]+)$/);
+    const punctMatch = target.match(/([.!?]+)$/);
     if (punctMatch) {
       trailingPunct = punctMatch[1];
-      body = body.slice(0, -trailingPunct.length).trimEnd();
+      target = target.slice(0, -trailingPunct.length).trimEnd();
     }
-    body = body.replace(/[,;:\s]+$/, '');
-    body = `${body}, ${additions.join(', ')}${trailingPunct}`;
+    target = target.replace(/[,;:\s]+$/, '');
+    body = `${target}, ${additions.join(', ')}${trailingPunct}${styleSuffix}`;
   }
 
   body = body.replace(/\s{2,}/g, ' ').replace(/\s+([.,;!?])/g, '$1').trim();

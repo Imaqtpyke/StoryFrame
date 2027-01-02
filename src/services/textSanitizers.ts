@@ -300,6 +300,79 @@ export function stripLeakedYearStampOverlay(text: string, allowYearStamp: boolea
     .trim();
 }
 
+function escapeRegExpLocal(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Strips leaked Continuity Sheet metadata tags and parenthetical sheet-echo dumps
+ * from generated prompt prose while leaving normal prose (e.g. "exterior wall",
+ * "interior design") and short legitimate parentheses untouched.
+ */
+export function stripLeakedSheetTagsAndParentheticalEchoes(
+  text: string,
+  knownEntityNames?: string[]
+): string {
+  if (!text) return '';
+
+  let cleaned = text;
+
+  // 1. Strip parenthetical sheet-echo dumps immediately following known entity names
+  //    when the parenthetical starts with Exterior/Interior or is >= 5 words long.
+  const entityNames = (knownEntityNames || [])
+    .map((n) => (n || '').trim())
+    .filter((n) => n.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  if (entityNames.length > 0) {
+    const escapedNames = Array.from(new Set(entityNames.map(escapeRegExpLocal))).join('|');
+    const entityParenRe = new RegExp(`(\\b(?:${escapedNames}))\\s*\\(([^()]*)\\)`, 'gi');
+    cleaned = cleaned.replace(entityParenRe, (match, entity: string, inner: string) => {
+      const innerTrim = inner.trim();
+      if (!innerTrim) return entity;
+      const startsWithLocTag = /^(?:exterior|interior)\b/i.test(innerTrim);
+      const wordCount = innerTrim.split(/\s+/).filter(Boolean).length;
+      if (startsWithLocTag || wordCount >= 5) {
+        return entity;
+      }
+      return match;
+    });
+  }
+
+  // 2. Strip any remaining standalone parenthetical starting with Exterior/Interior metadata
+  cleaned = cleaned.replace(/\(\s*(?:exterior|interior)(?:\s*[:,\-]\s*|\s+)[^()]*\)/gi, '');
+  cleaned = cleaned.replace(/\(\s*(?:exterior|interior)\s*\)/gi, '');
+
+  // 3. Strip bracketed [Exterior] / [Interior] / [EXTERIOR] / [INTERIOR] tags anywhere
+  cleaned = cleaned.replace(/\[\s*(?:exterior|interior)\s*\]/gi, '');
+
+  // 4. Strip leaked capitalized/uppercase location metadata prefixes right after framing/setting
+  //    prepositions (e.g. "Setting is Exterior dusty unpaved dirt road" -> "Setting is dusty unpaved dirt road").
+  //    Leaves normal lowercase prose like "exterior wall" or "interior design" untouched.
+  cleaned = cleaned.replace(
+    /(\b(?:setting\s+is|setting|location|set\s+(?:at|in|on|inside|outside)|(?:(?:establishing|wide|medium|close[\s-]*up)\s+)?shot\s+of|view\s+of|at|in|inside|on|onto|into|of|outside|across|along|from|near|within|through|towards?|featuring|showing|depicting)\s*[:\-]?\s+)(exterior|interior)(?:\s*[:\-]\s*|\s+)(?=[A-Za-z])/gi,
+    (match, prefix: string, tag: string) => {
+      if (!/^(?:Exterior|Interior|EXTERIOR|INTERIOR)$/.test(tag)) {
+        return match;
+      }
+      return prefix;
+    }
+  );
+
+  // 5. Also strip explicit labeled metadata prefixes like "Exterior: " or "Interior: " at sentence/clause start
+  cleaned = cleaned.replace(/(^|[.!?]\s+)(Exterior|Interior|EXTERIOR|INTERIOR)\s*[:\-]\s*/g, '$1');
+
+  // 6. Clean up dangling punctuation and whitespace
+  return cleaned
+    .replace(/\s+([.,;!?])/g, '$1')
+    .replace(/,\s*,+/g, ', ')
+    .replace(/,\s*([.;!?])/g, '$1')
+    .replace(/([;:])\s*,/g, '$1')
+    .replace(/^\s*[,;]+\s*/, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 const DANGLING_TITLE_WORDS = new Set([
   'a',
   'an',

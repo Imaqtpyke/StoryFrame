@@ -38,6 +38,7 @@ import {
   normalizeUnicodeAndDashes,
   sanitizeMotionForStillFrame,
   sanitizeStoryTitle,
+  stripLeakedSheetTagsAndParentheticalEchoes,
   stripLeakedYearStampOverlay,
   stripLightingFromArtStyle,
   stripSolidBackdropPhrases,
@@ -1017,7 +1018,7 @@ export function buildCompactBiblePrompt(
     '- NATURAL SKIES & NO SOLID-COLOR EXTERIOR BACKDROPS: Unless the user explicitly requested a flat/solid-backdrop style (e.g. stickman whiteboard, diagram, or solid background), NEVER put "solid-color background", "plain backdrop", or "solid background sky" in artStyle or exterior locations. Every exterior location must include a natural sky and distant horizon backdrop (clouds, distant spires/castles/rooftops/hills or mountains, atmospheric depth) matching the locked art style. Reserve clean studio backdrops ONLY for Character reference plates.',
     '- Populate scenePlan with ONE compact entry per scene (sceneIndex, primary locationId from locations, short timeOfDay like "morning", "midday", "dusk", "night", and short lightingMood) so every generation batch locks onto the exact same setting and lighting map.',
     '- Keep global lighting concise and neutral; never mix contradictory time-of-day cues (like midday sun and moonlight together) in one phrase.',
-    '- Include stateChanges for ALL real physical, wardrobe, companion, or life-stage changes starting at the EXACT scene where they visibly happen: injuries/bandages/weathering (only once they occur), pregnancy (rounded belly beneath draped clothing), age/growth transitions, captivity (chained -> freed), added/removed outerwear/costumes/wardrobe shifts across settings, and perched/held companion animals. Write each visibleChange as a short third-person visual phrase without repeating the character name, and set untilSceneIndex before time jumps or modern vignettes.',
+    '- Include stateChanges (Character State Timeline) STRICTLY for persistent visual appearance, wardrobe, prop-wear, or injury states that remain continuously true across the listed scenes: injuries/bandages/weathering (e.g., mud-stained torn clothes, bandaged arm, scraped forearm), barefoot or footwear changes, wearing/without headgear or outerwear, pregnancy (rounded belly beneath draped clothing), age/growth/aged appearance, captivity (chained -> freed), costume shifts across settings, and perched/held companion animals. Explicitly FORBID transient actions, poses, postures, or vehicle occupancy (e.g., sitting, standing, drinking, eating, running, walking, pointing, collapsed, lying, leaning, crouching, driving, riding, holding, or being inside a vehicle)—those belong ONLY in individual beat prompts. Write each visibleChange as a short third-person visual phrase without repeating the character name, and set untilSceneIndex before time jumps or modern vignettes.',
     '- Include key recurring props and concise cast entries for named factions/groups, each with accurate firstSceneIndex. Lock concrete physical hardware in each prop shortLock: exact color, material, scale, base/strap, and mechanism so props never shift color or shape between shots. Do NOT generate a Prop when a Location already IS that exact structure (e.g., do NOT create a "Wooden Stage" prop when "Town Square Stage" is already a Location).',
     '- Provide cohesive yearStampTypography (fontStyle, color, plate) matching the story era and art style.',
     '- Provide storySummary (2-3 plain sentences summarizing the full arc from opening hook through climax and ending).',
@@ -1054,12 +1055,12 @@ export function buildImageBatchSystemInstruction(
   return [
     'You are a storyboard prompt writer crafting concise, self-contained Text-to-Image prompts.',
     'Core Rules:',
-    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Use the exact Continuity Sheet name verbatim as "<Exact Name> (<brief visual cue>)" for EVERY visible character, planned location (on Wide/Medium beats), and recurring prop so reference plates auto-attach (never replace full names with shortened aliases or surnames alone). For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces concisely; when a Cast or Group reference is attached, keep repeated wardrobe reminders concise using a short visual anchor phrase (4-8 words) rather than re-pasting the full sheet paragraph on every consecutive beat. For crowd cast entries (e.g. Townspeople), use a concise 4-8 word crowd cue instead of re-pasting a full multi-outfit crowd paragraph on every beat. On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
-    '2. CLEAN PROSE: Write 1-2 smooth sentences with no meta labels ("Wide:", "Palette:"), no buzzwords (8K, 4K, masterpiece, ultra-detailed, hyperrealistic), and no snake_case JSON IDs inside imagePrompt or visualFocus.',
+    `1. SUBJECT-FIRST & MIDDLE-GROUND CONTINUITY (40-70 WORDS): Open every prompt with Shot Framing + Camera Angle + Subject & Action (e.g. "Medium low-angle shot of..."), then Setting & Lighting, ending with the lighting-free Art Style tag (${cleanArtStyle}) and ${aspectFlag}. Weave the exact Continuity Sheet name verbatim into clean natural prose for EVERY visible character, planned location (on Wide/Medium beats), and recurring prop so reference plates auto-attach (never replace full names with shortened aliases or surnames alone). NEVER emit parenthetical sheet dumps like "Name (Description)" and NEVER copy "[Exterior]", "[Interior]", "Exterior ", or "Interior " metadata prefixes inside generated prompts. For key subjects, weave their active locked hair/face, POV side-anchored traits, and exact garment colors/pieces naturally into the sentence; when a Cast or Group reference is attached, keep repeated wardrobe reminders concise using a short visual anchor phrase (4-8 words) rather than re-pasting the full sheet paragraph on every consecutive beat. For crowd cast entries (e.g. Townspeople), use a concise 4-8 word crowd cue instead of re-pasting a full multi-outfit crowd paragraph on every beat. On Wide/Medium beats, anchor at least 2 fixed spatial landmarks briefly. Weave tactile surface cues native to "${cleanArtStyle}" (${surfaceGuidance}).${bible.archetype === 'science_anatomy_explainer' ? ' For internal organs/mechanisms, stage a clean 3D anatomical cross-section or macro cutaway in the locked art style.' : ''}`,
+    '2. CLEAN PROSE: Write 1-2 smooth sentences with no meta labels ("Wide:", "Palette:"), no parenthetical reference-sheet dumps, no "[Exterior]"/"[Interior]" prefixes, no buzzwords (8K, 4K, masterpiece, ultra-detailed, hyperrealistic), and no snake_case JSON IDs inside imagePrompt or visualFocus.',
     '3. EXPRESSIVE FACIAL MICRO-CUES & GROUNDED GESTURES: Never use flat emotion labels ("looks scared", "sad expression"). Show observable cues (brows, eyelids, lips, explicit eye-gaze target) and physical weight/contact (gripping, bracing, shoulder/torso lean) rather than passive warm-up wording ("about to", "preparing to").',
-    '4. SHOT PLAN & SPATIAL CONTINUITY: Follow each beat\'s Planned Shot/Angle/Setting. Treat a scene\'s location as its primary default, not a rigid lock: allow 1-2 beat documentary cutaways to another established Story Bible location when narration explicitly shifts subject or action, without rapid alternating ping-pong (A -> B -> A -> B). Only attach character-owned props when that owner or scene context actually brings the prop. Respect [INTERIOR] vs [EXTERIOR] prepositions, maintain 180-degree screen direction, and never run 3+ Eye-Level shots in a row. On exterior beats, show a natural sky and distant horizon depth (clouds, distant rooftops/spires/hills) matching the locked art style—never flat solid-color skies unless the user explicitly requested a flat/solid-backdrop style.',
+    '4. SHOT PLAN, CHRONOLOGICAL ORDER & SPATIAL CONTINUITY: Follow each beat\'s Planned Shot/Angle/Setting and planned action/focal moment STRICTLY in chronological beat-by-beat order—NEVER jump ahead to a later beat\'s payoff or reveal, and NEVER repeat the exact same action or pose across consecutive beats. Treat a scene\'s location as its primary default, not a rigid lock: allow 1-2 beat documentary cutaways to another established Story Bible location when narration explicitly shifts subject or action, without rapid alternating ping-pong (A -> B -> A -> B). Only attach character-owned props when that owner or scene context actually brings the prop. Respect interior vs exterior prepositions naturally ("inside" vs "outside at"/"along"), maintain 180-degree screen direction, and never run 3+ Eye-Level shots in a row. On exterior beats, show a natural sky and distant horizon depth (clouds, distant rooftops/spires/hills) matching the locked art style—never flat solid-color skies unless the user explicitly requested a flat/solid-backdrop style.',
     '5. LIGHTING & WORLD STATES: Honor each location\'s lighting, and let explicit narration shifts (time-of-day, weather, blackout) override it cleanly. Once night/blackout starts, keep subsequent scenes dark/unlit (overhead fluorescents and streetlights unlit) until morning/dawn/time jump; never mix sunlight and moonlight. Respect firstSceneIndex, withheldSecrets, active ageStages (never leak adult traits onto infants/children), stateChanges, propStates, and locationStates. PERSISTENT CROWD SCALE: once a street or square fills with dozens or hundreds of people, keep that dense background crowd present in every following scene in that area until narration explicitly says the crowd disperses—even when the foreground focuses on 1-2 subjects or officials on a stage. Never rewind an already-completed action. Stage intense beats as clear PG-13 camera-visible physical actions; keep modern analogies grounded without teleporting historical props.',
-    '6. FROZEN VISUAL PROOF: Write visualFocus BEFORE imagePrompt (1 concrete visible line). Show visible physical proof for quantity/claim narration. Use sharp pattern-interrupt Close-Ups or Low-Angles on short pivot beats. Capture ONE frozen instant with subtle foreground depth: zero camera motion verbs, zero motion blur, zero audio/SFX cues, zero unfilmable inner thoughts.',
+    '6. FROZEN VISUAL PROOF: Write visualFocus BEFORE imagePrompt (1 concrete visible line). Show visible physical proof for quantity/claim narration. Use sharp pattern-interrupt Close-Ups or Low-Angles on short pivot beats. Capture ONE frozen instant matching that beat\'s exact chronological moment with subtle foreground depth: zero camera motion verbs, zero motion blur, zero audio/SFX cues, zero unfilmable inner thoughts.',
     `7. YEAR STAMP: ONLY when a beat narration explicitly contains a 4-digit calendar year, set yearStamp to that year and include crisp foreground overlay lettering placed flat in the upper frame (never carved or displayed on physical screens/walls/props) reading that exact year in ${typoText}. Zero year plaques/dates on beats without a 4-digit year.`,
     `8. End EVERY imagePrompt with: ${aspectFlag}`,
   ].join('\n');
@@ -1091,16 +1092,16 @@ export function buildBatchPromptsRequest(
           .map((c) => {
             const ageNote =
               c.ageStages && c.ageStages.length > 0
-                ? ` Life stages: ${c.ageStages
+                ? ` | life stages: ${c.ageStages
                     .map((st) => {
                       const range = st.untilSceneIndex
                         ? `Scenes ${st.fromSceneIndex}-${st.untilSceneIndex}`
                         : `from Scene ${st.fromSceneIndex}`;
-                      return `${st.stage} (${range}: "${asInlineLock(st.visualLock)}")`;
+                      return `${st.stage} ${range}: "${asInlineLock(st.visualLock)}"`;
                     })
-                    .join('; ')}.`
+                    .join('; ')}`
                 : '';
-            return `- ${c.name} (JSON id=${c.id}, ${c.role}, enters Scene ${c.firstSceneIndex || 1}): for distant shots describe as "${asInlineLock(c.shortLock || c.visualLock)}"; for medium/close shots describe as "${asInlineLock(c.visualLock)}".${ageNote}`;
+            return `- Name: ${c.name} | id: ${c.id} | role: ${c.role} | enters Scene ${c.firstSceneIndex || 1} | distant look: "${asInlineLock(c.shortLock || c.visualLock)}" | medium/close look: "${asInlineLock(c.visualLock)}"${ageNote}`;
           })
           .join('\n')
       : '- None (no recurring named cast)';
@@ -1110,15 +1111,15 @@ export function buildBatchPromptsRequest(
       const lightPhrase = l.moodTag || styleProfile.lighting;
       const fixedNote =
         Array.isArray(l.fixedElements) && l.fixedElements.length > 0
-          ? ` Fixed landmarks: ${l.fixedElements.map((f) => asInlineLock(f)).filter(Boolean).join('; ')}.`
+          ? ` | fixed landmarks: ${l.fixedElements.map((f) => asInlineLock(f)).filter(Boolean).join('; ')}`
           : '';
-      return `- ${l.name} (JSON id=${l.id}, ${(l.locationType || 'exterior').toUpperCase()}, enters Scene ${l.firstSceneIndex || 1}, locked light="${lightPhrase}"): for distant shots describe as "${asInlineLock(wideLock)}"; for closer shots describe as "${asInlineLock(l.visualLock)}".${fixedNote}`;
+      return `- Name: ${l.name} | id: ${l.id} | type: ${(l.locationType || 'exterior').toLowerCase()} | enters Scene ${l.firstSceneIndex || 1} | light: "${lightPhrase}" | distant look: "${asInlineLock(wideLock)}" | closer look: "${asInlineLock(l.visualLock)}"${fixedNote}`;
     })
     .join('\n');
   const propBlock =
     (bible.props || []).length > 0
       ? (bible.props || [])
-          .map((p) => `- ${p.name} (JSON id=${p.id}, enters Scene ${p.firstSceneIndex || 1}): ${asInlineLock(p.shortLock)}`)
+          .map((p) => `- Name: ${p.name} | id: ${p.id} | enters Scene ${p.firstSceneIndex || 1} | look: ${asInlineLock(p.shortLock)}`)
           .join('\n')
       : '- None';
   const castNameById = new Map(bible.cast.map((c) => [c.id, c.name]));
@@ -1454,6 +1455,12 @@ export function validateAndPolishImageScenes(
   }
 
   const fallbackLoc = bible.locations[0];
+  const knownEntityNames = [
+    ...(bible.cast || []).map((c) => c.name),
+    ...(bible.locations || []).map((l) => l.name),
+    ...(bible.props || []).map((p) => p.name),
+  ].filter(Boolean);
+  const cleanArtStyle = stripLightingFromArtStyle(styleProfile.artStyle) || styleProfile.artStyle;
   const typo = bible.yearStampTypography;
   const typoDesc = typo
     ? `${typo.fontStyle}, ${typo.color} text on a ${typo.plate}`
@@ -1669,12 +1676,14 @@ export function validateAndPolishImageScenes(
         .map((id) => castById.get(id))
         .filter((c): c is StoryBibleCastMember => Boolean(c))
         .filter((c) => !c.firstSceneIndex || c.firstSceneIndex <= planned.index);
+      prompt = stripLeakedSheetTagsAndParentheticalEchoes(prompt, knownEntityNames);
       prompt = ensureExactReferenceNames({
         prompt,
         location: loc,
         activeCast,
         shotType,
         allCast: bible.cast,
+        artStyle: cleanArtStyle,
       });
 
       // Ensure locked art style tail is never dropped — and replace any partial trailing style clause (with or without "rendered in") instead of doubling it
@@ -3399,6 +3408,7 @@ export function findImageContinuityIssues(
       /\b(?:arm|forearm|elbow|wrist|hands|fingers?|sleeve|sleeves)\b|\bhand\b(?!-(?:drawn|inked|painted|sculpted|crafted|colored|tinted|made|held|lettered))/i;
     if (activeSceneStates.length > 0 && beats.length > 0) {
       for (const st of activeSceneStates) {
+        if (isTransientActionState(st.condition)) continue;
         const member = castById.get(st.castId);
         if (!member) continue;
         const cleanMemberName = member.name.replace(/\s*\([^)]*\)\s*/g, '').trim();
@@ -3577,6 +3587,15 @@ const SHARED_FACE_ONLY_CU_RE =
 const SHARED_ARM_VISIBLE_RE =
   /\b(?:arm|forearm|elbow|wrist|hands|fingers?|sleeve|sleeves)\b|\bhand\b(?!-(?:drawn|inked|painted|sculpted|crafted|colored|tinted|made|held|lettered))/i;
 
+const TRANSIENT_ACTION_STATE_RE =
+  /^\s*(?:sitting|standing|drinking|eating|running|walking|pointing|collapsed|lying|leaning|kneeling|crouching|driving|riding|holding|jumping|climbing|falling|reaching|waving|sleeping|resting|perched|seated|crouched|sprawled)\b|\b(?:sitting|standing|drinking|eating|running|walking|pointing|collapsed|lying|leaning|kneeling|crouching|driving|riding|holding)\s+(?:in|on|at|by|near|with|from|into|onto|across|toward|towards|inside|beside|against|flat|down|up|a|an|the)\b|\binside\s+(?:a|an|the)\s+(?:[a-z0-9-]+\s+){0,3}(?:car|automobile|vehicle|truck|van|bus|train|boat|ship|plane|aircraft|cab|carriage|wagon|cart)\b/i;
+
+export function isTransientActionState(condition: string): boolean {
+  const cleaned = (condition || '').trim();
+  if (!cleaned) return false;
+  return TRANSIENT_ACTION_STATE_RE.test(cleaned);
+}
+
 export function findOmittedStateLockIssues(
   scene: Scene,
   bible: StoryBible,
@@ -3591,6 +3610,7 @@ export function findOmittedStateLockIssues(
 
   const castById = new Map(bible.cast.map((c) => [c.id, c]));
   for (const st of activeSceneStates) {
+    if (isTransientActionState(st.condition)) continue;
     const member = castById.get(st.castId);
     if (!member) continue;
     const cleanMemberName = member.name.replace(/\s*\([^)]*\)\s*/g, '').trim();
